@@ -266,22 +266,14 @@ impl Lowering<'_> {
         span: Span,
     ) {
         match value {
-            constant::Value::Aggregate(parts)
+            constant::Value::Aggregate(_)
                 if let Some(layout::Representation::Variants { .. }) =
                     self.types.representation(ty) =>
             {
-                let (tag, payload_offset) = layout::enum_placed(self.types, ty);
-                let [case, payload @ ..] = &parts[..] else {
-                    unreachable!("an enum's constant starts with its tag")
-                };
-                self.constant_into(case, tag, place.clone(), span);
-                if let [payload] = payload {
-                    let constant::Value::Integer(case) = case else {
-                        unreachable!("a tag is an integer")
-                    };
-                    let case = bigint::to_u64(64, false, case).expect("a tag fits 64 bits");
-                    let payloads = self.types.payloads(ty).expect("an enum has payloads");
-                    let payload_type = payloads[case as usize].expect("its case has a payload");
+                let (tag_type, payload_offset) = layout::enum_placed(self.types, ty);
+                let (tag, _, payload) = self.types.case_constant(ty, value);
+                self.constant_into(tag, tag_type, place.clone(), span);
+                if let Some((payload, payload_type)) = payload {
                     let at = place.then(mir::Step::Offset(payload_offset));
                     self.constant_into(payload, self.types.real(payload_type), at, span);
                 }

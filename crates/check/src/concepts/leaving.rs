@@ -117,24 +117,20 @@ pub(crate) fn check_jump(
     jump: thir::ExprKind,
     span: Span,
 ) -> thir::Expr {
-    let word = if let thir::ExprKind::Break = jump {
-        "break"
-    } else {
-        "continue"
-    };
-    match builder.leave_targets.last() {
-        Some(builder::LeaveTarget::Loop) => {}
-        Some(builder::LeaveTarget::ConstantValue) => {
-            report_no_value_produced(builder, word, diagnostics::INVALID_STATEMENT, span);
-            return thir::Expr::INVALID;
-        }
-        Some(builder::LeaveTarget::Function { .. }) | None => {
+    let target = builder.leave_targets.last();
+    if !matches!(target, Some(builder::LeaveTarget::Loop)) {
+        let in_constant = matches!(target, Some(builder::LeaveTarget::ConstantValue));
+        // Nothing follows the keyword in the expression's text.
+        let word = builder.checker.module().ast.file.slice(span).to_string();
+        if in_constant {
+            report_no_value_produced(builder, &word, diagnostics::INVALID_STATEMENT, span);
+        } else {
             let message = format!("`{word}` outside a loop");
             builder
                 .checker
                 .error(diagnostics::INVALID_STATEMENT, message, span);
-            return thir::Expr::INVALID;
         }
+        return thir::Expr::INVALID;
     }
     thir::Expr {
         ty: TypeId::NEVER,

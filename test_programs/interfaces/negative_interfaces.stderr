@@ -68,53 +68,60 @@
 36 |     println(s.double()); //~ error[T0002]: unknown name `doubel` in interface `Shape`
 
 [T0043]: raw pointers to owned interfaces are not supported
-   --> src/main.peep:40:46
+   --> src/main.peep:40:15
    |
 40 | fn pointer(p: *Shape) -> f64 { unsafe return p.*.area(); } //~ error[T0043]: raw pointers to owned interfaces are not supported
-   |                                              ^
+   |               ^^^^^^
+
+[T0043]: raw pointers to owned interfaces are not supported
+   --> src/main.peep:44:12
+   |
+43 | fn unfollowed() {
+44 |     let p: *Shape = none; //~ error[T0043]: raw pointers to owned interfaces are not supported
+   |            ^^^^^^
 
 [T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
-   --> src/main.peep:44:10
+   --> src/main.peep:49:10
    |
-43 |     let sq = Square::{ side = 2.0 };
-44 |     show(&NoGrow::{ side = 1.0 }); //~ error[T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
+48 |     let sq = Square::{ side = 2.0 };
+49 |     show(&NoGrow::{ side = 1.0 }); //~ error[T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
    |          ^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0001]: `WrongArea` does not implement `Shape`: its `area` is `fn(&WrongArea) -> i32`, but `Shape` needs `fn(&WrongArea) -> f64`
-   --> src/main.peep:45:10
+   --> src/main.peep:50:10
    |
-44 |     show(&NoGrow::{ side = 1.0 }); //~ error[T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
-45 |     show(&WrongArea::{ side = 1.0 }); //~ error[T0001]: `WrongArea` does not implement `Shape`: its `area` is `fn(&WrongArea) -> i32`, but `Shape` needs `fn(&WrongArea) -> f64`
+49 |     show(&NoGrow::{ side = 1.0 }); //~ error[T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
+50 |     show(&WrongArea::{ side = 1.0 }); //~ error[T0001]: `WrongArea` does not implement `Shape`: its `area` is `fn(&WrongArea) -> i32`, but `Shape` needs `fn(&WrongArea) -> f64`
    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0001]: mismatched types: expected `&mut Shape`, found `&Square`
-   --> src/main.peep:46:25
+   --> src/main.peep:51:25
    |
-45 |     show(&WrongArea::{ side = 1.0 }); //~ error[T0001]: `WrongArea` does not implement `Shape`: its `area` is `fn(&WrongArea) -> i32`, but `Shape` needs `fn(&WrongArea) -> f64`
-46 |     let m: &mut Shape = &sq; //~ error[T0001]: mismatched types: expected `&mut Shape`, found `&Square`
+50 |     show(&WrongArea::{ side = 1.0 }); //~ error[T0001]: `WrongArea` does not implement `Shape`: its `area` is `fn(&WrongArea) -> i32`, but `Shape` needs `fn(&WrongArea) -> f64`
+51 |     let m: &mut Shape = &sq; //~ error[T0001]: mismatched types: expected `&mut Shape`, found `&Square`
    |                         ^^^
 
 [T0001]: mismatched types: expected `&Shape`, found `&i32`
-   --> src/main.peep:47:21
+   --> src/main.peep:52:21
    |
-46 |     let m: &mut Shape = &sq; //~ error[T0001]: mismatched types: expected `&mut Shape`, found `&Square`
-47 |     let x: &Shape = &5; //~ error[T0001]: mismatched types: expected `&Shape`, found `&i32`
+51 |     let m: &mut Shape = &sq; //~ error[T0001]: mismatched types: expected `&mut Shape`, found `&Square`
+52 |     let x: &Shape = &5; //~ error[T0001]: mismatched types: expected `&Shape`, found `&i32`
    |                     ^^
 
 [T0003]: `area` is already declared in this interface
-   --> src/main.peep:53:8
+   --> src/main.peep:58:8
    |
-51 | iface Again {
-52 |     fn area(&self) -> f64,
+56 | iface Again {
+57 |     fn area(&self) -> f64,
    |        ---- first declared here
-53 |     fn area(&self, by: i32) -> f64 //~ error[T0003]: `area` is already declared in this interface
+58 |     fn area(&self, by: i32) -> f64 //~ error[T0003]: `area` is already declared in this interface
    |        ^^^^ declared again here
 
 [T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
-   --> src/main.peep:59:37
+   --> src/main.peep:64:37
    |
-58 | // A pair that does not implement is reported at each conversion.
-59 | fn again_no_grow(n: &NoGrow) { show(n); } //~ error[T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
+63 | // A pair that does not implement is reported at each conversion.
+64 | fn again_no_grow(n: &NoGrow) { show(n); } //~ error[T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
    |                                     ^
 
-Compilation failed with 15 error(s)
+Compilation failed with 16 error(s)

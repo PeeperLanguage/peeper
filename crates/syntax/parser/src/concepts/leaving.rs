@@ -56,6 +56,13 @@ fn panic(p: &mut Parser) -> Id<ast::Expr> {
 /// Reads `break` or `continue`; a label after it is read and reported.
 fn jump(p: &mut Parser) -> Id<ast::Expr> {
     let keyword = p.next();
+    let node = if keyword.kind == TokenKind::Continue {
+        ast::Expr::Continue
+    } else {
+        ast::Expr::Break
+    };
+    // The keyword alone: a label after it is reported and left out.
+    let jump = p.add(keyword.span.start, node);
     let t = p.tok();
     if t.kind == TokenKind::Ident {
         p.next();
@@ -67,12 +74,7 @@ fn jump(p: &mut Parser) -> Id<ast::Expr> {
             .label(&p.tree.file, t.span, ""),
         );
     }
-    let node = if keyword.kind == TokenKind::Continue {
-        ast::Expr::Continue
-    } else {
-        ast::Expr::Break
-    };
-    p.add(keyword.span.start, node)
+    jump
 }
 
 #[cfg(test)]

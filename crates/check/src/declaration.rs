@@ -297,12 +297,13 @@ impl Checker<'_, '_> {
         Some(self.tables.types.real(element))
     }
 
-    /// The target of a raw pointer type `*target` written at `span`: no
-    /// reference, slice or interface reference, as nothing follows a pointer
-    /// to say what they point into. A struct or an array holding one is
-    /// refused only where it is reached (`reached_through_pointer`).
+    /// The target of a raw pointer type `*target` written at `span`: none
+    /// that holds a loan itself (`Types::own_loan`), as nothing follows a
+    /// pointer to say what it points into. A struct or an array holding one
+    /// is refused only where it is reached (`reached_through_pointer`): its
+    /// fields may not be known yet.
     pub(crate) fn written_pointer_target(&mut self, target: TypeId, span: Span) -> Option<TypeId> {
-        self.pointer_target(target, span, |types, target| types[target].borrows())
+        self.pointer_target(target, span, Types::own_loan)
     }
 
     /// What a raw pointer reaches at `span`, with `.*` or `@`: nothing that

@@ -61,3 +61,9 @@ fn Operands() {
     let e = Nothing() == 1; //~ error[T0004]: operator `==` cannot be applied to `void`
     let r = (return)..3; //~ error[P0011]: a range's values must be integers, found `never`
 }
+
+// A label is left out of the jump, so the jump's error names the keyword.
+fn Labeled() {
+    break outer; //~ error[P0004]: `break` outside a loop
+    //~ error[P0004]: labeled break is not supported
+}

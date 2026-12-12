@@ -241,23 +241,10 @@ fn constant_matches(
 ) -> Matches {
     let ty = types.real(ty);
     if let Some(cases) = types.builtin_cases(ty) {
-        let constant::Value::Aggregate(parts) = constant else {
-            unreachable!("an optional's constant is its case and payload")
-        };
-        let [constant::Value::Integer(case), payload @ ..] = &parts[..] else {
-            unreachable!("an optional's constant starts with its case")
-        };
-        let case = (bigint::to_u64(64, false, case).and_then(|case| u32::try_from(case).ok()))
-            .expect("a case fits 32 bits");
-        let payload = match payload {
-            [] => Matches::Every,
-            [payload] => {
-                let payloads = types.payloads(ty).expect("an optional has payloads");
-                let payload_type = payloads[case as usize].expect("its case has a payload");
-                constant_matches(types, payload, payload_type)
-            }
-            _ => unreachable!("a case holds at most one payload"),
-        };
+        let (_, case, payload) = types.case_constant(ty, constant);
+        let payload = payload.map_or(Matches::Every, |(payload, payload_type)| {
+            constant_matches(types, payload, payload_type)
+        });
         return Matches::Case {
             place: case,
             cases: cases.len(),

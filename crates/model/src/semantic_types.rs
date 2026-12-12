@@ -644,7 +644,7 @@ impl Types {
     /// element, and whether it is mutable: a reference's, a slice's or an
     /// interface reference's (`Type::borrows`), or an owned interface's, a
     /// `&mut` on the value it took.
-    fn own_loan(&self, id: TypeId) -> Option<bool> {
+    pub fn own_loan(&self, id: TypeId) -> Option<bool> {
         match &self[id] {
             Type::Interface { .. } => Some(true),
             other => other.borrows(),

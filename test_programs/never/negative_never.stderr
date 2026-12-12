@@ -119,4 +119,18 @@
 62 |     let r = (return)..3; //~ error[P0011]: a range's values must be integers, found `never`
    |             ^^^^^^^^^^^
 
-Compilation failed with 17 error(s)
+[P0004]: `break` outside a loop
+   --> src/main.peep:67:5
+   |
+66 | fn Labeled() {
+67 |     break outer; //~ error[P0004]: `break` outside a loop
+   |     ^^^^^
+
+[P0004]: labeled break is not supported
+   --> src/main.peep:67:11
+   |
+66 | fn Labeled() {
+67 |     break outer; //~ error[P0004]: `break` outside a loop
+   |           ^^^^^
+
+Compilation failed with 19 error(s)
