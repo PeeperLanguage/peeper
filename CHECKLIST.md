@@ -49,8 +49,9 @@ mistake agents keep making. The full rules are in [RULES.md](./RULES.md)
 
 ## While writing
 
-- [ ] No helper with one caller (unless it splits a function of 60+ lines that
-      does several jobs), no wrapper, no alias, no ignored parameter.
+- [ ] No one-caller helper of a few lines that reads as well inline (one that
+      keeps its caller readable is fine), no wrapper, no alias, no ignored
+      parameter.
 - [ ] Names say what the value means when read as plain text: `Enum::Variant`,
       one item per `use`, at most two path levels, no `pub use`, no `*`
       (a test module may `use super::*;`).
