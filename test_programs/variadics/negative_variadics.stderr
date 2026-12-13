@@ -116,7 +116,7 @@
 55 |     rows(p, p); //~ error[T0034]: `p` is used after it was moved
    |          -  ^ `p` is used here
    |          |
-   |          - `p` is moved here
+   |          `p` is moved here
    |
    = note: a value moves when used by value, unless its type copies
    = help: set `p` again before this use, or stop moving it
@@ -168,7 +168,7 @@
 79 |     let r = largest(&a...);
    |                     -- slice made here
 80 |     a[0] = 5; //~ error[T0037]: `a` is changed while a slice of it is still in use
-   |     ^^^^^^^^^ changed here
+   |     ^^^^^^^^ changed here
 81 |     return r.*;
    |            --- reference used later here
 

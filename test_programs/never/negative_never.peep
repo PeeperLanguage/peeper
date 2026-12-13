@@ -2,11 +2,11 @@
 // to keep, and each leaving form keeps its own rules.
 
 fn Kept() {
-    let a = panic "x"; //~ error[T0004]: this expression has no value to bind
-    let b = return; //~ error[T0004]: this expression has no value to bind
-    let c = [return]; //~ error[T0004]: this expression has no value to hold
-    let d = (1, return); //~ error[T0004]: this expression has no value to hold
-    let e = &mut (return); //~ error[T0004]: this expression has no value to borrow
+    let a = panic "x"; //~ error[T0004]: the `never` type does not produce a value
+    let b = return; //~ error[T0004]: the `never` type does not produce a value
+    let c = [return]; //~ error[T0004]: the `never` type does not produce a value
+    let d = (1, return); //~ error[T0004]: the `never` type does not produce a value
+    let e = &mut (return); //~ error[T0004]: the `never` type does not produce a value
 }
 
 fn Nothing() {
@@ -59,11 +59,71 @@ fn Constants(o: ?i64) -> i64 {
 fn Operands() {
     let s = 0..Nothing(); //~ error[P0011]: a range's values must be integers, found `void`
     let e = Nothing() == 1; //~ error[T0004]: operator `==` cannot be applied to `void`
-    let r = (return)..3; //~ error[P0011]: a range's values must be integers, found `never`
+    let r = (return)..3; //~ error[T0004]: the `never` type does not produce a value
 }
 
 // A label is left out of the jump, so the jump's error names the keyword.
 fn Labeled() {
     break outer; //~ error[P0004]: `break` outside a loop
     //~ error[P0004]: labeled break is not supported
+}
+
+// A value of the type `never` produces none, so it fits no type: not as an
+// argument, nor as a typed binding.
+fn Take(a: i32, b: i32) {
+}
+
+fn InACall() -> i32 {
+    Take(1, return 2); //~ error[T0004]: the `never` type does not produce a value
+    return 0;
+}
+
+fn ALeavingLet() -> i32 {
+    let g: i32 = return 3; //~ error[T0004]: the `never` type does not produce a value
+    return g;
+}
+
+// Every use of a value refuses one of the type `never`, in one way.
+fn EveryUse(arr: [3]i32, o: ?i32) -> i32 {
+    let a = (return 1) as i64; //~ error[T0004]: the `never` type does not produce a value
+    let b = (return 1).x; //~ error[T0004]: the `never` type does not produce a value
+    let c = arr[return 0]; //~ error[T0004]: the `never` type does not produce a value
+    let d = (return arr)[0]; //~ error[T0004]: the `never` type does not produce a value
+    //~ error[T0001]: mismatched types: expected `i32`, found `[3]i32`
+    println(return 1); //~ error[T0004]: the `never` type does not produce a value
+    for x in return 1 { } //~ error[T0004]: the `never` type does not produce a value
+    let e = (return 1) == none; //~ error[T0004]: the `never` type does not produce a value
+    match return 1 { _ => { } } //~ error[T0004]: the `never` type does not produce a value
+    return 0;
+}
+
+// What leaves is named; in a choice, each way that leaves is marked.
+fn EveryWord(c: bool, o: ?i32) -> i32 {
+    for i in 0..3 {
+        Take(1, break); //~ error[T0004]: the `never` type does not produce a value
+        Take(1, continue); //~ error[T0004]: the `never` type does not produce a value
+    }
+    let h: i32 = if c { return 1 } else { return 2 }; //~ error[T0004]: the `never` type does not produce a value
+    //~ label: every way through this leaves, so no value comes out
+    let m = match o { ?v => return v, none => return 0, }; //~ error[T0004]: the `never` type does not produce a value
+    return 0;
+}
+
+// Over several lines, the first two ways and the last are marked, and the
+// lines between that show nothing new are left out.
+fn ManyWays(n: i32) -> i32 {
+    let s: i32 = if n < 0 { //~ error[T0004]: the `never` type does not produce a value
+        //~ note: 2 more way(s) like these are not shown
+        return -1 //~ label: leaves here
+    } else if n == 0 {
+        return 0 //~ label: leaves here
+    } else if n < 10 {
+        return 1
+    } else if n < 100 {
+        return 2
+    } else {
+        panic "big" //~ label: leaves here
+    };
+    //~ label: every way through this leaves, so no value comes out
+    return s;
 }

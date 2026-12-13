@@ -260,25 +260,23 @@ impl<'t> Dumper<'t> {
             }
             Item::MatchArm(id) => {
                 let arm = t.children.match_arms[id];
-                let nested = vec![Item::Pattern(arm.pattern), Item::Block(arm.body)];
+                let nested = vec![Item::Pattern(arm.pattern), Item::Expr(arm.body)];
                 ("match arm", None, t.children.match_arms.span(id), nested)
             }
-            Item::Block(id) => (
-                "block",
-                None,
-                t.blocks.span(id),
-                t.children
+            Item::Block(id) => {
+                let block = t.blocks[id];
+                let mut nested: Vec<Item> = t
+                    .children
                     .lists
-                    .items(t.blocks[id].statements)
+                    .items(block.statements)
                     .map(Item::Stmt)
-                    .collect(),
-            ),
-            // A block or a `const` statement is written as the block or the
-            // declaration it holds; every other statement by `stmt`.
+                    .collect();
+                nested.extend(block.tail.map(Item::Expr));
+                ("block", None, t.blocks.span(id), nested)
+            }
+            // A `const` statement is written as the declaration it holds;
+            // every other statement by `stmt`.
             Item::Stmt(id) => {
-                if let Stmt::Block(block) = t.stmts[id] {
-                    return self.item(Item::Block(block), depth);
-                }
                 if let Stmt::Const(decl) = t.stmts[id] {
                     return self.item(Item::Decl(decl), depth);
                 }
@@ -406,32 +404,12 @@ impl<'t> Dumper<'t> {
                 nested.extend(value.map(Item::Expr));
                 ("let statement", mutable(m), nested)
             }
-            Stmt::Match { subject, arms } => {
-                let mut nested = vec![Item::Expr(subject)];
-                nested.extend(t.children.lists.items(arms).map(Item::MatchArm));
-                ("match statement", None, nested)
-            }
             Stmt::Expression(e) => ("expression statement", None, vec![Item::Expr(e)]),
-            Stmt::Assign { target, op, value } => (
-                "assign statement",
-                op.map(|op| op.symbol()),
-                vec![Item::Expr(target), Item::Expr(value)],
-            ),
             Stmt::Destructure { pattern, value } => (
                 "destructure statement",
                 None,
                 vec![Item::Pattern(pattern), Item::Expr(value)],
             ),
-            Stmt::If {
-                condition,
-                then,
-                otherwise,
-            } => {
-                let mut nested = vec![Item::Expr(condition)];
-                nested.extend(then.map(Item::Block));
-                nested.extend(otherwise.map(Item::Stmt));
-                ("if statement", None, nested)
-            }
             Stmt::Loop { control, body } => {
                 let mut nested: Vec<Item> = control.map(Item::Expr).into_iter().collect();
                 nested.extend(body.map(Item::Block));
@@ -450,9 +428,7 @@ impl<'t> Dumper<'t> {
                 ("for in statement", None, nested)
             }
             Stmt::Unsafe(statement) => ("unsafe statement", None, vec![Item::Stmt(statement)]),
-            Stmt::Block(_) | Stmt::Const(_) => {
-                unreachable!("written as their block or declaration")
-            }
+            Stmt::Const(_) => unreachable!("written as its declaration"),
         };
         (kind, op, t.stmts.span(id), nested)
     }
@@ -532,6 +508,29 @@ impl<'t> Dumper<'t> {
             Expr::Break => ("break expression", None, vec![]),
             Expr::Continue => ("continue expression", None, vec![]),
             Expr::Block(block) => ("block expression", None, vec![Item::Block(block)]),
+            Expr::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                let mut nested = vec![Item::Expr(condition)];
+                nested.extend(then.map(Item::Block));
+                nested.extend(otherwise.map(Item::Expr));
+                ("if expression", None, nested)
+            }
+            Expr::Match { subject, arms } => {
+                let mut nested = vec![Item::Expr(subject)];
+                nested.extend(t.children.lists.items(arms).map(Item::MatchArm));
+                ("match expression", None, nested)
+            }
+            Expr::Assign {
+                target, op, value, ..
+            } => (
+                "assign expression",
+                op.map(|op| op.symbol()),
+                two(target, Item::Expr(value)),
+            ),
+            Expr::Unsafe(value) => ("unsafe expression", None, one(value)),
             Expr::Pipe { value, target } => {
                 ("pipe expression", None, two(value, Item::Expr(target)))
             }
@@ -578,7 +577,9 @@ impl<'t> Dumper<'t> {
                 vec![],
             ),
             Expr::Cast { value, ty } => ("cast expression", None, two(value, Item::Type(ty))),
-            Expr::Binary { op, left, right } => (
+            Expr::Binary {
+                op, left, right, ..
+            } => (
                 "binary expression",
                 Some(op.symbol()),
                 two(left, Item::Expr(right)),

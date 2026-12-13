@@ -9,12 +9,11 @@ use source::SourceMap;
 use source::Span;
 
 use crate::Diagnostic;
-use crate::Severity;
 use crate::printer::Mark;
 use crate::printer::MarkedLine;
 use crate::printer::Snippet;
 use crate::printer::Stroke;
-use crate::printer::cell_of;
+use crate::printer::cell_width;
 
 /// Arranges the labels of `d` by file: the primary label's file first, then the
 /// others by name; lines in order; on a line, marks from left to right with the
@@ -42,7 +41,10 @@ pub(crate) fn snippets<'d>(d: &'d Diagnostic, map: &'d SourceMap) -> Vec<Snippet
         if snippet.line == 0 || index == 0 {
             (snippet.line, snippet.column) = (start_line, start_column);
         }
-        for number in start_line..=end_line {
+        // A mark over several lines is drawn on its first and last: a line
+        // between shows only its own marks, and is left out (`...`) without.
+        let last = (end_line > start_line).then_some(end_line);
+        for number in std::iter::once(start_line).chain(last) {
             let mut mark = Mark {
                 start: if number == start_line {
                     start_column
@@ -50,12 +52,7 @@ pub(crate) fn snippets<'d>(d: &'d Diagnostic, map: &'d SourceMap) -> Vec<Snippet
                     1
                 },
                 end: 0,
-                // The first label is the primary place.
-                severity: if index == 0 {
-                    d.code.severity
-                } else {
-                    Severity::Hint
-                },
+                label: index,
                 messages: Vec::new(),
             };
             if number == end_line {
@@ -76,7 +73,7 @@ pub(crate) fn snippets<'d>(d: &'d Diagnostic, map: &'d SourceMap) -> Vec<Snippet
     for snippet in &mut snippets {
         snippet.lines.sort_by_key(|l| l.number);
         for line in &mut snippet.lines {
-            line.marks.sort_by_key(|m| (m.start, m.severity)); // a hint last
+            line.marks.sort_by_key(|m| (m.start, m.label));
             line.marks = merge_same_span(std::mem::take(&mut line.marks));
         }
     }
@@ -85,129 +82,140 @@ pub(crate) fn snippets<'d>(d: &'d Diagnostic, map: &'d SourceMap) -> Vec<Snippet
     }
     snippets
 }
-/// The rows that draw the marks `chosen` picks, the row next to the source
-/// line first. That row has every mark: in full, or only the word it starts
-/// with where it covers a shorter mark. The mark nothing follows on that row
-/// keeps its message there; every other mark with a message, and every mark
-/// not drawn in full, drops: a `|` under its start, then the mark in full
-/// with its message on a row of its own. The rightmost drops first, so no `|`
-/// crosses a message.
+/// The rows under a source line that draw its `marks`. One row draws them
+/// all: each cell shows the shortest mark over it, `^` for the primary
+/// place, `~` for a mark that holds another, `-` for the rest. The mark the
+/// row ends with writes its messages after it; every other mark with a
+/// message hangs it under a `|`. A `|` drops from a cell its own mark draws
+/// over a character, not next to another `|`: its first such cell, or its
+/// last for a primary place that holds other marks, so its message comes
+/// before theirs. Marks with the fewest cells choose first. The
+/// rightmost `|` ends first, so no message crosses one.
 pub(crate) fn mark_rows<'a>(
     text: &str,
     marks: &'a [Mark],
     cells: &[Range<usize>],
-    chosen: impl Fn(usize) -> bool,
 ) -> Vec<Vec<Stroke<'a>>> {
-    let mut shortest_first: Vec<usize> = (0..marks.len()).filter(|&index| chosen(index)).collect();
-    shortest_first.sort_by_key(|&index| cells[index].len());
-    let mut drawn: Vec<(usize, Range<usize>)> = Vec::new();
-    let mut in_full = vec![false; marks.len()];
-    for &index in &shortest_first {
-        let free = |range: &Range<usize>| {
-            drawn
-                .iter()
-                .all(|(_, taken)| range.end <= taken.start || taken.end <= range.start)
-        };
-        if free(&cells[index]) {
-            in_full[index] = true;
-            drawn.push((index, cells[index].clone()));
-            continue;
-        }
-        let start = marks[index].start;
-        let word = text
-            .chars()
-            .skip(start - 1)
-            .take_while(|c| c.is_alphanumeric() || *c == '_')
-            .count()
-            .max(1);
-        let cell = cells[index].start;
-        let head = cell..cell_of(text, start + word).clamp(cell + 1, cells[index].end);
-        if free(&head) {
-            drawn.push((index, head));
+    let width = cells.iter().map(|range| range.end).max().unwrap_or(0);
+    let mut drawn: Vec<Option<usize>> = vec![None; width];
+    for (index, range) in cells.iter().enumerate() {
+        for cell in range.clone() {
+            if drawn[cell].is_none_or(|other| range.len() < cells[other].len()) {
+                drawn[cell] = Some(index);
+            }
         }
     }
-    let stays = drawn
-        .iter()
-        .find(|(index, range)| {
-            in_full[*index]
-                && !marks[*index].messages.is_empty()
-                && drawn.iter().all(|(_, other)| other.start < range.end)
+    let mut blank = Vec::with_capacity(width);
+    for c in text.chars() {
+        if blank.len() >= width {
+            break;
+        }
+        blank.extend(std::iter::repeat_n(
+            c.is_whitespace(),
+            cell_width(c, blank.len()),
+        ));
+    }
+    let holds = |index: usize| {
+        cells.iter().enumerate().any(|(other, range)| {
+            other != index && cells[index].start <= range.start && range.end <= cells[index].end
         })
-        .map(|&(index, _)| index);
-    let mut dropping: Vec<usize> = shortest_first
-        .iter()
-        .copied()
-        .filter(|&index| {
-            Some(index) != stays && (!in_full[index] || !marks[index].messages.is_empty())
-        })
-        .collect();
-    let glyph = |index: usize| match marks[index].severity {
-        Severity::Hint => "-",
-        _ => "^",
     };
-    dropping.sort_by_key(|&index| std::cmp::Reverse((cells[index].start, cells[index].end)));
-    // The `|`s of the marks from `dropping[from]` on, left to right.
+    let glyph = |index: usize| match marks[index].label {
+        0 => "^",
+        _ if holds(index) => "~",
+        _ => "-",
+    };
+    let mut row: Vec<Stroke<'a>> = Vec::new();
+    for (cell, index) in drawn.iter().enumerate() {
+        let Some(index) = *index else {
+            continue;
+        };
+        let label = marks[index].label;
+        match row.last_mut() {
+            Some(run) if run.label == label && run.cell + run.length == cell => run.length += 1,
+            _ => row.push(Stroke {
+                cell,
+                glyph: glyph(index),
+                length: 1,
+                label,
+                message: None,
+            }),
+        }
+    }
+    let Some(&Some(last)) = drawn.last() else {
+        return Vec::new();
+    };
+    if let Some(run) = row.last_mut() {
+        run.message = marks[last].messages.first().copied();
+    }
+
+    let own = |index: usize, cell: usize| drawn[cell] == Some(index);
+    let mut hanging: Vec<usize> = (0..marks.len())
+        .filter(|&index| index != last && !marks[index].messages.is_empty())
+        .collect();
+    hanging.sort_by_key(|&index| {
+        cells[index]
+            .clone()
+            .filter(|&cell| own(index, cell))
+            .count()
+    });
+    let mut anchors: Vec<(usize, usize)> = Vec::new(); // (cell, mark)
+    for index in hanging {
+        let pick = |fits: &dyn Fn(usize) -> bool| {
+            let mut found = cells[index].clone().filter(|&cell| fits(cell));
+            match marks[index].label {
+                0 if holds(index) => found.next_back(),
+                _ => found.next(),
+            }
+        };
+        let character =
+            |cell: usize| own(index, cell) && !blank.get(cell).copied().unwrap_or(false);
+        let cell = pick(&|cell| {
+            character(cell) && anchors.iter().all(|&(taken, _)| cell.abs_diff(taken) > 1)
+        })
+        .or_else(|| pick(&character))
+        .or_else(|| pick(&|cell| own(index, cell)))
+        .unwrap_or(cells[index].start);
+        anchors.push((cell, index));
+    }
+    anchors.sort_by_key(|&(cell, _)| std::cmp::Reverse(cell));
+
+    // The `|`s of the hanging marks from `anchors[from]` on, left to right.
     let pipes = |from: usize| -> Vec<Stroke<'a>> {
-        dropping[from..]
+        anchors[from..]
             .iter()
             .rev()
-            .map(|&index| Stroke {
-                cell: cells[index].start,
+            .map(|&(cell, index)| Stroke {
+                cell,
                 glyph: "|",
                 length: 1,
-                severity: marks[index].severity,
+                label: marks[index].label,
                 message: None,
             })
             .collect()
     };
-    // A mark in full with its first message, then a row for each other one.
-    let full =
-        |rows: &mut Vec<Vec<Stroke<'a>>>, mut row: Vec<Stroke<'a>>, index: usize, from: usize| {
-            let mark = &marks[index];
-            let range = &cells[index];
-            row.push(Stroke {
-                cell: range.start,
-                glyph: glyph(index),
-                length: range.len(),
-                severity: mark.severity,
-                message: mark.messages.first().copied(),
-            });
-            rows.push(row);
-            for &message in mark.messages.iter().skip(1) {
-                let mut row = pipes(from);
-                row.push(Stroke {
-                    cell: range.end,
-                    glyph: "",
-                    length: 0,
-                    severity: mark.severity,
-                    message: Some(message),
-                });
-                rows.push(row);
-            }
-        };
-    let mut rows = Vec::new();
-    let mut first: Vec<Stroke<'a>> = drawn
-        .iter()
-        .filter(|(index, _)| Some(*index) != stays)
-        .map(|(index, range)| Stroke {
-            cell: range.start,
-            glyph: glyph(*index),
-            length: range.len(),
-            severity: marks[*index].severity,
-            message: None,
-        })
-        .collect();
-    first.sort_by_key(|stroke| stroke.cell);
-    match stays {
-        Some(index) => full(&mut rows, first, index, 0),
-        None if !first.is_empty() => rows.push(first),
-        None => {}
+    let message_at = |cell: usize, index: usize, message: &'a str| Stroke {
+        cell,
+        glyph: "",
+        length: 0,
+        label: marks[index].label,
+        message: Some(message),
+    };
+    let mut rows = vec![row];
+    for &message in marks[last].messages.iter().skip(1) {
+        let mut row = pipes(0);
+        row.push(message_at(width + 1, last, message));
+        rows.push(row);
     }
-    if !dropping.is_empty() {
+    if !anchors.is_empty() {
         rows.push(pipes(0));
     }
-    for (position, &index) in dropping.iter().enumerate() {
-        full(&mut rows, pipes(position + 1), index, position + 1);
+    for (position, &(cell, index)) in anchors.iter().enumerate() {
+        for &message in &marks[index].messages {
+            let mut row = pipes(position + 1);
+            row.push(message_at(cell, index, message));
+            rows.push(row);
+        }
     }
     rows
 }
@@ -219,7 +227,7 @@ fn merge_same_span(marks: Vec<Mark>) -> Vec<Mark> {
             .find(|kept| kept.start == mark.start && kept.end == mark.end)
         {
             Some(kept) => {
-                kept.severity = kept.severity.min(mark.severity); // the most severe
+                kept.label = kept.label.min(mark.label);
                 kept.messages.extend(mark.messages);
             }
             None => merged.push(mark),

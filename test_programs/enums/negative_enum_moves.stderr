@@ -20,9 +20,9 @@
    |           ------ reference made here
 25 |         Shape::Box::(size) => {
 26 |             b = Shape::Empty; //~ error[T0037]: `b` is changed while a `&mut` reference to it is still in use
-   |             ^^^^^^^^^^^^^^^^^ changed here
+   |             ^^^^^^^^^^^^^^^^ changed here
 27 |             size.width = 2;
-   |             --------------- reference used later here
+   |             -------------- reference used later here
 
 [T0034]: `c` is used after it was moved
    --> src/main.peep:34:13

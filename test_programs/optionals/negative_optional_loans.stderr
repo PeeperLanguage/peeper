@@ -7,7 +7,7 @@
 ...
 20 |     };
 21 |     maybe = none; //~ error[T0037]: `maybe` is changed while a reference to it is still in use
-   |     ^^^^^^^^^^^^^ changed here
+   |     ^^^^^^^^^^^^ changed here
 22 |     println(held.first);
    |             ---------- reference used later here
 
@@ -24,7 +24,7 @@
 ...
 32 |     };
 33 |     edit.first = 3;
-   |     --------------- reference used later here
+   |     -------------- reference used later here
 
 [T0037]: `lent` is borrowed as `&mut` while a `&mut` reference to it is still in use
    --> src/main.peep:43:10
@@ -37,7 +37,7 @@
 43 |     Bump(lent); //~ error[T0037]: `lent` is borrowed as `&mut` while a `&mut` reference to it is still in use
    |          ^^^^ borrowed as `&mut` here
 44 |     held.first = 4;
-   |     --------------- reference used later here
+   |     -------------- reference used later here
 
 [T0037]: `maybe` is moved while a reference to it is still in use
    --> src/main.peep:52:17

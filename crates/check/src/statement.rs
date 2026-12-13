@@ -20,6 +20,7 @@ use model::semantic_types::TypeId;
 use model::thir;
 use model::thir::Block;
 use model::thir::Body;
+use model::thir::Expr;
 use model::thir::ExprKind;
 use model::thir::Local;
 use model::thir::Stmt;
@@ -92,6 +93,7 @@ impl Checker<'_, '_> {
                 Block {
                     parent: None,
                     statements: List::EMPTY,
+                    tail: None,
                 },
                 tree.blocks.span(block),
             );
@@ -114,8 +116,12 @@ impl Checker<'_, '_> {
             // `let` there may hide a parameter, as an inner block's may hide
             // an outer name.
             builder.block_start = builder.names.len();
-            let statements = builder.check_statements(&[], tree.blocks[block].statements);
-            builder.body.blocks[outermost].statements = statements;
+            let (mut checked, tail) = builder.check_statements(&[], tree.blocks[block]);
+            if let Some(tail) = tail {
+                let result = builder.check_body_tail(tail, result);
+                checked.push(result.into());
+            }
+            builder.body.blocks[outermost].statements = builder.body.children.lists.add(&checked);
             true
         });
         self.tables.end_result();
@@ -211,6 +217,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                         mutable: parameter.mutable,
                         initialized: true,
                         scope,
+                        kept_by: None,
                         visible_from: None,
                         name: Some(name.text(&tree.file).into()),
                     },
@@ -245,12 +252,18 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         }
     }
 
-    /// The THIR of `statements`, in the current block, after `first`, a
-    /// statement the checker made for the block. In a copy, the statements
-    /// after an `if` its constants decided that always leaves the block are
-    /// not checked: they may be wrong for those constants, as `n - 1` past
+    /// The THIR of `written`'s statements, in the current block, after
+    /// `first`, a statement the checker made for the block; with its tail,
+    /// still to check, when the code reaches it. In a copy, the code after
+    /// an `if` its constants decided that always leaves the block is not
+    /// checked: it may be wrong for those constants, as `n - 1` past
     /// `if n == 0 { return 0; }` for an unsigned `n` of 0.
-    fn check_statements(&mut self, first: &[Id<Stmt>], statements: List<ast::Stmt>) -> List<Stmt> {
+    fn check_statements(
+        &mut self,
+        first: &[Id<Stmt>],
+        written: ast::Block,
+    ) -> (Vec<NonZeroU32>, Option<Id<ast::Expr>>) {
+        let ast::Block { statements, tail } = written;
         let mut checked: Vec<NonZeroU32> = Vec::with_capacity(first.len() + statements.len());
         checked.extend(first.iter().map(|&statement| NonZeroU32::from(statement)));
         // A copy's constants may rule out code.
@@ -260,47 +273,214 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 checked.push(statement.into());
                 // A decided `if` is checked as the one way it takes; code
                 // after a written `return` is checked, as in any function.
+                let tree = &self.checker.module().ast;
                 let decided = matches!(
-                    self.checker.module().ast.stmts[written],
-                    ast::Stmt::If { .. }
-                ) && !matches!(self.body.stmts[statement], Stmt::If { .. });
+                    tree.stmts[written],
+                    ast::Stmt::Expression(value)
+                        if matches!(tree.exprs[tree.unwrapped(value)], ast::Expr::If { .. })
+                ) && !matches!(
+                    self.body.stmts[statement],
+                    Stmt::Expression(value) if matches!(self.body.exprs[value].kind, ExprKind::If { .. })
+                );
                 if in_copy && decided && self.leaves(statement) {
-                    break;
+                    return (checked, None);
                 }
             }
         }
-        self.body.children.lists.add(&checked)
+        (checked, tail)
     }
 
-    /// Whether the checked `statement` always leaves its block: by a value
-    /// of type `never`, as `return`, or by a block or `if` whose every way
-    /// through does.
+    /// The statement that ends the function body with `tail`, its last
+    /// expression, for a function whose result is `result`: `return tail`;
+    /// `tail` itself when it leaves, or, without a result, when it gives no
+    /// value, as it must.
+    fn check_body_tail(&mut self, tail: Id<ast::Expr>, result: TypeId) -> Id<Stmt> {
+        let span = self.checker.module().ast.exprs.span(tail);
+        let value = if result == TypeId::VOID {
+            let value = self.check_may_leave(tail, None);
+            let value = self.body.add(value, span);
+            let ty = self.body.exprs[value].ty;
+            if !ty.gives_no_value() && ty != TypeId::INVALID {
+                let fix = self
+                    .checker
+                    .fix(Span::at(span.end as usize), ";".to_string());
+                let found = self.checker.type_text(ty);
+                let message =
+                    format!("this function has no result, so its body cannot end in a `{found}`");
+                self.checker.report(
+                    Diagnostic::new(diagnostics::INVALID_RETURN, message)
+                        .label(self.checker.current_declaration(), span, "")
+                        .help("end it with `;` to drop the value", vec![fix]),
+                );
+            }
+            value
+        } else {
+            let checked = self.check_may_leave(tail, Some(result));
+            // One that gives nothing ends the body as a statement does,
+            // which the path checks see.
+            if checked.ty.gives_no_value() {
+                self.body.add(checked, span)
+            } else {
+                let value = self.require(checked, tail, result);
+                let value = self.body.add(value, span);
+                crate::concepts::leaving::report_local_address(self, value);
+                let returned = Expr {
+                    ty: TypeId::NEVER,
+                    kind: ExprKind::Return(Some(value)),
+                };
+                self.body.add(returned, span)
+            }
+        };
+        self.body.add(Stmt::Expression(value), span)
+    }
+
+    /// Whether the checked `statement` always leaves its block: a value of
+    /// type `never`, as `return`, or a block or `if` whose every way through
+    /// leaves, which have that type too.
     fn leaves(&self, statement: Id<Stmt>) -> bool {
-        match self.body.stmts[statement] {
-            Stmt::Expression(value) => self.body.exprs[value].ty == TypeId::NEVER,
-            Stmt::Block(block) => self.block_leaves(block),
-            Stmt::If {
-                then,
-                otherwise: Some(otherwise),
-                ..
-            } => self.block_leaves(then) && self.leaves(otherwise),
-            _ => false,
+        matches!(
+            self.body.stmts[statement],
+            Stmt::Expression(value) if self.body.exprs[value].ty == TypeId::NEVER
+        )
+    }
+
+    /// The type of the checked `block`'s value: its tail's; without one,
+    /// `never` when its last statement leaves, else `void`.
+    pub(crate) fn block_type(&self, block: Id<Block>) -> TypeId {
+        let Block {
+            statements, tail, ..
+        } = self.body.blocks[block];
+        if let Some(tail) = tail {
+            return self.body.exprs[tail].ty;
+        }
+        let last = self.body.children.lists.items(statements).last();
+        if last.is_some_and(|last| self.leaves(last)) {
+            TypeId::NEVER
+        } else {
+            TypeId::VOID
         }
     }
 
-    /// Whether the checked `block`'s last statement always leaves it
-    /// (`leaves`).
-    pub(crate) fn block_leaves(&self, block: Id<Block>) -> bool {
-        let statements = self.body.blocks[block].statements;
-        let last = self.body.children.lists.items(statements).last();
-        last.is_some_and(|last| self.leaves(last))
+    /// The THIR of `block`; the names it declares end with it. It is added
+    /// before the blocks inside it. Its value is checked as `check_way`
+    /// does, against `target`.
+    pub(crate) fn check_block(
+        &mut self,
+        block: Id<ast::Block>,
+        target: &mut Option<TypeId>,
+    ) -> Id<Block> {
+        let tree = &self.checker.module().ast;
+        let enclosing = self.open_block(tree.blocks.span(block));
+        self.close_block(tree.blocks[block], enclosing, &[], target)
     }
 
-    /// The THIR of `block`; the names it declares end with it. It is added
-    /// before the blocks inside it.
-    pub(crate) fn check_block(&mut self, block: Id<ast::Block>) -> Id<Block> {
-        let enclosing = self.open_block(block);
-        self.close_block(block, enclosing, &[])
+    /// `if condition { } else ...`: the value of its branches
+    /// (`check_way`), checked against `expected`; without `else`, `void`.
+    /// In a copy, a condition its constants decide gives the one branch it
+    /// takes, which alone is checked.
+    pub(crate) fn check_if(
+        &mut self,
+        condition: Id<ast::Expr>,
+        then: Option<Id<ast::Block>>,
+        otherwise: Option<Id<ast::Expr>>,
+        expected: Option<TypeId>,
+        span: Span,
+    ) -> Expr {
+        let condition = self.add_required(condition, TypeId::BOOL);
+        let Some(then) = then else {
+            return Expr::INVALID; // missing after a syntax error
+        };
+        // Without `else`, the `if` gives no value, so `then` gives none
+        // either: unless one is needed, where the `if` itself is reported.
+        let mut target = match expected {
+            _ if otherwise.is_some() => expected,
+            Some(ty) if !ty.gives_no_value() && ty != TypeId::INVALID => None,
+            _ => Some(TypeId::VOID),
+        };
+        if let ExprKind::Constant(constant::Value::Bool(taken)) = self.body.exprs[condition].kind
+            && self.checker.in_copy()
+        {
+            return match (taken, otherwise) {
+                (true, _) => {
+                    let then = self.check_block(then, &mut target);
+                    let ty = self.block_type(then);
+                    // Without `else`, it gives no value; it leaves when the
+                    // way it takes does, as the way past it is not taken.
+                    Expr {
+                        ty: match otherwise {
+                            None if ty != TypeId::NEVER => TypeId::VOID,
+                            _ => ty,
+                        },
+                        kind: ExprKind::Block(then),
+                    }
+                }
+                (false, Some(otherwise)) => self.check_way(otherwise, &mut target),
+                (false, None) => Expr {
+                    ty: TypeId::VOID,
+                    kind: ExprKind::Block(self.add_block(span, |_| Vec::new())),
+                },
+            };
+        }
+        let then = self.check_block(then, &mut target);
+        let then_type = self.block_type(then);
+        let otherwise = otherwise.map(|otherwise| {
+            let value = self.check_way(otherwise, &mut target);
+            self.body
+                .add(value, self.checker.module().ast.exprs.span(otherwise))
+        });
+        // Without `else`, the way past the `if` gives nothing.
+        let otherwise_type =
+            otherwise.map_or(TypeId::VOID, |otherwise| self.body.exprs[otherwise].ty);
+        Expr {
+            ty: self.choice_type([then_type, otherwise_type], target),
+            kind: ExprKind::If {
+                condition,
+                then,
+                otherwise,
+            },
+        }
+    }
+
+    /// The type of a choice whose ways give `ways`, checked against
+    /// `target` (`check_way`): `never` when none arrives, `void` when one
+    /// gives nothing, so the choice gives no value, else `target`.
+    pub(crate) fn choice_type(
+        &self,
+        ways: impl IntoIterator<Item = TypeId>,
+        target: Option<TypeId>,
+    ) -> TypeId {
+        let mut arrives = false;
+        for way in ways {
+            if way == TypeId::VOID {
+                return TypeId::VOID;
+            }
+            arrives |= way != TypeId::NEVER;
+        }
+        match target {
+            Some(ty) if arrives => ty,
+            _ => TypeId::NEVER,
+        }
+    }
+
+    /// One of the values that together give a value of one type: a block's
+    /// tail, an `if`'s or a `match`'s ways. With `target`, the type the
+    /// values before it gave or the one expected, `value` must be one; else
+    /// the type it gives becomes `target`. A value of `never` fits any type,
+    /// and a choice that gives nothing makes the one it is in give nothing
+    /// too (`choice_type`): neither is made one.
+    pub(crate) fn check_way(&mut self, value: Id<ast::Expr>, target: &mut Option<TypeId>) -> Expr {
+        let checked = self.check_may_leave(value, *target);
+        let fits = checked.ty == TypeId::NEVER
+            || checked.ty == TypeId::VOID
+                && matches!(checked.kind, ExprKind::If { .. } | ExprKind::Block(_));
+        let checked = match *target {
+            Some(ty) if !fits => self.require(checked, value, ty),
+            _ => checked,
+        };
+        if target.is_none() && !checked.ty.gives_no_value() {
+            *target = Some(checked.ty);
+        }
+        checked
     }
 
     /// A block inside the current one, made for the code at `span`, of the
@@ -315,6 +495,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         let block = Block {
             parent: Some(self.block),
             statements: List::EMPTY,
+            tail: None,
         };
         let block = self.body.add(block, span);
         let enclosing = std::mem::replace(&mut self.block, block);
@@ -324,33 +505,45 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         block
     }
 
-    /// Makes `block` the current block, for names declared before its
-    /// statements; gives the enclosing block and where its names start, for
-    /// `close_block`.
-    pub(crate) fn open_block(&mut self, block: Id<ast::Block>) -> (Id<Block>, usize) {
+    /// Makes a new block, written at `span`, the current block, for names
+    /// declared before its statements; gives the enclosing block and where
+    /// its names start, for `close_block`.
+    pub(crate) fn open_block(&mut self, span: Span) -> (Id<Block>, usize) {
         let opened = Block {
             parent: Some(self.block),
             statements: List::EMPTY,
+            tail: None,
         };
-        let opened = self
-            .body
-            .add(opened, self.checker.module().ast.blocks.span(block));
+        let opened = self.body.add(opened, span);
         let start = std::mem::replace(&mut self.block_start, self.names.len());
         (std::mem::replace(&mut self.block, opened), start)
     }
 
-    /// Checks the statements of `block`, opened by `open_block`, after
-    /// `first` (`check_statements`), and makes `enclosing` the current block
-    /// again.
+    /// Checks the statements of `written`, opened by `open_block`, after
+    /// `first` (`check_statements`), then its tail against `target`
+    /// (`check_way`), and makes `enclosing` the current block again.
+    /// Without a tail, the block gives `void` unless it leaves, which
+    /// becomes `target` when there is none yet.
     pub(crate) fn close_block(
         &mut self,
-        block: Id<ast::Block>,
+        written: ast::Block,
         enclosing: (Id<Block>, usize),
         first: &[Id<Stmt>],
+        target: &mut Option<TypeId>,
     ) -> Id<Block> {
-        let statements =
-            self.check_statements(first, self.checker.module().ast.blocks[block].statements);
+        let (statements, tail) = self.check_statements(first, written);
+        let statements = self.body.children.lists.add(&statements);
         let closed = self.block;
+        self.body.blocks[closed].statements = statements;
+        let tail = tail.map(|tail| {
+            let value = self.check_way(tail, target);
+            self.body
+                .add(value, self.checker.module().ast.exprs.span(tail))
+        });
+        self.body.blocks[closed].tail = tail;
+        if target.is_none() && self.block_type(closed) == TypeId::VOID {
+            *target = Some(TypeId::VOID);
+        }
         for declared in self.names.drain(self.block_start..).rev() {
             match declared.hides {
                 Some(outer) => self.innermost.insert(declared.name, outer),
@@ -358,7 +551,6 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             };
         }
         (self.block, self.block_start) = enclosing;
-        self.body.blocks[closed].statements = statements;
         closed
     }
 
@@ -375,6 +567,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             mutable,
             initialized: true,
             scope: self.block,
+            kept_by: None,
             visible_from: None,
             name: None,
         };
@@ -485,7 +678,6 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 (!cut_short).then_some(span.end)
             };
             let checked_statement = match tree.stmts[statement] {
-                ast::Stmt::Block(block) => Stmt::Block(self.check_block(block)),
                 // The statement itself, so a name it declares stays visible.
                 ast::Stmt::Unsafe(inner) => {
                     let enclosing = std::mem::replace(&mut self.in_unsafe, true);
@@ -518,45 +710,9 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     self.declare(name, Local::Constant(constant), visible_after(written));
                     return None;
                 }
-                ast::Stmt::Match { subject, arms } => {
-                    crate::concepts::matching::check_match(self, subject, arms, span)
-                }
-                ast::Stmt::Expression(value) => Stmt::Expression(self.add_expr(value, None)),
-                ast::Stmt::Assign { target, op, value } => self.assign(target, op, value, span)?,
-                ast::Stmt::If {
-                    condition,
-                    then,
-                    otherwise,
-                } => {
-                    let condition = self.add_required(condition, TypeId::BOOL);
-                    // A copy holds only the branch its constants choose.
-                    let chosen = if let ExprKind::Constant(constant::Value::Bool(taken)) =
-                        self.body.exprs[condition].kind
-                        && self.checker.in_copy()
-                    {
-                        Some(taken)
-                    } else {
-                        None
-                    };
-                    match chosen {
-                        Some(true) => Stmt::Block(self.check_block(then?)),
-                        Some(false) => {
-                            return otherwise
-                                .and_then(|otherwise| self.check_statement(otherwise, checked));
-                        }
-                        None => {
-                            let then = self.check_block(then?); // missing after a syntax error
-                            // A block or an `if`, which adds nothing before it.
-                            let otherwise = otherwise.and_then(|otherwise| {
-                                self.check_statement(otherwise, &mut Vec::new())
-                            });
-                            Stmt::If {
-                                condition,
-                                then,
-                                otherwise,
-                            }
-                        }
-                    }
+                ast::Stmt::Expression(value) => {
+                    let checked = self.check_may_leave(value, None);
+                    Stmt::Expression(self.body.add(checked, tree.exprs.span(value)))
                 }
                 // `let .{ a, b } = value;`: a `let` for each name, in this
                 // block, so the names stay visible after it.
@@ -587,7 +743,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                         condition = Some(self.body.add(checked, control_span));
                     }
                     let body = body.map(|body| {
-                        let enclosing = self.open_block(body);
+                        let enclosing = self.open_block(tree.blocks.span(body));
                         self.check_loop_body(body, enclosing, &[])
                     });
                     Stmt::Loop {

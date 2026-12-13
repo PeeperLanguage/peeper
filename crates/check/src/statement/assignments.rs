@@ -2,10 +2,10 @@
 
 use arena::Id;
 use diagnostics::Diagnostic;
+use model::semantic_types::TypeId;
 use model::thir::Expr;
 use model::thir::ExprKind;
 use model::thir::Local;
-use model::thir::Stmt;
 use model::thir::Symbol;
 use model::thir::Variable;
 use source::Span;
@@ -15,24 +15,26 @@ use tree::operators::BinaryOp;
 use crate::base::builder;
 
 impl builder::ThirBuilder<'_, '_, '_> {
-    /// `target = value;` or `target op= value;`. Plain assignment into a
+    /// `target = value` or `target op= value`, with `=` or `op=` written at
+    /// `op_span`, of type `void`; `None` after
+    /// an error in the target or the value. Plain assignment into a
     /// variable's own storage keeps the value's temporaries as long as the
     /// variable, as `let` does. A place behind a pointer or slice does not
     /// own that storage.
-    pub(super) fn assign(
+    pub(crate) fn assign(
         &mut self,
         written_target: Id<ast::Expr>,
         op: Option<BinaryOp>,
         value: Id<ast::Expr>,
-        span: Span,
-    ) -> Option<Stmt> {
+        op_span: Span,
+    ) -> Option<Expr> {
         let Some(target) = self.assigned_place(written_target) else {
             self.add_expr(value, None); // for its own errors
             return None;
         };
         let ty = self.body.exprs[target].ty;
         let value = if let Some(op) = op {
-            let right = self.check_binary_right(op, ty, written_target, value, span)?;
+            let right = self.check_binary_right(op, ty, written_target, value, op_span)?;
             self.body
                 .add(right, self.checker.module().ast.exprs.span(value))
         } else {
@@ -44,7 +46,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
             value
         };
-        Some(Stmt::Assign { target, op, value })
+        Some(Expr {
+            ty: TypeId::VOID,
+            kind: ExprKind::Assign { target, op, value },
+        })
     }
 
     /// The variable, field, element or referred value that `target` names,

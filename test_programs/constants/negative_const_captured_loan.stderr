@@ -5,7 +5,7 @@
 9 |     const C = pair(&mut x, &x); //~ error[T0037]: `x` is borrowed as `&mut` while a reference to it is still in use
   |                    ^^^^^^  -- reference made here
   |                    |
-  |                    ^^^^^^ borrowed as `&mut` here
+  |                    borrowed as `&mut` here
   |
   = note: a `&mut` argument takes hold when the call starts
 

@@ -87,6 +87,18 @@ impl Checker<'_, '_> {
         self.tables.module_checks[module].findings.push(finding);
     }
 
+    /// A fix that writes `new_text` over `span` of the declaration being
+    /// checked.
+    pub(crate) fn fix(&self, span: Span, new_text: String) -> Fix {
+        Fix {
+            at: Origin {
+                owner: Owner::Declaration(self.current_declaration()),
+                span,
+            },
+            new_text,
+        }
+    }
+
     /// Reports the error `message` at `span` of the module, and gives the type
     /// of an error already reported, so nothing more is reported about it.
     pub fn error(&mut self, code: Code, message: impl Into<String>, span: Span) -> TypeId {
@@ -108,14 +120,7 @@ impl Checker<'_, '_> {
         let mut diagnostic = Diagnostic::new(code, message).label(owner, span, "");
         if let Some(meant) = meant {
             let text = format!("did you mean `{meant}`?");
-            let fix = Fix {
-                at: Origin {
-                    owner: Owner::Declaration(owner),
-                    span,
-                },
-                new_text: meant,
-            };
-            diagnostic = diagnostic.guess(text, vec![fix]);
+            diagnostic = diagnostic.guess(text, vec![self.fix(span, meant)]);
         }
         self.report(diagnostic);
     }

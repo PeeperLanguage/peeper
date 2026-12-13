@@ -5,7 +5,7 @@
 8 | struct Link { next: &Link } //~ error[T0013]: `Link` holds itself
   |        ^^^^          ---- `Link` holds `Link`, closing the cycle
   |        |
-  |        ^^^^ `Link` is defined here
+  |        `Link` is defined here
 
 [T0007]: cannot assign to `w.inner.first` through shared reference `w.inner`
    --> src/main.peep:11:5

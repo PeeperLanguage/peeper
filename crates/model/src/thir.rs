@@ -129,6 +129,10 @@ pub struct Variable {
     /// The block it is declared in, whose end ends its name's scope; the
     /// function's block for a parameter.
     pub scope: Id<Block>,
+    /// For a temporary, the variable it ends with: the one a `let` declares
+    /// or an assignment sets with a value computed with it
+    /// (`Body::keep_temporaries`). `None`: it ends with its statement.
+    pub kept_by: Option<Id<Variable>>,
     /// Where its name starts to be visible: the end of the statement that
     /// declares it, or its block's start for a parameter or a loop's
     /// variable. `None` for a name that is never visible: one the scope
@@ -276,13 +280,10 @@ pub enum ExprKind {
     /// `value`, stored into the hidden `variable` where it is computed, so
     /// a place starts there: a value not in a variable (a call's result, a
     /// literal) that is lent, indexed or gone through. The variable ends
-    /// with the statement, or with `kept_by`, the variable a `let` declares
-    /// or an assignment sets with a value computed with it
-    /// (`Body::keep_temporaries`).
+    /// as its `Variable::kept_by` says.
     Temporary {
         variable: Id<Variable>,
         value: Id<Expr>,
-        kept_by: Option<Id<Variable>>,
     },
     /// `&array[start..end]`, `&mut` as the slice type `ty` says, or `..=`
     /// when `inclusive`: a slice of the elements of the array, a place as a
@@ -307,10 +308,25 @@ pub enum ExprKind {
         step: Id<Expr>,
         inclusive: bool,
     },
-    /// The statements of the block, run where the expression is computed;
-    /// it gives no value: `ty` is `never` when its last statement leaves,
-    /// else `void`.
+    /// The statements of the block, run where the expression is computed,
+    /// then its tail, whose value it gives. Without a tail, `ty` is `never`
+    /// when its last statement leaves, else `void`.
     Block(Id<Block>),
+    /// `then` when `condition` is true, else `otherwise`, a `Block` or an
+    /// `If`, or nothing: the value of the one computed. Each gives `ty` or
+    /// leaves.
+    If {
+        condition: Id<Expr>,
+        then: Id<Block>,
+        otherwise: Option<Id<Expr>>,
+    },
+    /// Assignment to a place, of type `void`. With `op`, read the place
+    /// after evaluating `value`.
+    Assign {
+        target: Id<Expr>,
+        op: Option<BinaryOp>,
+        value: Id<Expr>,
+    },
     /// `return` or `return value`, of type `never`, as the rest below.
     Return(Option<Id<Expr>>),
     /// `panic message`: the message is a constant `Value::Bytes`.
@@ -344,20 +360,7 @@ pub enum Stmt {
         variable: Id<Variable>,
         value: Option<Id<Expr>>,
     },
-    /// Assignment to a place. With `op`, read the place after evaluating `value`.
-    Assign {
-        target: Id<Expr>,
-        op: Option<BinaryOp>,
-        value: Id<Expr>,
-    },
     Expression(Id<Expr>),
-    /// the else is a `Block` or an `If`
-    If {
-        condition: Id<Expr>,
-        then: Id<Block>,
-        otherwise: Option<Id<Stmt>>,
-    },
-    Block(Id<Block>),
     /// `for { }`, or `for condition { }`, which ends when the condition is
     /// false before a pass.
     Loop {
@@ -381,6 +384,9 @@ pub enum Stmt {
 pub struct Block {
     pub parent: Option<Id<Block>>, // the block it is in; `None` for the function's
     pub statements: List<Stmt>,
+    /// the block's value, computed after its statements; its type is the
+    /// block's
+    pub tail: Option<Id<Expr>>,
 }
 
 impl Body {
@@ -456,6 +462,11 @@ impl Body {
         project(self, kind, types, constant::MAX_AGGREGATE_DEPTH)
     }
 
+    /// Whether no value of `expression` arrives: its type is `never`.
+    pub fn never_arrives(&self, expression: Id<Expr>) -> bool {
+        self.exprs[expression].ty == TypeId::NEVER
+    }
+
     /// Whether computing `expression` calls a function, which could change
     /// a value read before it; a block's statements are not looked into,
     /// so it counts as one that does.
@@ -466,7 +477,13 @@ impl Body {
         let mut pending = Vec::new();
         loop {
             let kind = &self.exprs[part].kind;
-            if matches!(kind, ExprKind::Call { .. } | ExprKind::Block(_)) {
+            if matches!(
+                kind,
+                ExprKind::Call { .. }
+                    | ExprKind::Block(_)
+                    | ExprKind::If { .. }
+                    | ExprKind::Assign { .. }
+            ) {
                 return true;
             }
             self.any_part(kind, |inner| {
@@ -481,15 +498,17 @@ impl Body {
     }
 
     /// The captures and temporaries reachable from a checked const expression,
-    /// each sorted and deduplicated. An open check can exclude conditional
-    /// operands; lowering needs both branches. Arena order cannot identify
-    /// the slots: checking other arguments can allocate slots in between.
+    /// each sorted and deduplicated; a variable declared in one of its blocks
+    /// is a temporary. An open check can exclude conditional operands;
+    /// lowering needs both branches. Arena order cannot identify the slots:
+    /// checking other arguments can allocate slots in between.
     pub fn expression_variables(
         &self,
         kind: &ExprKind,
         include_conditional: bool,
     ) -> (Vec<Id<Variable>>, Vec<Id<Variable>>) {
         let mut pending = Vec::new();
+        let mut blocks = Vec::new();
         let mut captures = Vec::new();
         let mut temporaries = Vec::new();
         let mut kind = kind;
@@ -497,27 +516,73 @@ impl Body {
             match *kind {
                 ExprKind::Variable(variable) => captures.push(variable),
                 ExprKind::Temporary { variable, .. } => temporaries.push(variable),
+                ExprKind::Block(block) => blocks.push(block),
                 _ => {}
             }
-            // Const checking has already folded a known left operand that
-            // skips the right. A surviving known left requires the right.
-            if !include_conditional
-                && let ExprKind::Binary {
+            // What runs past `&&`, `||` and `if` is decided by one operand,
+            // which a copy may know. Const checking has already folded a
+            // known `&&` or `||` operand that skips the rest; a surviving
+            // known one requires the rest.
+            let decided_by = match *kind {
+                ExprKind::Binary {
                     op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
                     left,
                     ..
-                } = *kind
+                } => Some(left),
+                ExprKind::If { condition, .. } => Some(condition),
+                _ => None,
+            };
+            if !include_conditional
+                && let Some(decider) = decided_by
                 && !matches!(
-                    self.exprs[left].kind,
+                    self.exprs[decider].kind,
                     ExprKind::Constant(constant::Value::Bool(_))
                 )
             {
-                pending.push(left);
+                pending.push(decider);
             } else {
+                if let ExprKind::If {
+                    then, otherwise, ..
+                } = *kind
+                {
+                    blocks.push(then);
+                    pending.extend(otherwise);
+                }
                 self.any_part(kind, |part| {
                     pending.push(part);
                     false
                 });
+            }
+            while pending.is_empty()
+                && let Some(block) = blocks.pop()
+            {
+                let Block {
+                    statements, tail, ..
+                } = self.blocks[block];
+                for statement in self.children.lists.items(statements) {
+                    match self.stmts[statement] {
+                        Stmt::Let { variable, value } => {
+                            temporaries.push(variable);
+                            pending.extend(value);
+                        }
+                        Stmt::Expression(value) => pending.push(value),
+                        Stmt::Loop { condition, body } => {
+                            pending.extend(condition);
+                            blocks.push(body);
+                        }
+                        Stmt::ForRange {
+                            index,
+                            value,
+                            range,
+                            body,
+                        } => {
+                            temporaries.extend(index.into_iter().chain(value));
+                            pending.push(range);
+                            blocks.push(body);
+                        }
+                    }
+                }
+                pending.extend(tail);
             }
             let Some(next) = pending.pop() else { break };
             kind = &self.exprs[next].kind;
@@ -544,8 +609,8 @@ impl Body {
         // A list, not recursion: `id(id(...))` nests as deep as it is written.
         let mut parts = vec![value];
         while let Some(part) = parts.pop() {
-            if let ExprKind::Temporary { kept_by: kept, .. } = &mut self.exprs[part].kind {
-                *kept = Some(kept_by);
+            if let ExprKind::Temporary { variable, .. } = self.exprs[part].kind {
+                self.variables[variable].kept_by = Some(kept_by);
             }
             self.any_part(&self.exprs[part].kind, |inner| {
                 parts.push(inner);
@@ -559,6 +624,8 @@ impl Body {
     fn any_part(&self, kind: &ExprKind, mut test: impl FnMut(Id<Expr>) -> bool) -> bool {
         match *kind {
             // A block's statements are not directly inside it.
+            ExprKind::If { condition, .. } => test(condition),
+            ExprKind::Assign { target, value, .. } => test(value) || test(target),
             ExprKind::Constant(_)
             | ExprKind::Variable(_)
             | ExprKind::Block(_)
@@ -665,44 +732,14 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                     self.write_expr(value);
                 }
             }
-            Stmt::Assign { target, op, value } => {
-                self.write_expr(target);
-                self.out.push(' ');
-                if let Some(op) = op {
-                    self.out.push_str(op.symbol());
-                }
-                self.out.push_str("= ");
-                self.write_expr(value);
-            }
-            Stmt::Expression(value) => match self.body.exprs[value].kind {
-                // Its lines are indented as a block statement's.
-                ExprKind::Block(block) => {
-                    self.write_block(self.body.blocks[block].statements, depth);
-                }
-                _ => self.write_expr(value),
-            },
-            Stmt::If {
-                condition,
-                then,
-                otherwise,
-            } => {
-                self.out.push_str("if ");
-                self.write_expr(condition);
-                self.out.push(' ');
-                self.write_block(self.body.blocks[then].statements, depth);
-                if let Some(otherwise) = otherwise {
-                    self.out.push_str(" else ");
-                    self.write_statement(otherwise, depth);
-                }
-            }
-            Stmt::Block(block) => self.write_block(self.body.blocks[block].statements, depth),
+            Stmt::Expression(value) => self.write_lines(value, depth),
             Stmt::Loop { condition, body } => {
                 self.out.push_str("for ");
                 if let Some(condition) = condition {
                     self.write_expr(condition);
                     self.out.push(' ');
                 }
-                self.write_block(self.body.blocks[body].statements, depth);
+                self.write_block(body, depth);
             }
             Stmt::ForRange {
                 index,
@@ -721,24 +758,77 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 }
                 self.write_expr(range);
                 self.out.push(' ');
-                self.write_block(self.body.blocks[body].statements, depth);
+                self.write_block(body, depth);
             }
         }
     }
 
     /// `{`, the statements one level in, and `}` at `depth`.
-    fn write_block(&mut self, statements: List<Stmt>, depth: usize) {
+    fn write_block(&mut self, block: Id<Block>, depth: usize) {
         self.out.push_str("{\n");
+        let Block {
+            statements, tail, ..
+        } = self.body.blocks[block];
         self.write_statements(statements, depth + 1);
+        if let Some(tail) = tail {
+            for _ in 0..=depth {
+                self.out.push_str("    ");
+            }
+            self.write_lines(tail, depth + 1);
+            self.out.push('\n');
+        }
         for _ in 0..depth {
             self.out.push_str("    ");
         }
         self.out.push('}');
     }
 
+    /// `value` without its indent and line end: a block, or an `if` of
+    /// blocks, on lines `depth + 1` levels in, as a statement's; any other
+    /// value on its line.
+    fn write_lines(&mut self, value: Id<Expr>, depth: usize) {
+        match self.body.exprs[value].kind {
+            ExprKind::Block(block) => self.write_block(block, depth),
+            ExprKind::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.out.push_str("if ");
+                self.write_expr(condition);
+                self.out.push(' ');
+                self.write_block(then, depth);
+                if let Some(otherwise) = otherwise {
+                    self.out.push_str(" else ");
+                    self.write_lines(otherwise, depth);
+                }
+            }
+            _ => self.write_expr(value),
+        }
+    }
+
     fn write_variable(&mut self, variable: Id<Variable>) {
         let name = self.body.variables[variable].name.as_deref().unwrap_or("_");
         _ = write!(self.out, "{name}.{}", variable.index());
+    }
+
+    /// `block` on one line: its statements, each ending with `;`, then its
+    /// tail.
+    fn write_inline_block(&mut self, block: Id<Block>) {
+        let Block {
+            statements, tail, ..
+        } = self.body.blocks[block];
+        self.out.push('{');
+        for statement in self.body.children.lists.items(statements) {
+            self.out.push(' ');
+            self.write_statement(statement, 0);
+            self.out.push(';');
+        }
+        if let Some(tail) = tail {
+            self.out.push(' ');
+            self.write_expr(tail);
+        }
+        self.out.push_str(" }");
     }
 
     /// `exprs`, separated by commas.
@@ -890,13 +980,9 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 }
                 _ = write!(self.out, "):{}", self.types.text(*ty, self.name_of));
             }
-            ExprKind::Temporary {
-                variable,
-                value,
-                kept_by,
-            } => {
-                self.out
-                    .push_str(if kept_by.is_some() { "(kept " } else { "(" });
+            ExprKind::Temporary { variable, value } => {
+                let kept = self.body.variables[*variable].kept_by.is_some();
+                self.out.push_str(if kept { "(kept " } else { "(" });
                 self.write_variable(*variable);
                 self.out.push_str(" = ");
                 self.write_expr(*value);
@@ -934,15 +1020,29 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.write_expr(*step);
             }
             // On one line where a value goes, as in an `orelse` fallback.
-            ExprKind::Block(block) => {
-                self.out.push('{');
-                let statements = self.body.blocks[*block].statements;
-                for statement in self.body.children.lists.items(statements) {
-                    self.out.push(' ');
-                    self.write_statement(statement, 0);
-                    self.out.push(';');
+            ExprKind::Block(block) => self.write_inline_block(*block),
+            ExprKind::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.out.push_str("if ");
+                self.write_expr(*condition);
+                self.out.push(' ');
+                self.write_inline_block(*then);
+                if let Some(otherwise) = otherwise {
+                    self.out.push_str(" else ");
+                    self.write_expr(*otherwise);
                 }
-                self.out.push_str(" }");
+            }
+            ExprKind::Assign { target, op, value } => {
+                self.write_expr(*target);
+                self.out.push(' ');
+                if let Some(op) = op {
+                    self.out.push_str(op.symbol());
+                }
+                self.out.push_str("= ");
+                self.write_expr(*value);
             }
             ExprKind::Return(value) => {
                 self.out.push_str("return");
@@ -977,6 +1077,7 @@ mod tests {
                 mutable: false,
                 initialized: true,
                 scope: Id::from_index(0),
+                kept_by: None,
                 visible_from: None,
                 name: Some("b".into()),
             },
@@ -996,8 +1097,39 @@ mod tests {
             },
             span,
         );
-        for (op, continues) in [(BinaryOp::LogicalAnd, true), (BinaryOp::LogicalOr, false)] {
-            let kind = ExprKind::Binary { op, left, right };
+        let then = Block {
+            parent: None,
+            statements: List::EMPTY,
+            tail: None,
+        };
+        let then = body.add(then, span);
+        let choices = [
+            (
+                ExprKind::Binary {
+                    op: BinaryOp::LogicalAnd,
+                    left,
+                    right,
+                },
+                true,
+            ),
+            (
+                ExprKind::Binary {
+                    op: BinaryOp::LogicalOr,
+                    left,
+                    right,
+                },
+                false,
+            ),
+            (
+                ExprKind::If {
+                    condition: left,
+                    then,
+                    otherwise: Some(right),
+                },
+                false,
+            ),
+        ];
+        for (kind, continues) in choices {
             body.exprs[left].kind = ExprKind::Undecided;
             assert!(body.expression_variables(&kind, false).0.is_empty());
             assert_eq!(body.expression_variables(&kind, true).0, [capture]);

@@ -7,7 +7,7 @@
 15 |     let other = holder.tokens[1]; //~ error[T0037]: `holder` is read while a `&mut` reference to it is still in use
    |                 ^^^^^^^^^^^^^^^^ read here
 16 |     token.* = other;
-   |     ---------------- reference used later here
+   |     --------------- reference used later here
 
 [T0035]: cannot move an element out of its array
    --> src/main.peep:21:17
@@ -25,9 +25,9 @@
 27 |     let first = &mut values[at];
    |                 --------------- reference made here
 28 |     values[1] = 3; //~ error[T0037]: `values` is changed while a `&mut` reference to it is still in use
-   |     ^^^^^^^^^^^^^^ changed here
+   |     ^^^^^^^^^^^^^ changed here
 29 |     first.* = 4;
-   |     ------------ reference used later here
+   |     ----------- reference used later here
 
 [T0039]: cannot set an element of `values` before `values` is set
    --> src/main.peep:34:5
@@ -36,7 +36,7 @@
 33 |     let mut values: [2]i32;
    |             ------ declared here without a value
 34 |     values[0] = 1; //~ error[T0039]: cannot set an element of `values` before `values` is set
-   |     ^^^^^^^^^^^^^^ `values` is not set yet here
+   |     ^^^^^^^^^^^^^ `values` is not set yet here
    |
    = help: set `values` on every path before this use, or give it a value where it is declared
 

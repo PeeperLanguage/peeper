@@ -92,7 +92,9 @@ mod tests {
                 let step = step.map_or(String::new(), |step| format!(":{}", grouped(tree, step)));
                 format!("({}{op}{}{step})", part(start), part(end))
             }
-            ast::Expr::Binary { op, left, right } => {
+            ast::Expr::Binary {
+                op, left, right, ..
+            } => {
                 let (left, right) = (grouped(tree, left), grouped(tree, right));
                 format!("({left} {} {right})", op.symbol())
             }

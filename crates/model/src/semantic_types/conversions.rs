@@ -20,9 +20,6 @@ impl Types {
         if self.same(from, to) {
             return Conversion::Same;
         }
-        if from == TypeId::NEVER {
-            return Conversion::FromNever;
-        }
         // The same type in some copy converts as `Same` there, whatever
         // the pair needs as written.
         if self.could_be_same(from, to) {
@@ -137,7 +134,6 @@ impl Types {
             (_, &Type::Optional { value }) => match self.conversion(from, value) {
                 Conversion::Refused | Conversion::NeedsCast(_) => Conversion::Refused,
                 Conversion::Undecided => Conversion::Undecided,
-                Conversion::FromNever => unreachable!("`never` converts before any pair"),
                 Conversion::Same
                 | Conversion::Implicit(_)
                 | Conversion::Reborrow

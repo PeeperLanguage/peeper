@@ -30,7 +30,7 @@
 14 |     let twice = Point::{ x = 1, y = 2, z = 3, x = 4 }; //~ error[T0040]: field `x` is set twice
    |                          -                    ^
    |                          |
-   |                          - first set here
+   |                          first set here
 
 [T0029]: missing fields `y`, `z` in `Point`
    --> src/main.peep:16:19

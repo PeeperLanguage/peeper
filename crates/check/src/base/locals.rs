@@ -48,6 +48,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             mutable,
             initialized,
             scope: self.block,
+            kept_by: None,
             visible_from: None,
             name: Some(name.text(&self.checker.module().ast.file).into()),
         };

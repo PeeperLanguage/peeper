@@ -5,7 +5,7 @@
 35 |     let r = Ref::Some::(&x);
    |                         -- reference made here
 36 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 37 |     Use(&r);
    |         -- reference used later here
 
@@ -17,7 +17,7 @@
    |                         -- reference made here
 43 |     let moved = r;
 44 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 45 |     Use(&moved);
    |         ------ reference used later here
 
@@ -54,7 +54,7 @@
 ...
 78 |         Mixed::Pair::(t) => {
 79 |             x = 5; //~ error[T0037]: `x` is changed while a reference to it is still in use
-   |             ^^^^^^ changed here
+   |             ^^^^^ changed here
 80 |             println(t.r.*);
    |                     ----- reference used later here
 
@@ -67,7 +67,7 @@
 ...
 84 |     }
 85 |     items[0] = 3; //~ error[T0037]: `items` is changed while a slice of it is still in use
-   |     ^^^^^^^^^^^^^ changed here
+   |     ^^^^^^^^^^^^ changed here
 86 |     match text {
 87 |         Mixed::Text::(s) => {
    |                       - slice used later here
@@ -79,7 +79,7 @@
 97 |     let all: [2]Ref = [Ref::Some::(&x), Ref::Nothing];
    |                                    -- reference made here
 98 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 99 |     Use(&all[0]);
    |         ------- reference used later here
 
@@ -90,7 +90,7 @@
 104 |     let maybe = Maybe::<&i32>::Some::(&x);
     |                                       -- reference made here
 105 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 106 |     match maybe {
 107 |         Maybe::<&i32>::Some::(v) => {
     |                               - reference used later here
@@ -102,7 +102,7 @@
 116 |     let outer = Outer::Inner::(Ref::Some::(&x));
     |                                            -- reference made here
 117 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 118 |     match outer {
 119 |         Outer::Inner::(inner) => {
     |                        ----- reference used later here

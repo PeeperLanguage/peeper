@@ -2,7 +2,6 @@
 //! kind.
 
 use arena::Id;
-use model::semantic_types;
 use model::thir;
 use source::Span;
 
@@ -11,21 +10,71 @@ use crate::Lowering;
 use crate::Value;
 
 impl Lowering<'_> {
-    /// Lowers the statements of `block`, whose slots start at `start` in `declared`.
-    pub(super) fn lower_block(&mut self, block: Id<thir::Block>, start: usize) -> Option<()> {
-        let outer = std::mem::replace(&mut self.debug_scope, Id::from_index(block.index()));
-        for statement in self
-            .thir
-            .children
-            .lists
-            .items(self.thir.blocks[block].statements)
-        {
+    /// Lowers the statements of `block`, whose slots start at `start` in
+    /// `declared`, then its tail, whose value is stored `into` the place
+    /// given, if any, before the block's slots end.
+    pub(super) fn lower_block(
+        &mut self,
+        block: Id<thir::Block>,
+        start: usize,
+        into: Option<mir::Place>,
+    ) -> Option<()> {
+        let scope = self.debug_scope_of(block);
+        let outer = std::mem::replace(&mut self.debug_scope, scope);
+        let thir::Block {
+            statements, tail, ..
+        } = self.thir.blocks[block];
+        for statement in self.thir.children.lists.items(statements) {
             self.lower_statement(statement)?;
+        }
+        if let Some(tail) = tail {
+            let temporaries = self.declared.len();
+            match into {
+                Some(place) if !self.thir.never_arrives(tail) => {
+                    self.lower_store(tail, place, self.thir.exprs.span(tail))?;
+                }
+                _ => self.lower_dropped(tail, temporaries)?,
+            }
         }
         // A slot is borrowed only inside its block, so its borrows are all
         // lowered by now.
         self.close_scopes(start, self.thir.blocks.span(block)); // at the `}`
         self.debug_scope = outer;
+        Some(())
+    }
+
+    /// Stores the value of `value` at `place`, with one store at `span`
+    /// for a value in a register that is not a block's or an `if`'s, whose
+    /// ways store their own.
+    pub(super) fn lower_store(
+        &mut self,
+        value: Id<thir::Expr>,
+        place: mir::Place,
+        span: Span,
+    ) -> Option<()> {
+        let thir::Expr { ty, kind } = &self.thir.exprs[value];
+        if self.class(self.types.real(*ty)).is_none()
+            || matches!(kind, thir::ExprKind::Block(_) | thir::ExprKind::If { .. })
+        {
+            return self.lower_into(value, place);
+        }
+        let value = Value::Register(self.lower_expr(value)?.register());
+        self.put(place, value, *ty, span);
+        Some(())
+    }
+
+    /// Computes `value`, whose value is not used, after the slots up to
+    /// `temporaries` in `declared`.
+    fn lower_dropped(&mut self, value: Id<thir::Expr>, temporaries: usize) -> Option<()> {
+        let ty = self.types.real(self.thir.exprs[value].ty);
+        // A variable's value used by itself still moves out.
+        if let Some(Value::Moving(place, read)) = self.lower_branch(value)? {
+            self.mark_moved(place, ty, read);
+        }
+        // One that leaves ended its temporaries where it left.
+        if self.thir.never_arrives(value) {
+            self.declared.truncate(temporaries);
+        }
         Some(())
     }
 
@@ -60,7 +109,7 @@ impl Lowering<'_> {
     pub(super) fn lower_loop_body(&mut self, body: Id<thir::Block>, targets: Loop) -> Option<()> {
         let Loop { next, declared, .. } = targets;
         self.loops.push(targets);
-        self.lower_block(body, declared)?;
+        self.lower_block(body, declared, None)?;
         self.loops.pop();
         self.finish(mir::Terminator::Jump(next));
         Some(())
@@ -114,90 +163,15 @@ impl Lowering<'_> {
                     // through ends it with; the value's temporaries end first.
                     self.declare(declared);
                     let temporaries = self.declared.len();
-                    match value {
-                        // One store with the statement's span, as an
-                        // assignment's: a warning underlines the whole `let`.
-                        Some(value)
-                            if self
-                                .class(self.types.real(self.thir.exprs[value].ty))
-                                .is_some() =>
-                        {
-                            let ty = self.thir.exprs[value].ty;
-                            let value = Value::Register(self.lower_expr(value)?.register());
-                            self.put(mir::Place::whole(declared), value, ty, span);
-                        }
-                        Some(value) => self.lower_into(value, mir::Place::whole(declared))?,
-                        None => {}
+                    if let Some(value) = value {
+                        // The statement's span, as an assignment's: a
+                        // warning underlines the whole `let`.
+                        self.lower_store(value, mir::Place::whole(declared), span)?;
                     }
                     self.close_scopes(temporaries, span);
                     return Some(());
                 }
-                thir::Stmt::Assign { target, op, value } => {
-                    let right_type = self.types.real(self.thir.exprs[value].ty);
-                    let value = self.lower_expr(value)?;
-                    // The value is read before the target's code runs.
-                    let value = self.settled(value, right_type, self.thir.has_call(target), span);
-                    let place = self.place_of(target, false)?;
-                    let (ty, value) = if let Some(op) = op {
-                        let left_type = self.types.real(self.thir.exprs[target].ty);
-                        let left =
-                            self.read(place.clone(), left_type, self.thir.exprs.span(target));
-                        let result = self.binary(
-                            op,
-                            left_type,
-                            right_type,
-                            left.register(),
-                            value.register(),
-                            span,
-                        );
-                        (left_type, Value::Register(result))
-                    } else {
-                        (right_type, value)
-                    };
-                    self.put(place, value, ty, span);
-                }
-                thir::Stmt::Expression(value) => {
-                    let ty = self.types.real(self.thir.exprs[value].ty);
-                    // A variable's value used by itself still moves out.
-                    if let Value::Moving(place, read) = self.lower_expr(value)? {
-                        self.mark_moved(place, ty, read);
-                    }
-                    // One that leaves ended its temporaries where it left.
-                    if ty == semantic_types::TypeId::NEVER {
-                        self.declared.truncate(temporaries);
-                    }
-                }
-                thir::Stmt::If {
-                    condition,
-                    then,
-                    otherwise,
-                } => {
-                    let condition_span = self.thir.exprs.span(condition);
-                    let condition = self.lower_expr(condition)?.register();
-                    // A `bool` holds no reference, so the condition's temporaries
-                    // end before either branch.
-                    self.close_scopes(temporaries, condition_span);
-                    let then_block = self.new_block(self.thir.blocks.span(then));
-                    let else_block =
-                        otherwise.map(|otherwise| self.new_block(self.thir.stmts.span(otherwise)));
-                    let join = self.new_block(span);
-                    self.finish(mir::Terminator::Branch {
-                        condition,
-                        span: condition_span,
-                        then: then_block,
-                        otherwise: else_block.unwrap_or(join),
-                    });
-                    self.block = then_block;
-                    self.lower_block(then, self.declared.len())?;
-                    self.finish(mir::Terminator::Jump(join));
-                    if let (Some(else_block), Some(otherwise)) = (else_block, otherwise) {
-                        self.block = else_block;
-                        self.lower_statement(otherwise)?;
-                        self.finish(mir::Terminator::Jump(join));
-                    }
-                    self.block = join;
-                }
-                thir::Stmt::Block(block) => self.lower_block(block, self.declared.len())?,
+                thir::Stmt::Expression(value) => self.lower_dropped(value, temporaries)?,
                 thir::Stmt::Loop { condition, body } => {
                     // `for {}` starts each pass at its body; `for condition {}`
                     // tests the condition first.

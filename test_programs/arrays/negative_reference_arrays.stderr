@@ -16,7 +16,7 @@
 20 |     let refs: [2]&i32 = [&a, &b];
    |                          -- reference made here
 21 |     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 22 |     println(refs[0].*);
    |             --------- reference used later here
 
@@ -27,7 +27,7 @@
 31 |     refs[i] = &a;
    |               -- reference made here
 32 |     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 33 |     println(refs[1].*);
    |             --------- reference used later here
 
@@ -38,7 +38,7 @@
 39 |     let refs: [2]&i32 = [&a, &b];
    |                          -- reference made here
 40 |     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 41 |     println(refs[i].*);
    |             --------- reference used later here
 
@@ -50,7 +50,7 @@
    |                           -- reference made here
 49 |     let refs: [2]&i32 = [first..., &b];
 50 |     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 51 |     println(refs[0].*);
    |             --------- reference used later here
 
@@ -62,7 +62,7 @@
    |                              -- reference made here
 59 |     if flag { refs[0] = &b; }
 60 |     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 61 |     println(refs[0].*);
    |             --------- reference used later here
 
@@ -71,14 +71,14 @@
    |
 66 |     let a = 1;
 67 |     values[0] = &a; //~ error[T0036]: stores a reference to `a` in what `values` points to, which outlives it
-   |     ^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^
 
 [T0036]: stores a slice of `a` in what `values` points to, which outlives it
    --> src/main.peep:73:5
    |
 72 |     let a: [2]i32 = [1, 2];
 73 |     values[0] = &a[0..1]; //~ error[T0036]: stores a slice of `a` in what `values` points to, which outlives it
-   |     ^^^^^^^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^^^^^^^
 
 [T0035]: cannot move an element out of its array
    --> src/main.peep:79:13
@@ -105,11 +105,11 @@
    --> src/main.peep:90:38
    |
 89 |     let mut x = 1;
-   |                              ------ reference made here
-   |                              |
-   |                              ------  ^^^^^^ borrowed as `&mut` here
 90 |     let muts: [2]&mut i32 = [&mut x, &mut x]; //~ error[T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
-   |                             ---------------- reference used later here
+   |                             ~------~~^^^^^^~ reference used later here
+   |                              |       |
+   |                              |       borrowed as `&mut` here
+   |                              reference made here
 
 [T0043]: raw pointers to arrays holding references are not supported
    --> src/main.peep:96:20
@@ -165,6 +165,6 @@
 124 |     let again = &mut numbers[1]; //~ error[T0037]: `numbers` is borrowed as `&mut` while a `&mut` reference to it is still in use
     |                 ^^^^^^^^^^^^^^^ borrowed as `&mut` here
 125 |     first.* = 5;
-    |     ------------ reference used later here
+    |     ----------- reference used later here
 
 Compilation failed with 18 error(s)

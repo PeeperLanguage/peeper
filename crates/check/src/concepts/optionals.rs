@@ -62,13 +62,17 @@ pub(crate) fn check_or_else(
             }),
         _ => held,
     };
-    let fallback = builder.add_required(fallback, result);
+    // A way of a choice, as an `if`'s: one that leaves gives no value.
+    let fallback_span = builder.checker.module().ast.exprs.span(fallback);
+    let fallback = builder.check_way(fallback, &mut Some(result));
+    let ty = builder.choice_type([result, fallback.ty], Some(result));
+    let fallback = builder.body.add(fallback, fallback_span);
     if held == semantic_types::TypeId::INVALID {
         return thir::Expr::INVALID;
     }
     let (holds, value) = read_held(builder, value, through, optional, held, result);
     thir::Expr {
-        ty: result,
+        ty,
         kind: thir::ExprKind::OrElse {
             holds,
             value,
@@ -97,11 +101,7 @@ fn read_held(
     let variable = builder.add_hidden_variable(ty, false, span);
     let stored = thir::Expr {
         ty,
-        kind: thir::ExprKind::Temporary {
-            variable,
-            value,
-            kept_by: None,
-        },
+        kind: thir::ExprKind::Temporary { variable, value },
     };
     let stored = builder.body.add(stored, span);
     let read_again = thir::Expr {
@@ -211,9 +211,10 @@ mod tests {
         assert_eq!(reported(text), []);
     }
 
-    /// `orelse` on what is no optional, a fallback of another type, and a
-    /// block that does not leave, of type `void`, are each reported where
-    /// they are written.
+    /// `orelse` on what is no optional and a fallback of another type are
+    /// each reported where they are written; a fallback that neither leaves
+    /// nor gives a value makes the `orelse` give none, as an `if`'s way
+    /// does.
     #[test]
     fn or_else_errors() {
         let text = "fn f(a: ?i32, b: i32) {\n\
@@ -228,7 +229,7 @@ mod tests {
             [
                 "`orelse` takes an optional value, found `i32`",
                 "mismatched types: expected `i32`, found `bool`",
-                "mismatched types: expected `i32`, found `void`",
+                "this expression has no value to bind",
             ]
         );
     }

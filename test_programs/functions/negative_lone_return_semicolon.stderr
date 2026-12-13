@@ -1,23 +1,30 @@
-[P0002]: expected `;`, found `}`
-  --> src/main.peep:4:11
+[P0002]: expected `;`, found `let`
+  --> src/main.peep:5:11
   |
-3 | fn stop() {
-4 |     return //~ error[P0002]: expected `;`, found `}`
+4 | fn stop() {
+5 |     return //~ error[P0002]: expected `;`, found `let`
   |           ^
   |
   = fix: add missing `;`
   |
-4 |     return; //~ error[P0002]: expected `;`, found `}`
+5 |     return; //~ error[P0002]: expected `;`, found `let`
+
+[W0001]: unreachable code
+  --> src/main.peep:7:5
+  |
+6 |     //~ fix: add missing `;`
+7 |     let after = 1; //~ warning[W0001]: unreachable code
+  |     ^^^^^^^^^^^^^^ this never runs
 
 [T0002]: unknown name `answr`
-   --> src/main.peep:11:16
+   --> src/main.peep:18:16
    |
-10 |     let answer = 1;
-11 |     let copy = answr; //~ error[T0002]: unknown name `answr`
+17 |     let answer = 1;
+18 |     let copy = answr; //~ error[T0002]: unknown name `answr`
    |                ^^^^^
    |
    = help: did you mean `answer`?
    |
-11 |     let copy = answer; //~ error[T0002]: unknown name `answr`
+18 |     let copy = answer; //~ error[T0002]: unknown name `answr`
 
-Compilation failed with 2 error(s)
+Compilation failed with 2 error(s) and 1 warning(s)

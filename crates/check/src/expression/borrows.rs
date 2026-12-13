@@ -114,11 +114,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let variable = self.add_hidden_variable(ty, true, span);
         self.body.exprs[start] = Expr {
             ty,
-            kind: ExprKind::Temporary {
-                variable,
-                value,
-                kept_by: None,
-            },
+            kind: ExprKind::Temporary { variable, value },
         };
         variable
     }

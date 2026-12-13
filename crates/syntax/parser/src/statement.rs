@@ -30,17 +30,37 @@ pub(crate) const fn statement_rows(rules: &mut Rules) {
         let span = p.tree.decls.span(decl);
         p.tree.add(Stmt::Const(decl), span)
     });
-    rules.statement(TokenKind::If, if_statement);
+    rules.statement(TokenKind::If, block_ending_statement);
     rules.statement(TokenKind::For, for_statement);
-    rules.statement(TokenKind::LeftBrace, |p| {
-        let block = p.block();
-        p.block_statement(block)
-    });
+    rules.statement(TokenKind::LeftBrace, block_ending_statement);
     rules.statement(TokenKind::Unsafe, |p| {
+        if !matches!(
+            p.ahead(1).kind,
+            TokenKind::Let | TokenKind::For | TokenKind::Const
+        ) {
+            return if p.at_block_ending() {
+                block_ending_statement(p)
+            } else {
+                p.expression_statement()
+            };
+        }
         let start = p.next().span.start;
         let statement = p.stmt();
         p.add(start, Stmt::Unsafe(statement))
     });
+}
+
+/// Reads a statement that ends with a block, `if`, `match` or `{ }`, also
+/// after `unsafe`: nothing after the block joins it, so it needs no `;`. A
+/// `;` after it is its own, so it is a block's tail only when nothing
+/// follows it.
+pub(crate) fn block_ending_statement(p: &mut Parser) -> Id<Stmt> {
+    let start = p.tok().span.start;
+    let value = p.expr(Precedence::Call);
+    if p.at(TokenKind::Semicolon) {
+        p.next();
+    }
+    p.add(start, Stmt::Expression(value))
 }
 
 /// Whether `kind` begins a statement other than an expression statement.
@@ -49,6 +69,19 @@ pub(crate) fn is_statement_keyword(kind: TokenKind) -> bool {
 }
 
 impl Parser {
+    /// Whether the expression starting here ends with its block: `if`,
+    /// `match` or `{ }`, after `unsafe` too.
+    pub(crate) fn at_block_ending(&self) -> bool {
+        let ends_with_block = |kind| {
+            matches!(
+                kind,
+                TokenKind::If | TokenKind::Match | TokenKind::LeftBrace
+            )
+        };
+        ends_with_block(self.tok().kind)
+            || self.at(TokenKind::Unsafe) && ends_with_block(self.ahead(1).kind)
+    }
+
     /// Reads a block. A keyword that begins a declaration but not a statement
     /// means its `}` is missing: the block ends there and the declaration is
     /// read next.
@@ -58,10 +91,12 @@ impl Parser {
                 self.last_end,
                 Block {
                     statements: List::EMPTY,
+                    tail: None,
                 },
             );
         };
         let mark = self.list_items.len();
+        let mut last = None;
         loop {
             let kind = self.tok().kind;
             if kind == TokenKind::RightBrace
@@ -80,47 +115,48 @@ impl Parser {
             }
             let statement = self.stmt();
             self.list_items.push(statement.into());
+            last = Some(statement);
+        }
+        // The last statement is the tail when it is an expression that
+        // nothing ends: no `;` after it, so its span is the expression's.
+        let tail = last.and_then(|last| match self.tree.stmts[last] {
+            Stmt::Expression(value)
+                if self.tree.stmts.span(last).end == self.tree.exprs.span(value).end =>
+            {
+                Some(value)
+            }
+            _ => None,
+        });
+        if tail.is_some() {
+            self.list_items.pop();
         }
         let statements = self.finish_list(mark);
         if self.at(TokenKind::RightBrace) {
             self.recovering = false; // the block's own `}`: in step again
         }
         self.close(TokenKind::RightBrace, open);
-        self.add(open.span.start, Block { statements })
+        self.add(open.span.start, Block { statements, tail })
     }
 
-    /// Reads a statement: one a keyword begins, or an expression statement, or
-    /// an assignment `target = value;` or `target op= value;`.
+    /// Reads a statement: one a keyword begins, or an expression statement.
     fn stmt(&mut self) -> Id<Stmt> {
         source::grow_stack(|| {
             if let Some(read) = RULES.statements[self.tok().kind as usize] {
                 return read(self);
             }
-            let start = self.tok().span.start;
-            let target = self.expr(Precedence::Lowest);
-            let op = match self.tok().kind {
-                TokenKind::Assign => None,
-                TokenKind::PlusAssign => Some(BinaryOp::Add),
-                TokenKind::MinusAssign => Some(BinaryOp::Subtract),
-                TokenKind::AsteriskAssign => Some(BinaryOp::Multiply),
-                TokenKind::SlashAssign => Some(BinaryOp::Divide),
-                TokenKind::PercentAssign => Some(BinaryOp::Remainder),
-                _ => {
-                    self.end();
-                    return self.add(start, Stmt::Expression(target));
-                }
-            };
-            self.next();
-            let value = self.expr(Precedence::Lowest);
-            self.end();
-            self.add(start, Stmt::Assign { target, op, value })
+            self.expression_statement()
         })
     }
 
-    /// Makes `block` a statement: a block inside a block, or an `else` block.
-    fn block_statement(&mut self, block: Id<Block>) -> Id<Stmt> {
-        let span = self.tree.blocks.span(block);
-        self.tree.add(Stmt::Block(block), span)
+    /// Reads an expression and its `;`; right before the block's `}` it
+    /// needs none, as it is the block's tail.
+    fn expression_statement(&mut self) -> Id<Stmt> {
+        let start = self.tok().span.start;
+        let value = self.expr(Precedence::Lowest);
+        if !self.at(TokenKind::RightBrace) {
+            self.end();
+        }
+        self.add(start, Stmt::Expression(value))
     }
 
     /// Reads the block of an if, else or for; when it is missing, it reports
@@ -176,10 +212,10 @@ fn let_statement(p: &mut Parser) -> Id<Stmt> {
 
 /// Reads `if condition { } else if ... else { }`. A `=` written for `==` in
 /// the condition is read as `==`.
-fn if_statement(p: &mut Parser) -> Id<Stmt> {
+pub(crate) fn if_expression(p: &mut Parser) -> Id<Expr> {
     source::grow_stack(|| {
         let start = p.next().span.start;
-        let mut condition = p.expr(Precedence::Lowest);
+        let mut condition = p.expr(Precedence::Assign);
         let t = p.tok();
         if t.kind == TokenKind::Assign {
             p.next();
@@ -192,12 +228,13 @@ fn if_statement(p: &mut Parser) -> Id<Stmt> {
                 .label(&p.tree.file, t.span, "")
                 .help("compare with `==`", vec![fix]),
             );
-            let right = p.expr(Precedence::Lowest);
+            let right = p.expr(Precedence::Assign);
             let left_start = p.tree.exprs.span(condition).start;
             condition = p.add(
                 left_start,
                 Expr::Binary {
                     op: BinaryOp::EqualTo,
+                    op_span: t.span,
                     left: condition,
                     right,
                 },
@@ -208,14 +245,17 @@ fn if_statement(p: &mut Parser) -> Id<Stmt> {
         if p.at(TokenKind::Else) {
             p.next();
             otherwise = if p.at(TokenKind::If) {
-                Some(if_statement(p))
+                Some(if_expression(p))
             } else {
-                p.body("else").map(|block| p.block_statement(block))
+                p.body("else").map(|block| {
+                    let span = p.tree.blocks.span(block);
+                    p.tree.add(Expr::Block(block), span)
+                })
             };
         }
         p.add(
             start,
-            Stmt::If {
+            Expr::If {
                 condition,
                 then,
                 otherwise,
@@ -245,7 +285,7 @@ fn for_statement(p: &mut Parser) -> Id<Stmt> {
             value = p.name();
         }
         p.expect(TokenKind::In);
-        let iterable = p.expr(Precedence::Lowest);
+        let iterable = p.expr(Precedence::Assign);
         let body = p.body("for");
         return p.add(
             start,
@@ -259,7 +299,7 @@ fn for_statement(p: &mut Parser) -> Id<Stmt> {
     }
     let mut control = None;
     if !p.at(TokenKind::LeftBrace) {
-        let value = p.expr(Precedence::Lowest);
+        let value = p.expr(Precedence::Assign);
         if p.at(TokenKind::In) {
             let span = p.tree.exprs.span(value);
             p.fail(
@@ -282,16 +322,22 @@ mod tests {
     use crate::tests::dump_of;
     use crate::tests::one_error;
 
-    /// A `return` without a value needs only its `;`: one missing at a line
-    /// end is read past with a fix, one missing inside a line is reported.
+    /// A `return` without a value needs only its `;`, and none as a block's
+    /// tail: one missing at a line end is read past with a fix, one missing
+    /// inside a line is reported.
     #[test]
     fn lone_return() {
         one_error(
-            "fn f() {\n    return\n}",
-            "expected `;`, found `}`",
-            Some("fn f() {\n    return;\n}"),
+            "fn f() {\n    return\n    let x = 1;\n}",
+            "expected `;`, found `let`",
+            Some("fn f() {\n    return;\n    let x = 1;\n}"),
         );
-        one_error("fn f() { return }", "expected `;`, found `}`", None);
+        one_error(
+            "fn f() { return let x = 1; }",
+            "expected `;`, found `let`",
+            None,
+        );
+        assert!(testing::messages("fn f() { return }").is_empty());
     }
 
     #[test]
@@ -332,27 +378,31 @@ mod tests {
       const declaration
         declared name limit
         number literal 10
-      assign statement
-        name reference n
-        binary expression +
+      expression statement
+        assign expression
           name reference n
-          number literal 1
-      assign statement +
-        name reference n
-        binary expression *
-          number literal 1
-          number literal 2
-      if statement
-        binary expression ==
+          binary expression +
+            name reference n
+            number literal 1
+      expression statement
+        assign expression +
           name reference n
-          number literal 1
-        block { }
-        if statement
+          binary expression *
+            number literal 1
+            number literal 2
+      expression statement
+        if expression
           binary expression ==
             name reference n
-            number literal 2
+            number literal 1
           block { }
-          block { }
+          if expression
+            binary expression ==
+              name reference n
+              number literal 2
+            block { }
+            block expression
+              block { }
       loop statement
         block
           expression statement
@@ -380,7 +430,8 @@ mod tests {
         declared name v
         name reference values
         block { }
-      block { }
+      block expression
+        block { }
 ";
         assert!(testing::messages(text).is_empty());
         assert_eq!(dump_of(text), want);
@@ -391,13 +442,13 @@ mod tests {
     fn assignment_in_condition_is_read_as_equal_to() {
         let (tree, _) = testing::parse_text("fn f() { if a = b {} }");
         let condition = tree
-            .stmts
+            .exprs
             .ids()
-            .find_map(|statement| match tree.stmts[statement] {
-                tree::ast::Stmt::If { condition, .. } => Some(condition),
+            .find_map(|expr| match tree.exprs[expr] {
+                tree::ast::Expr::If { condition, .. } => Some(condition),
                 _ => None,
             })
-            .expect("an if statement");
+            .expect("an if expression");
         assert!(matches!(
             tree.exprs[condition],
             tree::ast::Expr::Binary {
@@ -466,8 +517,9 @@ fn g() { }
           declared name n
           dereference expression
             name reference p
-      unsafe statement
-        block { }
+      unsafe expression
+        block expression
+          block { }
   function declaration
     declared name g
     block { }
@@ -477,5 +529,51 @@ fn g() { }
             testing::messages("fn f() { unsafe fn g() {} }"),
             ["expected expression, found `fn`"]
         );
+    }
+
+    /// A block's last expression without `;` is its tail; an assignment is
+    /// an expression, read from the right; a statement that ends with a
+    /// block ends there, so `- 1` on the next line is a statement of its own.
+    #[test]
+    fn parses_block_values() {
+        let text = "fn f() {
+    a = b = 1;
+    let x = unsafe { p.* };
+    if c { 1 } else { 2 }
+    - 1;
+    x
+}
+";
+        let want = "module
+  function declaration
+    declared name f
+    block
+      expression statement
+        assign expression
+          name reference a
+          assign expression
+            name reference b
+            number literal 1
+      let statement
+        declared name x
+        unsafe expression
+          block expression
+            block
+              dereference expression
+                name reference p
+      expression statement
+        if expression
+          name reference c
+          block
+            number literal 1
+          block expression
+            block
+              number literal 2
+      expression statement
+        unary expression -
+          number literal 1
+      name reference x
+";
+        assert_eq!(dump_of(text), want);
     }
 }

@@ -33,6 +33,7 @@ fn NestedIndex(long: &[]&[]i32, short: &[]&[]i32) -> i32 {
 fn RangeEnd(long: &[]i32, short: &[]i32) -> i32 {
     let mut s = long;
     let part = &s[0..RepointFlat(&mut s, short)]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+    //~ label: reference used later here
     return part[0];
 }
 

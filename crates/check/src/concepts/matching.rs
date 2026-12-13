@@ -155,12 +155,15 @@ struct Arm {
 }
 
 /// `match subject { arms }`, written at `span`: the arms, in order, as
-/// tests and blocks:
+/// tests and blocks, each arm's value the tail of its block:
 ///
 /// ```text
 /// { let subject = <subject>; // unnamed, unless it is a variable
-///   if subject is A { let x = subject.A; body } else if ... else { body } }
+///   if subject is A { let x = subject.A; value } else if ... else { value } }
 /// ```
+///
+/// Its value is the arms' (`ThirBuilder::check_way`), checked against
+/// `expected`.
 ///
 /// A subject that is a variable is tested in place; one that is a field, an
 /// element or what a reference refers to is lent, `&subject`, so a payload
@@ -175,8 +178,9 @@ pub(crate) fn check_match(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     subject: Id<ast::Expr>,
     arms: List<ast::MatchArm>,
+    expected: Option<semantic_types::TypeId>,
     span: Span,
-) -> thir::Stmt {
+) -> thir::Expr {
     let checked = builder.add_expr(subject, None);
     let subject_span = builder.body.exprs.span(checked);
     let ty = builder.body.exprs[checked].ty;
@@ -184,6 +188,7 @@ pub(crate) fn check_match(
         thir::Block {
             parent: Some(builder.block),
             statements: List::EMPTY,
+            tail: None,
         },
         span,
     );
@@ -192,37 +197,47 @@ pub(crate) fn check_match(
     let subject = destructure::subject(builder, checked, &mut statements);
     // An invalid one was reported.
     let subject = (ty != semantic_types::TypeId::INVALID).then_some(subject);
-    let checked_arms = check_arms(builder, subject, subject_span, arms);
+    let mut target = expected;
+    let checked_arms = check_arms(builder, subject, subject_span, arms, &mut target);
+    let ways: Vec<semantic_types::TypeId> = (checked_arms.iter())
+        .map(|arm| builder.block_type(arm.block))
+        .collect();
+    let ty = builder.choice_type(ways, target);
     // From the last arm to the first, each `else` the arms after it.
-    let mut otherwise: Option<Id<thir::Stmt>> = None;
+    let mut otherwise: Option<Id<thir::Expr>> = None;
     for arm in checked_arms.into_iter().rev() {
         let block_span = builder.body.blocks.span(arm.block);
-        let statement = match arm.test {
-            Some(condition) => thir::Stmt::If {
+        let kind = match arm.test {
+            Some(condition) => thir::ExprKind::If {
                 condition,
                 then: arm.block,
                 otherwise,
             },
-            None => thir::Stmt::Block(arm.block),
+            None => thir::ExprKind::Block(arm.block),
         };
-        otherwise = Some(builder.body.add(statement, block_span));
+        otherwise = Some(builder.body.add(thir::Expr { ty, kind }, block_span));
     }
-    statements.extend(otherwise.map(num::NonZeroU32::from));
     builder.block = outer;
     builder.body.blocks[holder].statements = builder.body.children.lists.add(&statements);
-    thir::Stmt::Block(holder)
+    builder.body.blocks[holder].tail = otherwise;
+    thir::Expr {
+        ty,
+        kind: thir::ExprKind::Block(holder),
+    }
 }
 
 /// The arms `arms` of a `match` of `subject`, written at `subject_span`,
 /// checked in order, with what they match reported: an arm that matches
 /// nothing new, and the cases no arm matches, unless an arm's pattern has
 /// an error, as what it would match is not known. After an error in the
-/// subject, the arms' blocks are still checked.
+/// subject, the arms' values are still checked. Each arm's value is
+/// checked against `target` (`ThirBuilder::check_way`).
 fn check_arms(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     subject: Option<destructure::Subject>,
     subject_span: Span,
     arms: List<ast::MatchArm>,
+    target: &mut Option<semantic_types::TypeId>,
 ) -> Vec<Arm> {
     let tree = &builder.checker.module().ast;
     // What each arm whose pattern has no error matches, in order.
@@ -232,11 +247,20 @@ fn check_arms(
     for arm in tree.children.lists.items(arms) {
         let ast::MatchArm { pattern, body } = tree.children.match_arms[arm];
         let pattern_span = tree.patterns.span(pattern);
-        let enclosing = builder.open_block(body);
+        // A value that is no block is the tail of one of its own, which
+        // holds the arm's names.
+        let written = match tree.exprs[body] {
+            ast::Expr::Block(block) => tree.blocks[block],
+            _ => ast::Block {
+                statements: List::EMPTY,
+                tail: Some(body),
+            },
+        };
+        let enclosing = builder.open_block(tree.exprs.span(body));
         let visible_from = builder.body.blocks.span(builder.block).start;
         let Some(subject) = subject else {
             pattern::declare_unknown_arm_names(builder, pattern, visible_from);
-            let block = builder.close_block(body, enclosing, &[]);
+            let block = builder.close_block(written, enclosing, &[], target);
             checked.push(Arm { test: None, block });
             continue;
         };
@@ -270,7 +294,7 @@ fn check_arms(
             }
             None => (None, Vec::new()),
         };
-        let block = builder.close_block(body, enclosing, &bindings);
+        let block = builder.close_block(written, enclosing, &bindings, target);
         checked.push(Arm { test, block });
     }
     let Some(subject) = subject.filter(|_| !pattern_failed) else {

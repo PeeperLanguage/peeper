@@ -20,6 +20,7 @@ use model::semantic_types::Integer;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::semantic_types::Types;
+use model::thir::Block;
 use model::thir::Body;
 use model::thir::Symbol;
 use source::Span;
@@ -210,9 +211,20 @@ impl Checker<'_, '_> {
     pub(crate) fn check_constant(&mut self, definition: DefId) -> Option<Constant> {
         let declaration = model::program::entry(self.modules, definition).declaration;
         let mut body = Body::default();
-        let checked =
-            builder::ThirBuilder::new(self, &mut body, builder::LeaveTarget::ConstantValue)
-                .check_const_statement(declaration);
+        let span = self.module().ast.decls.span(declaration);
+        let mut builder =
+            builder::ThirBuilder::new(self, &mut body, builder::LeaveTarget::ConstantValue);
+        // The block a body's blocks are in, as a function's has.
+        let root = Block {
+            parent: None,
+            statements: List::EMPTY,
+            tail: None,
+        };
+        builder.body.add(root, span);
+        let checked = builder.check_const_statement(declaration);
+        if self.tables.facts.is_some() {
+            self.tables.constant_bodies.insert(definition, body);
+        }
         match checked? {
             CheckedConstant::Known(constant) => Some(constant),
             CheckedConstant::PerCopy(_) => {

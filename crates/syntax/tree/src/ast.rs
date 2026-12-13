@@ -133,6 +133,15 @@ impl Tree {
         expr
     }
 
+    /// `expr` past the parentheses and `unsafe` written around it, which
+    /// pass on the value they hold.
+    pub fn unwrapped(&self, mut expr: Id<Expr>) -> Id<Expr> {
+        while let Expr::Parentheses(inner) | Expr::Unsafe(inner) = self.exprs[expr] {
+            expr = inner;
+        }
+        expr
+    }
+
     /// Whether `expr` was cut short: its text stops where an expression is
     /// missing (`Expr::Invalid`), as `1 +` does before the end of a line.
     /// Its parts that end where it ends come right before it (`exprs`).
@@ -391,17 +400,19 @@ pub enum Type {
     Invalid,
 }
 
-/// `{ statements }`
+/// `{ statements tail }`
 #[derive(Clone, Copy, Debug)]
 pub struct Block {
     pub statements: List<Stmt>,
+    /// the last expression, written without `;`: the block's value
+    pub tail: Option<Id<Expr>>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum Stmt {
-    Block(Id<Block>),
-    /// `unsafe statement`: a statement, a block too, in which code the
-    /// compiler cannot check is allowed.
+    /// `unsafe let ...`, `unsafe for ...` or `unsafe const ...`: a statement
+    /// that is no expression, in which code the compiler cannot check is
+    /// allowed (`Expr::Unsafe` for an expression)
     Unsafe(Id<Stmt>),
     /// `let mut name: Type = value;`
     Let {
@@ -412,19 +423,9 @@ pub enum Stmt {
     },
     /// a `Decl::Const`
     Const(Id<Decl>),
-    /// `match subject { arms }`
-    Match {
-        subject: Id<Expr>,
-        arms: List<MatchArm>,
-    },
-    /// an expression followed by `;`
+    /// an expression followed by `;`, or one that ends with a block
+    /// (`if`, `match`, `{ }`)
     Expression(Id<Expr>),
-    /// `target = value;` or `target op= value;`
-    Assign {
-        target: Id<Expr>,
-        op: Option<BinaryOp>,
-        value: Id<Expr>,
-    },
     /// `let .{ a, b as c } = value;`, `let [a, b, ...] = value;` or
     /// `let (a, b) = value;`; the pattern is a `Pattern::Struct`, a
     /// `Pattern::Array`, or what `( )` holds: a `Pattern::Tuple` or one
@@ -432,12 +433,6 @@ pub enum Stmt {
     Destructure {
         pattern: Id<Pattern>,
         value: Id<Expr>,
-    },
-    /// `if condition { } else { }`; the else is a `Stmt::Block` or a `Stmt::If`
-    If {
-        condition: Id<Expr>,
-        then: Option<Id<Block>>,
-        otherwise: Option<Id<Stmt>>,
     },
     /// `for { }` or `for control { }`, where `control` is a `bool`
     /// condition or a range to count through (`for 0..n { }`, `for r { }`),
@@ -456,11 +451,11 @@ pub enum Stmt {
     },
 }
 
-/// `pattern => { }`; the pattern is a `Pattern::Wildcard` or a `Pattern::Path`.
+/// `pattern => value`, where the value may be a block.
 #[derive(Clone, Copy, Debug)]
 pub struct MatchArm {
     pub pattern: Id<Pattern>,
-    pub body: Id<Block>,
+    pub body: Id<Expr>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -527,6 +522,8 @@ pub enum Expr {
     /// `left op right`
     Binary {
         op: BinaryOp,
+        /// Where `op` is written.
+        op_span: Span,
         left: Id<Expr>,
         right: Id<Expr>,
     },
@@ -575,8 +572,30 @@ pub enum Expr {
     Break,
     /// `continue`: starts the innermost loop's next pass
     Continue,
-    /// `{ statements }` where a value goes, as `orelse { log(); return; }`
+    /// `{ statements tail }`
     Block(Id<Block>),
+    /// `if condition { } else { }`; the else is an `Expr::Block` or an
+    /// `Expr::If`
+    If {
+        condition: Id<Expr>,
+        then: Option<Id<Block>>,
+        otherwise: Option<Id<Expr>>,
+    },
+    /// `match subject { arms }`
+    Match {
+        subject: Id<Expr>,
+        arms: List<MatchArm>,
+    },
+    /// `target = value` or `target op= value`
+    Assign {
+        target: Id<Expr>,
+        op: Option<BinaryOp>,
+        /// Where `=` or `op=` is written.
+        op_span: Span,
+        value: Id<Expr>,
+    },
+    /// `unsafe value`: code the compiler cannot check is allowed in `value`
+    Unsafe(Id<Expr>),
     /// `value |> target`, as written
     Pipe { value: Id<Expr>, target: Id<Expr> },
     /// `print(values)`, or `println(values)` when `newline`
@@ -633,9 +652,13 @@ impl Expr {
             | Expr::Break
             | Expr::Continue
             | Expr::Block(_)
+            | Expr::If { .. }
+            | Expr::Match { .. }
             | Expr::Invalid => Precedence::Call,
-            // `return` and `panic` take the longest expression after them.
-            Expr::Return(_) | Expr::Panic(_) => Precedence::Lowest,
+            // `return`, `panic` and `unsafe` take the longest expression
+            // after them.
+            Expr::Return(_) | Expr::Panic(_) | Expr::Unsafe(_) => Precedence::Lowest,
+            Expr::Assign { .. } => Precedence::Assign,
             Expr::CaseTest { .. } => Precedence::Equality,
             Expr::OrElse { .. } => Precedence::Lowest,
             Expr::Pipe { .. } | Expr::RawAddress(_) => Precedence::Prefix,

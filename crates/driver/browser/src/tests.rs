@@ -144,7 +144,7 @@ fn every_core_module_is_built_in() {
 
 #[test]
 fn a_syntax_error_the_parser_read_past_does_not_start() {
-    let text = "fn main() {\n    println(1)\n}\n";
+    let text = "fn main() {\n    println(1)\n    println(2);\n}\n";
     let found = run(files(&[("main.peep", text)]));
     assert!(plain(&found["diagnostics"]).contains("[P0002]"));
     assert_eq!(found["run"], Value::Null);

@@ -72,6 +72,8 @@ pub(crate) const fn expression_rows(rules: &mut Rules) {
     // values
     rules.prefix(TokenKind::Ident, name_or_path);
     rules.prefix(TokenKind::LeftBrace, block_value);
+    rules.prefix(TokenKind::If, crate::statement::if_expression);
+    rules.prefix(TokenKind::Unsafe, unsafe_value);
     rules.prefix(TokenKind::SelfValue, self_name);
     rules.prefix(TokenKind::Number, literals::number_literal);
     rules.prefix(TokenKind::None, literals::none_literal);
@@ -120,6 +122,14 @@ pub(crate) const fn expression_rows(rules: &mut Rules) {
     rules.infix(TokenKind::Dot, Precedence::Call, selector);
 
     rules.infix(TokenKind::As, Precedence::Cast, cast);
+
+    // assignment
+    rules.infix(TokenKind::Assign, Precedence::Assign, assignment);
+    rules.infix(TokenKind::PlusAssign, Precedence::Assign, assignment);
+    rules.infix(TokenKind::MinusAssign, Precedence::Assign, assignment);
+    rules.infix(TokenKind::AsteriskAssign, Precedence::Assign, assignment);
+    rules.infix(TokenKind::SlashAssign, Precedence::Assign, assignment);
+    rules.infix(TokenKind::PercentAssign, Precedence::Assign, assignment);
 }
 
 /// Whether an expression can begin with `kind`.
@@ -202,6 +212,44 @@ fn block_value(p: &mut Parser) -> Id<Expr> {
     p.tree.add(Expr::Block(block), span)
 }
 
+/// Reads `unsafe value`. Before a block, an `if` or a `match`, the value
+/// ends with its block, so `unsafe { p.* } + 1` adds to the block's value.
+fn unsafe_value(p: &mut Parser) -> Id<Expr> {
+    let start = p.next().span.start;
+    let min = if p.at_block_ending() {
+        Precedence::Call
+    } else {
+        Precedence::Lowest
+    };
+    let value = p.expr(min);
+    p.add(start, Expr::Unsafe(value))
+}
+
+/// Reads `= value` or `op= value` after `target`. The value is read at the
+/// lowest precedence, so `a = b = c` is `a = (b = c)`.
+fn assignment(p: &mut Parser, target: Id<Expr>) -> Id<Expr> {
+    let token = p.next();
+    let op = match token.kind {
+        TokenKind::Assign => None,
+        TokenKind::PlusAssign => Some(BinaryOp::Add),
+        TokenKind::MinusAssign => Some(BinaryOp::Subtract),
+        TokenKind::AsteriskAssign => Some(BinaryOp::Multiply),
+        TokenKind::SlashAssign => Some(BinaryOp::Divide),
+        TokenKind::PercentAssign => Some(BinaryOp::Remainder),
+        _ => unreachable!("an assignment's rule is added for its operators only"),
+    };
+    let value = p.expr(Precedence::Lowest);
+    p.add(
+        p.start_of(target),
+        Expr::Assign {
+            target,
+            op,
+            op_span: token.span,
+            value,
+        },
+    )
+}
+
 /// Reads `( expression )`.
 fn parentheses(p: &mut Parser) -> Id<Expr> {
     let start = p.tok().span.start;
@@ -221,10 +269,18 @@ fn parentheses(p: &mut Parser) -> Id<Expr> {
 /// operators that bind tighter, so operators of one precedence group to the
 /// left: a - b - c is (a - b) - c.
 fn binary(p: &mut Parser, left: Id<Expr>) -> Id<Expr> {
-    let kind = p.next().kind;
-    let op = RULES.binary[kind as usize].expect("binary is the rule of operator tokens only");
+    let token = p.next();
+    let op = RULES.binary[token.kind as usize].expect("binary is the rule of operator tokens only");
     let right = p.expr(op.precedence());
-    p.add(p.start_of(left), Expr::Binary { op, left, right })
+    p.add(
+        p.start_of(left),
+        Expr::Binary {
+            op,
+            op_span: token.span,
+            left,
+            right,
+        },
+    )
 }
 
 /// Reads the arguments of a call to `callee`. The type arguments of a
@@ -450,7 +506,9 @@ mod tests {
             Expr::Cast { value, ty } => {
                 format!("({} as {})", grouped(t, value), text(t.types.span(ty)))
             }
-            Expr::Binary { op, left, right } => {
+            Expr::Binary {
+                op, left, right, ..
+            } => {
                 format!(
                     "({} {} {})",
                     grouped(t, left),

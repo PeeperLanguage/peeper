@@ -68,7 +68,7 @@ impl<'a, 'c, 'p> ThirBuilder<'a, 'c, 'p> {
             names: Vec::new(),
             innermost: FxHashMap::default(),
             block_start: 0,
-            block: Id::from_index(0), // the function's, added first (`Checker::check_body`)
+            block: Id::from_index(0), // the root block, which every body adds first
             leave_targets: vec![outermost],
             in_unsafe: false,
             in_constant: false,

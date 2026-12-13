@@ -24,7 +24,7 @@ use crate::base::builder;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `close_block` for a loop's `body`, in which `break` and `continue`
-    /// are allowed.
+    /// are allowed. A loop gives no value, so its body gives none either.
     pub(super) fn check_loop_body(
         &mut self,
         body: Id<ast::Block>,
@@ -32,7 +32,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         first: &[Id<Stmt>],
     ) -> Id<Block> {
         self.leave_targets.push(builder::LeaveTarget::Loop);
-        let body = self.close_block(body, enclosing, first);
+        let written = self.checker.module().ast.blocks[body];
+        let body = self.close_block(written, enclosing, first, &mut Some(TypeId::VOID));
         self.leave_targets.pop();
         body
     }
@@ -52,6 +53,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 mutable: false,
                 initialized: true,
                 scope: self.block,
+                kept_by: None,
                 visible_from: None,
                 name: Some(name.text(&self.checker.module().ast.file).into()),
             },
@@ -77,7 +79,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             _ if self.checker.tables.types.is_open(ty) => TypeId::UNDECIDED,
             _ => TypeId::INVALID,
         };
-        let enclosing = self.open_block(body);
+        let enclosing = self.open_block(self.checker.module().ast.blocks.span(body));
         let start = self.body.blocks.span(self.block).start;
         let index = index.map(|index| {
             let usize = self.checker.tables.types.usize;
@@ -166,6 +168,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             Block {
                 parent: Some(self.block),
                 statements: List::EMPTY,
+                tail: None,
             },
             whole,
         );
@@ -220,7 +223,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             },
             span,
         );
-        let enclosing = self.open_block(body);
+        let enclosing = self.open_block(self.checker.module().ast.blocks.span(body));
         let start = self.body.blocks.span(self.block).start;
         let counter = match index {
             Some(index) => self.declare_block_variable(usize, index, start),
@@ -248,7 +251,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         self.block = outer;
         let statements: [NonZeroU32; 2] = [let_items.into(), range.into()];
         self.body.blocks[holder].statements = self.body.children.lists.add(&statements);
-        Some(Stmt::Block(holder))
+        let holder = Expr {
+            ty: TypeId::VOID,
+            kind: ExprKind::Block(holder),
+        };
+        Some(Stmt::Expression(self.body.add(holder, whole)))
     }
 
     /// The value `check_for_array` gives `value` each pass, and its type:

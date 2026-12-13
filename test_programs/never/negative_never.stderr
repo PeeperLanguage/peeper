@@ -1,37 +1,52 @@
-[T0004]: this expression has no value to bind
+[T0004]: the `never` type does not produce a value
   --> src/main.peep:5:13
   |
 4 | fn Kept() {
-5 |     let a = panic "x"; //~ error[T0004]: this expression has no value to bind
-  |             ^^^^^^^^^
+5 |     let a = panic "x"; //~ error[T0004]: the `never` type does not produce a value
+  |             ^^^^^^^^^ `panic` stops the program here, so no value comes out
+  |
+  = note: the code that would use this value can never run
+  = help: to leave, write `panic "x";` as a statement of its own
 
-[T0004]: this expression has no value to bind
+[T0004]: the `never` type does not produce a value
   --> src/main.peep:6:13
   |
-5 |     let a = panic "x"; //~ error[T0004]: this expression has no value to bind
-6 |     let b = return; //~ error[T0004]: this expression has no value to bind
-  |             ^^^^^^
+5 |     let a = panic "x"; //~ error[T0004]: the `never` type does not produce a value
+6 |     let b = return; //~ error[T0004]: the `never` type does not produce a value
+  |             ^^^^^^ `return` leaves the function here, so no value comes out
+  |
+  = note: the code that would use this value can never run
+  = help: to leave, write `return;` as a statement of its own
 
-[T0004]: this expression has no value to hold
+[T0004]: the `never` type does not produce a value
   --> src/main.peep:7:14
   |
-6 |     let b = return; //~ error[T0004]: this expression has no value to bind
-7 |     let c = [return]; //~ error[T0004]: this expression has no value to hold
-  |              ^^^^^^
+6 |     let b = return; //~ error[T0004]: the `never` type does not produce a value
+7 |     let c = [return]; //~ error[T0004]: the `never` type does not produce a value
+  |              ^^^^^^ `return` leaves the function here, so no value comes out
+  |
+  = note: the code that would use this value can never run
+  = help: to leave, write `return;` as a statement of its own
 
-[T0004]: this expression has no value to hold
+[T0004]: the `never` type does not produce a value
   --> src/main.peep:8:17
   |
-7 |     let c = [return]; //~ error[T0004]: this expression has no value to hold
-8 |     let d = (1, return); //~ error[T0004]: this expression has no value to hold
-  |                 ^^^^^^
-
-[T0004]: this expression has no value to borrow
-  --> src/main.peep:9:18
+7 |     let c = [return]; //~ error[T0004]: the `never` type does not produce a value
+8 |     let d = (1, return); //~ error[T0004]: the `never` type does not produce a value
+  |                 ^^^^^^ `return` leaves the function here, so no value comes out
   |
-8 |     let d = (1, return); //~ error[T0004]: this expression has no value to hold
-9 |     let e = &mut (return); //~ error[T0004]: this expression has no value to borrow
-  |                  ^^^^^^^^
+  = note: the code that would use this value can never run
+  = help: to leave, write `return;` as a statement of its own
+
+[T0004]: the `never` type does not produce a value
+  --> src/main.peep:9:19
+  |
+8 |     let d = (1, return); //~ error[T0004]: the `never` type does not produce a value
+9 |     let e = &mut (return); //~ error[T0004]: the `never` type does not produce a value
+  |                   ^^^^^^ `return` leaves the function here, so no value comes out
+  |
+  = note: the code that would use this value can never run
+  = help: to leave, write `return;` as a statement of its own
 
 [T0004]: this expression has no value to borrow
    --> src/main.peep:17:14
@@ -104,20 +119,23 @@
    |             ^^^^^^^^^^^^
 
 [T0004]: operator `==` cannot be applied to `void`
-   --> src/main.peep:61:13
+   --> src/main.peep:61:23
    |
 60 |     let s = 0..Nothing(); //~ error[P0011]: a range's values must be integers, found `void`
 61 |     let e = Nothing() == 1; //~ error[T0004]: operator `==` cannot be applied to `void`
-   |             ^^^^^^^^^^^^^^
+   |             --------- ^^
    |
    = note: `void` does not define `==`
 
-[P0011]: a range's values must be integers, found `never`
-   --> src/main.peep:62:13
+[T0004]: the `never` type does not produce a value
+   --> src/main.peep:62:14
    |
 61 |     let e = Nothing() == 1; //~ error[T0004]: operator `==` cannot be applied to `void`
-62 |     let r = (return)..3; //~ error[P0011]: a range's values must be integers, found `never`
-   |             ^^^^^^^^^^^
+62 |     let r = (return)..3; //~ error[T0004]: the `never` type does not produce a value
+   |              ^^^^^^ `return` leaves the function here, so no value comes out
+   |
+   = note: the code that would use this value can never run
+   = help: to leave, write `return;` as a statement of its own
 
 [P0004]: `break` outside a loop
    --> src/main.peep:67:5
@@ -133,4 +151,180 @@
 67 |     break outer; //~ error[P0004]: `break` outside a loop
    |           ^^^^^
 
-Compilation failed with 19 error(s)
+[T0004]: the `never` type does not produce a value
+   --> src/main.peep:77:13
+   |
+76 | fn InACall() -> i32 {
+77 |     Take(1, return 2); //~ error[T0004]: the `never` type does not produce a value
+   |             ^^^^^^^^ `return` leaves the function here, so no value comes out
+   |
+   = note: the code that would use this value can never run
+   = help: to leave, write `return 2;` as a statement of its own
+
+[T0004]: the `never` type does not produce a value
+   --> src/main.peep:82:18
+   |
+81 | fn ALeavingLet() -> i32 {
+82 |     let g: i32 = return 3; //~ error[T0004]: the `never` type does not produce a value
+   |                  ^^^^^^^^ `return` leaves the function here, so no value comes out
+   |
+   = note: the code that would use this value can never run
+   = help: to leave, write `return 3;` as a statement of its own
+
+[T0004]: the `never` type does not produce a value
+   --> src/main.peep:88:14
+   |
+87 | fn EveryUse(arr: [3]i32, o: ?i32) -> i32 {
+88 |     let a = (return 1) as i64; //~ error[T0004]: the `never` type does not produce a value
+   |              ^^^^^^^^ `return` leaves the function here, so no value comes out
+   |
+   = note: the code that would use this value can never run
+   = help: to leave, write `return 1;` as a statement of its own
+
+[T0004]: the `never` type does not produce a value
+   --> src/main.peep:89:14
+   |
+88 |     let a = (return 1) as i64; //~ error[T0004]: the `never` type does not produce a value
+89 |     let b = (return 1).x; //~ error[T0004]: the `never` type does not produce a value
+   |              ^^^^^^^^ `return` leaves the function here, so no value comes out
+   |
+   = note: the code that would use this value can never run
+   = help: to leave, write `return 1;` as a statement of its own
+
+[T0004]: the `never` type does not produce a value
+   --> src/main.peep:90:17
+   |
+89 |     let b = (return 1).x; //~ error[T0004]: the `never` type does not produce a value
+90 |     let c = arr[return 0]; //~ error[T0004]: the `never` type does not produce a value
+   |                 ^^^^^^^^ `return` leaves the function here, so no value comes out
+   |
+   = note: the code that would use this value can never run
+   = help: to leave, write `return 0;` as a statement of its own
+
+[T0004]: the `never` type does not produce a value
+   --> src/main.peep:91:14
+   |
+90 |     let c = arr[return 0]; //~ error[T0004]: the `never` type does not produce a value
+91 |     let d = (return arr)[0]; //~ error[T0004]: the `never` type does not produce a value
+   |              ^^^^^^^^^^ `return` leaves the function here, so no value comes out
+   |
+   = note: the code that would use this value can never run
+   = help: to leave, write `return arr;` as a statement of its own
+
+[T0001]: mismatched types: expected `i32`, found `[3]i32`
+   --> src/main.peep:91:21
+   |
+90 |     let c = arr[return 0]; //~ error[T0004]: the `never` type does not produce a value
+91 |     let d = (return arr)[0]; //~ error[T0004]: the `never` type does not produce a value
+   |                     ^^^
+
+[T0004]: the `never` type does not produce a value
+   --> src/main.peep:93:13
+   |
+92 |     //~ error[T0001]: mismatched types: expected `i32`, found `[3]i32`
+93 |     println(return 1); //~ error[T0004]: the `never` type does not produce a value
+   |             ^^^^^^^^ `return` leaves the function here, so no value comes out
+   |
+   = note: the code that would use this value can never run
+   = help: to leave, write `return 1;` as a statement of its own
+
+[T0004]: the `never` type does not produce a value
+   --> src/main.peep:94:14
+   |
+93 |     println(return 1); //~ error[T0004]: the `never` type does not produce a value
+94 |     for x in return 1 { } //~ error[T0004]: the `never` type does not produce a value
+   |              ^^^^^^^^ `return` leaves the function here, so no value comes out
+   |
+   = note: the code that would use this value can never run
+   = help: to leave, write `return 1;` as a statement of its own
+
+[T0004]: the `never` type does not produce a value
+   --> src/main.peep:95:14
+   |
+94 |     for x in return 1 { } //~ error[T0004]: the `never` type does not produce a value
+95 |     let e = (return 1) == none; //~ error[T0004]: the `never` type does not produce a value
+   |              ^^^^^^^^ `return` leaves the function here, so no value comes out
+   |
+   = note: the code that would use this value can never run
+   = help: to leave, write `return 1;` as a statement of its own
+
+[T0004]: the `never` type does not produce a value
+   --> src/main.peep:96:11
+   |
+95 |     let e = (return 1) == none; //~ error[T0004]: the `never` type does not produce a value
+96 |     match return 1 { _ => { } } //~ error[T0004]: the `never` type does not produce a value
+   |           ^^^^^^^^ `return` leaves the function here, so no value comes out
+   |
+   = note: the code that would use this value can never run
+   = help: to leave, write `return 1;` as a statement of its own
+
+[T0004]: the `never` type does not produce a value
+    --> src/main.peep:103:17
+    |
+102 |     for i in 0..3 {
+103 |         Take(1, break); //~ error[T0004]: the `never` type does not produce a value
+    |                 ^^^^^ `break` leaves the loop here, so no value comes out
+    |
+    = note: the code that would use this value can never run
+    = help: to leave, write `break;` as a statement of its own
+
+[T0004]: the `never` type does not produce a value
+    --> src/main.peep:104:17
+    |
+103 |         Take(1, break); //~ error[T0004]: the `never` type does not produce a value
+104 |         Take(1, continue); //~ error[T0004]: the `never` type does not produce a value
+    |                 ^^^^^^^^ `continue` starts the loop's next turn here, so no value comes out
+    |
+    = note: the code that would use this value can never run
+    = help: to leave, write `continue;` as a statement of its own
+
+[T0004]: the `never` type does not produce a value
+    --> src/main.peep:106:18
+    |
+105 |     }
+106 |     let h: i32 = if c { return 1 } else { return 2 }; //~ error[T0004]: the `never` type does not produce a value
+    |                  ^^^^^^^--------^^^^^^^^^^--------^^ every way through this leaves, so no value comes out
+    |                         |                 |
+    |                         |                 leaves here
+    |                         leaves here
+    |
+    = note: the code that would use this value can never run
+    = help: to leave, write it as a statement of its own
+
+[T0004]: the `never` type does not produce a value
+    --> src/main.peep:108:13
+    |
+107 |     //~ label: every way through this leaves, so no value comes out
+108 |     let m = match o { ?v => return v, none => return 0, }; //~ error[T0004]: the `never` type does not produce a value
+    |             ^^^^^^^^^^^^^^^^--------^^^^^^^^^^--------^^^ every way through this leaves, so no value comes out
+    |                             |                 |
+    |                             |                 leaves here
+    |                             leaves here
+    |
+    = note: the code that would use this value can never run
+    = help: to leave, write it as a statement of its own
+
+[T0004]: the `never` type does not produce a value
+    --> src/main.peep:115:18
+    |
+114 | fn ManyWays(n: i32) -> i32 {
+115 |     let s: i32 = if n < 0 { //~ error[T0004]: the `never` type does not produce a value
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+116 |         //~ note: 2 more way(s) like these are not shown
+117 |         return -1 //~ label: leaves here
+    |         --------- leaves here
+118 |     } else if n == 0 {
+119 |         return 0 //~ label: leaves here
+    |         -------- leaves here
+...
+124 |     } else {
+125 |         panic "big" //~ label: leaves here
+    |         ----------- leaves here
+126 |     };
+    | ^^^^^ every way through this leaves, so no value comes out
+    |
+    = note: the code that would use this value can never run
+    = note: 2 more way(s) like these are not shown
+    = help: to leave, write it as a statement of its own
+
+Compilation failed with 35 error(s)

@@ -31,6 +31,6 @@
 29 | fn ParametersTwice(value: i32, value: i64) -> i32 { //~ error[T0003]: `value` is already declared in this parameter list
    |                    -----       ^^^^^ declared again here
    |                    |
-   |                    ----- first declared here
+   |                    first declared here
 
 Compilation failed with 4 error(s)

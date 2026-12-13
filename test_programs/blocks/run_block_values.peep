@@ -1,0 +1,160 @@
+//@ run
+
+// A block's last expression, written without `;`, is its value; a
+// function body's is the function's result. `if`, `match` and `unsafe`
+// give values the same way, and a `match` arm may be any expression.
+struct Pair {
+    left: i32,
+    right: i32,
+}
+
+fn Double(n: i32) -> i32 {
+    n * 2
+}
+
+fn Size(n: i32) -> i32 {
+    if n < 10 {
+        1
+    } else if n < 100 {
+        2
+    } else {
+        3
+    }
+}
+
+fn Count(o: ?i32) -> i32 {
+    match o {
+        none => 0,
+        ?v => v,
+    }
+}
+
+// A way that returns gives no value; the other gives the `if`'s.
+fn Early(c: bool) -> i32 {
+    let n = if c { return 1; } else { 2 };
+    n * 10
+}
+
+// One arm leaves, the other gives the `match`'s value; a block arm needs
+// no `,`.
+fn Arms(o: ?i32) -> i32 {
+    let n = match o {
+        none => return 0,
+        ?v => {
+            v + 1
+        }
+    };
+    n
+}
+
+fn Made() -> Pair {
+    Pair::{ left = 1, right = 2 }
+}
+
+// The pair is moved out of the block that made it.
+fn Moved() -> i32 {
+    let pair = {
+        let made = Made();
+        made
+    };
+    pair.left + pair.right
+}
+
+// Assignments as arms, and a block whose last statement is one.
+fn Set(o: ?i32) -> i32 {
+    let mut x = 0;
+    match o {
+        none => x = 1,
+        ?v => x = v,
+    }
+    {
+        x += 1;
+    }
+    x
+}
+
+// A `match` giving a value, in an `if` giving one, in a block.
+fn Nested(c: bool, o: ?i32) -> i32 {
+    let n = {
+        let base = 100;
+        base + if c {
+            match o {
+                none => 1,
+                ?v => v,
+            }
+        } else {
+            0
+        }
+    };
+    n
+}
+
+fn Read(p: *i32) -> i32 {
+    unsafe { p.* }
+}
+
+const AREA: i32 = {
+    let width = 2;
+    width * 3
+};
+
+// A `let` in a constant's block keeps the temporary it borrows, as one in
+// a function does, also after an assignment.
+const KEPT: i32 = {
+    let mut r = &Double(1);
+    r = &Double(20);
+    r.*
+};
+
+// The copy for 0 stops at its `return`; the tail is not checked there.
+fn Steps(const n: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    1 + Steps(n - 1)
+}
+
+// Each copy runs only the way its constant takes.
+fn Pick(const flag: bool) -> i32 {
+    let runtime = 5;
+    const VALUE: i32 = if flag { 1 } else { runtime };
+    VALUE
+}
+
+fn Wide() -> i64 {
+    let big: i64 = 4000000000;
+    { big + 1 }
+}
+
+/// A choice with a way that gives no value gives none: its ways run for
+/// what they do.
+fn Quiet(ready: bool, o: ?i32) -> i32 {
+    let mut runs = 0;
+    o orelse { if true { runs = runs + 1 } };
+    ready || { if true { runs = runs + 10 } };
+    ready && { if true { runs = runs + 100 } };
+    runs
+}
+
+fn main() {
+    let mut x = 7;
+    println(Double(4), Size(5), Size(50), Size(500));
+    println(Count(none), Count(9));
+    println(Early(true), Early(false));
+    println(Arms(none), Arms(4));
+    println(Moved(), Set(none), Set(5));
+    println(Nested(true, none), Nested(true, 7), Nested(false, 7));
+    println(Read(@x), AREA, Wide(), KEPT);
+    println(Steps(3), Pick(true));
+    println(Quiet(false, none), Quiet(true, 3));
+    // A statement `if` with a value: the value is dropped.
+    if x > 0 { 1 } else { 2 }
+    let y = if x > 0 { x } else { 0 }
+    - 1;
+    println(y);
+    // A statement ending with a block ends there: `- Double(1)` is the next
+    // one, not a subtraction from a `void`.
+    if x > 0 { x = 8 } else { x = 9 }
+    - Double(1);
+    println(x);
+}

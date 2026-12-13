@@ -6,11 +6,11 @@
   |                                            ^^^
 
 [T0004]: operator `<` cannot be applied to `*i32`
-  --> src/main.peep:7:48
+  --> src/main.peep:7:50
   |
 6 | // Addresses compare only for equality.
 7 | fn ordering(a: *i32, b: *i32) -> bool { return a < b; } //~ error[T0004]: operator `<` cannot be applied to `*i32`
-  |                                                ^^^^^
+  |                                                - ^
 
 [T0004]: cannot take address of a temporary value
   --> src/main.peep:9:32
@@ -25,7 +25,7 @@
 12 | fn immutable() { let x = 1; let p = @x; } //~ error[T0007]: cannot take the address of immutable `x`
    |                      -               ^
    |                      |
-   |                      - declared without `mut` here
+   |                      declared without `mut` here
    |
    = help: write `let mut x`
 
@@ -35,7 +35,7 @@
 14 | fn shared(r: &i32) { let p = @r.*; } //~ error[T0007]: cannot take the address of `r.*` through shared reference `r`
    |           -                   ^^^
    |           |
-   |           - declared as a shared reference here
+   |           declared as a shared reference here
    |
    = help: make `r` a `&mut` reference
 

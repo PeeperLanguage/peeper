@@ -1,9 +1,9 @@
 [T0004]: operator `+` cannot be applied to `bool`
-    --> src/main.peep:32:12
+    --> src/main.peep:32:14
     |
  31 | fn Add<T>(a: T, b: T) -> T {
  32 |     return a + b; //~ error[T0004]: operator `+` cannot be applied to `bool`
-    |            ^^^^^
+    |            - ^
 ...
 119 |     Id(1, 2); //~ error[T0006]: `Id` takes 1 argument, but 2 were given
 120 |     Add(true, false);
@@ -21,33 +21,33 @@
     |     ------------ in `Negate<bool>`, the copy made here
 
 [T0004]: operator `<` cannot be applied to `bool`
-    --> src/main.peep:41:12
+    --> src/main.peep:41:14
     |
  40 | fn Less<T>(a: T, b: T) -> bool {
  41 |     return a < b; //~ error[T0004]: operator `<` cannot be applied to `bool`
-    |            ^^^^^
+    |            - ^
 ...
 121 |     Negate(true);
 122 |     Less(true, false);
     |     ----------------- in `Less<bool>`, the copy made here
 
 [T0004]: operator `<<` cannot be applied to `f64`
-    --> src/main.peep:45:12
+    --> src/main.peep:45:14
     |
  44 | fn Shift<T>(a: T) -> T {
  45 |     return a << 1; //~ error[T0004]: operator `<<` cannot be applied to `f64`
-    |            ^^^^^^
+    |            - ^^
 ...
 122 |     Less(true, false);
 123 |     Shift(1.5);
     |     ---------- in `Shift<f64>`, the copy made here
 
 [T0004]: operator `&&` cannot be applied to `i32`
-    --> src/main.peep:49:12
+    --> src/main.peep:49:14
     |
  48 | fn And<T>(a: T, b: T) -> bool {
  49 |     return a && b; //~ error[T0004]: operator `&&` cannot be applied to `i32`
-    |            ^^^^^^
+    |            - ^^
 ...
 123 |     Shift(1.5);
 124 |     And(1, 2);
@@ -263,7 +263,7 @@
 134 | fn Twice<T, T>(value: T) -> T { //~ error[T0003]: `T` is already declared in this function
     |          -  ^ declared again here
     |          |
-    |          - first declared here
+    |          first declared here
 
 [T0003]: `T` is already declared in this function
     --> src/main.peep:139:19
@@ -272,7 +272,7 @@
 139 | fn Named<T>(const T: type, value: T) -> T { //~ error[T0003]: `T` is already declared in this function
     |          -        ^ declared again here
     |          |
-    |          - first declared here
+    |          first declared here
 
 [T0002]: unknown name `absent`
     --> src/main.peep:157:5

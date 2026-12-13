@@ -75,6 +75,10 @@ pub struct Tables {
     /// What each declaration's check found about its text, by
     /// declaration; `None` unless the tables are an editor's (`new`).
     facts: Option<FxHashMap<Checking, Vec<Fact>>>,
+    /// The body each module constant's value was checked in, which declares
+    /// the locals its facts name; kept only while its facts are (`facts`,
+    /// `finish_module`).
+    constant_bodies: FxHashMap<DefId, thir::Body>,
     /// Outermost first. A declaration asked for again while on it depends
     /// on itself.
     stack: Vec<Frame>,
@@ -287,6 +291,7 @@ impl Tables {
             open_part_types: FxHashMap::default(),
             roots_too_deep: FxHashSet::default(),
             facts: for_editor.then(FxHashMap::default),
+            constant_bodies: FxHashMap::default(),
             stack: Vec::new(),
         }
     }

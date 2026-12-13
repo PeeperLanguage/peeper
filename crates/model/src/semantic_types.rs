@@ -77,8 +77,8 @@ pub enum Type {
     /// What a function without a result gives.
     Void,
     /// What `return`, `break`, `continue` and `panic` give, and a block
-    /// every way through which leaves: no value ever arrives, so it
-    /// converts to any type (`Conversion::FromNever`). No program writes it.
+    /// every way through which leaves: it produces no value, so it converts
+    /// to no type. No program writes it.
     Never,
     Bool,
     Integer(Integer),
@@ -368,8 +368,6 @@ pub enum Conversion {
     /// One type is open (`Types::is_open`): whether and how it converts,
     /// each copy decides.
     Undecided,
-    /// From `never` (`Type::Never`): no value arrives, so it fits any type.
-    FromNever,
     /// No conversion.
     Refused,
 }

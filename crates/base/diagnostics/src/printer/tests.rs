@@ -244,6 +244,39 @@ Compilation failed with 1 error(s)
     assert_eq!(render(&[d]), want);
 }
 
+/// A mark over several lines is drawn on its first and last: a line between
+/// shows only its own marks, and one with none is left out.
+#[test]
+fn span_over_many_lines() {
+    let file = Arc::new(SourceFile::new(
+        "a.peep",
+        "let x = {\n    one();\n    two();\n    three();\n    four();\n};\n",
+    ));
+    let block = Span::new(
+        file.text.find('{').unwrap(),
+        file.text.find('}').unwrap() + 1,
+    );
+    let d = Diagnostic::new(code("T0004", Severity::Error), "bad")
+        .label(&file, block, "the block")
+        .label(&file, span(&file, "three()"), "called here");
+    let want = "[T0004]: bad
+  --> a.peep:1:9
+  |\x20
+1 | let x = {
+  |         ^
+...
+3 |     two();
+4 |     three();
+  |     ------- called here
+5 |     four();
+6 | };
+  | ^ the block
+
+Compilation failed with 1 error(s)
+";
+    assert_eq!(render(&[d]), want);
+}
+
 /// A message that would run into the next mark drops below it, the
 /// rightmost first, so no `|` crosses a message.
 #[test]
@@ -262,45 +295,37 @@ fn marks_side_by_side() {
 1 | let n = add(width, height) + scale(depth);
   |             -----  ------          ^^^^^ expected `i32`, found `bool`
   |             |      |
-  |             |      ------ `height` is `i64`
-  |             ----- `width` is `i32`
+  |             |      `height` is `i64`
+  |             `width` is `i32`
 
 Compilation failed with 1 error(s)
 ";
     assert_eq!(render(&[d]), want);
 }
 
-/// A mark inside a longer one goes above the line; the longer one shows
-/// the word it starts with, then drops to show in full.
+/// Each message of a mark has a row: after the mark that stays beside the
+/// line, and under the `|` of one that drops.
 #[test]
-fn marks_inside_marks() {
-    let file = Arc::new(SourceFile::new(
-        "a.peep",
-        "return wrap(P::{ x = f(1), y = g(2) });\n",
-    ));
+fn marks_with_two_messages() {
+    let file = Arc::new(SourceFile::new("a.peep", "let n = add(width, height);\n"));
     let d = Diagnostic::new(code("T0001", Severity::Error), "mismatched types")
+        .label(&file, span(&file, "height"), "expected `i32`, found `i64`")
         .label(
             &file,
-            span(&file, "wrap(P::{ x = f(1), y = g(2) })"),
-            "`wrap` takes `Q`",
+            span(&file, "height"),
+            "`height` is the second argument",
         )
-        .label(
-            &file,
-            span(&file, "P::{ x = f(1), y = g(2) }"),
-            "`P` literal",
-        )
-        .label(&file, span(&file, "f(1)"), "`f` returns `bool`")
-        .label(&file, span(&file, "g(2)"), "`g` returns `u8`");
+        .label(&file, span(&file, "width"), "`width` is `i32`")
+        .label(&file, span(&file, "width"), "`width` is the first argument");
     let want = "[T0001]: mismatched types
-  --> a.peep:1:8
+  --> a.peep:1:20
   |\x20
-  |                      ---- `f` returns `bool`
-  |                      |
-  |                      ----      ---- `g` returns `u8`
-1 | return wrap(P::{ x = f(1), y = g(2) });
-  |        ^^^^ ------------------------- `P` literal
-  |        |
-  |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `wrap` takes `Q`
+1 | let n = add(width, height);
+  |             -----  ^^^^^^ expected `i32`, found `i64`
+  |             |             `height` is the second argument
+  |             |
+  |             `width` is `i32`
+  |             `width` is the first argument
 
 Compilation failed with 1 error(s)
 ";
@@ -354,6 +379,37 @@ fn color() {
     assert!(out.contains("\x1b[1;33m[W0001]\x1b[0m"), "{out:?}");
 }
 
+/// In color, each label's mark, `|` and message share one color: the
+/// primary place's is its severity's, the others take the label colors in
+/// turn.
+#[test]
+fn labels_in_color() {
+    let file = Arc::new(SourceFile::new("a.peep", "let t = d + d;\n"));
+    let d = Diagnostic::new(code("T0001", Severity::Error), "bad")
+        .label(&file, span(&file, "+"), "cannot add")
+        .label(&file, span(&file, "t"), "the result")
+        .label(&file, span(&file, "d"), "the left");
+    let mut out = Vec::new();
+    print(
+        &mut out,
+        &[d],
+        &SourceMap::new(Vec::new()),
+        Some(&no_tokens),
+    )
+    .unwrap();
+    let out = String::from_utf8(out).unwrap();
+    let [result, left, ..] = LABEL_COLORS;
+    for painted in [
+        format!("{BOLD_RED}^{RESET}{BOLD_RED} cannot add{RESET}"),
+        format!("{result}-{RESET}"),
+        format!("{result}the result{RESET}"),
+        format!("{left}|{RESET}"),
+        format!("{left}the left{RESET}"),
+    ] {
+        assert!(out.contains(&painted), "{painted:?} in {out:?}");
+    }
+}
+
 #[test]
 fn source_lines_are_highlighted_in_color() {
     let text = "fn main() {\n    let s = \"x\" + 1; // note\n}\n";
@@ -405,4 +461,312 @@ fn source_lines_are_highlighted_in_color() {
         ])
         .contains('\x1b')
     );
+}
+
+/// The text of the layout tests: lines with many places to mark.
+const MIXED: &str = "fn Mix(a: i32, b: i64, c: bool, d: &str) -> i32 {
+    let total = add(a, b) + scale(c, d) * pick(a, b, c);
+    let both = wrap(P::{ x = f(a), y = g(b) }, Q::{ z = h(c) });
+    let cross = (a + b) * (b - c);
+    if c { return a + b } else { return add(a, b) }
+    let s = sum(add(a, b), add(b, a), add(a, a), add(b, b));
+    let t = d + d;
+}
+";
+
+/// The `nth` (from 0) `text` on line `line` (from 1) of `file`.
+fn on(file: &SourceFile, line: usize, text: &str, nth: usize) -> Span {
+    let mut start = 0;
+    for _ in 1..line {
+        start += file.text[start..].find('\n').expect("a line") + 1;
+    }
+    let end = start + file.text[start..].find('\n').expect("a line");
+    let found = file.text[start..end]
+        .match_indices(text)
+        .nth(nth)
+        .expect("found")
+        .0
+        + start;
+    Span {
+        start: found as u32,
+        end: (found + text.len()) as u32,
+    }
+}
+
+/// Five marks on one line, one inside another: the primary place hangs its
+/// message from its last character, before the mark inside it.
+#[test]
+fn five_marks_on_one_line() {
+    let file = Arc::new(SourceFile::new("main.peep", MIXED));
+    let d = Diagnostic::new(code("T0001", Severity::Error), "mismatched types")
+        .label(
+            &file,
+            on(&file, 2, "scale(c, d)", 0),
+            "expected `i32`, found `bool`",
+        )
+        .label(&file, on(&file, 2, "add(a, b)", 0), "`add` gives `i64`")
+        .label(
+            &file,
+            on(&file, 2, "c, d", 0),
+            "these are `bool` and `&str`",
+        )
+        .label(
+            &file,
+            on(&file, 2, "pick(a, b, c)", 0),
+            "`pick` gives `i32`",
+        )
+        .label(&file, on(&file, 2, "total", 0), "declared here");
+    let want = "[T0001]: mismatched types
+  --> main.peep:2:29
+  |\x20
+1 | fn Mix(a: i32, b: i64, c: bool, d: &str) -> i32 {
+2 |     let total = add(a, b) + scale(c, d) * pick(a, b, c);
+  |         -----   ---------   ^^^^^^----^   ------------- `pick` gives `i32`
+  |         |       |                 |   |
+  |         |       |                 |   expected `i32`, found `bool`
+  |         |       |                 these are `bool` and `&str`
+  |         |       `add` gives `i64`
+  |         declared here
+
+Compilation failed with 1 error(s)
+";
+    assert_eq!(render(&[d]), want);
+}
+
+/// Marks three deep, side by side: each cell shows the shortest mark over
+/// it, and a mark that holds others is drawn with `~`.
+#[test]
+fn three_levels_of_marks() {
+    let file = Arc::new(SourceFile::new("main.peep", MIXED));
+    let d = Diagnostic::new(code("T0001", Severity::Error), "mismatched types")
+        .label(
+            &file,
+            on(
+                &file,
+                3,
+                "wrap(P::{ x = f(a), y = g(b) }, Q::{ z = h(c) })",
+                0,
+            ),
+            "`wrap` takes `(P, R)`",
+        )
+        .label(
+            &file,
+            on(&file, 3, "P::{ x = f(a), y = g(b) }", 0),
+            "`P` literal",
+        )
+        .label(
+            &file,
+            on(&file, 3, "Q::{ z = h(c) }", 0),
+            "this is `Q`, not `R`",
+        )
+        .label(&file, on(&file, 3, "f(a)", 0), "`f` returns `bool`")
+        .label(&file, on(&file, 3, "g(b)", 0), "`g` returns `u8`")
+        .label(&file, on(&file, 3, "h(c)", 0), "`h` returns `void`");
+    let want = "[T0001]: mismatched types
+  --> main.peep:3:16
+  |\x20
+2 |     let total = add(a, b) + scale(c, d) * pick(a, b, c);
+3 |     let both = wrap(P::{ x = f(a), y = g(b) }, Q::{ z = h(c) });
+  |                ^^^^^~~~~~~~~~----~~~~~~----~~^^~~~~~~~~~----~~^ `wrap` takes `(P, R)`
+  |                     |        |         |       |        |
+  |                     |        |         |       |        `h` returns `void`
+  |                     |        |         |       this is `Q`, not `R`
+  |                     |        |         `g` returns `u8`
+  |                     |        `f` returns `bool`
+  |                     `P` literal
+
+Compilation failed with 1 error(s)
+";
+    assert_eq!(render(&[d]), want);
+}
+
+/// Crossing marks share the row: the cells both cover show the shorter one.
+#[test]
+fn crossing_marks() {
+    let file = Arc::new(SourceFile::new("main.peep", MIXED));
+    let d = Diagnostic::new(code("T0001", Severity::Error), "operands cross")
+        .label(&file, on(&file, 4, "(a + b) * (b", 0), "first part")
+        .label(&file, on(&file, 4, "b) * (b - c)", 0), "second part");
+    let want = "[T0001]: operands cross
+  --> main.peep:4:17
+  |\x20
+3 |     let both = wrap(P::{ x = f(a), y = g(b) }, Q::{ z = h(c) });
+4 |     let cross = (a + b) * (b - c);
+  |                 ^^^^^^^^^^^^----- second part
+  |                 |
+  |                 first part
+
+Compilation failed with 1 error(s)
+";
+    assert_eq!(render(&[d]), want);
+}
+
+/// Marks on lines in a row each show under their own line, so none reads
+/// as a mark on the line before it.
+#[test]
+fn marks_on_lines_in_a_row() {
+    let file = Arc::new(SourceFile::new("main.peep", MIXED));
+    let d = Diagnostic::new(code("T0001", Severity::Error), "mismatched types")
+        .label(
+            &file,
+            on(&file, 5, "return add(a, b)", 0),
+            "this leaves with `i64`",
+        )
+        .label(&file, on(&file, 5, "add(a, b)", 0), "`add` gives `i64`")
+        .label(
+            &file,
+            on(&file, 5, "return a + b", 0),
+            "this leaves with `i64`",
+        )
+        .label(&file, on(&file, 5, "a + b", 0), "`a + b` is `i64`")
+        .label(
+            &file,
+            on(&file, 4, "(a + b) * (b - c)", 0),
+            "and this is `i64` too",
+        )
+        .label(&file, on(&file, 4, "b - c", 0), "`b - c` mixes types")
+        .label(&file, on(&file, 6, "add(b, a)", 0), "`add` gives `i64`");
+    let want = "[T0001]: mismatched types
+  --> main.peep:5:34
+  |\x20
+3 |     let both = wrap(P::{ x = f(a), y = g(b) }, Q::{ z = h(c) });
+4 |     let cross = (a + b) * (b - c);
+  |                 ~~~~~~~~~~~-----~ and this is `i64` too
+  |                            |
+  |                            `b - c` mixes types
+5 |     if c { return a + b } else { return add(a, b) }
+  |            ~~~~~~~-----          ^^^^^^^--------- `add` gives `i64`
+  |            |      |                   |
+  |            |      |                   this leaves with `i64`
+  |            |      `a + b` is `i64`
+  |            this leaves with `i64`
+6 |     let s = sum(add(a, b), add(b, a), add(a, a), add(b, b));
+  |                            --------- `add` gives `i64`
+
+Compilation failed with 1 error(s)
+";
+    assert_eq!(render(&[d]), want);
+}
+
+/// A mark with two messages inside a longer mark: both hang under its `|`,
+/// and the longer mark the row ends with writes its message after it.
+#[test]
+fn two_messages_inside_a_longer_mark() {
+    let file = Arc::new(SourceFile::new("main.peep", MIXED));
+    let d = Diagnostic::new(code("T0001", Severity::Error), "mismatched types")
+        .label(
+            &file,
+            on(
+                &file,
+                6,
+                "sum(add(a, b), add(b, a), add(a, a), add(b, b))",
+                0,
+            ),
+            "`sum` takes `i32`s",
+        )
+        .label(&file, on(&file, 6, "add(b, a)", 0), "`add` gives `i64`")
+        .label(&file, on(&file, 6, "add(b, a)", 0), "the second argument")
+        .label(&file, on(&file, 6, "add(b, b)", 0), "and the fourth");
+    let want = "[T0001]: mismatched types
+  --> main.peep:6:13
+  |\x20
+5 |     if c { return a + b } else { return add(a, b) }
+6 |     let s = sum(add(a, b), add(b, a), add(a, a), add(b, b));
+  |             ^^^^^^^^^^^^^^^---------^^^^^^^^^^^^^---------^ `sum` takes `i32`s
+  |                            |                     |
+  |                            |                     and the fourth
+  |                            `add` gives `i64`
+  |                            the second argument
+
+Compilation failed with 1 error(s)
+";
+    assert_eq!(render(&[d]), want);
+}
+
+/// A mark the shorter marks leave only spaces hangs from its own `^`, not
+/// from a cell another mark draws.
+#[test]
+fn a_longer_mark_starting_with_a_shorter_one() {
+    let file = Arc::new(SourceFile::new("main.peep", MIXED));
+    let d = Diagnostic::new(code("T0001", Severity::Error), "cannot add `&str`")
+        .label(&file, on(&file, 7, "d + d", 0), "cannot add `&str`")
+        .label(&file, on(&file, 7, "d", 0), "the left `d`")
+        .label(&file, on(&file, 7, "+", 0), "")
+        .label(&file, on(&file, 7, "d", 1), "this is `&str`")
+        .label(&file, on(&file, 7, "t", 1), "the result");
+    let want = "[T0001]: cannot add `&str`
+  --> main.peep:7:13
+  |\x20
+6 |     let s = sum(add(a, b), add(b, a), add(a, a), add(b, b));
+7 |     let t = d + d;
+  |         -   -^-^- this is `&str`
+  |         |   |  |
+  |         |   |  cannot add `&str`
+  |         |   the left `d`
+  |         the result
+
+Compilation failed with 1 error(s)
+";
+    assert_eq!(render(&[d]), want);
+}
+
+/// Marks inside a mark over two lines show under their own line.
+#[test]
+fn marks_inside_a_mark_over_two_lines() {
+    let file = Arc::new(SourceFile::new("main.peep", MIXED));
+    let d = Diagnostic::new(code("T0001", Severity::Error), "mismatched types")
+        .label(
+            &file,
+            Span {
+                start: on(&file, 5, "if c", 0).start,
+                end: on(&file, 6, "let s", 0).end,
+            },
+            "this whole part",
+        )
+        .label(&file, on(&file, 5, "add(a, b)", 0), "`add` gives `i64`")
+        .label(&file, on(&file, 6, "add(b, a)", 0), "and so does this");
+    let want = "[T0001]: mismatched types
+  --> main.peep:5:5
+  |\x20
+4 |     let cross = (a + b) * (b - c);
+5 |     if c { return a + b } else { return add(a, b) }
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^---------^^
+  |                                         |
+  |                                         `add` gives `i64`
+6 |     let s = sum(add(a, b), add(b, a), add(a, a), add(b, b));
+  | ^^^^^^^^^                  --------- and so does this
+  |     |
+  |     this whole part
+
+Compilation failed with 1 error(s)
+";
+    assert_eq!(render(&[d]), want);
+}
+
+/// Marks that touch hang from cells a space apart: the longer one from its
+/// first free character, not the cell beside the shorter one's `|`.
+#[test]
+fn touching_marks() {
+    let file = Arc::new(SourceFile::new("main.peep", MIXED));
+    let d = Diagnostic::new(code("T0037", Severity::Error), "`a` is borrowed")
+        .label(&file, on(&file, 4, "b - c", 0), "borrowed here")
+        .label(&file, on(&file, 4, "a", 0), "reference made here")
+        .label(
+            &file,
+            on(&file, 4, "(a + b)", 0),
+            "reference used later here",
+        );
+    let want = "[T0037]: `a` is borrowed
+  --> main.peep:4:28
+  |\x20
+3 |     let both = wrap(P::{ x = f(a), y = g(b) }, Q::{ z = h(c) });
+4 |     let cross = (a + b) * (b - c);
+  |                 ~-~~~~~    ^^^^^ borrowed here
+  |                  | |
+  |                  | reference used later here
+  |                  reference made here
+
+Compilation failed with 1 error(s)
+";
+    assert_eq!(render(&[d]), want);
 }

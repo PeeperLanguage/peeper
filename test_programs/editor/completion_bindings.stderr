@@ -12,7 +12,7 @@
 5 | fn main(input: bool, parameter: bool, parameter: i64) { //~ error[T0003]: `parameter` is already declared in this parameter list
   |                      ---------        ^^^^^^^^^ declared again here
   |                      |
-  |                      --------- first declared here
+  |                      first declared here
 
 [T0003]: `item` is already declared in this block
   --> src/main.peep:7:11

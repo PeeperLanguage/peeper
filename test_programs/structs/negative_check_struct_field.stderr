@@ -24,11 +24,11 @@
    |                    ^
 
 [T0004]: operator `==` cannot be applied to `Point`
-   --> src/main.peep:15:16
+   --> src/main.peep:15:18
    |
 14 |     let c = number.x; //~ error[T0004]: `i32` has no fields
 15 |     let same = p == p; //~ error[T0004]: operator `==` cannot be applied to `Point`
-   |                ^^^^^^
+   |                - ^^
    |
    = note: `Point` does not define `==`
 

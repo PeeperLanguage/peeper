@@ -96,7 +96,7 @@ impl Lowering<'_> {
                     op: op @ (operators::BinaryOp::LogicalAnd | operators::BinaryOp::LogicalOr),
                     left,
                     right,
-                } => self.lower_short_circuit(*op, *left, *right, span)?,
+                } => self.lower_short_circuit(*op, *left, *right, ty, span)?,
                 thir::ExprKind::Binary {
                     op: op @ (operators::BinaryOp::EqualTo | operators::BinaryOp::NotEqualTo),
                     left,
@@ -146,8 +146,17 @@ impl Lowering<'_> {
                     let (size, _) = layout::layout(self.types, addressed_type);
                     Value::Register(self.emit(mir::InstructionKind::Address { place, size }, span))
                 }
-                thir::ExprKind::Block(block) => {
-                    self.lower_block(*block, self.declared.len())?;
+                thir::ExprKind::Block(_) | thir::ExprKind::If { .. } if ty.gives_no_value() => {
+                    self.lower_block_or_if(expression, None)?;
+                    Value::Nothing
+                }
+                thir::ExprKind::Block(_) | thir::ExprKind::If { .. } => {
+                    let result = mir::Place::whole(self.temporary(ty, span));
+                    self.lower_block_or_if(expression, Some(result.clone()))?;
+                    self.read(result, ty, span)
+                }
+                thir::ExprKind::Assign { target, op, value } => {
+                    self.lower_assign(*target, *op, *value, span)?;
                     Value::Nothing
                 }
                 thir::ExprKind::Return(value) => {
@@ -449,18 +458,14 @@ impl Lowering<'_> {
                 thir::ExprKind::Variable(variable) => {
                     break mir::Place::whole(self.slot_of(variable));
                 }
-                thir::ExprKind::Temporary {
-                    variable,
-                    value,
-                    kept_by,
-                } => {
+                thir::ExprKind::Temporary { variable, value } => {
                     let span = self.thir.exprs.span(outer);
                     let ty = self.types.real(self.thir.exprs[value].ty);
                     let value = self.lower_expr(value)?;
                     let temporary = self.slot_of(variable);
                     self.put(mir::Place::whole(temporary), value, ty, span);
                     // A kept one is in `declared` with its variable (`declare`).
-                    if kept_by.is_none() {
+                    if self.thir.variables[variable].kept_by.is_none() {
                         self.declared.push(temporary); // until its statement ends
                     }
                     break mir::Place::whole(temporary);
@@ -938,13 +943,6 @@ impl Lowering<'_> {
         span: Span,
     ) -> Option<Value> {
         let from = self.types.real(self.thir.exprs[value].ty);
-        if from == semantic_types::TypeId::NEVER {
-            // No value arrives: what reads one follows in a block nothing
-            // reaches, so a slot never set stands in for it.
-            self.lower_expr(value)?;
-            let stand_in = self.temporary(to, span);
-            return Some(self.read(mir::Place::whole(stand_in), to, span));
-        }
         let operand = self.lower_expr(value)?.register();
         let converted = match (&self.types[from], &self.types[to]) {
             (&semantic_types::Type::Integer(from), &semantic_types::Type::Integer(to)) => {
@@ -1035,6 +1033,9 @@ impl Lowering<'_> {
                 thir::ExprKind::Range { .. } => self.lower_range(expression, place),
                 thir::ExprKind::ArrayLiteral(parts) => {
                     self.lower_array_literal(*parts, ty, place, span)
+                }
+                thir::ExprKind::Block(_) | thir::ExprKind::If { .. } => {
+                    self.lower_block_or_if(expression, Some(place))
                 }
                 thir::ExprKind::Call {
                     callee,
@@ -1336,7 +1337,8 @@ impl Lowering<'_> {
     }
 
     /// `value orelse fallback`, of the type `ty`: `holds`, then `value` when
-    /// it is true, or else `fallback`, run only then.
+    /// it is true and the choice gives a value, or else `fallback`, run only
+    /// then.
     fn lower_or_else(
         &mut self,
         holds: Id<thir::Expr>,
@@ -1352,7 +1354,8 @@ impl Lowering<'_> {
         );
         // What `holds` stores in its temporary, `value` reads again.
         let holds = self.lower_expr(holds)?.register();
-        let result = mir::Place::whole(self.temporary(ty, span));
+        // A choice that gives no value has no place for one.
+        let result = (!ty.gives_no_value()).then(|| mir::Place::whole(self.temporary(ty, span)));
         let held_block = self.new_block(value_span);
         let fallback_block = self.new_block(fallback_span);
         let join = self.new_block(span);
@@ -1363,46 +1366,149 @@ impl Lowering<'_> {
             otherwise: fallback_block,
         });
         self.block = held_block;
-        let held = self.lower_expr(value)?;
-        self.put(result.clone(), held, ty, value_span);
+        if let Some(result) = &result {
+            let held = self.lower_expr(value)?;
+            self.put(result.clone(), held, ty, value_span);
+        }
         self.finish(mir::Terminator::Jump(join));
         self.block = fallback_block;
         // The fallback's temporaries end with it, as it may not run.
         let temporaries = self.declared.len();
-        if let Some(fallback) = self.lower_branch(fallback)? {
+        if let Some(fallback) = self.lower_branch(fallback)?
+            && let Some(result) = &result
+        {
             self.put(result.clone(), fallback, ty, fallback_span);
         }
         self.close_scopes(temporaries, fallback_span);
         self.finish(mir::Terminator::Jump(join));
         self.block = join;
-        Some(self.read(result, ty, span))
+        Some(match result {
+            Some(result) => self.read(result, ty, span),
+            None => Value::Nothing,
+        })
     }
 
     /// The value of `branch`, one way of a choice; `None` inside when it
-    /// never arrives, a value of type `never` such as a `return`, which is
-    /// lowered without its conversion, so the way stores nothing.
-    fn lower_branch(&mut self, branch: Id<thir::Expr>) -> Option<Option<Value>> {
-        if let thir::ExprKind::Convert(value) = self.thir.exprs[branch].kind
-            && self.thir.exprs[value].ty == semantic_types::TypeId::NEVER
-        {
-            self.lower_expr(value)?;
-            return Some(None);
-        }
-        self.lower_expr(branch).map(Some)
+    /// never arrives, as a `return`, so the way stores nothing.
+    pub(super) fn lower_branch(&mut self, branch: Id<thir::Expr>) -> Option<Option<Value>> {
+        let value = self.lower_expr(branch)?;
+        Some((!self.thir.never_arrives(branch)).then_some(value))
     }
 
-    /// `left && right` or `left || right`: `right` runs only when `left`
-    /// does not decide the result, and a hidden byte holds the result where
-    /// both meet.
+    /// `value`, a block or an `if`, whose every way stores its own value
+    /// `into` the place given, if any, so nested ones need no copy.
+    fn lower_block_or_if(&mut self, value: Id<thir::Expr>, into: Option<mir::Place>) -> Option<()> {
+        match self.thir.exprs[value].kind {
+            thir::ExprKind::Block(block) => self.lower_block(block, self.declared.len(), into),
+            thir::ExprKind::If {
+                condition,
+                then,
+                otherwise,
+            } => self.lower_if(
+                condition,
+                then,
+                otherwise,
+                into,
+                self.thir.exprs.span(value),
+            ),
+            _ => unreachable!("only a block or an `if` is lowered here"),
+        }
+    }
+
+    /// `if condition then else otherwise`, at `span`: each way stores its
+    /// value `into` the place given, if any.
+    fn lower_if(
+        &mut self,
+        condition: Id<thir::Expr>,
+        then: Id<thir::Block>,
+        otherwise: Option<Id<thir::Expr>>,
+        into: Option<mir::Place>,
+        span: Span,
+    ) -> Option<()> {
+        let condition_span = self.thir.exprs.span(condition);
+        let temporaries = self.declared.len();
+        let condition = self.lower_expr(condition)?.register();
+        // A `bool` holds no reference, so the condition's temporaries end
+        // before either way.
+        self.close_scopes(temporaries, condition_span);
+        let then_block = self.new_block(self.thir.blocks.span(then));
+        let else_block = otherwise.map(|otherwise| self.new_block(self.thir.exprs.span(otherwise)));
+        let join = self.new_block(span);
+        self.finish(mir::Terminator::Branch {
+            condition,
+            span: condition_span,
+            then: then_block,
+            otherwise: else_block.unwrap_or(join),
+        });
+        self.block = then_block;
+        self.lower_block(then, self.declared.len(), into.clone())?;
+        self.finish(mir::Terminator::Jump(join));
+        if let (Some(else_block), Some(otherwise)) = (else_block, otherwise) {
+            self.block = else_block;
+            let otherwise_span = self.thir.exprs.span(otherwise);
+            // Its temporaries end with it, as it may not run.
+            let temporaries = self.declared.len();
+            match into {
+                Some(place) if !self.thir.never_arrives(otherwise) => {
+                    self.lower_store(otherwise, place, otherwise_span)?;
+                }
+                _ => {
+                    self.lower_branch(otherwise)?;
+                }
+            }
+            self.close_scopes(temporaries, otherwise_span);
+            self.finish(mir::Terminator::Jump(join));
+        }
+        self.block = join;
+        Some(())
+    }
+
+    /// `target = value` or `target op= value`, at `span`.
+    fn lower_assign(
+        &mut self,
+        target: Id<thir::Expr>,
+        op: Option<operators::BinaryOp>,
+        value: Id<thir::Expr>,
+        span: Span,
+    ) -> Option<()> {
+        let right_type = self.types.real(self.thir.exprs[value].ty);
+        let value = self.lower_expr(value)?;
+        // The value is read before the target's code runs.
+        let value = self.settled(value, right_type, self.thir.has_call(target), span);
+        let place = self.place_of(target, false)?;
+        let (ty, value) = if let Some(op) = op {
+            let left_type = self.types.real(self.thir.exprs[target].ty);
+            let left = self.read(place.clone(), left_type, self.thir.exprs.span(target));
+            let result = self.binary(
+                op,
+                left_type,
+                right_type,
+                left.register(),
+                value.register(),
+                span,
+            );
+            (left_type, Value::Register(result))
+        } else {
+            (right_type, value)
+        };
+        self.put(place, value, ty, span);
+        Some(())
+    }
+
+    /// `left && right` or `left || right`, of the type `ty`: `right` runs
+    /// only when `left` does not decide the result, and a hidden byte holds
+    /// the result where both meet, when it gives one.
     fn lower_short_circuit(
         &mut self,
         op: operators::BinaryOp,
         left: Id<thir::Expr>,
         right: Id<thir::Expr>,
+        ty: semantic_types::TypeId,
         span: Span,
     ) -> Option<Value> {
         let (left_span, right_span) = (self.thir.exprs.span(left), self.thir.exprs.span(right));
-        let result = self.register_slot(mir::Class::I8, span);
+        // A choice that gives no value has no place for one.
+        let result = (!ty.gives_no_value()).then(|| self.register_slot(mir::Class::I8, span));
         // Each side's temporaries end with it: a `bool` holds no reference,
         // and `right` may not run.
         let temporaries = self.declared.len();
@@ -1413,7 +1519,9 @@ impl Lowering<'_> {
             mir::Class::I8,
             u64::from(op == operators::BinaryOp::LogicalOr),
         );
-        self.store(mir::Class::I8, mir::Place::whole(result), decided, span);
+        if let Some(result) = result {
+            self.store(mir::Class::I8, mir::Place::whole(result), decided, span);
+        }
         let right_block = self.new_block(right_span);
         let join = self.new_block(span);
         let (then, otherwise) = match op {
@@ -1427,17 +1535,20 @@ impl Lowering<'_> {
             otherwise,
         });
         self.block = right_block;
-        if let Some(right) = self.lower_branch(right)? {
+        if let Some(right) = self.lower_branch(right)?
+            && let Some(result) = result
+        {
             let right = right.register();
             self.store(mir::Class::I8, mir::Place::whole(result), right, span);
         }
         self.close_scopes(temporaries, right_span);
         self.finish(mir::Terminator::Jump(join));
         self.block = join;
-        Some(Value::Register(self.load(
-            mir::Class::I8,
-            mir::Place::whole(result),
-            span,
-        )))
+        Some(match result {
+            Some(result) => {
+                Value::Register(self.load(mir::Class::I8, mir::Place::whole(result), span))
+            }
+            None => Value::Nothing,
+        })
     }
 }

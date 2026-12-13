@@ -47,7 +47,7 @@
 25 |     let p = &x;
    |             -- reference made here
 26 |     x += 1; //~ error[T0037]: `x` is changed while a reference to it is still in use
-   |     ^^^^^^^ changed here
+   |     ^^^^^^ changed here
 27 |     println(p.*);
    |             --- reference used later here
 
@@ -63,11 +63,11 @@
 32 |     x += true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 
 [T0004]: operator `+` cannot be applied to `bool`
-   --> src/main.peep:37:5
+   --> src/main.peep:37:7
    |
 36 |     let mut x = true;
 37 |     x += true; //~ error[T0004]: operator `+` cannot be applied to `bool`
-   |     ^^^^^^^^^^
+   |     - ^^
 
 [T0004]: division by zero
    --> src/main.peep:42:10

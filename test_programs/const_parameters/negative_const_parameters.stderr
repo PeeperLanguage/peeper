@@ -69,11 +69,11 @@
    |                    ^^^^^^^^^^^^^
 
 [T0004]: operator `+` cannot be applied to `bool`
-   --> src/main.peep:40:12
+   --> src/main.peep:40:18
    |
 39 | fn Double(const T: type, value: T) -> T {
 40 |     return value + value; //~ error[T0004]: operator `+` cannot be applied to `bool`
-   |            ^^^^^^^^^^^^^
+   |            ----- ^
 ...
 60 |     let n: &Named = &b; //~ error[T0001]: `Box` does not implement `Named`: its `Name` takes a type or `const` parameter, so it is not one function an interface reference can call
 61 |     println(Double(i32, 2), Double(bool, true)); //~ label: in `Double<bool>`, the copy made here

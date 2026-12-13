@@ -32,7 +32,7 @@
 34 |     println(s.retire(), s.area()); //~ error[T0034]: `s` is used after it was moved
    |             -           ^ `s` is used here
    |             |
-   |             - `s` is moved here
+   |             `s` is moved here
    |
    = note: a value moves when used by value, unless its type copies
    = help: set `s` again before this use, or stop moving it
@@ -57,7 +57,7 @@
 45 |     println(s.retire(), view.area()); //~ error[T0037]: `s` is moved while a reference to it is still in use
    |             ^           ---- reference used later here
    |             |
-   |             ^ moved here
+   |             moved here
 
 [T0004]: `retire` takes `self` whole, so it cannot be called through `&Shape`
    --> src/main.peep:51:18
@@ -121,7 +121,7 @@
     |
 102 | fn set_through(h: &mut Holder) {
 103 |     h.shape = Square::{ side = 2 }; //~ error[T0036]: stores a reference to a temporary value in what `h` points to, which outlives it
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0037]: a temporary value is changed while a `&mut` reference to it is still in use
     --> src/main.peep:109:18

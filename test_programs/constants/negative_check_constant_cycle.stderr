@@ -4,7 +4,7 @@
 1 | const First = Second + 1; //~ error[T0013]: `First` depends on itself
   |       ^^^^^   ------ `First` uses `Second`
   |       |
-  |       ^^^^^ `First` is defined here
+  |       `First` is defined here
 ...
 3 | //~ label: `First` uses `Second`
 4 | const Second = First; //~ label: `Second` uses `First`, closing the cycle

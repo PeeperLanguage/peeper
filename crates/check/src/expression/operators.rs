@@ -144,7 +144,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         Expr { ty: result, kind }
     }
 
-    /// `left op right`, written at `span`. The operation has the left
+    /// `left op right`, with `op` written at `op_span`. The operation has the left
     /// operand's type, and the right operand is converted to it, except that a
     /// shift count keeps its own integer type. The left operand takes the type
     /// the whole expression is expected to have, unless the operator gives a
@@ -153,9 +153,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(super) fn check_binary(
         &mut self,
         op: BinaryOp,
+        op_span: Span,
         left_operand: Id<ast::Expr>,
         right_operand: Id<ast::Expr>,
-        span: Span,
         expected: Option<TypeId>,
     ) -> Expr {
         let tree = &self.checker.module().ast;
@@ -178,7 +178,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             && matches!(tree.exprs[left_operand], ast::Expr::None)
             && !matches!(tree.exprs[right_operand], ast::Expr::None)
         {
-            return self.check_binary(op, right_operand, left_operand, span, expected);
+            return self.check_binary(op, op_span, right_operand, left_operand, expected);
         }
         let left = self.check_expr(left_operand, if comparison { None } else { expected });
         // Comparing with `none` reads only whether a value is held, so the
@@ -219,15 +219,21 @@ impl builder::ThirBuilder<'_, '_, '_> {
             );
         let in_constant = self.in_constant;
         self.in_constant = in_constant && !skips_right;
-        let right = self.check_binary_right(op, left.ty, left_operand, right_operand, span);
+        let right = self.check_binary_right(op, left.ty, left_operand, right_operand, op_span);
         self.in_constant = in_constant;
         let Some(right) = right else {
             return Expr::INVALID;
         };
-        if skips_right {
+        let ty = if comparison {
+            TypeId::BOOL
+        } else if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) {
+            self.choice_type([left.ty, right.ty], Some(left.ty))
+        } else {
+            left.ty
+        };
+        if skips_right && ty == left.ty {
             return left;
         }
-        let ty = if comparison { TypeId::BOOL } else { left.ty };
         // An offset of `none` is an address, which cannot be folded. Values
         // made of parts, and text, are compared when the program runs, part
         // by part, as `==` compares each part's type: a float part is not
@@ -271,8 +277,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         left: TypeId,
         left_operand: Id<ast::Expr>,
         right_operand: Id<ast::Expr>,
-        span: Span,
+        op_span: Span,
     ) -> Option<Expr> {
+        let left_span = self.checker.module().ast.exprs.span(left_operand);
         let left_type = self.checker.tables.types[left].clone();
         let shift = matches!(op, BinaryOp::ShiftLeft | BinaryOp::ShiftRight);
         // `rawptr + usize` is the address that many bytes further on.
@@ -298,6 +305,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
             // not known either: a `none` there needs none.
             let unknown = (left == TypeId::INVALID).then_some(TypeId::INVALID);
             self.check_expr(right_operand, unknown)
+        } else if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) {
+            // It runs only when the left one does not decide: a way of a
+            // choice, as an `if`'s.
+            self.check_way(right_operand, &mut Some(left))
         } else {
             let right_type = if pointer_offset {
                 self.checker.tables.types.usize
@@ -337,7 +348,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         // An error in the right operand does not make the left one fit.
         if !left_fits {
-            let mut diagnostic = self.invalid_operand(op.symbol(), left, left_operand, span, fits);
+            let declaration = self.checker.current_declaration();
+            let mut diagnostic = self
+                .invalid_operand(op.symbol(), left, left_operand, op_span, fits)
+                .label(declaration, left_span, "");
             if equality {
                 diagnostic = self.explain_uncompared(diagnostic, left);
             }
@@ -375,8 +389,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         Some(right)
     }
 
-    /// The error for `op` in the expression at `span` applied to `operand`
-    /// of the type `ty`, which `fits` rejects.
+    /// The error for `op`, marked at `span`, applied to `operand` of the
+    /// type `ty`, which `fits` rejects.
     fn invalid_operand(
         &self,
         op: &str,
@@ -583,20 +597,12 @@ mod tests {
                     }";
         let (_, reported) = testing::bodies(text);
         let expected = testing::reported(&[
-            (
-                "T0004",
-                "operator `==` cannot be applied to `&P`",
-                "&p == &p",
-            ),
-            (
-                "T0004",
-                "operator `==` cannot be applied to `?P`",
-                "maybe == maybe",
-            ),
+            ("T0004", "operator `==` cannot be applied to `&P`", "=="),
+            ("T0004", "operator `==` cannot be applied to `?P`", "=="),
             (
                 "T0004",
                 "operator `!=` cannot be applied to `[1](i32, P)`",
-                "rows != rows",
+                "!=",
             ),
             (
                 "T0001",
@@ -606,12 +612,12 @@ mod tests {
             (
                 "T0004",
                 "operator `==` cannot be applied to `(P, i32)`",
-                "(p, 1) == (p, true)",
+                "==",
             ),
             (
                 "T0004",
                 "operator `<` cannot be applied to `(i32, i32)`",
-                "(1, 2) < (1, 2)",
+                "<",
             ),
         ]);
         assert_eq!(reported, expected);

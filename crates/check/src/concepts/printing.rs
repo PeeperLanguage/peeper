@@ -112,13 +112,21 @@ fn print_value(
             );
             let then = builder.add_block(span, |_| vec![print_true]);
             let else_block = builder.add_block(span, |_| vec![print_false]);
-            let otherwise = builder.body.add(thir::Stmt::Block(else_block), span);
-            let choice = thir::Stmt::If {
-                condition: value,
-                then,
-                otherwise: Some(otherwise),
+            let void = semantic_types::TypeId::VOID;
+            let otherwise = thir::Expr {
+                ty: void,
+                kind: thir::ExprKind::Block(else_block),
             };
-            statements.push(builder.body.add(choice, span));
+            let choice = thir::Expr {
+                ty: void,
+                kind: thir::ExprKind::If {
+                    condition: value,
+                    then,
+                    otherwise: Some(builder.body.add(otherwise, span)),
+                },
+            };
+            let choice = builder.body.add(choice, span);
+            statements.push(builder.body.add(thir::Stmt::Expression(choice), span));
         }
         semantic_types::Type::CString => {
             let arguments = vec![read(builder)];
