@@ -1,0 +1,18 @@
+//@ run
+
+fn Values(const n: i32) -> (i32, i32, i32) {
+    const TAIL: i32 = { n };
+    const STATEMENT: i32 = {
+        let value = n;
+        value
+    };
+    const BRANCH: i32 = if true { n } else { 0 };
+    (TAIL, STATEMENT, BRANCH)
+}
+
+fn main() {
+    let first = Values(7);
+    let second = Values(9);
+    println(first.0, first.1, first.2);
+    println(second.0, second.1, second.2);
+}

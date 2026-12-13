@@ -333,6 +333,30 @@ Compilation failed with 1 error(s)
 }
 
 #[test]
+fn fully_covered_mark_keeps_its_range_and_message() {
+    let file = Arc::new(SourceFile::new("a.peep", "abcd\n"));
+    let d = Diagnostic::new(code("T0001", Severity::Error), "overlap")
+        .label(&file, span(&file, "abcd"), "whole expression")
+        .label(&file, span(&file, "a"), "left part")
+        .label(&file, span(&file, "bcd"), "right part");
+    let got = render(&[d]);
+    assert!(got.contains("^^^^ whole expression"), "{got}");
+    assert!(got.contains("left part"), "{got}");
+    assert!(got.contains("right part"), "{got}");
+}
+
+#[test]
+fn different_source_spans_with_the_same_last_line_remain_distinct() {
+    let file = Arc::new(SourceFile::new("a.peep", "abc\ndef\n"));
+    let d = Diagnostic::new(code("T0001", Severity::Error), "overlap")
+        .label(&file, span(&file, "abc\nde"), "outer span")
+        .label(&file, span(&file, "c\nde"), "inner span");
+    let got = render(&[d]);
+    assert!(got.contains("^^ outer span"), "{got}");
+    assert!(got.contains("-- inner span"), "{got}");
+}
+
+#[test]
 fn never_fails_on_bad_spans() {
     let file = Arc::new(SourceFile::new("a.peep", "x\n"));
     let fix = Fix {
@@ -379,9 +403,7 @@ fn color() {
     assert!(out.contains("\x1b[1;33m[W0001]\x1b[0m"), "{out:?}");
 }
 
-/// In color, each label's mark, `|` and message share one color: the
-/// primary place's is its severity's, the others take the label colors in
-/// turn.
+/// Label marks and pipes use color; explanations use the terminal foreground.
 #[test]
 fn labels_in_color() {
     let file = Arc::new(SourceFile::new("a.peep", "let t = d + d;\n"));
@@ -400,11 +422,11 @@ fn labels_in_color() {
     let out = String::from_utf8(out).unwrap();
     let [result, left, ..] = LABEL_COLORS;
     for painted in [
-        format!("{BOLD_RED}^{RESET}{BOLD_RED} cannot add{RESET}"),
+        format!("{BOLD_RED}^{RESET} cannot add\n"),
         format!("{result}-{RESET}"),
-        format!("{result}the result{RESET}"),
+        "the result\n".to_owned(),
         format!("{left}|{RESET}"),
-        format!("{left}the left{RESET}"),
+        "the left\n".to_owned(),
     ] {
         assert!(out.contains(&painted), "{painted:?} in {out:?}");
     }
@@ -580,7 +602,7 @@ Compilation failed with 1 error(s)
     assert_eq!(render(&[d]), want);
 }
 
-/// Crossing marks share the row: the cells both cover show the shorter one.
+/// Crossing marks have separate rows so neither loses its endpoint.
 #[test]
 fn crossing_marks() {
     let file = Arc::new(SourceFile::new("main.peep", MIXED));
@@ -592,9 +614,8 @@ fn crossing_marks() {
   |\x20
 3 |     let both = wrap(P::{ x = f(a), y = g(b) }, Q::{ z = h(c) });
 4 |     let cross = (a + b) * (b - c);
-  |                 ^^^^^^^^^^^^----- second part
-  |                 |
-  |                 first part
+  |                 ^^^^^^^^^^^^ first part
+  |                      ------------ second part
 
 Compilation failed with 1 error(s)
 ";
@@ -635,11 +656,12 @@ fn marks_on_lines_in_a_row() {
   |                            |
   |                            `b - c` mixes types
 5 |     if c { return a + b } else { return add(a, b) }
-  |            ~~~~~~~-----          ^^^^^^^--------- `add` gives `i64`
-  |            |      |                   |
-  |            |      |                   this leaves with `i64`
-  |            |      `a + b` is `i64`
+  |            ------------          ^^^^^^^^^^^^^^^^ this leaves with `i64`
+  |            |
   |            this leaves with `i64`
+  |                   -----                 --------- `add` gives `i64`
+  |                   |
+  |                   `a + b` is `i64`
 6 |     let s = sum(add(a, b), add(b, a), add(a, a), add(b, b));
   |                            --------- `add` gives `i64`
 
@@ -683,8 +705,7 @@ Compilation failed with 1 error(s)
     assert_eq!(render(&[d]), want);
 }
 
-/// A mark the shorter marks leave only spaces hangs from its own `^`, not
-/// from a cell another mark draws.
+/// A mark keeps its endpoints when shorter marks start or end at them.
 #[test]
 fn a_longer_mark_starting_with_a_shorter_one() {
     let file = Arc::new(SourceFile::new("main.peep", MIXED));
@@ -699,11 +720,12 @@ fn a_longer_mark_starting_with_a_shorter_one() {
   |\x20
 6 |     let s = sum(add(a, b), add(b, a), add(a, a), add(b, b));
 7 |     let t = d + d;
-  |         -   -^-^- this is `&str`
-  |         |   |  |
-  |         |   |  cannot add `&str`
-  |         |   the left `d`
+  |         -   ^^-^^ cannot add `&str`
+  |         |
   |         the result
+  |             -   - this is `&str`
+  |             |
+  |             the left `d`
 
 Compilation failed with 1 error(s)
 ";

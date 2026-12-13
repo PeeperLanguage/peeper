@@ -37,12 +37,19 @@ fn match_expression(p: &mut Parser) -> Id<ast::Expr> {
         while pattern::starts_pattern(p.tok().kind) {
             let arm_start = p.tok().span.start;
             let pattern = match_pattern(p);
-            let block_ending = p.at_block_ending();
-            let body = p.expr(if block_ending {
-                operators::Precedence::Call
+            let (body, block_ending) = if p.at_block_ending() {
+                let block = p.expr(operators::Precedence::Call);
+                // A token that could start another pattern ends the arm.
+                // Parentheses let it belong to the arm's value instead.
+                let body = if pattern::starts_pattern(p.tok().kind) {
+                    block
+                } else {
+                    p.expr_rest(block, operators::Precedence::Lowest)
+                };
+                (body, body == block)
             } else {
-                operators::Precedence::Lowest
-            });
+                (p.expr(operators::Precedence::Lowest), false)
+            };
             read.push(p.add(arm_start, ast::MatchArm { pattern, body }).into());
             if p.at(TokenKind::Comma) {
                 p.next();

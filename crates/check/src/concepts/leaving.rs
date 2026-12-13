@@ -63,13 +63,36 @@ pub(crate) fn check_return(
 
 /// Reports `value`, returned, when it is `@place` of the function's own
 /// storage, gone once it returns.
-/// shortcut: only a written `@x`; an address kept in a variable or a field
+/// Follows result-producing blocks and branches.
+/// shortcut: an address kept in a variable or a field
 /// first (`let p = @x; return p;`) is missed. Track where addresses flow in
 /// MIR, as loans do, when that is decided.
 pub(crate) fn report_local_address(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
 ) {
+    let body = &*builder.body;
+    match body.exprs[value].kind {
+        thir::ExprKind::Block(block) => {
+            if let Some(tail) = body.blocks[block].tail {
+                source::grow_stack(|| report_local_address(builder, tail));
+            }
+            return;
+        }
+        thir::ExprKind::If {
+            then, otherwise, ..
+        } => {
+            let tail = body.blocks[then].tail;
+            source::grow_stack(|| {
+                for result in tail.into_iter().chain(otherwise) {
+                    report_local_address(builder, result);
+                }
+            });
+            return;
+        }
+        _ => {}
+    }
+
     if let thir::ExprKind::Address(place) = builder.body.exprs[value].kind
         && let (start, None) = builder.place_root(place)
         && let thir::ExprKind::Variable(variable) = builder.body.exprs[start].kind
@@ -232,17 +255,31 @@ fn leaving_places(body: &thir::Body, kind: &thir::ExprKind, span: Span, places: 
         thir::ExprKind::Block(block) => block,
         _ => return places.push(span),
     };
-    let thir::Block {
-        statements, tail, ..
-    } = body.blocks[block];
-    let last = tail.or_else(|| {
-        let last = body.children.lists.items(statements).last()?;
-        match body.stmts[last] {
-            thir::Stmt::Expression(value) => Some(value),
-            _ => None,
-        }
-    });
-    if let Some(last) = last {
-        leaving_places(body, &body.exprs[last].kind, body.exprs.span(last), places);
+    if let Some(leaving) = block_exit(body, block).or(body.blocks[block].tail) {
+        leaving_places(
+            body,
+            &body.exprs[leaving].kind,
+            body.exprs.span(leaving),
+            places,
+        );
+    }
+}
+
+/// The first statement that necessarily leaves `block`, before its tail.
+pub(crate) fn block_exit(body: &thir::Body, block: Id<thir::Block>) -> Option<Id<thir::Expr>> {
+    body.children
+        .lists
+        .items(body.blocks[block].statements)
+        .find_map(|statement| statement_exit(body, statement))
+}
+
+/// An expression statement that cannot reach the next statement.
+pub(crate) fn statement_exit(
+    body: &thir::Body,
+    statement: Id<thir::Stmt>,
+) -> Option<Id<thir::Expr>> {
+    match body.stmts[statement] {
+        thir::Stmt::Expression(value) if body.never_arrives(value) => Some(value),
+        _ => None,
     }
 }

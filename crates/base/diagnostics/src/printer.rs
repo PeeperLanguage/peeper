@@ -134,6 +134,7 @@ struct Printer<'a> {
 /// The part of one source line a label covers, in 1-based character columns;
 /// `end` is 0 when the label runs on past the end of the line.
 struct Mark<'a> {
+    span: Span,
     start: usize,
     end: usize,
     label: usize, // its first label's place in the diagnostic: 0 is the primary one
@@ -276,8 +277,7 @@ impl Printer<'_> {
         }
     }
 
-    /// Writes one row of marks, `|`s and messages, left to right, each in
-    /// its label's color.
+    /// Writes one row left to right, with colored marks and plain messages.
     fn write_strokes(&mut self, row: &[Stroke], severity: Severity) {
         self.write_blank_gutter();
         let mut cell = 0;
@@ -297,10 +297,11 @@ impl Printer<'_> {
             }
             // A message follows its mark after a space; with no mark, it
             // starts at the mark's cell.
-            match stroke.message {
-                Some(message) if stroke.length > 0 => self.paint(color, format_args!(" {message}")),
-                Some(message) => self.paint(color, message),
-                None => {}
+            if let Some(message) = stroke.message {
+                if stroke.length > 0 {
+                    self.out.push(' ');
+                }
+                self.out.push_str(message);
             }
             cell = stroke.cell + stroke.length;
         }

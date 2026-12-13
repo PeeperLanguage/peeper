@@ -132,4 +132,14 @@
 56 |     return @kept; //~ error[T0036]: returns a pointer to `kept`, which is gone once the function returns
    |            ^^^^^
 
-Compilation failed with 16 error(s)
+[T0036]: returns a pointer to `local`, which is gone once the function returns
+   --> src/main.peep:62:9
+   |
+59 | fn choice_escape(flag: bool, other: *i32) -> *i32 {
+60 |     let mut local = 1; //~ label: declared here
+   |             ----- declared here
+61 |     if flag {
+62 |         @local //~ error[T0036]: returns a pointer to `local`, which is gone once the function returns
+   |         ^^^^^^
+
+Compilation failed with 17 error(s)

@@ -3,10 +3,10 @@
    |
 29 |     let mut s = long;
 30 |     return s[2][Repoint(&mut s, short)]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
-   |            ----~~~~~~~~~^^^^^^~~~~~~~~~ reference used later here
-   |            |            |
-   |            |            borrowed as `&mut` here
+   |            ----         ^^^^^^ borrowed as `&mut` here
+   |            |
    |            reference made here
+   |            ---------------------------- reference used later here
    |
    = note: a `&mut` argument takes hold when the call starts
 
@@ -51,10 +51,10 @@
    |
 55 |     let mut t = table;
 56 |     return t.rows[1][Shrink(&mut t, short)]; //~ error[T0037]: `t` is borrowed as `&mut` while a reference to it is still in use
-   |            ---------~~~~~~~~^^^^^^~~~~~~~~~ reference used later here
-   |            |                |
-   |            |                borrowed as `&mut` here
+   |            ---------        ^^^^^^ borrowed as `&mut` here
+   |            |
    |            reference made here
+   |            -------------------------------- reference used later here
    |
    = note: a `&mut` argument takes hold when the call starts
 
