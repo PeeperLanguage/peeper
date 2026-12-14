@@ -1,0 +1,16 @@
+== main.peep:2:7 references
+src/main.peep:1:18
+src/main.peep:2:7
+src/main.peep:6:10
+== main.peep:2:18 hover
+```peeper
+const limit: i32
+```
+
+---
+
+*in* `unknown_where_bound:main` *· line 1*
+== main.peep:2:18 rename input
+src/main.peep:1:32
+src/main.peep:2:18
+src/main.peep:6:14

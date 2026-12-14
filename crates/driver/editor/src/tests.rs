@@ -195,6 +195,34 @@ where n: Above(0), n: Above({ let threshold = 0; threshold })
     assert!(names.items.iter().any(|item| item.name == "threshold"));
 }
 
+#[test]
+fn a_bad_bound_still_resolves_its_subject_and_arguments() {
+    let text = "struct Point { x: i32 }
+iface Shape { fn area(&self) -> i32 }
+fn Keep<T>(const n: i32) -> i32
+where
+    T: Missing({ let limit = n; limit }, Box::<T>),
+    T: Point(n),
+    T: Shape(n)
+{ n }
+struct Box<T> { value: T }";
+    let program = load(text, &[]);
+    let target = Machine::named("x86_64-linux").unwrap();
+    for (line, column, expected) in [
+        (5, 5, "T: type"),
+        (5, 33, "limit: i32"),
+        (5, 48, "T: type"),
+        (6, 14, "const n: i32"),
+        (7, 14, "const n: i32"),
+    ] {
+        let hover = super::hover(&[&program], Path::new(MAIN), line, column, target);
+        assert!(
+            hover.is_some_and(|text| text.contains(expected)),
+            "expected {expected} at {line}:{column}"
+        );
+    }
+}
+
 /// A local is offered once its statement ends: not in its own value, and
 /// not after a statement cut short, whose value ends where one is missing.
 #[test]

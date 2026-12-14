@@ -1,0 +1,8 @@
+[T0002]: unknown name `Missing`
+  --> src/main.peep:2:10
+  |
+1 | fn Keep<T>(const n: i32, const limit: i32) -> i32
+2 | where n: Missing(limit, (T), &T, range[T]) //~ error[T0002]: unknown name `Missing`
+  |          ^^^^^^^
+
+Compilation failed with 1 error(s)

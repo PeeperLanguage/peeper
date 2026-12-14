@@ -1,0 +1,6 @@
+fn Keep<T>(const n: i32, const limit: i32) -> i32
+where n: Missing(limit, (T), &T, range[T]) //~ error[T0002]: unknown name `Missing`
+//    ^ references
+//               ^ hover
+//               ^ rename input
+{ return n + limit; }

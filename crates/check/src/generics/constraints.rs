@@ -102,15 +102,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         } = tree.children.constraints[constraint];
         let bound_span = tree.exprs.span(bound);
         let bound_text = tree.file.slice(bound_span);
-        let given: Vec<Id<ast::Expr>> = std::iter::once(subject)
-            .chain(tree.children.lists.items(arguments))
-            .collect();
-        let (symbol, written_owner) = match tree.exprs[bound] {
+        let inputs = std::iter::once(subject).chain(tree.children.lists.items(arguments));
+        let resolved = match tree.exprs[bound] {
             ast::Expr::Path(path) => self.checker.resolve_value_path(path),
             _ => self.resolve(bound_span).map(|symbol| (symbol, None)),
-        }?;
-        match symbol {
-            thir::Symbol::Function(_) => {
+        };
+        let bound_type = match resolved {
+            Some((symbol @ thir::Symbol::Function(_), written_owner)) => {
+                let given: Vec<_> = inputs.collect();
                 let checked = self.check_in_constant(|builder| {
                     let found = builder.function_called(Some(symbol), bound_span);
                     builder.call_found(
@@ -134,7 +133,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         .error(diagnostics::TYPE_MISMATCH, message, bound_span);
                     return None;
                 }
-                match self.known_constant(checked, span)? {
+                return match self.known_constant(checked, span)? {
                     semantic_types::CheckedConstant::Known(semantic_types::Constant {
                         value: constant::Value::Bool(holds),
                         ..
@@ -144,26 +143,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     }
                     // Each copy works it out.
                     semantic_types::CheckedConstant::PerCopy(_) => None,
-                }
+                };
             }
-            thir::Symbol::Type(definition) => {
-                let interface = self.checker.declared_type(definition, bound_span);
-                if interface == semantic_types::TypeId::INVALID {
-                    return None; // reported
-                }
-                if !self.checker.is_interface(interface) {
-                    let message = format!("`{bound_text}` is not an interface or a function");
-                    self.checker
-                        .error(diagnostics::INVALID_OPERATION, message, bound_span);
-                    return None;
-                }
-                if !arguments.is_empty() {
-                    let message =
-                        format!("`{bound_text}` is an interface, which takes no arguments");
-                    self.checker
-                        .error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
-                    return None;
-                }
+            Some((thir::Symbol::Type(definition), _)) => {
+                Some(self.checker.declared_type(definition, bound_span))
+            }
+            _ => None,
+        };
+        if let Some(interface) = bound_type.filter(|&ty| self.checker.is_interface(ty)) {
+            if arguments.is_empty() {
                 let ty = self.written_type_argument(subject);
                 // Reported, or each copy knows it.
                 if ty == semantic_types::TypeId::INVALID || self.checker.tables.types.is_open(ty) {
@@ -173,15 +161,58 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     return Some(false);
                 }
                 // `None` after reporting what the type lacks.
-                self.checker
+                return self
+                    .checker
                     .interface_conformance(ty, interface, span, false)
-                    .map(|_| true)
+                    .map(|_| true);
+            }
+            let message = format!("`{bound_text}` is an interface, which takes no arguments");
+            self.checker
+                .error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
+        } else if resolved.is_some() && bound_type != Some(semantic_types::TypeId::INVALID) {
+            let message = format!("`{bound_text}` is not an interface or a function");
+            self.checker
+                .error(diagnostics::INVALID_OPERATION, message, bound_span);
+        }
+        for argument in inputs {
+            self.resolve_constraint_argument(argument);
+        }
+        None
+    }
+
+    /// Without a usable bound, even `&x` could name a type or a value.
+    fn resolve_constraint_argument(&mut self, mut argument: Id<ast::Expr>) {
+        let tree = &self.checker.module().ast;
+        while let ast::Expr::Parentheses(inner) | ast::Expr::Reference { value: inner, .. } =
+            tree.exprs[argument]
+        {
+            argument = inner;
+        }
+        match tree.exprs[argument] {
+            ast::Expr::Name => {
+                self.resolve(tree.exprs.span(argument));
+            }
+            ast::Expr::Path(path) => {
+                if let Some((_, _, types)) = self.checker.resolve_path(path) {
+                    for ty in tree.children.lists.items(types) {
+                        self.checker.resolve_type(ty);
+                    }
+                }
+            }
+            ast::Expr::Type(ty) => {
+                self.checker.resolve_type(ty);
+            }
+            // A value named `range` can itself be indexed.
+            ast::Expr::Index { value, .. }
+                if let name = tree.file.slice(tree.exprs.span(value))
+                    && name == semantic_types::builtin::RANGE
+                    && !self.innermost.contains_key(name)
+                    && self.checker.resolve_global(name).is_none() =>
+            {
+                self.checker.expression_type(argument);
             }
             _ => {
-                let message = format!("`{bound_text}` is not an interface or a function");
-                self.checker
-                    .error(diagnostics::INVALID_OPERATION, message, bound_span);
-                None
+                self.check_in_constant(|builder| builder.check_expr(argument, None));
             }
         }
     }
