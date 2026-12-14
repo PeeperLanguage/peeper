@@ -57,8 +57,7 @@ pub struct Tables {
     /// under the last (`building`), and a cycle under the one its first
     /// frame is checked in (`report_cycle`).
     building: Vec<(usize, Checking)>,
-    /// Whether each result records what it reads, for a later compile to
-    /// reuse it by (`record_reads`); a compile no other follows does not.
+    /// Whether each result records its reads for a later compile.
     records_reads: bool,
     /// Each copy of a declaration with type or `const` parameters that
     /// this compile made or reused: one for the program, made by the first
@@ -72,12 +71,11 @@ pub struct Tables {
     /// No copy grown from these is built any more: each nesting level
     /// could double the copies.
     roots_too_deep: FxHashSet<DeclarationCopy>,
-    /// What each declaration's check found about its text, by
-    /// declaration; `None` unless the tables are an editor's (`new`).
+    /// What a reusable compile or a cursor query found about each declaration.
     facts: Option<FxHashMap<Checking, Vec<Fact>>>,
-    /// Bodies of module constants and function constraints for editor
-    /// queries that need their locals and expressions.
-    declaration_bodies: FxHashMap<DefId, thir::Body>,
+    /// Only a cursor query needs locals from a constant or a `where` clause.
+    cursor: Option<(DefId, u32)>,
+    declaration_body: Option<Box<thir::Body>>,
     /// Outermost first. A declaration asked for again while on it depends
     /// on itself.
     stack: Vec<Frame>,
@@ -262,8 +260,9 @@ pub(crate) enum State<T> {
 impl Tables {
     /// Nothing checked yet of `modules`, in the type table `types`, for its
     /// target: a new one, or the one an earlier compile of the program kept,
-    /// whose results this compile may reuse.
-    pub fn new(modules: &[model::program::Module], types: Types, for_editor: bool) -> Tables {
+    /// whose results this compile may reuse. A reusable compile records
+    /// each result's reads and editor facts together.
+    pub fn new(modules: &[model::program::Module], types: Types, reusable: bool) -> Tables {
         let module_checks = (0..modules.len())
             .map(|index| {
                 let declarations = modules[index].declarations.slots();
@@ -284,23 +283,25 @@ impl Tables {
             work: (0..modules.len()).map(|_| TableWork::default()).collect(),
             compiling: ModuleId::from_index(0),
             building: Vec::new(),
-            records_reads: false,
+            records_reads: reusable,
             copies: FxHashMap::default(),
             deferred_signatures: FxHashMap::default(),
             open_part_types: FxHashMap::default(),
             roots_too_deep: FxHashSet::default(),
-            facts: for_editor.then(FxHashMap::default),
-            declaration_bodies: FxHashMap::default(),
+            facts: reusable.then(FxHashMap::default),
+            cursor: None,
+            declaration_body: None,
             stack: Vec::new(),
         }
     }
 }
 
 impl Tables {
-    /// Makes each result record what it reads, for a later compile that
-    /// reuses it.
-    pub fn record_reads(&mut self) {
-        self.records_reads = true;
+    /// Records facts for an editor query. Between declarations only
+    /// import aliases have a meaning, so there is no body to keep.
+    pub fn record_at(&mut self, cursor: Option<(DefId, u32)>) {
+        self.facts.get_or_insert_default();
+        self.cursor = cursor;
     }
 
     /// The module of the result being built, or the module being compiled

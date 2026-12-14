@@ -255,8 +255,6 @@ impl Checker<'_, '_> {
             };
             (self.tables.module_checks[module.index()].results).insert(result, kept);
         }
-        // Kept results need the facts alone.
-        (self.tables.declaration_bodies).retain(|definition, _| definition.module != module);
         self.tables.module_checks[module.index()].resolution = Some(ModuleResolution {
             path: self.modules[module.index()].path.clone(),
             imports: resolved_imports(self.modules, module)

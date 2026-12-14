@@ -29,8 +29,8 @@ whole program.
 - Every hover, definition and completion answer in the fixtures
   (`^ hover`, `^ definition`, `^ completion`) and the language server's
   tests.
-- A compile no other follows records no facts (`Tables::new`'s
-  `for_editor`), as it records no reads.
+- A one-off compile records neither facts nor reads. A reusable compile
+  keeps both (`Tables::new`).
 
 ## 3. The design
 
@@ -51,7 +51,8 @@ A `where` clause and the function body can use the same slot for unrelated
 locals. Only parameters (`BoundParameter`) share an identity across both.
 References use those facts directly. Hover, definition and completion
 select the checked body at the cursor, including a constraint or a
-module constant's initializer (3.3).
+module constant's initializer (3.3). Only a cursor query keeps that
+initializer or constraint body. Reusable checks drop it immediately.
 
 ### 3.3 What reads the kept facts
 

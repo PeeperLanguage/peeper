@@ -325,11 +325,7 @@ pub fn run(
         }
         _ => (Types::new(target), Vec::new()),
     };
-    // A session that keeps results keeps what an editor is told too.
     let mut tables = Tables::new(modules, types, reusable);
-    if reusable {
-        tables.record_reads();
-    }
     let mut session = Session::new(modules, debug_info);
     // One THIR body for every function, so its memory is reused.
     let mut thir = thir::Body::default();

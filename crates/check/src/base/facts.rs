@@ -1,11 +1,8 @@
 //! What an editor is told about the text: each name's meaning and each
-//! expression's type (`editor_facts::Fact`), recorded while an editor's checker
-//! (`Checker::new`) checks.
+//! expression's type (`editor_facts::Fact`), recorded during checking.
 
-use arena::Id;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
-use ids::DefId;
 use ids::ModuleId;
 use model::editor_facts::Fact;
 use model::editor_facts::FactKind;
@@ -19,8 +16,8 @@ use crate::Checking;
 
 impl Checker<'_, '_> {
     /// Records the fact `kind` about the text at `span` in the module being
-    /// checked, under the result being built, when facts are recorded
-    /// (`new`), unless its declaration's are not (`Frame::records_facts`)
+    /// checked, under the result being built, when facts are recorded,
+    /// unless its declaration's are not (`Frame::records_facts`)
     /// or it is a copy (`in_copy`), whose facts are of what it is given
     /// only.
     pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
@@ -39,27 +36,35 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Takes a declaration's own facts and selects the checked body at
-    /// `offset`. A constant initializer or a `where` clause owns its locals
-    /// independently of any function body.
-    pub fn declaration_facts(
-        &mut self,
-        definition: DefId,
-        offset: u32,
-        body: &mut Body,
-    ) -> Vec<Fact> {
-        let Some(facts) = self.tables.facts.as_mut() else {
+    /// A constant initializer or a `where` clause owns its locals
+    /// independently of the function body and any copies.
+    pub(crate) fn record_declaration_body(&mut self, span: Span, body: Body) {
+        if let Some((definition, offset)) = self.tables.cursor
+            && self.current_declaration() == definition
+            && span.start <= offset
+            && offset <= span.end
+            && !self.in_copy()
+        {
+            self.tables.declaration_body = Some(Box::new(body));
+        }
+    }
+
+    /// Takes the declaration's own facts and the checked body at the cursor.
+    pub fn declaration_facts(&mut self, body: &mut Body) -> Vec<Fact> {
+        let Some((definition, _)) = self.tables.cursor.take() else {
             return Vec::new();
         };
+        let facts = self
+            .tables
+            .facts
+            .as_mut()
+            .expect("a cursor query records facts");
         let own = DeclarationCopy {
             definition,
             arguments: ConstArguments::NONE,
         };
-        if let Some(declared) = self.tables.declaration_bodies.remove(&definition) {
-            let span = declared.blocks.span(Id::from_index(0));
-            if span.start <= offset && offset <= span.end {
-                *body = declared;
-            }
+        if let Some(declared) = self.tables.declaration_body.take() {
+            *body = *declared;
         }
         let mut found = facts
             .remove(&Checking::Declaration(own))

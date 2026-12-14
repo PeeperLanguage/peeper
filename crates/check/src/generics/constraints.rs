@@ -63,9 +63,7 @@ impl Checker<'_, '_> {
                 }
             }
         }
-        if self.tables.facts.is_some() && !self.in_copy() {
-            self.tables.declaration_bodies.insert(copy.definition, body);
-        }
+        self.record_declaration_body(span, body);
         let tree = &self.module().ast;
         let spans: Vec<Span> = (false_ones.iter())
             .map(|&constraint| tree.children.constraints.span(constraint))
