@@ -103,7 +103,8 @@ fn named(by: check::Checking, fact: &editor_facts::Fact) -> Option<Named> {
             Some(Named::Declaration(function.definition))
         }
         editor_facts::FactKind::Member { owner, place } => Some(Named::Member { owner, place }),
-        editor_facts::FactKind::Name(thir::Symbol::Local(local)) => Some(Named::Local {
+        editor_facts::FactKind::Name(thir::Symbol::Local(local))
+        | editor_facts::FactKind::BoundParameter(local) => Some(Named::Local {
             function: by.definition(),
             local,
         }),
@@ -281,19 +282,9 @@ pub fn name_classes(
     let Some(&module) = program.order.iter().find(holds_file) else {
         return Vec::new();
     };
-    let facts: Vec<(check::Checking, &editor_facts::Fact)> = (results.facts())
-        .filter(|&(by, _)| by.definition().module == module)
-        .collect();
-    // A function's parameters are the locals its signature's facts name.
-    let parameters: Vec<(DefId, thir::Local)> = (facts.iter())
-        .filter_map(|&(by, fact)| match (by, fact.kind) {
-            (
-                check::Checking::Declaration(_),
-                editor_facts::FactKind::Name(thir::Symbol::Local(local)),
-            ) => Some((by.definition(), local)),
-            _ => None,
-        })
-        .collect();
+    let facts = results
+        .facts()
+        .filter(|(by, _)| by.definition().module == module);
     let declared_class = |definition: DefId| match &model::program::entry(modules, definition).kind
     {
         EntryKind::Function(function) if function.owner.is_some() => NameClass::Method,
@@ -309,7 +300,7 @@ pub fn name_classes(
         let text = written.slice(span);
         (token::KEYWORDS.iter().chain(token::NAMES)).any(|word| word.text() == text)
     };
-    let used = (facts.iter()).filter_map(|&(by, fact)| {
+    let used = facts.filter_map(|(_, fact)| {
         if is_word(fact.span) {
             return None;
         }
@@ -328,15 +319,12 @@ pub fn name_classes(
             editor_facts::FactKind::Name(thir::Symbol::TypeArgument { .. }) => {
                 NameClass::TypeParameter
             }
-            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(_))) => {
+            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(_)))
+            | editor_facts::FactKind::BoundParameter(thir::Local::Constant(_)) => {
                 NameClass::Constant
             }
-            editor_facts::FactKind::Name(thir::Symbol::Local(local)) => {
-                if parameters.contains(&(by.definition(), local)) {
-                    NameClass::Parameter
-                } else {
-                    NameClass::Variable
-                }
+            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(_))) => {
+                NameClass::Variable
             }
             editor_facts::FactKind::Member { owner, .. } => {
                 match model::program::entry(modules, owner).kind {
@@ -345,7 +333,10 @@ pub fn name_classes(
                     _ => NameClass::Field,
                 }
             }
-            editor_facts::FactKind::Parameter { .. } => NameClass::Parameter,
+            editor_facts::FactKind::Parameter { .. }
+            | editor_facts::FactKind::BoundParameter(thir::Local::Variable(_)) => {
+                NameClass::Parameter
+            }
             editor_facts::FactKind::Literal(_)
             | editor_facts::FactKind::PathType(_)
             | editor_facts::FactKind::Part(_) => {
@@ -647,9 +638,8 @@ impl<'p> Found<'p> {
         });
         if let Some(name) = names.next() {
             let span = match name.kind {
-                editor_facts::FactKind::Name(thir::Symbol::Local(local)) => {
-                    self.body.declared_at(local)
-                }
+                editor_facts::FactKind::Name(thir::Symbol::Local(local))
+                | editor_facts::FactKind::BoundParameter(local) => self.body.declared_at(local),
                 _ => name.span,
             };
             return Some(editor_facts::Fact {
@@ -723,9 +713,7 @@ impl<'p> Found<'p> {
             Some(editor_facts::FactKind::Literal(ty)) => {
                 model::program::type_text(&self.program.modules, &self.tables.types, ty)
             }
-            Some(editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(
-                variable,
-            )))) => {
+            Some(editor_facts::FactKind::BoundParameter(thir::Local::Variable(variable))) => {
                 let variable = &self.body.variables[variable];
                 binding(
                     variable.mutable,
@@ -745,6 +733,7 @@ impl<'p> Found<'p> {
     fn definition_of(&self, fact: editor_facts::Fact) -> Option<(&'p Arc<SourceFile>, Span)> {
         match fact.kind {
             editor_facts::FactKind::Name(thir::Symbol::Local(_))
+            | editor_facts::FactKind::BoundParameter(_)
             | editor_facts::FactKind::Parameter { .. } => {
                 Some((&self.module().ast.file, fact.span))
             }
@@ -800,7 +789,8 @@ impl<'p> Found<'p> {
             editor_facts::FactKind::Name(thir::Symbol::Case { .. }) => {
                 unreachable!("a case's fact is a member (`FactKind::named`)")
             }
-            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable))) => {
+            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable)))
+            | editor_facts::FactKind::BoundParameter(thir::Local::Variable(variable)) => {
                 let variable = &self.body.variables[variable];
                 let ty = self.known_type(variable.ty);
                 Some(self.binding_hover(variable.mutable, span, ty.as_deref()))
@@ -809,7 +799,8 @@ impl<'p> Found<'p> {
                 let ty = self.known_type(ty);
                 Some(self.binding_hover(mutable, span, ty.as_deref()))
             }
-            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(constant))) => {
+            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(constant)))
+            | editor_facts::FactKind::BoundParameter(thir::Local::Constant(constant)) => {
                 let text = match &self.body.constants[constant].value {
                     Some(semantic_types::CheckedConstant::Known(constant)) => Some(
                         markdown::ConstantText::new(modules, constant, &self.tables.types),

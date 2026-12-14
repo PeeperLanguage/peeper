@@ -1,6 +1,7 @@
 //! Semantic facts recorded for hover, definition and completion.
 
 use crate::semantic_types::TypeId;
+use crate::thir::Local;
 use crate::thir::Symbol;
 use ids::DeclarationCopy;
 use ids::DefId;
@@ -38,9 +39,11 @@ pub enum FactKind {
     Member { owner: DefId, place: u32 },
     /// A parameter that is not `const`, where it is declared, with or
     /// without a body: its type in the function's signature, invalid after
-    /// an error, and whether it is written `mut`. A body's uses of it name
-    /// the variable the body makes for it (`Symbol::Local`).
+    /// an error, and whether it is written `mut`. Replaced once bound.
     Parameter { ty: TypeId, mutable: bool },
+    /// A parameter shared by a function's signature, constraints and body.
+    /// Both checks declare the same parameters before any block locals.
+    BoundParameter(Local),
 }
 
 impl FactKind {

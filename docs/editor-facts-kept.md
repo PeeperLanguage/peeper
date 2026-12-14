@@ -92,8 +92,8 @@ only if the scan measures too slow on the benchmark program.
 - **Semantic tokens:** each name fact and each declaration's own name, by
   what it stands for (`editor::name_classes`): a module, a type (struct,
   interface, enum, alias or built-in), a type parameter, a function or
-  method, a field, a parameter, a variable or a constant. A parameter is
-  a local its function's signature's facts name. Null while the file has
+  method, a field, a parameter, a variable or a constant. The checker
+  marks parameter bindings and their uses. Null while the file has
   a change no compile has seen; the server asks the editor to ask again
   after each compile (`workspace/semanticTokens/refresh`).
 

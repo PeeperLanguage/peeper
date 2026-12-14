@@ -34,6 +34,7 @@ use crate::Checker;
 use crate::Checking;
 use crate::Frame;
 use crate::base::builder;
+use crate::base::builder::BindingSite;
 use crate::concepts::leaving;
 
 impl Checker<'_, '_> {
@@ -110,7 +111,7 @@ impl Checker<'_, '_> {
                     let local = builder.names[position].local;
                     builder
                         .checker
-                        .record(span, FactKind::Name(Symbol::Local(local)));
+                        .record(span, FactKind::BoundParameter(local));
                 }
             }
             // The body's names are a scope inside the parameters' own, so a
@@ -169,7 +170,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     && let Some(&(span, local)) = variables.peek()
                     && fact.span == span
                 {
-                    fact.kind = FactKind::Name(Symbol::Local(local));
+                    fact.kind = FactKind::BoundParameter(local);
                     variables.next();
                 }
             }
@@ -177,8 +178,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         for declared in &self.names {
             if let local @ Local::Constant(_) = declared.local {
                 let span = self.body.declared_at(local);
-                self.checker
-                    .record(span, FactKind::Name(Symbol::Local(local)));
+                self.checker.record(span, FactKind::BoundParameter(local));
             }
         }
     }
@@ -225,7 +225,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     name.span,
                 );
                 let local = Local::Variable(variable);
-                self.bind(name, local, "parameter list", visible_from);
+                self.bind(name, local, BindingSite::Parameter, visible_from);
                 continue;
             }
             let given = given.next();
@@ -248,7 +248,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 };
                 let constant = self.body.constants.push(constant, name.span);
                 let local = Local::Constant(constant);
-                self.bind(name, local, "parameter list", visible_from);
+                self.bind(name, local, BindingSite::Parameter, visible_from);
             }
         }
     }
@@ -575,21 +575,26 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// Declares `name` in the current block as `local`, visible from
     /// `visible_from` (`bind`), recorded as what it is where it is declared.
     pub(crate) fn declare(&mut self, name: Ident, local: Local, visible_from: Option<u32>) {
-        if self.bind(name, local, "block", visible_from) {
+        if self.bind(name, local, BindingSite::Block, visible_from) {
             self.checker
                 .record(name.span, FactKind::Name(Symbol::Local(local)));
         }
     }
 
-    /// Brings `name` into the current scope as `local`, the `place` messages
-    /// name: a block, or the parameter list, a scope of its own around the
-    /// body's (`check_body`); whether it did. Then `local` is visible from
+    /// Binds `name` as `local` in a block or the enclosing parameter list.
+    /// On success `local` is visible from
     /// `visible_from` (`Variable::visible_from`). It may shadow a name of an
     /// outer scope until the scope ends. A name the scope already declares is
     /// reported and keeps its first meaning. A type's name, built-in or
     /// declared, is reported and stays the type's: a value never hides a
     /// type.
-    fn bind(&mut self, name: Ident, local: Local, place: &str, visible_from: Option<u32>) -> bool {
+    fn bind(
+        &mut self,
+        name: Ident,
+        local: Local,
+        site: BindingSite,
+        visible_from: Option<u32>,
+    ) -> bool {
         let text = name.text(&self.checker.module().ast.file);
         if text.is_empty() {
             return false; // missing after a syntax error
@@ -598,6 +603,10 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             && position >= self.block_start
         {
             let first = self.body.declared_at(self.names[position].local);
+            let place = match site {
+                BindingSite::Parameter => "parameter list",
+                BindingSite::Block => "block",
+            };
             let diagnostic = Diagnostic::redeclared(
                 self.checker.current_declaration(),
                 text,
@@ -620,6 +629,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         self.names.push(builder::Declared {
             name: text,
             local,
+            site,
             hides,
         });
         match local {
@@ -639,15 +649,20 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// declares it.
     pub(crate) fn resolve(&mut self, span: Span) -> Option<Symbol> {
         let name = self.checker.module().ast.file.slice(span);
-        let symbol = if let Some(&position) = self.innermost.get(name) {
-            Symbol::Local(self.names[position].local)
-        } else {
-            let Some(symbol) = self.checker.resolve_global(name) else {
-                let locals = self.names.iter().map(|declared| declared.name);
-                self.checker.report_unknown_name(name, span, locals);
-                return None;
+        if let Some(&position) = self.innermost.get(name) {
+            let declared = &self.names[position];
+            let symbol = Symbol::Local(declared.local);
+            let fact = match declared.site {
+                BindingSite::Parameter => FactKind::BoundParameter(declared.local),
+                BindingSite::Block => FactKind::Name(symbol),
             };
-            symbol
+            self.checker.record(span, fact);
+            return Some(symbol);
+        }
+        let Some(symbol) = self.checker.resolve_global(name) else {
+            let locals = self.names.iter().map(|declared| declared.name);
+            self.checker.report_unknown_name(name, span, locals);
+            return None;
         };
         self.checker.record(span, FactKind::Name(symbol));
         Some(symbol)

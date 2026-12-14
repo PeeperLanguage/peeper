@@ -10,10 +10,17 @@ use rustc_hash::FxHashMap;
 
 use crate::Checker;
 
+#[derive(Clone, Copy)]
+pub(crate) enum BindingSite {
+    Parameter,
+    Block,
+}
+
 /// A name declared in a block, and what it stands for.
 pub(crate) struct Declared<'p> {
     pub(crate) name: &'p str,
     pub(crate) local: Local,
+    pub(crate) site: BindingSite,
     /// Where in `names` the declaration it hides is, which `innermost` names
     /// again when this one's block ends.
     pub(crate) hides: Option<usize>,

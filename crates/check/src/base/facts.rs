@@ -101,7 +101,12 @@ impl Checker<'_, '_> {
             });
         (rest.into_iter())
             .flat_map(|(_, facts)| facts)
-            .filter(|fact| !matches!(fact.kind, FactKind::Name(Symbol::Local(_))))
+            .filter(|fact| {
+                !matches!(
+                    fact.kind,
+                    FactKind::Name(Symbol::Local(_)) | FactKind::BoundParameter(_)
+                )
+            })
             .chain(aliases)
             .collect()
     }
