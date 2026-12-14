@@ -640,7 +640,7 @@ fn returned_addresses_are_checked_through_choices() {
          }
          fn g(c: bool, p: *i32) -> *i32 {
              let mut y = 1;
-             return match c { true => @y, false => p, };
+             return match c { true => (@y) as *i32, false => p, };
          }
          fn h(c: bool, p: *i32) -> *i32 {
              if c { p } else { p }
@@ -686,6 +686,12 @@ fn only_addresses_contributing_to_a_return_escape() {
          fn compare(p: *i32) -> bool {
              let mut x = 5;
              @x == p
+         }
+         fn overwritten(p: *i32) -> *i32 {
+             let mut x = 1;
+             let mut a = @x;
+             if true { a = p; }
+             a
          }
          fn offset(p: *i32) -> rawptr {
              let mut base = 6;

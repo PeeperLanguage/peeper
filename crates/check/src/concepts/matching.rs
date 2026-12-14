@@ -19,7 +19,6 @@ use tree::ast;
 use crate::Checker;
 use crate::base::builder;
 use crate::destructure;
-use crate::expression::ValueTarget;
 use crate::pattern;
 
 /// The pattern every value matches, for a part a pattern does not test.
@@ -179,7 +178,7 @@ pub(crate) fn check_match(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     subject: Id<ast::Expr>,
     arms: List<ast::MatchArm>,
-    mut target: ValueTarget<'_>,
+    mut target: Option<semantic_types::TypeId>,
     span: Span,
 ) -> thir::Expr {
     let checked = builder.add_expr(subject, None);
@@ -202,7 +201,7 @@ pub(crate) fn check_match(
     let ways: Vec<semantic_types::TypeId> = (checked_arms.iter())
         .map(|arm| builder.block_type(arm.block))
         .collect();
-    let ty = builder.choice_type(ways, target.ty);
+    let ty = builder.choice_type(ways, target);
     // From the last arm to the first, each `else` the arms after it.
     let mut otherwise: Option<Id<thir::Expr>> = None;
     for arm in checked_arms.into_iter().rev() {
@@ -237,7 +236,7 @@ fn check_arms(
     subject: Option<destructure::Subject>,
     subject_span: Span,
     arms: List<ast::MatchArm>,
-    target: &mut ValueTarget<'_>,
+    target: &mut Option<semantic_types::TypeId>,
 ) -> Vec<Arm> {
     let tree = &builder.checker.module().ast;
     // What each arm whose pattern has no error matches, in order.

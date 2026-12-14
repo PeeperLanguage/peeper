@@ -5,7 +5,6 @@
 use crate::Checker;
 use crate::base::builder;
 use crate::destructure;
-use crate::expression::ValueTarget;
 use crate::pattern;
 use arena::Id;
 use model::layout;
@@ -36,12 +35,10 @@ pub(crate) fn check_or_else(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<ast::Expr>,
     fallback: Id<ast::Expr>,
-    mut target: ValueTarget<'_>,
 ) -> thir::Expr {
-    let span = builder.checker.module().ast.exprs.span(value);
-    let checked = builder.check_expr(value, target.branch(None));
-    let ty = checked.ty;
-    let value = builder.body.add(checked, span);
+    let value = builder.add_expr(value, None);
+    let span = builder.body.exprs.span(value);
+    let ty = builder.body.exprs[value].ty;
     let (optional, through) = destructure::reached(&builder.checker.tables.types, ty);
     let held = match builder.checker.tables.types[optional] {
         semantic_types::Type::Optional { value } => value,
@@ -67,9 +64,8 @@ pub(crate) fn check_or_else(
     };
     // A way of a choice, as an `if`'s: one that leaves gives no value.
     let fallback_span = builder.checker.module().ast.exprs.span(fallback);
-    target.ty = Some(result);
-    let fallback = builder.check_way(fallback, &mut target);
-    let ty = builder.choice_type([result, fallback.ty], target.ty);
+    let fallback = builder.check_way(fallback, &mut Some(result));
+    let ty = builder.choice_type([result, fallback.ty], Some(result));
     let fallback = builder.body.add(fallback, fallback_span);
     if held == semantic_types::TypeId::INVALID {
         return thir::Expr::INVALID;

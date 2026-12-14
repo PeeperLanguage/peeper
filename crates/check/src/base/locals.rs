@@ -10,7 +10,6 @@ use source::Span;
 use tree::ast;
 
 use crate::base::builder;
-use crate::expression::ValueTarget;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `let mut name: ty = value;`. The variable is declared after its value is
@@ -113,7 +112,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         let checked = self.check_in_constant(|builder| match declared {
             Some(ty) => builder.check_required(value, ty),
-            None => builder.check_expr(value, ValueTarget::default()),
+            None => builder.check_expr(value, None),
         });
         let span = self.checker.module().ast.exprs.span(value);
         self.known_constant(checked, span)

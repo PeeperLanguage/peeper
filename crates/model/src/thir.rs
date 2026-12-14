@@ -268,9 +268,12 @@ pub enum ExprKind {
     /// or `Index` of a place. As a slice, the place is an array, whose elements it views,
     /// or a slice, whose elements it lends again.
     Borrow(Id<Expr>),
-    /// `@place`: the place's address as a raw pointer, which no loan
-    /// follows; the place is as a `Borrow`'s.
-    Address(Id<Expr>),
+    /// `@place` as a raw pointer, which no loan follows. The address keeps
+    /// its own span because a no-op cast can widen the expression's span.
+    Address {
+        place: Id<Expr>,
+        span: Span,
+    },
     /// The reference to a value as the interface reference `ty`, with its
     /// type's functions that are the interface's methods.
     ToInterface {
@@ -686,7 +689,7 @@ impl Body {
             | ExprKind::Panic(value)
             | ExprKind::Dereference(value)
             | ExprKind::Borrow(value)
-            | ExprKind::Address(value)
+            | ExprKind::Address { place: value, .. }
             | ExprKind::ToInterface {
                 reference: value, ..
             }
@@ -1002,7 +1005,7 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.out.push_str(if mutable { "&mut " } else { "&" });
                 self.write_expr(*place);
             }
-            ExprKind::Address(place) => {
+            ExprKind::Address { place, .. } => {
                 self.out.push('@');
                 self.write_expr(*place);
             }
