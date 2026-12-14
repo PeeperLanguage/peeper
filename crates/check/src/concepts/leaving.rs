@@ -63,13 +63,36 @@ pub(crate) fn check_return(
 
 /// Reports `value`, returned, when it is `@place` of the function's own
 /// storage, gone once it returns.
-/// shortcut: only a written `@x`; an address kept in a variable or a field
+/// Follows result-producing blocks and branches.
+/// shortcut: an address kept in a variable or a field
 /// first (`let p = @x; return p;`) is missed. Track where addresses flow in
 /// MIR, as loans do, when that is decided.
 pub(crate) fn report_local_address(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
 ) {
+    let body = &*builder.body;
+    match body.exprs[value].kind {
+        thir::ExprKind::Block(block) => {
+            if let Some(tail) = body.blocks[block].tail {
+                source::grow_stack(|| report_local_address(builder, tail));
+            }
+            return;
+        }
+        thir::ExprKind::If {
+            then, otherwise, ..
+        } => {
+            let tail = body.blocks[then].tail;
+            source::grow_stack(|| {
+                for result in tail.into_iter().chain(otherwise) {
+                    report_local_address(builder, result);
+                }
+            });
+            return;
+        }
+        _ => {}
+    }
+
     if let thir::ExprKind::Address(place) = builder.body.exprs[value].kind
         && let (start, None) = builder.place_root(place)
         && let thir::ExprKind::Variable(variable) = builder.body.exprs[start].kind

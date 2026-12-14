@@ -602,3 +602,40 @@ fn choices_treat_no_value_alike_in_calls_and_blocks() {
     );
     assert!(found.is_empty(), "{found:?}");
 }
+
+#[test]
+fn returned_addresses_are_checked_through_choices() {
+    let (_, found) = bodies(
+        "fn f(c: bool) -> *i32 {
+             let mut x = 1;
+             if c { @x } else { @x }
+         }
+         fn g(c: bool, p: *i32) -> *i32 {
+             let mut y = 1;
+             return match c { true => @y, false => p, };
+         }
+         fn h(c: bool, p: *i32) -> *i32 {
+             if c { p } else { p }
+         }",
+    );
+    assert_eq!(
+        found,
+        reported(&[
+            (
+                "T0036",
+                "returns a pointer to `x`, which is gone once the function returns",
+                "@x"
+            ),
+            (
+                "T0036",
+                "returns a pointer to `x`, which is gone once the function returns",
+                "@x"
+            ),
+            (
+                "T0036",
+                "returns a pointer to `y`, which is gone once the function returns",
+                "@y"
+            ),
+        ])
+    );
+}
