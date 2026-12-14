@@ -82,13 +82,19 @@ pub fn definition<'p>(
 }
 
 /// What a name stands for, as references count its uses: a declaration, a
-/// member of a struct or interface, or a local of one function, whose
-/// signature's facts and body's facts name the same locals.
+/// member, or a local of one checked body. Only parameters are shared
+/// between a function's constraints and its body.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Named {
     Declaration(DefId),
-    Member { owner: DefId, place: u32 },
-    Local { function: DefId, local: thir::Local },
+    Member {
+        owner: DefId,
+        place: u32,
+    },
+    Local {
+        owner: check::Checking,
+        local: thir::Local,
+    },
 }
 
 /// What the fact `fact`, found by `by`, names, if a name.
@@ -103,9 +109,11 @@ fn named(by: check::Checking, fact: &editor_facts::Fact) -> Option<Named> {
             Some(Named::Declaration(function.definition))
         }
         editor_facts::FactKind::Member { owner, place } => Some(Named::Member { owner, place }),
-        editor_facts::FactKind::Name(thir::Symbol::Local(local))
-        | editor_facts::FactKind::BoundParameter(local) => Some(Named::Local {
-            function: by.definition(),
+        editor_facts::FactKind::Name(thir::Symbol::Local(local)) => {
+            Some(Named::Local { owner: by, local })
+        }
+        editor_facts::FactKind::BoundParameter(local) => Some(Named::Local {
+            owner: check::Checking::Declaration(by.copy()),
             local,
         }),
         _ => None,
@@ -178,7 +186,7 @@ pub fn rename<'p>(
     let text_of = |module: ModuleId, span: Span| modules[module.index()].ast.file.slice(span);
     // The functions the rename reaches, and the names written in them.
     let reached: Vec<DefId> = match target {
-        Named::Local { function, .. } => vec![function],
+        Named::Local { owner, .. } => vec![owner.definition()],
         Named::Declaration(_) | Named::Member { .. } => {
             let uses = (results.facts()).filter(|&(by, fact)| named(by, fact) == Some(target));
             let mut users: Vec<DefId> = uses.map(|(by, _)| by.definition()).collect();
@@ -486,7 +494,7 @@ struct Found<'p> {
     declaration: Option<DefId>, // the one holding the place, checked
     tables: Tables,
     session: Session<'p>,
-    body: thir::Body, // the checked function's or constant's; empty for another declaration
+    body: thir::Body, // the checked body at the cursor
     facts: Vec<editor_facts::Fact>,
 }
 
@@ -577,16 +585,14 @@ impl<'p> Found<'p> {
                         // Without a checked body, no local its names stand
                         // for is declared (`other_facts`).
                         if checker.check_body(function, signature, name, &mut body) {
-                            checker.function_facts(function)
+                            checker.declaration_facts(definition, offset, &mut body)
                         } else {
                             checker.other_facts(module)
                         }
                     }
                     ast::Decl::Const { .. } => {
                         checker.constant(definition, name);
-                        let (facts, constant_body) = checker.constant_facts(definition);
-                        body = constant_body;
-                        facts
+                        checker.declaration_facts(definition, offset, &mut body)
                     }
                     ast::Decl::Type(_) | ast::Decl::Alias(_) => {
                         checker.declared_type(definition, name);

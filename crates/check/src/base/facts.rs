@@ -2,6 +2,7 @@
 //! expression's type (`editor_facts::Fact`), recorded while an editor's checker
 //! (`Checker::new`) checks.
 
+use arena::Id;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
@@ -38,41 +39,37 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The facts found in the text of `function`, its signature's and its
-    /// body's, which declares each local they name, as its `where` does
-    /// (`constraints_hold`); none for a copy, which records none and whose
-    /// body is not the one they name.
-    pub fn function_facts(&mut self, function: DeclarationCopy) -> Vec<Fact> {
+    /// Takes a declaration's own facts and selects the checked body at
+    /// `offset`. A constant initializer or a `where` clause owns its locals
+    /// independently of any function body.
+    pub fn declaration_facts(
+        &mut self,
+        definition: DefId,
+        offset: u32,
+        body: &mut Body,
+    ) -> Vec<Fact> {
         let Some(facts) = self.tables.facts.as_mut() else {
             return Vec::new();
         };
-        if function.arguments != ConstArguments::NONE {
-            return Vec::new();
-        }
-        let mut signature = facts
-            .remove(&Checking::Declaration(function))
-            .unwrap_or_default();
-        signature.extend(facts.remove(&Checking::Body(function)).unwrap_or_default());
-        signature
-    }
-
-    /// The facts found in the text of the module constant `definition`, and
-    /// the body its value was checked in, which declares each local they
-    /// name; none before its check.
-    pub fn constant_facts(&mut self, definition: DefId) -> (Vec<Fact>, Body) {
-        let own = Checking::Declaration(DeclarationCopy {
+        let own = DeclarationCopy {
             definition,
             arguments: ConstArguments::NONE,
-        });
-        let facts = (self.tables.facts.as_mut())
-            .and_then(|facts| facts.remove(&own))
+        };
+        if let Some(declared) = self.tables.declaration_bodies.remove(&definition) {
+            let span = declared.blocks.span(Id::from_index(0));
+            if span.start <= offset && offset <= span.end {
+                *body = declared;
+            }
+        }
+        let mut found = facts
+            .remove(&Checking::Declaration(own))
             .unwrap_or_default();
-        let body = self.tables.constant_bodies.remove(&definition);
-        (facts, body.unwrap_or_default())
+        found.extend(facts.remove(&Checking::Body(own)).unwrap_or_default());
+        found
     }
 
-    /// The facts of `module` no function or constant took (`function_facts`,
-    /// `constant_facts`), by declaration: of its types and constants, and of
+    /// The facts of `module` no function or constant took (`declaration_facts`),
+    /// by declaration: of its types and constants, and of
     /// functions with no body or an error in their signature, with no name
     /// standing for a local, as no body that declares one is given; then
     /// each import's alias, naming the module the loader found for it.

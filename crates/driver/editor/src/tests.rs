@@ -178,6 +178,23 @@ fn a_local_in_a_constants_block_has_a_hover() {
     }
 }
 
+#[test]
+fn a_constraint_local_has_its_own_body() {
+    let text = "fn Above(const n: i32, const limit: i32) -> bool { n > limit }
+fn Keep(const n: i32) -> i32
+where n: Above(0), n: Above({ let threshold = 0; threshold })
+{ n }";
+    let program = load(text, &[]);
+    let file = Path::new(MAIN);
+    let source = &program.module_of(file).unwrap().ast.file;
+    let target = Machine::named("x86_64-linux").unwrap();
+    let (line, column) = source.utf16_position(text.rfind("threshold").unwrap());
+    let hover = super::hover(&[&program], file, line, column, target).unwrap();
+    assert!(hover.contains("threshold: i32"), "{hover}");
+    let names = super::completion(&[&program], file, line, column, target, false).unwrap();
+    assert!(names.items.iter().any(|item| item.name == "threshold"));
+}
+
 /// A local is offered once its statement ends: not in its own value, and
 /// not after a statement cut short, whose value ends where one is missing.
 #[test]

@@ -46,12 +46,12 @@ results keep.
 
 ### 3.2 No table of locals
 
-A local's declaration is a fact of its own (`declare` records it, as each
-use), so a local's references are the facts of its function that name it;
-a table of locals beside them would store what they hold. Hover and
-definition, which read a local's type, keep their own check (3.3). A
-local is its function's: a parameter's fact is the signature's result's,
-and names the body's local.
+Each local's declaration and uses name its slot in one checked body.
+A `where` clause and the function body can use the same slot for unrelated
+locals. Only parameters (`BoundParameter`) share an identity across both.
+References use those facts directly. Hover, definition and completion
+select the checked body at the cursor, including a constraint or a
+module constant's initializer (3.3).
 
 ### 3.3 What reads the kept facts
 
@@ -160,7 +160,7 @@ Each part keeps every test passing and stops for review.
   its one check of each body too, and each kept result holds its facts,
   moved with its declaration when reused (`Checker::reuse_result`).
 - `editor::references` finds what the name at the cursor stands for (a
-  declaration, a member, or a local of one function) and every kept fact
+  declaration, a member, or a local of one checked body) and every kept fact
   naming it, a declaration's own name too; the language server answers
   `textDocument/references` and `textDocument/documentHighlight` from it.
 - Fixture marks `^ references` and `^ highlight`
