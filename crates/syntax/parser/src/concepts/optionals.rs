@@ -34,8 +34,9 @@ fn doubled_optional_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
 /// a orelse b orelse c is a orelse (b orelse c).
 fn or_else(p: &mut Parser, value: Id<ast::Expr>) -> Id<ast::Expr> {
     p.next();
-    // One below OrElse: groups to the right.
-    let fallback = p.expr(operators::Precedence::Lowest);
+    // A fallback can have another `orelse` or a range, but assignment
+    // binds less tightly than the whole choice.
+    let fallback = p.expr(operators::Precedence::Assign);
     p.add(p.start_of(value), ast::Expr::OrElse { value, fallback })
 }
 

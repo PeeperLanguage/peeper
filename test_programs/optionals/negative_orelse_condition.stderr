@@ -1,0 +1,12 @@
+[P0002]: expected `==` in condition, found `=`
+  --> src/main.peep:4:19
+  |
+3 |     let mut b = false;
+4 |     if a orelse b = true {} //~ error[P0002]: expected `==` in condition, found `=`
+  |                   ^
+  |
+  = fix: compare with `==`
+  |
+4 |     if a orelse b == true {} //~ error[P0002]: expected `==` in condition, found `=`
+
+Compilation failed with 1 error(s)

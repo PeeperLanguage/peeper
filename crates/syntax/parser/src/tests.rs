@@ -676,3 +676,11 @@ fn block_led_statement_boundary_does_not_depend_on_newlines() {
     assert_eq!(same_line, next_line);
     assert!(same_line.contains("unary expression -"));
 }
+
+#[test]
+fn condition_assignment_follows_the_orelse_expression() {
+    assert_eq!(
+        testing::messages("fn f() { if a orelse b = true {} }"),
+        ["expected `==` in condition, found `=`"],
+    );
+}
