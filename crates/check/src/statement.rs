@@ -130,9 +130,10 @@ impl Checker<'_, '_> {
             // an outer name.
             builder.block_start = builder.names.len();
             // Even an unreachable function tail must match the declared result.
-            let (mut checked, tail, _) = builder.check_statements(&[], tree.blocks[block]);
+            let (mut checked, tail, reaches_tail) =
+                builder.check_statements(&[], tree.blocks[block]);
             if let Some(tail) = tail {
-                let result = builder.check_body_tail(tail, result);
+                let result = builder.check_body_tail(tail, result, reaches_tail);
                 checked.push(result.into());
             }
             builder.body.blocks[outermost].statements = builder.body.children.lists.add(&checked);
@@ -318,16 +319,42 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// expression, for a function whose result is `result`: `return tail`;
     /// `tail` itself when it leaves, or, without a result, when it gives no
     /// value, as it must.
-    fn check_body_tail(&mut self, tail: Id<ast::Expr>, result: TypeId) -> Id<Stmt> {
+    fn check_body_tail(
+        &mut self,
+        tail: Id<ast::Expr>,
+        result: TypeId,
+        reaches_tail: bool,
+    ) -> Id<Stmt> {
         let span = self.checker.module().ast.exprs.span(tail);
-        let value = if result == TypeId::VOID {
-            let value = self.check_may_leave(tail, None);
-            let ty = value.ty;
-            if !ty.gives_no_value() && ty != TypeId::INVALID {
+        let target = (result != TypeId::VOID).then_some(result);
+        let checked = self.check_may_leave(tail, target);
+        let value = if checked.ty.gives_no_value() {
+            checked
+        } else if let Some(result) = target {
+            let checked = self.require(checked, tail, result);
+            if reaches_tail && checked.ty != TypeId::INVALID && !self.checker.in_copy() {
+                let fixes = vec![
+                    self.checker
+                        .fix(Span::at(span.start as usize), "return ".into()),
+                    self.checker.fix(Span::at(span.end as usize), ";".into()),
+                ];
+                self.checker.report(
+                    Diagnostic::new(
+                        diagnostics::IMPLICIT_RETURN,
+                        "write `return` to make the function result explicit",
+                    )
+                    .label(self.checker.current_declaration(), span, "")
+                    .help("add `return` and a trailing `;`", fixes),
+                );
+            }
+            let value = self.body.add(checked, span);
+            leaving::return_expression(self, Some(value))
+        } else {
+            if checked.ty != TypeId::INVALID {
                 let fix = self
                     .checker
                     .fix(Span::at(span.end as usize), ";".to_string());
-                let found = self.checker.type_text(ty);
+                let found = self.checker.type_text(checked.ty);
                 let message =
                     format!("this function has no result, so its body cannot end in a `{found}`");
                 self.checker.report(
@@ -336,9 +363,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                         .help("end it with `;` to drop the value", vec![fix]),
                 );
             }
-            value
-        } else {
-            leaving::check_return_value(self, tail, result, leaving::ReturnSite::Tail)
+            checked
         };
         let value = self.body.add(value, span);
         self.body.add(Stmt::Expression(value), span)

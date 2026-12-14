@@ -15,8 +15,9 @@
 //! message` or `//~ warning[W0001]: message` a diagnostic there, `//~ label:
 //! text` a label, `//~ help: text`, `//~ note: text` or `//~ fix: text` a
 //! diagnostic's help, note or fix, and `//~ fixed: text` the line a fix or
-//! help shows. Every diagnostic is marked; the other marks are checked when
-//! written. A line of marks alone marks the nearest line above with code.
+//! help shows. Mark every error and warning. A `//~ hint[S0008]: message`
+//! mark asks the editor test to check the hints too. A line of marks alone
+//! marks the nearest line above with code.
 //!
 //! A comment line whose text starts with `^` asks the editor about the place
 //! above the `^`, on the nearest line above with code: `//    ^ hover`,
@@ -69,9 +70,14 @@ pub struct Mark {
 }
 
 impl Mark {
+    /// Hints appear in the editor only.
+    pub fn is_hint(&self) -> bool {
+        self.text.starts_with("hint[")
+    }
+
     /// Whether this marks a diagnostic, not one of its parts.
     pub fn is_diagnostic(&self) -> bool {
-        self.text.starts_with("error[") || self.text.starts_with("warning[")
+        self.text.starts_with("error[") || self.text.starts_with("warning[") || self.is_hint()
     }
 }
 
@@ -338,7 +344,10 @@ fn read_marks(file: &str, text: &str, marks: &mut Vec<Mark>, questions: &mut Vec
 
 /// What `marked` and `reported` disagree on: each diagnostic must be
 /// marked, as often as it is reported, and each other mark reported.
-pub fn mismatches(marked: &[Mark], reported: &[Mark]) -> Vec<String> {
+pub fn mismatches<'a>(
+    marked: impl IntoIterator<Item = &'a Mark>,
+    reported: &[Mark],
+) -> Vec<String> {
     let mut problems = Vec::new();
     let mut unmarked: Vec<&Mark> = reported
         .iter()

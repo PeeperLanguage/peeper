@@ -568,8 +568,79 @@ fn a_choice_gives_its_ways_type() {
             ("T0004", never, "if c { return 1 } else { return 2 }"),
             ("T0001", void, "if c { 1 } else { }"),
             ("T0001", void, "if c { 1 }"),
+            return_hint("a + b"),
+            return_hint("a"),
         ])
     );
+}
+
+fn return_hint(value: &str) -> (&'static str, &'static str, &str) {
+    (
+        "S0008",
+        "write `return` to make the function result explicit",
+        value,
+    )
+}
+
+#[test]
+fn function_tail_suggests_return() {
+    let (checked, found) = bodies("fn twice(n: i32) -> i32 { n * 2 }");
+    assert_eq!(found, reported(&[return_hint("n * 2")]));
+    assert_eq!(checked.len(), 1);
+}
+
+#[test]
+fn nested_tails_do_not_suggest_return() {
+    let (_, found) = bodies(
+        "fn f(c: bool) -> i32 {
+             let x = if c { 1 } else { 2 };
+             return match c { true => { x }, false => { 0 }, };
+         }",
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn a_void_function_tail_only_suggests_dropping_the_value() {
+    let found = notes("fn f() { 42 }");
+    assert_eq!(
+        found,
+        [(
+            "this function has no result, so its body cannot end in a `i32`".into(),
+            Some("end it with `;` to drop the value".into()),
+        )]
+    );
+}
+
+#[test]
+fn tails_that_already_leave_do_not_suggest_return() {
+    let (_, found) = bodies(
+        r#"fn f() -> i32 { return 1 }
+           fn g() -> i32 { panic "stop" }"#,
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn invalid_tails_do_not_suggest_return() {
+    let (_, found) = bodies("fn f() -> i32 { missing } fn g() -> i32 { true }");
+    assert_eq!(
+        found,
+        reported(&[
+            ("T0002", "unknown name `missing`", "missing"),
+            (
+                "T0001",
+                "mismatched types: expected `i32`, found `bool`",
+                "true"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn unreachable_tails_do_not_suggest_return() {
+    let (_, found) = bodies("fn f(c: bool) -> i32 { if c { return 1; } else { return 2; } 3 }");
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
@@ -612,7 +683,7 @@ fn code_after_a_return_does_not_determine_the_choice_type() {
              n
          }",
     );
-    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(found, reported(&[return_hint("n"), return_hint("n")]));
 }
 
 #[test]
@@ -649,6 +720,7 @@ fn returned_addresses_are_checked_through_choices() {
     assert_eq!(
         found,
         reported(&[
+            return_hint("if c { @x } else { @x }"),
             (
                 "T0036",
                 "returns a pointer to `x`, which is gone once the function returns",
@@ -664,6 +736,7 @@ fn returned_addresses_are_checked_through_choices() {
                 "returns a pointer to `y`, which is gone once the function returns",
                 "@y"
             ),
+            return_hint("if c { p } else { p }"),
         ])
     );
 }
@@ -711,11 +784,16 @@ fn only_addresses_contributing_to_a_return_escape() {
                 "mismatched types: expected `*i32`, found `*bool`",
                 "@wrong"
             ),
+            return_hint("match c { true => q orelse @b, false => @wrong, }"),
             (
                 "T0036",
                 "returns a pointer to `b`, which is gone once the function returns",
                 "@b"
             ),
+            return_hint("q orelse { @local; unsafe @p.* }"),
+            return_hint("@x == p"),
+            return_hint("a"),
+            return_hint("((@base as ?*i32) orelse p) as rawptr + 1"),
             (
                 "T0036",
                 "returns a pointer to `base`, which is gone once the function returns",

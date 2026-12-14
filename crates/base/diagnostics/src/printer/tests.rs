@@ -185,6 +185,14 @@ fn order_and_summary() {
     }
 }
 
+#[test]
+fn editor_hints_do_not_take_up_the_terminal_limit() {
+    let mut found = vec![Diagnostic::new(crate::IMPLICIT_RETURN, "hint"); MOST_WRITTEN];
+    assert!(render(&found).is_empty());
+    found.push(Diagnostic::new(crate::UNDEFINED_NAME, "missing"));
+    assert_eq!(render(&found), render(&found[MOST_WRITTEN..]));
+}
+
 /// Past the limit, nothing more is written but all are still counted, by
 /// their severity, however far apart they are.
 #[test]
