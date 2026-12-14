@@ -142,4 +142,22 @@
 62 |         @local //~ error[T0036]: returns a pointer to `local`, which is gone once the function returns
    |         ^^^^^^
 
-Compilation failed with 17 error(s)
+[T0036]: returns a pointer to `fallback`, which is gone once the function returns
+   --> src/main.peep:68:20
+   |
+66 | fn fallback_escape(const n: i32, maybe: ?*i32) -> *i32 {
+67 |     let mut fallback = n; //~ label: declared here
+   |             -------- declared here
+68 |     maybe orelse { @fallback } //~ error[T0036]: returns a pointer to `fallback`, which is gone once the function returns
+   |                    ^^^^^^^^^
+
+[T0036]: returns a pointer to `base`, which is gone once the function returns
+   --> src/main.peep:73:7
+   |
+71 | fn offset_escape(p: *i32) -> rawptr {
+72 |     let mut base = 1; //~ label: declared here
+   |             ---- declared here
+73 |     ((@base as ?*i32) orelse p) as rawptr + 1 //~ error[T0036]: returns a pointer to `base`, which is gone once the function returns
+   |       ^^^^^
+
+Compilation failed with 19 error(s)

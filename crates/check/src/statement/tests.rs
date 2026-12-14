@@ -639,3 +639,54 @@ fn returned_addresses_are_checked_through_choices() {
         ])
     );
 }
+
+#[test]
+fn only_addresses_contributing_to_a_return_escape() {
+    let (_, found) = bodies(
+        "fn pick(c: bool, q: ?*i32, p: *i32) -> *i32 {
+             let mut a = 1;
+             let mut b = 2;
+             let mut scratch = 3;
+             let mut wrong = false;
+             if @scratch == p { return q orelse { @a }; }
+             match c { true => q orelse @b, false => @wrong, }
+         }
+         fn pass(q: ?*i32, p: *i32) -> *i32 {
+             let mut local = 4;
+             q orelse { @local; unsafe @p.* }
+         }
+         fn compare(p: *i32) -> bool {
+             let mut x = 5;
+             @x == p
+         }
+         fn offset(p: *i32) -> rawptr {
+             let mut base = 6;
+             ((@base as ?*i32) orelse p) as rawptr + 1
+         }",
+    );
+    assert_eq!(
+        found,
+        reported(&[
+            (
+                "T0036",
+                "returns a pointer to `a`, which is gone once the function returns",
+                "@a"
+            ),
+            (
+                "T0001",
+                "mismatched types: expected `*i32`, found `*bool`",
+                "@wrong"
+            ),
+            (
+                "T0036",
+                "returns a pointer to `b`, which is gone once the function returns",
+                "@b"
+            ),
+            (
+                "T0036",
+                "returns a pointer to `base`, which is gone once the function returns",
+                "@base"
+            ),
+        ])
+    );
+}

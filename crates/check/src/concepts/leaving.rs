@@ -9,6 +9,7 @@ use source::Span;
 use tree::ast;
 
 use crate::base::builder;
+use crate::expression::ValueTarget;
 
 /// `return` or `return value`, at `span`: it leaves the innermost function,
 /// whose result the value is checked against, and no value run at compile
@@ -28,7 +29,7 @@ pub(crate) fn check_return(
         }
         return thir::Expr::INVALID;
     };
-    let value = match value {
+    match value {
         Some(value) if result == TypeId::VOID => {
             let message = "this function has no result, so `return` takes no value";
             builder.checker.error(
@@ -37,13 +38,8 @@ pub(crate) fn check_return(
                 builder.checker.module().ast.exprs.span(value),
             );
             builder.add_expr(value, None); // for its own errors
-            None
         }
-        Some(value) => {
-            let value = builder.add_required(value, result);
-            report_local_address(builder, value);
-            Some(value)
-        }
+        Some(value) => return check_return_value(builder, value, result, ReturnSite::Explicit),
         None => {
             if result != TypeId::VOID && result != TypeId::INVALID {
                 let result = builder.checker.type_text(result);
@@ -52,62 +48,66 @@ pub(crate) fn check_return(
                     .checker
                     .error(diagnostics::INVALID_RETURN, message, span);
             }
-            None
         }
-    };
+    }
     thir::Expr {
         ty: TypeId::NEVER,
-        kind: thir::ExprKind::Return(value),
+        kind: thir::ExprKind::Return(None),
     }
 }
 
-/// Reports `value`, returned, when it is `@place` of the function's own
-/// storage, gone once it returns.
-/// Follows result-producing blocks and branches.
-/// shortcut: an address kept in a variable or a field
-/// first (`let p = @x; return p;`) is missed. Track where addresses flow in
-/// MIR, as loans do, when that is decided.
-pub(crate) fn report_local_address(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    value: Id<thir::Expr>,
-) {
-    let body = &*builder.body;
-    match body.exprs[value].kind {
-        thir::ExprKind::Block(block) => {
-            if let Some(tail) = body.blocks[block].tail {
-                source::grow_stack(|| report_local_address(builder, tail));
-            }
-            return;
-        }
-        thir::ExprKind::If {
-            then, otherwise, ..
-        } => {
-            let tail = body.blocks[then].tail;
-            source::grow_stack(|| {
-                for result in tail.into_iter().chain(otherwise) {
-                    report_local_address(builder, result);
-                }
-            });
-            return;
-        }
-        _ => {}
-    }
+pub(crate) enum ReturnSite {
+    Explicit,
+    Tail,
+}
 
-    if let thir::ExprKind::Address(place) = builder.body.exprs[value].kind
-        && let (start, None) = builder.place_root(place)
-        && let thir::ExprKind::Variable(variable) = builder.body.exprs[start].kind
-    {
-        let file = &builder.checker.module().ast.file;
-        let owner = builder.checker.current_declaration();
-        let declared = builder.body.variables.span(variable);
-        let name = file.slice(declared);
-        let message =
-            format!("returns a pointer to `{name}`, which is gone once the function returns");
-        builder.checker.report(
-            Diagnostic::new(diagnostics::LOCAL_ADDRESS_RETURNED, message)
-                .label(owner, builder.body.exprs.span(value), "")
-                .label(owner, declared, "declared here"),
-        );
+/// A tail that gives nothing ends the body as a statement. A written
+/// `return` always needs its operand to give a value.
+/// shortcut: following an address stored in a variable or field first
+/// (`let p = @x; return p;`) needs flow analysis in MIR.
+pub(crate) fn check_return_value(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    written: Id<ast::Expr>,
+    result: TypeId,
+    site: ReturnSite,
+) -> thir::Expr {
+    let mut addresses = Vec::new();
+    let target = ValueTarget {
+        ty: Some(result),
+        local_addresses: Some(&mut addresses),
+    };
+    let checked = match site {
+        ReturnSite::Explicit => builder.check_expr(written, target),
+        ReturnSite::Tail => {
+            let checked = builder.check_may_leave(written, target);
+            if checked.ty.gives_no_value() {
+                return checked;
+            }
+            checked
+        }
+    };
+    let checked = builder.require(checked, written, result);
+    if checked.ty != TypeId::INVALID {
+        for (variable, span) in addresses {
+            let file = &builder.checker.module().ast.file;
+            let owner = builder.checker.current_declaration();
+            let declared = builder.body.variables.span(variable);
+            let name = file.slice(declared);
+            let message =
+                format!("returns a pointer to `{name}`, which is gone once the function returns");
+            builder.checker.report(
+                Diagnostic::new(diagnostics::LOCAL_ADDRESS_RETURNED, message)
+                    .label(owner, span, "")
+                    .label(owner, declared, "declared here"),
+            );
+        }
+    }
+    let value = builder
+        .body
+        .add(checked, builder.checker.module().ast.exprs.span(written));
+    thir::Expr {
+        ty: TypeId::NEVER,
+        kind: thir::ExprKind::Return(Some(value)),
     }
 }
 

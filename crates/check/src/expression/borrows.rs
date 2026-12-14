@@ -9,8 +9,10 @@ use model::thir::Expr;
 use model::thir::ExprKind;
 use model::thir::Variable;
 use source::Span;
+use tree::ast;
 
 use crate::base::builder;
+use crate::expression::ValueTarget;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// A `&place` or `&mut place` reference to the checked place `place`.
@@ -59,10 +61,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// `@place`, written at `span`: the address of the checked place
+    /// `@place`, written at `span`: the address of the place
     /// `place`, which must be a place that can be written and not in a
     /// temporary's own storage.
-    pub(crate) fn check_address(&mut self, place: Id<Expr>, span: Span) -> Expr {
+    pub(super) fn check_address(
+        &mut self,
+        place: Id<ast::Expr>,
+        span: Span,
+        result: ValueTarget<'_>,
+    ) -> Expr {
+        let place = self.add_expr(place, None);
         let target = self.body.exprs[place].ty;
         let Some(target) = self.checker.reached_through_pointer(target, span) else {
             return Expr::INVALID;
@@ -85,6 +93,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
         };
         self.report_unwritable(place, variable, decider, "take the address of");
+        if decider.is_none()
+            && let Some(addresses) = result.local_addresses
+        {
+            addresses.push((variable, span));
+        }
         Expr {
             ty,
             kind: ExprKind::Address(place),

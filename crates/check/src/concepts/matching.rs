@@ -19,6 +19,7 @@ use tree::ast;
 use crate::Checker;
 use crate::base::builder;
 use crate::destructure;
+use crate::expression::ValueTarget;
 use crate::pattern;
 
 /// The pattern every value matches, for a part a pattern does not test.
@@ -163,7 +164,7 @@ struct Arm {
 /// ```
 ///
 /// Its value is the arms' (`ThirBuilder::check_way`), checked against
-/// `expected`.
+/// `target`.
 ///
 /// A subject that is a variable is tested in place; one that is a field, an
 /// element or what a reference refers to is lent, `&subject`, so a payload
@@ -178,7 +179,7 @@ pub(crate) fn check_match(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     subject: Id<ast::Expr>,
     arms: List<ast::MatchArm>,
-    expected: Option<semantic_types::TypeId>,
+    mut target: ValueTarget<'_>,
     span: Span,
 ) -> thir::Expr {
     let checked = builder.add_expr(subject, None);
@@ -197,12 +198,11 @@ pub(crate) fn check_match(
     let subject = destructure::subject(builder, checked, &mut statements);
     // An invalid one was reported.
     let subject = (ty != semantic_types::TypeId::INVALID).then_some(subject);
-    let mut target = expected;
     let checked_arms = check_arms(builder, subject, subject_span, arms, &mut target);
     let ways: Vec<semantic_types::TypeId> = (checked_arms.iter())
         .map(|arm| builder.block_type(arm.block))
         .collect();
-    let ty = builder.choice_type(ways, target);
+    let ty = builder.choice_type(ways, target.ty);
     // From the last arm to the first, each `else` the arms after it.
     let mut otherwise: Option<Id<thir::Expr>> = None;
     for arm in checked_arms.into_iter().rev() {
@@ -237,7 +237,7 @@ fn check_arms(
     subject: Option<destructure::Subject>,
     subject_span: Span,
     arms: List<ast::MatchArm>,
-    target: &mut Option<semantic_types::TypeId>,
+    target: &mut ValueTarget<'_>,
 ) -> Vec<Arm> {
     let tree = &builder.checker.module().ast;
     // What each arm whose pattern has no error matches, in order.

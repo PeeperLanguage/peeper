@@ -3,6 +3,7 @@
 
 use crate::base::builder;
 use crate::base::scope;
+use crate::expression::ValueTarget;
 use mir::constant;
 use model::semantic_types;
 use model::thir;
@@ -315,7 +316,7 @@ pub(crate) fn check_print(
     let mut failed = false;
     for value in tree.children.lists.items(values) {
         let span = tree.exprs.span(value);
-        let expr = builder.check_expr(value, None);
+        let expr = builder.check_expr(value, ValueTarget::default());
         let ty = expr.ty;
         let types = &builder.checker.tables.types;
         // Each copy prints a value of a type it decides its own way; a

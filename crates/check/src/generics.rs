@@ -21,6 +21,7 @@ use tree::ast;
 
 use crate::Checker;
 use crate::base::builder;
+use crate::expression::ValueTarget;
 
 impl Checker<'_, '_> {
     /// The value type the argument `argument` is read as where a parameter
@@ -352,9 +353,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 continue;
             }
             let checked = if kind == entries::ParameterKind::Constant {
-                self.check_in_constant(|builder| builder.check_expr(arguments[place], None))
+                self.check_in_constant(|builder| {
+                    builder.check_expr(arguments[place], ValueTarget::default())
+                })
             } else {
-                self.check_expr(arguments[place], None)
+                self.check_expr(arguments[place], ValueTarget::default())
             };
             if checked.ty == semantic_types::TypeId::VOID {
                 let written = self.checker.module().ast.exprs.span(arguments[place]);
