@@ -46,6 +46,7 @@ pub(crate) fn snippets<'d>(d: &'d Diagnostic, map: &'d SourceMap) -> Vec<Snippet
         let last = (end_line > start_line).then_some(end_line);
         for number in std::iter::once(start_line).chain(last) {
             let mut mark = Mark {
+                span,
                 start: if number == start_line {
                     start_column
                 } else {
@@ -82,29 +83,35 @@ pub(crate) fn snippets<'d>(d: &'d Diagnostic, map: &'d SourceMap) -> Vec<Snippet
     }
     snippets
 }
-/// The rows under a source line that draw its `marks`. One row draws them
-/// all: each cell shows the shortest mark over it, `^` for the primary
-/// place, `~` for a mark that holds another, `-` for the rest. The mark the
-/// row ends with writes its messages after it; every other mark with a
-/// message hangs it under a `|`. A `|` drops from a cell its own mark draws
-/// over a character, not next to another `|`: its first such cell, or its
-/// last for a primary place that holds other marks, so its message comes
-/// before theirs. Marks with the fewest cells choose first. The
-/// rightmost `|` ends first, so no message crosses one.
+/// Groups that can share an underline row without hiding their endpoints.
+/// Two secondary marks that touch also need separate rows in plain text:
+/// otherwise two adjacent underlines of the same glyph look like one.
 pub(crate) fn mark_rows<'a>(
     text: &str,
     marks: &'a [Mark],
     cells: &[Range<usize>],
 ) -> Vec<Vec<Stroke<'a>>> {
-    let width = cells.iter().map(|range| range.end).max().unwrap_or(0);
-    let mut drawn: Vec<Option<usize>> = vec![None; width];
+    let mut groups: Vec<Vec<usize>> = Vec::new();
     for (index, range) in cells.iter().enumerate() {
-        for cell in range.clone() {
-            if drawn[cell].is_none_or(|other| range.len() < cells[other].len()) {
-                drawn[cell] = Some(index);
-            }
+        let fits = |other: usize| {
+            let taken = &cells[other];
+            let different_glyph = marks[index].label == 0 || marks[other].label == 0;
+            range.end < taken.start
+                || taken.end < range.start
+                || (different_glyph && (range.end == taken.start || taken.end == range.start))
+                || (range.start < taken.start && taken.end < range.end)
+                || (taken.start < range.start && range.end < taken.end)
+        };
+        match groups
+            .iter_mut()
+            .find(|group| group.iter().copied().all(fits))
+        {
+            Some(group) => group.push(index),
+            None => groups.push(vec![index]),
         }
     }
+
+    let width = cells.iter().map(|range| range.end).max().unwrap_or(0);
     let mut blank = Vec::with_capacity(width);
     for c in text.chars() {
         if blank.len() >= width {
@@ -115,9 +122,44 @@ pub(crate) fn mark_rows<'a>(
             cell_width(c, blank.len()),
         ));
     }
+    groups
+        .iter()
+        .flat_map(|group| mark_group(marks, cells, group, &blank))
+        .collect()
+}
+
+/// One underline row and its messages: each cell shows the shortest mark
+/// over it, `^` for the primary
+/// place, `~` for a mark that holds another, `-` for the rest. The mark the
+/// row ends with writes its messages after it; every other mark with a
+/// message hangs it under a `|`. A `|` drops from a cell its own mark draws
+/// over a character, not next to another `|`: its first such cell, or its
+/// last for a primary place that holds other marks, so its message comes
+/// before theirs. Marks with the fewest cells choose first. The
+/// rightmost `|` ends first, so no message crosses one.
+fn mark_group<'a>(
+    marks: &'a [Mark],
+    cells: &[Range<usize>],
+    group: &[usize],
+    blank: &[bool],
+) -> Vec<Vec<Stroke<'a>>> {
+    let width = group
+        .iter()
+        .map(|&index| cells[index].end)
+        .max()
+        .unwrap_or(0);
+    let mut drawn: Vec<Option<usize>> = vec![None; width];
+    for &index in group {
+        let range = &cells[index];
+        for cell in range.clone() {
+            if drawn[cell].is_none_or(|other| range.len() < cells[other].len()) {
+                drawn[cell] = Some(index);
+            }
+        }
+    }
     let holds = |index: usize| {
-        cells.iter().enumerate().any(|(other, range)| {
-            other != index && cells[index].start <= range.start && range.end <= cells[index].end
+        group.iter().copied().any(|other| {
+            cells[index].start < cells[other].start && cells[other].end < cells[index].end
         })
     };
     let glyph = |index: usize| match marks[index].label {
@@ -150,7 +192,9 @@ pub(crate) fn mark_rows<'a>(
     }
 
     let own = |index: usize, cell: usize| drawn[cell] == Some(index);
-    let mut hanging: Vec<usize> = (0..marks.len())
+    let mut hanging: Vec<usize> = group
+        .iter()
+        .copied()
         .filter(|&index| index != last && !marks[index].messages.is_empty())
         .collect();
     hanging.sort_by_key(|&index| {
@@ -175,7 +219,7 @@ pub(crate) fn mark_rows<'a>(
         })
         .or_else(|| pick(&character))
         .or_else(|| pick(&|cell| own(index, cell)))
-        .unwrap_or(cells[index].start);
+        .expect("marks in a group keep their endpoints");
         anchors.push((cell, index));
     }
     anchors.sort_by_key(|&(cell, _)| std::cmp::Reverse(cell));
@@ -222,10 +266,7 @@ pub(crate) fn mark_rows<'a>(
 fn merge_same_span(marks: Vec<Mark>) -> Vec<Mark> {
     let mut merged: Vec<Mark> = Vec::with_capacity(marks.len());
     for mark in marks {
-        match merged
-            .iter_mut()
-            .find(|kept| kept.start == mark.start && kept.end == mark.end)
-        {
+        match merged.iter_mut().find(|kept| kept.span == mark.span) {
             Some(kept) => {
                 kept.label = kept.label.min(mark.label);
                 kept.messages.extend(mark.messages);
