@@ -6,7 +6,7 @@
   |         - declared without `mut` here
 5 |     a = 1;
 6 |     a = 2; //~ error[T0007]: cannot assign twice to immutable `a`
-  |     ^^^^^^ `a` is already set here
+  |     ^^^^^ `a` is already set here
   |
   = help: write `let mut a` to assign it more than once
 
@@ -19,7 +19,7 @@
 ...
 16 |     }
 17 |     b = 2; //~ error[T0007]: cannot assign twice to immutable `b`
-   |     ^^^^^^ `b` may already be set here
+   |     ^^^^^ `b` may already be set here
    |
    = help: write `let mut b` to assign it more than once
 
@@ -43,7 +43,7 @@
 ...
 41 |     Consume(d);
 42 |     d = Pair::{left = 2, right = n}; //~ error[T0007]: cannot assign twice to immutable `d`
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `d` is already set here
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `d` is already set here
    |
    = help: write `let mut d` to assign it more than once
 

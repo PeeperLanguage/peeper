@@ -1,0 +1,117 @@
+[T0037]: `a` is gone while a reference to it is still in use
+  --> src/main.peep:8:5
+  |
+6 |         let a = 5;
+7 |         &a
+  |         -- reference made here
+8 |     }; //~ error[T0037]: `a` is gone while a reference to it is still in use
+  |     ^ gone here
+9 |     r.*
+  |     --- reference used later here
+
+[T0037]: a temporary value is gone while a reference to it is still in use
+   --> src/main.peep:17:5
+   |
+14 |     let p = {
+15 |         let r = &Give();
+   |                 ------- reference made here
+16 |         r
+17 |     }; //~ error[T0037]: a temporary value is gone while a reference to it is still in use
+   |     ^ gone here
+18 |     p.*
+   |     --- reference used later here
+   |
+   = help: a temporary lasts until its statement ends, or as long as the variable a `let` or `=` gives it to
+
+[T0017]: not all control paths return a value
+   --> src/main.peep:24:1
+   |
+23 |     a + 1;
+24 | } //~ error[T0017]: not all control paths return a value
+   | ^ function ends without returning `i32`
+   |
+   = note: execution can reach the end of the function without a `return`
+   = help: add a `return` at the end of the function
+
+[T0016]: this function has no result, so its body cannot end in a `i32`
+   --> src/main.peep:32:5
+   |
+31 | fn Kept() {
+32 |     Give() //~ error[T0016]: this function has no result, so its body cannot end in a `i32`
+   |     ^^^^^^
+   |
+   = fix: end it with `;` to drop the value
+   |
+32 |     Give(); //~ error[T0016]: this function has no result, so its body cannot end in a `i32`
+
+[T0001]: mismatched types: expected `i32`, found `void`
+   --> src/main.peep:39:25
+   |
+38 |     let mut x = 0;
+39 |     let n: i32 = if c { x = 1 } else { 2 }; //~ error[T0001]: mismatched types: expected `i32`, found `void`
+   |                         ^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `void`
+   --> src/main.peep:42:9
+   |
+41 |     let mut b = 0;
+42 |     a = b = 3; //~ error[T0001]: mismatched types: expected `i32`, found `void`
+   |         ^^^^^
+
+[P0002]: expected `,`, found `?`
+   --> src/main.peep:50:18
+   |
+49 |     match o {
+50 |         none => 0 //~ error[P0002]: expected `,`, found `?`
+   |                  ^
+   |
+   = fix: add missing `,`
+   |
+50 |         none => 0, //~ error[P0002]: expected `,`, found `?`
+
+[T0001]: mismatched types: expected `i32`, found `void`
+   --> src/main.peep:58:18
+   |
+57 | fn NoElse(c: bool) -> i32 {
+58 |     let n: i32 = if c { 1 }; //~ error[T0001]: mismatched types: expected `i32`, found `void`
+   |                  ^^^^^^^^^^
+
+[T0001]: mismatched types: expected `void`, found `i32`
+   --> src/main.peep:64:13
+   |
+63 | fn LoopValue(c: bool) {
+64 |     for c { 2 } //~ error[T0001]: mismatched types: expected `void`, found `i32`
+   |             ^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:70:23
+   |
+69 | fn Mixed(c: bool) -> i32 {
+70 |     if c { 1 } else { true } //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                       ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+70 |     if c { 1 } else { true as i32 } //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:76:24
+   |
+74 | fn Pick(const flag: bool) -> i32 {
+75 |     let runtime = 5;
+   |         ------- `runtime` gets its value only when the program runs
+76 |     const VALUE: i32 = if flag { 1 } else { runtime }; //~ error[T0004]: the value of a constant must be known at compile time
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+87 | fn main() {
+88 |     Pick(false);
+   |     ----------- in `Pick<false>`, the copy made here
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:82:22
+   |
+81 | fn Either(ready: bool) -> bool {
+82 |     let a = ready || 1; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                      ^
+
+Compilation failed with 12 error(s)

@@ -29,7 +29,7 @@
 18 |     let x: i32;
    |         - declared without `mut` here
 19 |     for { x = 1; } //~ error[T0007]: cannot assign twice to immutable `x`
-   |           ^^^^^^ `x` may already be set here
+   |           ^^^^^ `x` may already be set here
    |
    = help: write `let mut x` to assign it more than once
 

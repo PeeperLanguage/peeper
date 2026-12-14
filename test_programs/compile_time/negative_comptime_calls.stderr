@@ -77,7 +77,7 @@
 42 | const LOOP = back(); //~ error[T0013]: `LOOP` depends on itself
    |       ^^^^   ------ `LOOP` uses `back`
    |       |
-   |       ^^^^ `LOOP` is defined here
+   |       `LOOP` is defined here
 43 | fn back() -> i32 {
 44 |     return LOOP; //~ label: `back` uses `LOOP`, closing the cycle
    |            ---- `back` uses `LOOP`, closing the cycle
@@ -311,7 +311,7 @@
     |
 200 |     let ended = gives_pointer();
 201 |     unsafe ended.* = 5; //~ label: this reads or writes memory the program does not own
-    |            ------------ this reads or writes memory the program does not own
+    |     ------------------ this reads or writes memory the program does not own
 ...
 203 | }
 204 | const WRITES_ENDED = writes_ended(); //~ error[T0044]: this call cannot be evaluated at compile time

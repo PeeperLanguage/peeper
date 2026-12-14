@@ -21,7 +21,7 @@
 22 |     let .{ x, x as again, ... } = p; //~ error[T0040]: field `x` is named twice
    |            -  ^
    |            |
-   |            - first named here
+   |            first named here
 
 [T0029]: missing field `y` in `Point`
    --> src/main.peep:23:9
@@ -88,7 +88,7 @@
    |                           -- reference made here
 64 |     let .{ r } = held;
 65 |     v = 2; //~ error[T0037]: `v` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 66 |     println(r.*);
    |             --- reference used later here
 
@@ -101,7 +101,7 @@
 72 |     println(q.y); //~ error[T0037]: `q` is read while a `&mut` reference to it is still in use
    |             ^^^ read here
 73 |     x.* = 3;
-   |     -------- reference used later here
+   |     ------- reference used later here
 
 [T0001]: `i32` is not a struct
    --> src/main.peep:78:9

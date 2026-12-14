@@ -255,6 +255,8 @@ impl Checker<'_, '_> {
             };
             (self.tables.module_checks[module.index()].results).insert(result, kept);
         }
+        // Each constant's body only names the locals of facts taken above.
+        (self.tables.constant_bodies).retain(|definition, _| definition.module != module);
         self.tables.module_checks[module.index()].resolution = Some(ModuleResolution {
             path: self.modules[module.index()].path.clone(),
             imports: resolved_imports(self.modules, module)

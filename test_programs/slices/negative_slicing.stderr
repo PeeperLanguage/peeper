@@ -149,7 +149,7 @@
 39 |     let right = &mut a[2..4]; //~ error[T0037]: `a` is borrowed as `&mut []` while a `&mut []` slice of it is still in use
    |                 ^^^^^^^^^^^^ borrowed as `&mut []` here
 40 |     left[0] = right[0];
-   |     ------------------- slice used later here
+   |     ------------------ slice used later here
 
 [T0037]: `s` is changed while a slice of it is still in use
    --> src/main.peep:45:5
@@ -158,7 +158,7 @@
 44 |     let view = &s[0..2];
    |                -------- slice made here
 45 |     s[0] = 1; //~ error[T0037]: `s` is changed while a slice of it is still in use
-   |     ^^^^^^^^^ changed here
+   |     ^^^^^^^^ changed here
 46 |     let read = view[0];
    |                ------- slice used later here
 
@@ -171,7 +171,7 @@
 48 |     let first = s[1]; //~ error[T0037]: `s` is read while a `&mut []` slice of it is still in use
    |                 ^^^^ read here
 49 |     part[0] = first;
-   |     ---------------- slice used later here
+   |     --------------- slice used later here
 
 [T0037]: `s` is borrowed while a `&mut` reference to it is still in use
    --> src/main.peep:55:16
@@ -182,7 +182,7 @@
 55 |     let rest = &s[1..2]; //~ error[T0037]: `s` is borrowed while a `&mut` reference to it is still in use
    |                ^^^^^^^^ borrowed here
 56 |     x.* = rest[0];
-   |     -------------- reference used later here
+   |     ------------- reference used later here
 
 [T0036]: returns a slice of `a`, which is gone once the function returns
    --> src/main.peep:61:5

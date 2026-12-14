@@ -18,7 +18,7 @@
 22 |     let boxed = Boxed(&y, &x);
    |                       -- reference made here
 23 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 24 |     println(boxed.value.*);
    |             ------------- reference used later here
 

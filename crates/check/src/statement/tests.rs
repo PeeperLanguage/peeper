@@ -297,11 +297,7 @@ fn errors_are_located() {
             "mismatched types: expected `i32`, found `i64`",
             "2i64",
         ),
-        (
-            "T0004",
-            "operator `+` cannot be applied to `bool`",
-            "(p == 1) + (p == 2)",
-        ),
+        ("T0004", "operator `+` cannot be applied to `bool`", "+"),
         ("T0004", "division by zero", "0"),
         ("T0004", "a shift count must be from 0 to 7", "8"),
         (
@@ -535,4 +531,43 @@ fn a_panic_message_is_a_string_literal() {
     assert_eq!(found[0], (refused, "a"));
     assert_eq!(found[1], (refused, "c\"stop\""));
     assert_eq!(found[2].1, "missing");
+}
+
+/// A choice gives its ways' type, read past a way that leaves, which
+/// produces no value. It is `never` when no way arrives, so it has no value
+/// to bind, with a type written or not; `void` when a way gives nothing, as
+/// a block without a last value or the way past an `if` without `else`
+/// does.
+#[test]
+fn a_choice_gives_its_ways_type() {
+    let (bodies, found) = bodies(
+        "fn f(c: bool) -> i32 {
+             let a: i32 = if c { return 1; } else { 2 };
+             let b = match c { true => return 1, false => 3, };
+             let d = if c { return 1; } else { return 2; };
+             let h: i32 = if c { return 1 } else { return 2 };
+             let e: i32 = if c { 1 } else { };
+             let g: i32 = if c { 1 };
+             a + b
+         }
+         fn k(c: bool) -> i32 {
+             let a: i32 = if c { return 1 } else { 2 };
+             a
+         }",
+    );
+    assert_eq!(
+        bodies,
+        ["    let a.1 = if c.0 { return 1:i32 } else { 2:i32 }\n    return a.1\n"]
+    );
+    let void = "mismatched types: expected `i32`, found `void`";
+    let never = "the `never` type does not produce a value";
+    assert_eq!(
+        found,
+        reported(&[
+            ("T0004", never, "if c { return 1; } else { return 2; }"),
+            ("T0004", never, "if c { return 1 } else { return 2 }"),
+            ("T0001", void, "if c { 1 } else { }"),
+            ("T0001", void, "if c { 1 }"),
+        ])
+    );
 }

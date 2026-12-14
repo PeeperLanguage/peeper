@@ -1,0 +1,89 @@
+// What block values refuse.
+
+// A reference to a variable of the block outlives it.
+fn Dangling() -> i32 {
+    let r = {
+        let a = 5;
+        &a
+    }; //~ error[T0037]: `a` is gone while a reference to it is still in use
+    r.*
+}
+
+// A temporary a constant's `let` keeps ends with it, as in a function.
+const ESCAPES: i32 = {
+    let p = {
+        let r = &Give();
+        r
+    }; //~ error[T0037]: a temporary value is gone while a reference to it is still in use
+    p.*
+};
+
+// The `;` drops the value the function needs.
+fn Dropped(a: i32) -> i32 {
+    a + 1;
+} //~ error[T0017]: not all control paths return a value
+
+fn Give() -> i32 {
+    return 1;
+}
+
+// A function without a result cannot end in a value.
+fn Kept() {
+    Give() //~ error[T0016]: this function has no result, so its body cannot end in a `i32`
+    //~ fix: end it with `;` to drop the value
+}
+
+// An assignment gives no value.
+fn Assigned(c: bool) {
+    let mut x = 0;
+    let n: i32 = if c { x = 1 } else { 2 }; //~ error[T0001]: mismatched types: expected `i32`, found `void`
+    let mut a = 0;
+    let mut b = 0;
+    a = b = 3; //~ error[T0001]: mismatched types: expected `i32`, found `void`
+    // Code after an assignment still runs.
+    x = 4;
+}
+
+// An expression arm needs its `,` before the next arm.
+fn Arms(o: ?i32) -> i32 {
+    match o {
+        none => 0 //~ error[P0002]: expected `,`, found `?`
+        //~ fix: add missing `,`
+        ?v => v,
+    }
+}
+
+// Without `else`, an `if` gives no value: one error, at the `if`.
+fn NoElse(c: bool) -> i32 {
+    let n: i32 = if c { 1 }; //~ error[T0001]: mismatched types: expected `i32`, found `void`
+    n
+}
+
+// A loop gives no value, so its body gives none either.
+fn LoopValue(c: bool) {
+    for c { 2 } //~ error[T0001]: mismatched types: expected `void`, found `i32`
+    for c { println(1) }
+}
+
+// Both ways of an `if` give the same type.
+fn Mixed(c: bool) -> i32 {
+    if c { 1 } else { true } //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+}
+
+// The copy whose constant takes the other way reads a value of run time.
+fn Pick(const flag: bool) -> i32 {
+    let runtime = 5;
+    const VALUE: i32 = if flag { 1 } else { runtime }; //~ error[T0004]: the value of a constant must be known at compile time
+    VALUE
+}
+
+// The right side of `||` is a way of a choice: a `bool`, or it leaves.
+fn Either(ready: bool) -> bool {
+    let a = ready || 1; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+    ready || return false;
+    a
+}
+
+fn main() {
+    Pick(false);
+}

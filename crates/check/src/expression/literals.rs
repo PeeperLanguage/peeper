@@ -5,7 +5,6 @@ use std::num::NonZeroU32;
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use diagnostics::fix::Fix;
 use mir::constant;
 use model::editor_facts::FactKind;
 use model::semantic_types::CheckedConstant;
@@ -14,8 +13,6 @@ use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Expr;
 use model::thir::ExprKind;
-use source::Origin;
-use source::Owner;
 use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
@@ -250,13 +247,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
                 let tree = &self.checker.module().ast;
                 let span = tree.exprs.span(written);
-                let lend = Fix {
-                    at: Origin {
-                        owner: Owner::Declaration(self.checker.current_declaration()),
-                        span,
-                    },
-                    new_text: format!("&mut {}...", tree.file.slice(span)),
-                };
+                let lend = (self.checker).fix(span, format!("&mut {}...", tree.file.slice(span)));
                 mismatch.help("add `&mut` and `...` to write to it", vec![lend])
             }
         }

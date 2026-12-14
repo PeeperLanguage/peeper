@@ -142,7 +142,7 @@
 51 |     println(numbers[1]); //~ error[T0037]: `numbers` is read while a `&mut` reference to it is still in use
    |             ^^^^^^^^^^ read here
 52 |     a.* = 3;
-   |     -------- reference used later here
+   |     ------- reference used later here
 
 [T0001]: `[ ]` takes apart an array, found `i32`
    --> src/main.peep:57:9

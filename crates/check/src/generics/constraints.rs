@@ -41,6 +41,7 @@ impl Checker<'_, '_> {
         let block = thir::Block {
             parent: None,
             statements: List::EMPTY,
+            tail: None,
         };
         let scope = builder.body.add(block, span);
         builder.declare_parameters(signature, arguments, parameters, scope);

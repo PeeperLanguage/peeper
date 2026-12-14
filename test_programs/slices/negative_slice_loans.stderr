@@ -54,7 +54,7 @@
 47 |     let view: &[]i32 = &values;
    |                        ------- slice made here
 48 |     values[0] = 5; //~ error[T0037]: `values` is changed while a slice of it is still in use
-   |     ^^^^^^^^^^^^^^ changed here
+   |     ^^^^^^^^^^^^^ changed here
 49 |     return first(view);
    |                  ---- slice used later here
 
@@ -66,7 +66,7 @@
    |                        ------- slice made here
 55 |     let element = &view[0];
 56 |     values[1] = 5; //~ error[T0037]: `values` is changed while a slice of it is still in use
-   |     ^^^^^^^^^^^^^^ changed here
+   |     ^^^^^^^^^^^^^ changed here
 57 |     return element.*; //~ label: reference used later here
    |            --------- reference used later here
 
@@ -88,7 +88,7 @@
 70 |     both(&mut values, &values); //~ error[T0037]: `values` is borrowed as `&mut []` while a slice of it is still in use
    |          ^^^^^^^^^^^  ------- slice made here
    |          |
-   |          ^^^^^^^^^^^ borrowed as `&mut []` here
+   |          borrowed as `&mut []` here
    |
    = note: a `&mut []` argument takes hold when the call starts
 
@@ -110,7 +110,7 @@
 85 |     let tail = &values[1..];
    |                ------------ slice made here
 86 |     values[2] = 9; //~ error[T0037]: `values` is changed while a slice of it is still in use
-   |     ^^^^^^^^^^^^^^ changed here
+   |     ^^^^^^^^^^^^^ changed here
 87 |     return tail[0];
    |            ------- slice used later here
 

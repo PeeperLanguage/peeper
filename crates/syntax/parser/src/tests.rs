@@ -528,21 +528,23 @@ fn dumps_each_concept_node() {
           number literal 2
       expression statement
         print expression print()
-      match statement
+      match expression
         name reference v
         match arm
           path pattern
             path
               type name E
               type name A
-          block { }
+          block expression
+            block { }
         match arm
           path pattern
             path
               type name E
               type name B
             declared name n
-          block { }
+          block expression
+            block { }
 "#;
     assert!(testing::messages(text).is_empty());
     assert_eq!(dump_of(text), want);

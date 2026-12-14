@@ -1,0 +1,21 @@
+//@ dump: mir
+
+// Each way of a block, an `if` or a `match` stores its value in the one
+// place the value goes: a `match` giving a value keeps one temporary, and
+// a `let` of an `if` stores straight into the variable.
+fn Pick(n: i32) -> i32 {
+    match n {
+        1 => 10,
+        2 => 20,
+        _ => 30,
+    }
+}
+
+fn Sign(n: i32) -> i32 {
+    let sign = if n < 0 { -1 } else if n > 0 { 1 } else { 0 };
+    sign
+}
+
+fn main() {
+    println(Pick(2), Sign(-5));
+}

@@ -5,7 +5,7 @@
 7 |     let twice = [points..., points...]; //~ error[T0034]: `points` is used after it was moved
   |                  ------     ^^^^^^ `points` is used here
   |                  |
-  |                  ------ `points` is moved here
+  |                  `points` is moved here
   |
   = note: a value moves when used by value, unless its type copies
   = help: set `points` again before this use, or stop moving it

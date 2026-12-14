@@ -22,7 +22,7 @@
    |                  ----------- reference made here
    |                              reference used later here
 18 |         values[0] = 5; //~ error[T0037]: `values` is changed while a `&mut` reference to it is still in use
-   |         ^^^^^^^^^^^^^^ changed here
+   |         ^^^^^^^^^^^^^ changed here
 
 [T0037]: `values` is read while a `&mut` reference to it is still in use
    --> src/main.peep:26:21
@@ -77,7 +77,7 @@
    |              - slice made here
    |                slice used later here
 53 |         s[0] = 1; //~ error[T0037]: `s` is changed while a `&mut []` slice of it is still in use
-   |         ^^^^^^^^^ changed here
+   |         ^^^^^^^^ changed here
 
 [T0037]: `s` is borrowed while a `&mut []` slice of it is still in use
    --> src/main.peep:56:21
@@ -100,7 +100,7 @@
 ...
 65 |     }
 66 |     keep.* = 3;
-   |     ----------- reference used later here
+   |     ---------- reference used later here
 
 [T0037]: `s` is changed while a `&mut []` slice of it is still in use
    --> src/main.peep:76:5
@@ -111,9 +111,9 @@
 ...
 75 |     }
 76 |     s[1] = 2; //~ error[T0037]: `s` is changed while a `&mut []` slice of it is still in use
-   |     ^^^^^^^^^ changed here
+   |     ^^^^^^^^ changed here
 77 |     keep.* = 3;
-   |     ----------- reference used later here
+   |     ---------- reference used later here
 
 [T0007]: cannot assign to `v.*` through shared reference `v`
    --> src/main.peep:82:9

@@ -237,6 +237,9 @@ impl BinaryOp {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Precedence {
     Lowest,
+    /// `=` and `op=`, read right to left; reading above it (`if` and `for`
+    /// conditions) leaves a `=` for the reader to report
+    Assign,
     Range,
     OrElse,
     Pipe,

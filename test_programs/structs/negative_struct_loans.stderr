@@ -5,7 +5,7 @@
 29 |     let p = Pair::{ first = &a, second = &b };
    |                             -- reference made here
 30 |     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 31 |     println(p.first.*);
    |             --------- reference used later here
 
@@ -16,7 +16,7 @@
 38 |     let o = Outer::{ pair = Pair::{ first = &a, second = &b }, count = 1 };
    |                                             -- reference made here
 39 |     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 40 |     println(o.pair.first.*);
    |             -------------- reference used later here
 
@@ -38,7 +38,7 @@
 58 |     let p = Pair::{ first = &a, second = &b };
    |                             -- reference made here
 59 |     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 60 |     look(&p);
    |          -- reference used later here
 
@@ -51,7 +51,7 @@
 ...
 70 |     }
 71 |     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 72 |     println(p.first.*);
    |             --------- reference used later here
 
@@ -64,7 +64,7 @@
 ...
 81 |     let s = r.second;
 82 |     b = 5; //~ error[T0037]: `b` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 83 |     println(s.*);
    |             --- reference used later here
 
@@ -76,7 +76,7 @@
    |                             -- reference made here
 90 |     let r = &p;
 91 |     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 92 |     println(r.second.*);
    |             ---------- reference used later here
 
@@ -87,7 +87,7 @@
  99 |     let first = pair_of(&a, &b).first;
     |                         -- reference made here
 100 |     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 101 |     println(first.*);
     |             ------- reference used later here
 
@@ -98,7 +98,7 @@
 107 |     let p = pair_of(&a, &b);
     |                     -- reference made here
 108 |     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 109 |     println(p.second.*);
     |             ---------- reference used later here
 
@@ -109,7 +109,7 @@
 117 |     let r = second_of(pair_of(&a, &b));
     |                               -- reference made here
 118 |     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 119 |     println(r.*);
     |             --- reference used later here
 
@@ -121,7 +121,7 @@
     |                             -- reference made here
 126 |     let r = second_through(&p);
 127 |     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 128 |     println(r.*);
     |             --- reference used later here
 
@@ -132,7 +132,7 @@
 134 |     let c = Counter::{ value = &mut n };
     |                                ------ reference made here
 135 |     n = 2; //~ error[T0037]: `n` is changed while a `&mut` reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 136 |     println(c.value.*);
     |             --------- reference used later here
 
@@ -145,7 +145,7 @@
 143 |     let s = &mut c.value.*; //~ error[T0037]: `c` is borrowed as `&mut` while a `&mut` reference to it is still in use
     |             ^^^^^^^^^^^^^^ borrowed as `&mut` here
 144 |     r.* = 2;
-    |     -------- reference used later here
+    |     ------- reference used later here
 
 [T0037]: `n` is changed while a `&mut` reference to it is still in use
     --> src/main.peep:156:5
@@ -156,9 +156,9 @@
 ...
 155 |     }
 156 |     n = 2; //~ error[T0037]: `n` is changed while a `&mut` reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 157 |     r.* = 3;
-    |     -------- reference used later here
+    |     ------- reference used later here
 
 [T0037]: `c` is moved while a `&mut` reference to it is still in use
     --> src/main.peep:164:13
@@ -169,7 +169,7 @@
 164 |     let d = c; //~ error[T0037]: `c` is moved while a `&mut` reference to it is still in use
     |             ^ moved here
 165 |     r.* = 2;
-    |     -------- reference used later here
+    |     ------- reference used later here
 
 [T0037]: `a` is changed while a reference to it is still in use
     --> src/main.peep:175:5
@@ -179,7 +179,7 @@
     |                             -- reference made here
 174 |     let w = Wrap::{ inner = &p };
 175 |     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 176 |     println(w.inner.first.*);
     |             --------------- reference used later here
 
@@ -281,7 +281,7 @@
 ...
 239 |     let second = read.second; // from here only this field's loans are in use
 240 |     second_source = 3; //~ error[T0037]: `second_source` is changed while a reference to it is still in use
-    |     ^^^^^^^^^^^^^^^^^^ changed here
+    |     ^^^^^^^^^^^^^^^^^ changed here
 241 |     println(second.*);
     |             -------- reference used later here
 
@@ -293,7 +293,7 @@
     |                                 -- reference made here
 249 |     p.second = &b;
 250 |     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 251 |     println(p.first.*);
     |             --------- reference used later here
 
@@ -306,9 +306,9 @@
 ...
 261 |     c.value = &mut m;
 262 |     n = 5; //~ error[T0037]: `n` is changed while a `&mut` reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 263 |     r.* = 3;
-    |     -------- reference used later here
+    |     ------- reference used later here
 
 [T0037]: `t` is changed while a `&mut` reference to it is still in use
     --> src/main.peep:274:5
@@ -318,9 +318,9 @@
     |             ------------- reference made here
 273 |     t.right = &mut z;
 274 |     t.left.* = 5; //~ error[T0037]: `t` is changed while a `&mut` reference to it is still in use
-    |     ^^^^^^^^^^^^^ changed here
+    |     ^^^^^^^^^^^^ changed here
 275 |     r.* = 4;
-    |     -------- reference used later here
+    |     ------- reference used later here
 
 [T0037]: `h` is changed while a `&mut` reference to it is still in use
     --> src/main.peep:287:5
@@ -330,8 +330,8 @@
     |             ----------------- reference made here
 286 |     h.two.right = &mut z;
 287 |     h.two.left.* = 5; //~ error[T0037]: `h` is changed while a `&mut` reference to it is still in use
-    |     ^^^^^^^^^^^^^^^^^ changed here
+    |     ^^^^^^^^^^^^^^^^ changed here
 288 |     r.* = 4;
-    |     -------- reference used later here
+    |     ------- reference used later here
 
 Compilation failed with 29 error(s)

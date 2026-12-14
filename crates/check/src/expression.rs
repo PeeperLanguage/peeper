@@ -19,8 +19,6 @@ use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Expr;
 use model::thir::ExprKind;
-use source::Origin;
-use source::Owner;
 use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
@@ -57,8 +55,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 
     /// Whether `value` gives no value, as a call of a function without a
-    /// result does, or a `return`, after reporting that it has none to
-    /// `purpose`.
+    /// result does, after reporting that it has none to `purpose`.
     pub(crate) fn reports_no_value(&mut self, value: Id<Expr>, purpose: &str) -> bool {
         if !self.body.exprs[value].ty.gives_no_value() {
             return false;
@@ -204,7 +201,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     payload: Some(self.body.add(held, span)),
                 }
             }
-            Conversion::FromNever => ExprKind::Convert(self.body.add(expr, span)),
             Conversion::Refused => return None,
         };
         Some(Expr { ty: to, kind })
@@ -270,11 +266,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let target = expr.ty;
         let variable = self.add_hidden_variable(target, true, span);
         let value = self.body.add(expr, span);
-        let kind = ExprKind::Temporary {
-            variable,
-            value,
-            kept_by: None,
-        };
+        let kind = ExprKind::Temporary { variable, value };
         let stored = self.body.add(Expr { ty: target, kind }, span);
         let ty = (self.checker.tables.types).intern(Type::Reference {
             mutable: true,
@@ -307,6 +299,22 @@ impl builder::ThirBuilder<'_, '_, '_> {
         expression: Id<ast::Expr>,
         expected: Option<TypeId>,
     ) -> Expr {
+        let checked = self.check_may_leave(expression, expected);
+        if checked.ty != TypeId::NEVER {
+            return checked;
+        }
+        crate::concepts::leaving::report_never_value(self, &checked, expression);
+        Expr::INVALID
+    }
+
+    /// `expression`, which may leave and so give no value (`check_expr`
+    /// reports one that does): a statement, a way of a choice, or what
+    /// parentheses or `unsafe` pass on.
+    pub(crate) fn check_may_leave(
+        &mut self,
+        expression: Id<ast::Expr>,
+        expected: Option<TypeId>,
+    ) -> Expr {
         // A long chain of operators, calls or parentheses is a deep recursion.
         source::grow_stack(|| {
             let tree = &self.checker.module().ast;
@@ -314,9 +322,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
             // Where a `?T` is expected, a value is a `T`, made one by
             // `Conversion::ToOptional`; only `none` is the optional itself.
             let mut expected = expected;
+            // A value made of others passes the expected type to them.
             if !matches!(
                 tree.exprs[expression],
-                ast::Expr::None | ast::Expr::Parentheses(_)
+                ast::Expr::None
+                    | ast::Expr::Parentheses(_)
+                    | ast::Expr::Block(_)
+                    | ast::Expr::If { .. }
+                    | ast::Expr::Match { .. }
+                    | ast::Expr::Unsafe(_)
             ) {
                 while let Some(Type::Optional { value }) =
                     expected.map(|ty| &self.checker.tables.types[ty])
@@ -352,16 +366,31 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     crate::concepts::leaving::check_jump(self, ExprKind::Continue, span)
                 }
                 ast::Expr::Block(block) => {
-                    let block = self.check_block(block);
-                    let ty = if self.block_leaves(block) {
-                        TypeId::NEVER
-                    } else {
-                        TypeId::VOID
-                    };
+                    let block = self.check_block(block, &mut expected);
                     Expr {
-                        ty,
+                        ty: self.block_type(block),
                         kind: ExprKind::Block(block),
                     }
+                }
+                ast::Expr::If {
+                    condition,
+                    then,
+                    otherwise,
+                } => self.check_if(condition, then, otherwise, expected, span),
+                ast::Expr::Match { subject, arms } => {
+                    crate::concepts::matching::check_match(self, subject, arms, expected, span)
+                }
+                ast::Expr::Assign {
+                    target,
+                    op,
+                    op_span,
+                    value,
+                } => (self.assign(target, op, value, op_span)).unwrap_or(Expr::INVALID),
+                ast::Expr::Unsafe(value) => {
+                    let enclosing = std::mem::replace(&mut self.in_unsafe, true);
+                    let checked = self.check_may_leave(value, expected);
+                    self.in_unsafe = enclosing;
+                    checked
                 }
                 ast::Expr::Print { newline, values } => {
                     crate::concepts::printing::check_print(self, newline, values, span)
@@ -411,11 +440,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     self.check_symbol_value(symbol, span)
                 }
                 ast::Expr::Number => self.check_number(span, None, expected),
-                ast::Expr::Parentheses(inner) => self.check_expr(inner, expected),
+                ast::Expr::Parentheses(inner) => self.check_may_leave(inner, expected),
                 ast::Expr::Unary { op, value } => self.check_unary(op, value, span, expected),
-                ast::Expr::Binary { op, left, right } => {
-                    self.check_binary(op, left, right, span, expected)
-                }
+                ast::Expr::Binary {
+                    op,
+                    op_span,
+                    left,
+                    right,
+                } => self.check_binary(op, op_span, left, right, expected),
                 ast::Expr::Invalid => Expr::INVALID, // the parser reported it
                 // Only an argument that takes a type reads one.
                 ast::Expr::Type(ty) => {
@@ -582,13 +614,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Vec<Fix> {
         let tree = &self.checker.module().ast;
         let span = tree.exprs.span(operand);
-        let insert = |at: u32, new_text: String| Fix {
-            at: Origin {
-                owner: Owner::Declaration(self.checker.current_declaration()),
-                span: Span { start: at, end: at },
-            },
-            new_text,
-        };
+        let insert = |at: u32, new_text| self.checker.fix(Span::at(at as usize), new_text);
         if tree.exprs[operand].precedence() >= precedence {
             vec![insert(span.end, suffix.to_string())]
         } else {

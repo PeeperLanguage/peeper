@@ -28,7 +28,7 @@
 41 |     let r = &mut a.*; //~ label: reference made here
    |             -------- reference made here
 42 |     a.* = 3; //~ error[T0037]: `a` is changed while a `&mut` reference to it is still in use
-   |     ^^^^^^^^ changed here
+   |     ^^^^^^^ changed here
 43 |     return r; //~ label: reference used later here
    |            - reference used later here
 
@@ -39,7 +39,7 @@
 50 |     let r = left(&x, &y);
    |                  -- reference made here
 51 |     x = 3; //~ error[T0037]: `x` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 52 |     return read(r);
    |                 - reference used later here
 
@@ -50,7 +50,7 @@
 58 |     let r = larger(&x, &y);
    |                        -- reference made here
 59 |     y = 3; // no `in`, so `r` borrows `y` too //~ error[T0037]: `y` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 60 |     return read(r);
    |                 - reference used later here
 
@@ -74,6 +74,6 @@
 75 |     let v = x; //~ error[T0037]: `x` is read while a `&mut` reference to it is still in use
    |             ^ read here
 76 |     m.* = 2;
-   |     -------- reference used later here
+   |     ------- reference used later here
 
 Compilation failed with 8 error(s)

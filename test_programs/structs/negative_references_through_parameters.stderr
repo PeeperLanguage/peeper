@@ -3,7 +3,7 @@
    |
 66 | fn Link(h: &mut Holder) {
 67 |     h.item = &h.value; //~ error[T0007]: stores `h` in what `h` points to
-   |     ^^^^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^^^^
    |
    = note: what it points to would then hold a reference to itself
 
@@ -12,7 +12,7 @@
    |
 71 |     let x = 1;
 72 |     h.item = &x; //~ error[T0036]: stores a reference to `x` in what `h` points to, which outlives it
-   |     ^^^^^^^^^^^^
+   |     ^^^^^^^^^^^
 
 [T0036]: stores a reference to `x` in what `h` points to, which outlives it
    --> src/main.peep:78:5
@@ -33,7 +33,7 @@
    |
 91 | fn PointerToPointer(outer: &mut &mut Holder, v: &i32) {
 92 |     outer.*.item = v; //~ error[T0043]: storing a reference here is not supported
-   |     ^^^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^^^
    |
    = note: the loan check follows a store only into a variable of this function or into what a parameter points to
 
@@ -53,7 +53,7 @@
 107 |     Store(&mut holder, &y);
     |                        -- reference made here
 108 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 109 |     println(holder.item.*);
     |             ------------- reference used later here
 
@@ -65,7 +65,7 @@
     |                                        -- reference made here
 116 |     Swap(&mut pair);
 117 |     y = 5; //~ error[T0037]: `y` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 118 |     println(pair.a.*);
     |             -------- reference used later here
 
@@ -76,7 +76,7 @@
 125 |     ThroughStruct(Ref::{ h = &mut holder }, &y);
     |                                             -- reference made here
 126 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 127 |     println(holder.item.*);
     |             ------------- reference used later here
 
@@ -87,7 +87,7 @@
 134 |     Put(&mut boxed, &y);
     |                     -- reference made here
 135 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 136 |     println(boxed.value.*);
     |             ------------- reference used later here
 
@@ -99,7 +99,7 @@
     |                              -- reference made here
 144 |     CopyItem(&mut a, &b);
 145 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 146 |     println(a.item.*);
     |             -------- reference used later here
 
@@ -112,7 +112,7 @@
 156 |     let read = x; //~ error[T0037]: `x` is read while a `&mut` reference to it is still in use
     |                ^ read here
 157 |     holder.item.* = 5;
-    |     ------------------ reference used later here
+    |     ----------------- reference used later here
 
 [T0037]: `z` is changed while a reference to it is still in use
     --> src/main.peep:167:5
@@ -123,7 +123,7 @@
 ...
 166 |     CopyItem(&mut a, &b);
 167 |     z = 1; //~ error[T0037]: `z` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 168 |     println(a.item.*);
     |             -------- reference used later here
 
@@ -135,7 +135,7 @@
     |                                       -- reference made here
 176 |     let old = Keep(&mut holder, &y);
 177 |     z = 4; //~ error[T0037]: `z` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 178 |     println(old.*, holder.item.*);
     |                    ------------- reference used later here
 
@@ -146,7 +146,7 @@
 186 |     Relay(&mut b, &mut a, &y);
     |                           -- reference made here
 187 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 188 |     println(b.item.*);
     |             -------- reference used later here
 
@@ -157,7 +157,7 @@
 195 |     let got = Back(&mut a, &y);
     |                            -- reference made here
 196 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 197 |     println(got.*);
     |             ----- reference used later here
 
@@ -168,7 +168,7 @@
 207 |     Odd(&mut holder, &y, 5);
     |                      -- reference made here
 208 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 209 |     println(holder.item.*);
     |             ------------- reference used later here
 

@@ -1,5 +1,5 @@
 //! Leaving: `return`, `break`, `continue` and `panic` are expressions of
-//! the type `never`, which converts to any type, as no value arrives.
+//! the type `never`, which produces no value.
 
 use arena::Id;
 use diagnostics::Diagnostic;
@@ -41,28 +41,7 @@ pub(crate) fn check_return(
         }
         Some(value) => {
             let value = builder.add_required(value, result);
-            // `@place` of the function's own storage, gone once it returns.
-            // shortcut: only a written `return @x`; an address kept in a
-            // variable or a field first (`let p = @x; return p;`) is
-            // missed. Track where addresses flow in MIR, as loans do,
-            // when that is decided.
-            if let thir::ExprKind::Address(place) = builder.body.exprs[value].kind
-                && let (start, None) = builder.place_root(place)
-                && let thir::ExprKind::Variable(variable) = builder.body.exprs[start].kind
-            {
-                let file = &builder.checker.module().ast.file;
-                let owner = builder.checker.current_declaration();
-                let declared = builder.body.variables.span(variable);
-                let name = file.slice(declared);
-                let message = format!(
-                    "returns a pointer to `{name}`, which is gone once the function returns"
-                );
-                builder.checker.report(
-                    Diagnostic::new(diagnostics::LOCAL_ADDRESS_RETURNED, message)
-                        .label(owner, builder.body.exprs.span(value), "")
-                        .label(owner, declared, "declared here"),
-                );
-            }
+            report_local_address(builder, value);
             Some(value)
         }
         None => {
@@ -79,6 +58,33 @@ pub(crate) fn check_return(
     thir::Expr {
         ty: TypeId::NEVER,
         kind: thir::ExprKind::Return(value),
+    }
+}
+
+/// Reports `value`, returned, when it is `@place` of the function's own
+/// storage, gone once it returns.
+/// shortcut: only a written `@x`; an address kept in a variable or a field
+/// first (`let p = @x; return p;`) is missed. Track where addresses flow in
+/// MIR, as loans do, when that is decided.
+pub(crate) fn report_local_address(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    value: Id<thir::Expr>,
+) {
+    if let thir::ExprKind::Address(place) = builder.body.exprs[value].kind
+        && let (start, None) = builder.place_root(place)
+        && let thir::ExprKind::Variable(variable) = builder.body.exprs[start].kind
+    {
+        let file = &builder.checker.module().ast.file;
+        let owner = builder.checker.current_declaration();
+        let declared = builder.body.variables.span(variable);
+        let name = file.slice(declared);
+        let message =
+            format!("returns a pointer to `{name}`, which is gone once the function returns");
+        builder.checker.report(
+            Diagnostic::new(diagnostics::LOCAL_ADDRESS_RETURNED, message)
+                .label(owner, builder.body.exprs.span(value), "")
+                .label(owner, declared, "declared here"),
+        );
     }
 }
 
@@ -153,4 +159,90 @@ fn report_no_value_produced(
         "a compile-time value needs one",
     );
     builder.checker.report(diagnostic);
+}
+
+/// Reports `checked`, the value of `written`, of the type `never`, used
+/// where a value is needed: it marks what leaves, and in a choice each way
+/// that does.
+pub(crate) fn report_never_value(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    checked: &thir::Expr,
+    written: Id<ast::Expr>,
+) {
+    let tree = &builder.checker.module().ast;
+    let span = tree.exprs.span(tree.unwrapped(written));
+    let owner = builder.checker.current_declaration();
+    let why = match checked.kind {
+        thir::ExprKind::Return(_) => Some("`return` leaves the function here"),
+        thir::ExprKind::Break => Some("`break` leaves the loop here"),
+        thir::ExprKind::Continue => Some("`continue` starts the loop's next turn here"),
+        thir::ExprKind::Panic(_) => Some("`panic` stops the program here"),
+        _ => None,
+    };
+    // A choice: each of its ways leaves, and the first two and the last
+    // are marked where they do.
+    let mut places = Vec::new();
+    let (label, help) = if let Some(why) = why {
+        let text = tree.file.slice(span);
+        (
+            format!("{why}, so no value comes out"),
+            format!("to leave, write `{text};` as a statement of its own"),
+        )
+    } else {
+        leaving_places(builder.body, &checked.kind, span, &mut places);
+        places.sort_by_key(|place| place.start);
+        (
+            "every way through this leaves, so no value comes out".to_string(),
+            "to leave, write it as a statement of its own".to_string(),
+        )
+    };
+    let mut diagnostic = Diagnostic::new(
+        diagnostics::INVALID_OPERATION,
+        "the `never` type does not produce a value",
+    )
+    .label(owner, span, label);
+    let hidden = places.len().saturating_sub(3);
+    if hidden > 0 {
+        places.drain(2..2 + hidden);
+    }
+    for place in places {
+        diagnostic = diagnostic.label(owner, place, "leaves here");
+    }
+    diagnostic = diagnostic.note("the code that would use this value can never run");
+    if hidden > 0 {
+        diagnostic = diagnostic.note(format!("{hidden} more way(s) like these are not shown"));
+    }
+    let diagnostic = diagnostic.help(help, Vec::new());
+    builder.checker.report(diagnostic);
+}
+
+/// Adds to `places` where each way through `kind`, a value at `span` of
+/// the type `never`, leaves.
+fn leaving_places(body: &thir::Body, kind: &thir::ExprKind, span: Span, places: &mut Vec<Span>) {
+    let block = match *kind {
+        thir::ExprKind::If {
+            then, otherwise, ..
+        } => {
+            if let Some(otherwise) = otherwise {
+                let otherwise_span = body.exprs.span(otherwise);
+                leaving_places(body, &body.exprs[otherwise].kind, otherwise_span, places);
+            }
+            then
+        }
+        thir::ExprKind::Block(block) => block,
+        _ => return places.push(span),
+    };
+    let thir::Block {
+        statements, tail, ..
+    } = body.blocks[block];
+    let last = tail.or_else(|| {
+        let last = body.children.lists.items(statements).last()?;
+        match body.stmts[last] {
+            thir::Stmt::Expression(value) => Some(value),
+            _ => None,
+        }
+    });
+    if let Some(last) = last {
+        leaving_places(body, &body.exprs[last].kind, body.exprs.span(last), places);
+    }
 }

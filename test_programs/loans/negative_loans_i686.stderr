@@ -6,7 +6,7 @@
    |                                               -- reference made here
 12 |     two.first = &z;
 13 |     y = 4; //~ error[T0037]: `y` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 14 |     return two.second.*;
    |            ------------ reference used later here
 

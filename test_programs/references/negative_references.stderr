@@ -10,11 +10,11 @@
 10 |     let negated = -count.*; //~ error[T0004]: operator `-` cannot be applied to `&i32`
 
 [T0004]: operator `+` cannot be applied to `&i32`
-   --> src/main.peep:13:12
+   --> src/main.peep:13:18
    |
 12 |     //~ fix: add `.*` to use the value it points to
 13 |     return count + 1; //~ error[T0004]: operator `+` cannot be applied to `&i32`
-   |            ^^^^^^^^^
+   |            ----- ^
    |
    = fix: add `.*` to use the value it points to
    |
@@ -132,21 +132,21 @@
    = help: write `let mut later`
 
 [T0004]: operator `+` cannot be applied to `&i32`
-   --> src/main.peep:46:15
+   --> src/main.peep:46:18
    |
 45 |     let set_later = &mut later; //~ error[T0007]: cannot mutably borrow immutable `later`
 46 |     let sum = &n + 1; //~ error[T0004]: operator `+` cannot be applied to `&i32`
-   |               ^^^^^^
+   |               -- ^
    |
    = fix: add `.*` to use the value it points to
    |
 46 |     let sum = (&n).* + 1; //~ error[T0004]: operator `+` cannot be applied to `&i32`
 
 [T0004]: operator `+` cannot be applied to `&Point`
-   --> src/main.peep:48:19
+   --> src/main.peep:48:22
    |
 47 |     //~ fixed: let sum = (&n).* + 1;
 48 |     let shifted = &p + 1; //~ error[T0004]: operator `+` cannot be applied to `&Point`
-   |                   ^^^^^^
+   |                   -- ^
 
 Compilation failed with 14 error(s)

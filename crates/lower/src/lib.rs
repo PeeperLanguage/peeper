@@ -33,13 +33,16 @@ pub struct TableDebugTypes {
     of_type: FxHashMap<semantic_types::TypeId, mir::DebugTypeId>,
 }
 
-/// Which slot holds each THIR variable the lowered code uses.
-enum SlotOrder<'a> {
-    /// A function's: slot `i` holds variable `i`.
+/// Which slot holds each THIR variable the lowered code uses, and which
+/// debug scope the code of each THIR block is in.
+enum Numbering<'a> {
+    /// A function's: slot `i` holds variable `i`, and debug scope `i` is
+    /// block `i`'s (`add_scopes_and_slots`).
     Function,
     /// A constant's: the sorted groups from
     /// `thir::Body::expression_variables`. Captures come before temporaries
-    /// so the interpreter can reject an executed capture access.
+    /// so the interpreter can reject an executed capture access. Its code
+    /// is all in its one debug scope.
     Constant {
         captures: &'a [Id<thir::Variable>],
         temporaries: &'a [Id<thir::Variable>],
@@ -70,7 +73,7 @@ pub fn lower_function(
     let mut lowering = Lowering::new(
         body,
         declaration,
-        SlotOrder::Function,
+        Numbering::Function,
         result,
         types,
         modules,
@@ -97,7 +100,7 @@ pub fn lower_function(
         }
         lowering.declare(slot);
     }
-    lowering.lower_block(function_block, 0)?; // the parameters are its variables too
+    lowering.lower_block(function_block, 0, None)?; // the parameters are its variables too
     let end = Span::new(span.end as usize - 1, span.end as usize); // the `}`
     lowering.finish(mir::Terminator::FallOff(end));
     Some(lowering.mir)
@@ -106,7 +109,7 @@ pub fn lower_function(
 /// Lowers the checked value expression `expression` of `body`, written in
 /// `declaration`,
 /// with no complete body around it: its `captures` and `temporaries`
-/// (`SlotOrder::Constant`) are all its slots. `None` when its type is
+/// (`Numbering::Constant`) are all its slots. `None` when its type is
 /// invalid. `modules` as for `lower_function`; it runs only while
 /// compiling, so it gets no debug types.
 pub fn lower_constant(
@@ -123,11 +126,11 @@ pub fn lower_constant(
         return None;
     }
     let span = body.exprs.span(expression);
-    let slot_order = SlotOrder::Constant {
+    let numbering = Numbering::Constant {
         captures,
         temporaries,
     };
-    let mut lowering = Lowering::new(body, declaration, slot_order, result, types, modules, None);
+    let mut lowering = Lowering::new(body, declaration, numbering, result, types, modules, None);
     lowering.mir.signature.result = lowering.result_passing(result);
     lowering
         .mir
@@ -140,6 +143,8 @@ pub fn lower_constant(
         lowering.mir.slots.push(slot, body.variables.span(id));
     }
     lowering.variable_slots = lowering.mir.slots.len();
+    // A capture's keeper is outside it, with no slot here.
+    lowering.find_kept(temporaries.iter().copied());
     lowering.block = lowering.new_block(span);
     let terminator = lowering.lower_return(Some(expression), span)?;
     lowering.finish(terminator);
@@ -156,17 +161,16 @@ struct Lowering<'t> {
     block: Id<mir::Block>,            // the block being filled
     instructions: Vec<NonZeroU32>,    // that block's instructions so far
     debug_scope: Id<mir::DebugScope>, // the one new instructions are written in
-    slot_order: SlotOrder<'t>,
+    numbering: Numbering<'t>,
     /// The prefix allocated from THIR variables; later slots are lowering's temporaries.
     variable_slots: usize,
     loops: Vec<Loop>, // the loops being lowered, innermost last
     /// The slots in scope, in the order declared: those of a block, from
     /// where it starts (`lower_block`), are the last.
     declared: Vec<Id<mir::Slot>>,
-    /// In function bodies, the temporaries each variable keeps (THIR's
-    /// `kept_by`): each joins `declared` just before its variable (`declare`),
-    /// so it ends with it on every path. Const value expressions have no
-    /// enclosing `let` or assignment that could keep their temporaries.
+    /// The temporaries each variable keeps (`thir::Variable::kept_by`):
+    /// each joins `declared` just before its variable (`declare`), so it
+    /// ends with it on every path.
     kept: Vec<Vec<Id<mir::Slot>>>,
     usize: mir::Class, // the class of a pointer-wide integer
 }
@@ -223,7 +227,7 @@ impl<'t> Lowering<'t> {
     fn new(
         thir: &'t thir::Body,
         declaration: DefId,
-        slot_order: SlotOrder<'t>,
+        numbering: Numbering<'t>,
         result: semantic_types::TypeId,
         types: &'t semantic_types::Types,
         modules: &'t [program::Module],
@@ -260,7 +264,7 @@ impl<'t> Lowering<'t> {
             block: Id::from_index(0),
             instructions: Vec::new(),
             debug_scope: Id::from_index(0),
-            slot_order,
+            numbering,
             variable_slots: 0,
             loops: Vec::new(),
             declared: Vec::new(),
@@ -293,18 +297,21 @@ impl<'t> Lowering<'t> {
             self.mir.slots.push(slot, body.variables.span(id));
         }
         self.variable_slots = self.mir.slots.len();
-        self.kept = vec![Vec::new(); body.variables.len()];
-        for id in body.exprs.ids() {
-            if let thir::ExprKind::Temporary {
-                variable,
-                kept_by: Some(kept_by),
-                ..
-            } = body.exprs[id].kind
-            {
-                self.kept[kept_by.index()].push(Id::from_index(variable.index()));
+        self.find_kept(body.variables.ids());
+        Some(())
+    }
+
+    /// The temporaries each variable keeps (`kept`), found among
+    /// `temporaries` (`thir::Variable::kept_by`).
+    fn find_kept(&mut self, temporaries: impl Iterator<Item = Id<thir::Variable>>) {
+        self.kept = vec![Vec::new(); self.variable_slots];
+        for temporary in temporaries {
+            if let Some(kept_by) = self.thir.variables[temporary].kept_by {
+                let keeper = self.slot_of(kept_by);
+                let temporary = self.slot_of(temporary);
+                self.kept[keeper.index()].push(temporary);
             }
         }
-        Some(())
     }
 
     /// The slot of `variable`, in the first debug scope and without a debug
@@ -329,9 +336,9 @@ impl<'t> Lowering<'t> {
     }
 
     fn slot_of(&self, variable: Id<thir::Variable>) -> Id<mir::Slot> {
-        let index = match self.slot_order {
-            SlotOrder::Function => variable.index(),
-            SlotOrder::Constant {
+        let index = match self.numbering {
+            Numbering::Function => variable.index(),
+            Numbering::Constant {
                 captures,
                 temporaries,
             } => match captures.binary_search(&variable) {
@@ -345,6 +352,13 @@ impl<'t> Lowering<'t> {
             },
         };
         Id::from_index(index)
+    }
+
+    fn debug_scope_of(&self, block: Id<thir::Block>) -> Id<mir::DebugScope> {
+        match self.numbering {
+            Numbering::Function => Id::from_index(block.index()),
+            Numbering::Constant { .. } => Id::from_index(0),
+        }
     }
 
     /// A new block starting at `span`; `finish` gives it its instructions and

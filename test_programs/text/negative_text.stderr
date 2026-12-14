@@ -13,11 +13,11 @@
   |                 ^
 
 [T0004]: operator `+` cannot be applied to `&str`
-   --> src/main.peep:10:18
+   --> src/main.peep:10:20
    |
  9 |     let first = s[0]; //~ error[T0004]: `&str` cannot be indexed
 10 |     let joined = s + s; //~ error[T0004]: operator `+` cannot be applied to `&str`
-   |                  ^^^^^
+   |                  - ^
 
 [T0010]: `&str` has no field `size`
    --> src/main.peep:11:18

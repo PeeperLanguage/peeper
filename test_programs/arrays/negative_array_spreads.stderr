@@ -56,6 +56,6 @@
 24 |     let read: [2]i32 = [m...]; //~ error[T0037]: `m` is borrowed while a `&mut` reference to it is still in use
    |                         ^ borrowed here
 25 |     element.* = 1;
-   |     -------------- reference used later here
+   |     ------------- reference used later here
 
 Compilation failed with 8 error(s)

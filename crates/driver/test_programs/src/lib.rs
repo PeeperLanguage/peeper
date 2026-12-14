@@ -438,16 +438,12 @@ pub fn reported<'a>(stderr: &'a str, folder: &Path) -> Reported<'a> {
             }
         } else if let Some(rest) = trimmed.strip_prefix('|')
             && !previews
-            && let rest = rest.trim_start()
-            && rest.starts_with(['^', '-'])
+            // A label's message follows its underlines (`^^^^   ~~--~~ why`)
+            // or the `|`s of the labels left of it (`|   why`).
+            && let label = rest.trim_start_matches(['^', '-', '~', '|', ' ']).trim_end()
+            && !label.is_empty()
         {
-            // A line may underline twice: `^^^^   ---- why`.
-            let label = rest.trim_start_matches(['^', '-', ' ']);
-            mark(
-                &file,
-                line,
-                format!("label: {label}").trim_end().to_string(),
-            );
+            mark(&file, line, format!("label: {label}"));
         } else if let Some(note) = trimmed.strip_prefix("= ")
             && let Some((_, Some((primary_file, primary)))) = &diagnostic
         {

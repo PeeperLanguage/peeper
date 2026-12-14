@@ -1,0 +1,79 @@
+fn Pick:
+  bb0:
+    store i32 n.0, arg0
+    %1 = load i32 n.0
+    %2 = eq i32 %1, 1
+    branch %2, bb1, bb2
+  bb1:
+    store i32 .1, 10
+    jump bb3
+  bb2:
+    %4 = load i32 n.0
+    %5 = eq i32 %4, 2
+    branch %5, bb4, bb5
+  bb3:
+    %8 = load i32 .1
+    dead .1
+    dead n.0
+    return %8
+  bb4:
+    store i32 .1, 20
+    jump bb6
+  bb5:
+    store i32 .1, 30
+    jump bb6
+  bb6:
+    jump bb3
+  bb7:
+    dead n.0
+    fall off at `}`
+fn Sign:
+  bb0:
+    store i32 n.0, arg0
+    %1 = load i32 n.0
+    %2 = slt i32 %1, 0
+    branch %2, bb1, bb2
+  bb1:
+    store i32 sign.1, 4294967295
+    jump bb3
+  bb2:
+    %4 = load i32 n.0
+    %5 = slt i32 0, %4
+    branch %5, bb4, bb5
+  bb3:
+    %8 = load i32 sign.1
+    dead sign.1
+    dead n.0
+    return %8
+  bb4:
+    store i32 sign.1, 1
+    jump bb6
+  bb5:
+    store i32 sign.1, 0
+    jump bb6
+  bb6:
+    jump bb3
+  bb7:
+    dead sign.1
+    dead n.0
+    fall off at `}`
+fn main:
+  bb0:
+    %0 = call Pick(2)
+    %1 = sext i32 %0 to i64
+    store i64 .0, %1
+    %3 = call Sign(4294967291)
+    %4 = sext i32 %3 to i64
+    store i64 .1, %4
+    %6 = address 8 .0
+    call PrintInt(1, 1, %6) in C (register, register, register)
+    call PrintText(global 0) in C (register)
+    %9 = address 8 .1
+    call PrintInt(1, 1, %9) in C (register, register, register)
+    call PrintText(global 1) in C (register)
+    call Flush() in C ()
+    dead .1
+    dead .0
+    fall off at `}`
+  global 0 = " \x00"
+  global 1 = "\n\x00"

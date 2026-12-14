@@ -5,7 +5,7 @@
 27 |     lent.item = &y;
    |                 -- reference made here
 28 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 29 |     println(holder.item.*);
    |             ------------- reference used later here
 
@@ -16,7 +16,7 @@
 38 |     lent.item = &y;
    |                 -- reference made here
 39 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 40 |     println(lent.item.*);
    |             ----------- reference used later here
 
@@ -38,7 +38,7 @@
 65 |     lent.item = &y;
    |                 -- reference made here
 66 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 67 |     println(second.item.*);
    |             ------------- reference used later here
 
@@ -49,7 +49,7 @@
 77 |     lent.*[i] = &y;
    |                 -- reference made here
 78 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 79 |     println(refs[0].*);
    |             --------- reference used later here
 
@@ -60,7 +60,7 @@
 88 |     lent.* = Holder::{ item = &y };
    |                               -- reference made here
 89 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-   |     ^^^^^^ changed here
+   |     ^^^^^ changed here
 90 |     println(holder.item.*);
    |             ------------- reference used later here
 
@@ -71,7 +71,7 @@
  99 |     part[1] = &y;
     |               -- reference made here
 100 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 101 |     println(refs[1].*);
     |             --------- reference used later here
 
@@ -82,7 +82,7 @@
 110 |     lent.* = make(&y);
     |                   -- reference made here
 111 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 112 |     println(holder.item.*);
     |             ------------- reference used later here
 
@@ -93,7 +93,7 @@
 121 |     lent.* = [&y, &z];
     |               -- reference made here
 122 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
-    |     ^^^^^^ changed here
+    |     ^^^^^ changed here
 123 |     println(refs[0].*);
     |             --------- reference used later here
 
@@ -104,7 +104,7 @@
 131 |     lent.shape = Square::{ side = 3 }; //~ error[T0037]: a temporary value is gone while a `&mut` reference to it is still in use
     |                  --------------------^ gone here
     |                  |
-    |                  -------------------- reference made here
+    |                  reference made here
 132 |     println(framed.shape.area());
     |             ------------ reference used later here
     |
@@ -115,7 +115,7 @@
     |
 142 |     let outer = &mut lent;
 143 |     outer.*.item = &y; //~ error[T0043]: storing a reference here is not supported
-    |     ^^^^^^^^^^^^^^^^^^
+    |     ^^^^^^^^^^^^^^^^^
     |
     = note: the loan check follows a store only into a variable of this function or into what a parameter points to
 

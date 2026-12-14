@@ -40,7 +40,7 @@
 30 | type Same = Aliased; //~ error[T0013]: `Same` holds itself
    |      ^^^^   ------- `Same` is an alias of `Aliased`
    |      |
-   |      ^^^^ `Same` is defined here
+   |      `Same` is defined here
 ...
 32 | struct Aliased {
 33 |     next: *Same,

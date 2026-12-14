@@ -157,6 +157,27 @@ where
     assert_eq!(source.slice(span), "Answer");
 }
 
+/// A local in a constant's block has a hover, where it is declared and
+/// where it is used, from the body the constant's value was checked in.
+#[test]
+fn a_local_in_a_constants_block_has_a_hover() {
+    let text = "const AREA: i32 = {
+    let mut width = 2;
+    width = width + 1;
+    width * 3
+};";
+    let program = load(text, &[]);
+    let target = Machine::named("x86_64-linux").unwrap();
+    for (line, column) in [(2, 13), (3, 5), (4, 5)] {
+        let hover = super::hover(&[&program], Path::new(MAIN), line, column, target);
+        assert_eq!(
+            hover.as_deref(),
+            Some("```peeper\nmut width: i32\n```\n\n---\n\n*in* `app:main` *· line 2*\n"),
+            "at {line}:{column}"
+        );
+    }
+}
+
 /// A local is offered once its statement ends: not in its own value, and
 /// not after a statement cut short, whose value ends where one is missing.
 #[test]
@@ -185,6 +206,29 @@ fn completion_offers_a_local_once_its_statement_ends() {
             .items;
         let found = names.iter().any(|item| item.name == name);
         assert_eq!(found, offered, "`{name}` in `{body}`");
+    }
+}
+
+/// In a constant's block, completion offers the block's locals, and after
+/// `.` a local's parts, as in a function's body.
+#[test]
+fn completion_in_a_constants_block() {
+    let target = Machine::named("x86_64-linux").unwrap();
+    let file = Path::new(MAIN);
+    for (written, place, name) in [("wi", "wi", "width"), ("pair.", "pair.", "0")] {
+        let text = format!(
+            "const AREA: i32 = {{\n    let width = 2;\n    let pair = (1, 2);\n    {written}\n}};"
+        );
+        let program = load_any(&text, &[]);
+        let source = &program.module_of(file).unwrap().ast.file;
+        let (line, column) = source.utf16_position(text.rfind(place).unwrap() + place.len());
+        let names = super::completion(&[&program], file, line, column, target, false)
+            .unwrap()
+            .items;
+        assert!(
+            names.iter().any(|item| item.name == name),
+            "`{name}` after `{written}`"
+        );
     }
 }
 

@@ -4,10 +4,12 @@
 
 use ids::ConstArguments;
 use ids::DeclarationCopy;
+use ids::DefId;
 use ids::ModuleId;
 use model::editor_facts::Fact;
 use model::editor_facts::FactKind;
 use model::program::ImportId;
+use model::thir::Body;
 use model::thir::Symbol;
 use source::Span;
 
@@ -54,11 +56,26 @@ impl Checker<'_, '_> {
         signature
     }
 
-    /// The facts of `module` no function took (`function_facts`), by
-    /// declaration: of its types and constants, and of functions with no
-    /// body or an error in their signature, whose locals no body declares,
-    /// so no name among them stands for a local; then each import's alias,
-    /// naming the module the loader found for it.
+    /// The facts found in the text of the module constant `definition`, and
+    /// the body its value was checked in, which declares each local they
+    /// name; none before its check.
+    pub fn constant_facts(&mut self, definition: DefId) -> (Vec<Fact>, Body) {
+        let own = Checking::Declaration(DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        });
+        let facts = (self.tables.facts.as_mut())
+            .and_then(|facts| facts.remove(&own))
+            .unwrap_or_default();
+        let body = self.tables.constant_bodies.remove(&definition);
+        (facts, body.unwrap_or_default())
+    }
+
+    /// The facts of `module` no function or constant took (`function_facts`,
+    /// `constant_facts`), by declaration: of its types and constants, and of
+    /// functions with no body or an error in their signature, with no name
+    /// standing for a local, as no body that declares one is given; then
+    /// each import's alias, naming the module the loader found for it.
     pub fn other_facts(&mut self, module: ModuleId) -> Vec<Fact> {
         let mut rest: Vec<(Checking, Vec<Fact>)> = (self.tables.facts.as_mut())
             .map(|facts| (facts.extract_if(|by, _| by.definition().module == module)).collect())

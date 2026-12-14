@@ -26,7 +26,7 @@
 16 | type Link = Chain; //~ error[T0013]: `Link` holds itself
    |      ^^^^   ----- `Link` is an alias of `Chain`
    |      |
-   |      ^^^^ `Link` is defined here
+   |      `Link` is defined here
 ...
 19 | struct Chain {
 20 |     next: Link, //~ label: `Chain` holds `Link`, closing the cycle

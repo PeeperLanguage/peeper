@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use arena::Id;
+use arena::List;
 use check::Checker;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
@@ -120,11 +121,21 @@ fn a_constant_entry_places_captures_before_its_temporaries() {
         ..Default::default()
     };
     let span = Span::new(0, 4);
+    // The function's block, which every body has.
+    body.add(
+        thir::Block {
+            parent: None,
+            statements: List::EMPTY,
+            tail: None,
+        },
+        span,
+    );
     let enclosing = thir::Variable {
         ty: TypeId::INVALID,
         mutable: false,
         initialized: true,
         scope: Id::from_index(3),
+        kept_by: None,
         visible_from: None,
         name: Some("enclosing".into()),
     };
@@ -156,11 +167,7 @@ fn a_constant_entry_places_captures_before_its_temporaries() {
     let expression = body.add(
         thir::Expr {
             ty: TypeId::BOOL,
-            kind: thir::ExprKind::Temporary {
-                variable,
-                value,
-                kept_by: None,
-            },
+            kind: thir::ExprKind::Temporary { variable, value },
         },
         span,
     );

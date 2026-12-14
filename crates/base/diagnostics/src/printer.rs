@@ -29,6 +29,7 @@ use crate::colors::CYAN;
 use crate::colors::FIX_ADDED;
 use crate::colors::GREEN;
 use crate::colors::GREY;
+use crate::colors::LABEL_COLORS;
 use crate::colors::LIGHT_GREEN;
 use crate::colors::LIGHT_ORANGE;
 use crate::colors::ORANGE;
@@ -36,7 +37,6 @@ use crate::colors::PURPLE;
 use crate::colors::RED;
 use crate::colors::RESET;
 use crate::colors::WHITE;
-use crate::colors::YELLOW;
 use crate::fix::Fix;
 use crate::printer::layout::line_number_width;
 use crate::printer::layout::mark_rows;
@@ -136,7 +136,7 @@ struct Printer<'a> {
 struct Mark<'a> {
     start: usize,
     end: usize,
-    severity: Severity, // its label's
+    label: usize, // its first label's place in the diagnostic: 0 is the primary one
     messages: Vec<&'a str>,
 }
 
@@ -146,7 +146,7 @@ struct Stroke<'a> {
     cell: usize,
     glyph: &'static str,
     length: usize,
-    severity: Severity, // its mark's
+    label: usize, // its mark's
     message: Option<&'a str>,
 }
 
@@ -190,11 +190,7 @@ impl Printer<'_> {
     fn write_diagnostic(&mut self, d: &Diagnostic) {
         let snippets = snippets(d, self.map);
         self.width = line_number_width(d, &snippets, self.map);
-        let header = match d.code.severity {
-            Severity::Error => BOLD_RED,
-            Severity::Warning => BOLD_YELLOW,
-            Severity::Info | Severity::Hint => BOLD_CYAN,
-        };
+        let header = severity_color(d.code.severity);
         self.paint(header, format_args!("[{}]", d.code.id));
         self.out.push_str(": ");
         self.paint(header, &d.message);
@@ -228,7 +224,7 @@ impl Printer<'_> {
                     self.write_source_line(snippet.file, line.number - 1);
                     self.out.push('\n');
                 }
-                self.write_marked_line(snippet.file, line);
+                self.write_marked_line(snippet.file, line, d.code.severity);
                 last_shown = line.number;
             }
         }
@@ -255,10 +251,9 @@ impl Printer<'_> {
         self.out.push('\n');
     }
 
-    /// Writes the line with its marks: a mark inside a longer one goes above
-    /// the line and the rest below, so every mark shows in full
-    /// (`mark_rows`).
-    fn write_marked_line(&mut self, file: &Arc<SourceFile>, line: &MarkedLine) {
+    /// Writes the line with its marks under it (`mark_rows`), the primary
+    /// place's in the color of the diagnostic's `severity`.
+    fn write_marked_line(&mut self, file: &Arc<SourceFile>, line: &MarkedLine, severity: Severity) {
         let text = line_text(file, line.number);
         let cells: Vec<Range<usize>> = line
             .marks
@@ -273,43 +268,17 @@ impl Printer<'_> {
                 start..cell_of(text, end).max(start + 1)
             })
             .collect();
-        // Above: holds no other mark but lies on a longer one (on an equal
-        // one written before it, for marks that cross).
-        let above: Vec<bool> = cells
-            .iter()
-            .enumerate()
-            .map(|(index, mark)| {
-                let others = || {
-                    cells
-                        .iter()
-                        .enumerate()
-                        .filter(move |&(other, _)| other != index)
-                };
-                let holds =
-                    others().any(|(_, other)| mark.start <= other.start && other.end <= mark.end);
-                let lies_on = others().any(|(other_index, other)| {
-                    mark.start < other.end
-                        && other.start < mark.end
-                        && (other.len(), index) > (mark.len(), other_index)
-                });
-                !holds && lies_on
-            })
-            .collect();
-        let mut rows = mark_rows(text, &line.marks, &cells, |index| above[index]);
-        rows.reverse();
-        for row in &rows {
-            self.write_strokes(row);
-        }
         self.write_gutter(WHITE, line.number);
         self.write_source_line(file, line.number);
         self.out.push('\n');
-        for row in &mark_rows(text, &line.marks, &cells, |index| !above[index]) {
-            self.write_strokes(row);
+        for row in &mark_rows(text, &line.marks, &cells) {
+            self.write_strokes(row, severity);
         }
     }
 
-    /// Writes one row of marks, `|`s and messages, left to right.
-    fn write_strokes(&mut self, row: &[Stroke]) {
+    /// Writes one row of marks, `|`s and messages, left to right, each in
+    /// its label's color.
+    fn write_strokes(&mut self, row: &[Stroke], severity: Severity) {
         self.write_blank_gutter();
         let mut cell = 0;
         for stroke in row {
@@ -319,17 +288,19 @@ impl Printer<'_> {
             // a column can pass the 65,535 that a format width allows
             self.out
                 .extend(std::iter::repeat_n(' ', stroke.cell - cell));
-            let color = match stroke.severity {
-                Severity::Error => RED,
-                Severity::Warning => YELLOW,
-                Severity::Info => BLUE,
-                Severity::Hint => GREY,
+            let color = match stroke.label {
+                0 => severity_color(severity),
+                label => LABEL_COLORS[(label - 1) % LABEL_COLORS.len()],
             };
             if stroke.length > 0 {
                 self.paint(color, stroke.glyph.repeat(stroke.length));
             }
-            if let Some(message) = stroke.message {
-                self.paint(color, format_args!(" {message}"));
+            // A message follows its mark after a space; with no mark, it
+            // starts at the mark's cell.
+            match stroke.message {
+                Some(message) if stroke.length > 0 => self.paint(color, format_args!(" {message}")),
+                Some(message) => self.paint(color, message),
+                None => {}
             }
             cell = stroke.cell + stroke.length;
         }
@@ -470,6 +441,15 @@ impl Printer<'_> {
             _ => self.out.push_str(&expanded),
         }
         column
+    }
+}
+
+/// The color of a diagnostic's header and of its primary place.
+fn severity_color(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => BOLD_RED,
+        Severity::Warning => BOLD_YELLOW,
+        Severity::Info | Severity::Hint => BOLD_CYAN,
     }
 }
 

@@ -5,7 +5,7 @@
 11 |     let shape: &Shape = &square;
    |                         ------- reference made here
 12 |     square.side = 3.0; //~ error[T0037]: `square` is changed while a reference to it is still in use
-   |     ^^^^^^^^^^^^^^^^^^ changed here
+   |     ^^^^^^^^^^^^^^^^^ changed here
 13 |     println(shape.area());
    |             ----- reference used later here
 
@@ -16,7 +16,7 @@
 14 |     let kept = keep(&square);
    |                     ------- reference made here
 15 |     square.side = 4.0; //~ error[T0037]: `square` is changed while a reference to it is still in use
-   |     ^^^^^^^^^^^^^^^^^^ changed here
+   |     ^^^^^^^^^^^^^^^^^ changed here
 16 |     println(kept.area());
    |             ---- reference used later here
 

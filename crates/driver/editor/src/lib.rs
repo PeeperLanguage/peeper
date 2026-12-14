@@ -495,7 +495,7 @@ struct Found<'p> {
     declaration: Option<DefId>, // the one holding the place, checked
     tables: Tables,
     session: Session<'p>,
-    body: thir::Body, // the checked function's; empty for another declaration
+    body: thir::Body, // the checked function's or constant's; empty for another declaration
     facts: Vec<editor_facts::Fact>,
 }
 
@@ -593,7 +593,9 @@ impl<'p> Found<'p> {
                     }
                     ast::Decl::Const { .. } => {
                         checker.constant(definition, name);
-                        checker.other_facts(module)
+                        let (facts, constant_body) = checker.constant_facts(definition);
+                        body = constant_body;
+                        facts
                     }
                     ast::Decl::Type(_) | ast::Decl::Alias(_) => {
                         checker.declared_type(definition, name);
@@ -685,14 +687,12 @@ impl<'p> Found<'p> {
         let mut tokens = tokens.iter();
         let token = tokens.find(|token| token.span.start <= offset && offset < token.span.end)?;
         // Which operator a token is (`-` subtracts or negates) the tree
-        // tells: a binary one sits between its operands, a unary one starts
+        // tells: a binary one is where the tree wrote it, a unary one starts
         // its expression. It wins over the token's own doc, which is for its
         // other uses (`&` is a bit-and or a reference).
-        let (start, end) = (token.span.start, token.span.end);
+        let start = token.span.start;
         let operator = |expression| match tree.exprs[expression] {
-            ast::Expr::Binary { op, left, right }
-                if tree.exprs.span(left).end <= start && end <= tree.exprs.span(right).start =>
-            {
+            ast::Expr::Binary { op, op_span, .. } if op_span == token.span => {
                 Some((op.symbol(), op.doc()))
             }
             ast::Expr::Unary { op, .. } if tree.exprs.span(expression).start == start => {

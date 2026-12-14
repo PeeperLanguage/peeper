@@ -51,6 +51,14 @@ fn Count(const n: u64) -> u64 {
 
 const COUNTED: u64 = Count(4);
 
+// `unsafe` passes on the `if` it holds, decided the same way.
+fn CountUnsafe(const n: u64) -> u64 {
+    unsafe if n == 0 {
+        return 0;
+    }
+    return 1 + CountUnsafe(n - 1);
+}
+
 // A decided `if` keeps one way, here the `else`.
 fn Sign(const n: i64) -> i64 {
     if n < 0 {
@@ -98,7 +106,7 @@ fn main() {
     println(more as rawptr == none);
     arena.Release();
 
-    println(Count(3), COUNTED, Sign(-2), Sign(2));
+    println(Count(3), CountUnsafe(3), COUNTED, Sign(-2), Sign(2));
     // NaN and -NaN are two values, so two copies.
     let nan = Same(NAN);
     let negative = Same(-NAN);
