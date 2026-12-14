@@ -45,11 +45,11 @@
 32 |     Give(); //~ error[T0016]: this function has no result, so its body cannot end in a `i32`
 
 [T0001]: mismatched types: expected `i32`, found `void`
-   --> src/main.peep:39:25
+   --> src/main.peep:39:18
    |
 38 |     let mut x = 0;
 39 |     let n: i32 = if c { x = 1 } else { 2 }; //~ error[T0001]: mismatched types: expected `i32`, found `void`
-   |                         ^^^^^
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0001]: mismatched types: expected `i32`, found `void`
    --> src/main.peep:42:9

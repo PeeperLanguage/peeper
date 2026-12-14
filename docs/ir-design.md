@@ -414,6 +414,14 @@ value is known at compile time is a constant node holding its value, and keeps
 its span for messages. Implicit steps the source leaves out (an implicit
 conversion, an auto reference) are explicit nodes.
 
+When checking a returned value, the checker records the local and source
+span at each `@place` that takes the address of local storage. Expressions
+that supply the result share a `ValueTarget`. Conditions, discarded values
+and other independent operands get their own targets. A rejected branch
+contributes no addresses. Both a written `return` and a function's tail
+report T0036 from these facts without walking THIR again. Following a
+pointer stored in a variable or field first still needs flow analysis.
+
 ## MIR
 
 One graph per function, of core concepts only (the `mir` crate; every

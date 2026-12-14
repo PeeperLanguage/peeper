@@ -507,17 +507,54 @@ impl Body {
         kind: &ExprKind,
         include_conditional: bool,
     ) -> (Vec<Id<Variable>>, Vec<Id<Variable>>) {
-        let mut pending = Vec::new();
-        let mut blocks = Vec::new();
         let mut captures = Vec::new();
         let mut temporaries = Vec::new();
+        self.any_evaluation_part(kind, include_conditional, |part| {
+            match part {
+                EvaluationPart::Expression(ExprKind::Variable(variable)) => {
+                    captures.push(*variable);
+                }
+                EvaluationPart::Expression(ExprKind::Temporary { variable, .. }) => {
+                    temporaries.push(*variable);
+                }
+                EvaluationPart::Local(variable) => temporaries.push(variable),
+                EvaluationPart::Expression(_) => {}
+            }
+            false
+        });
+        temporaries.sort_unstable();
+        temporaries.dedup();
+        captures.sort_unstable();
+        captures.dedup();
+        captures.retain(|id| temporaries.binary_search(id).is_err());
+        (captures, temporaries)
+    }
+
+    /// Whether evaluation depends on a value only a copy can compute,
+    /// such as a const parameter read in a block's tail or one branch of an `if`.
+    pub fn holds_undecided(&self, kind: &ExprKind) -> bool {
+        self.any_evaluation_part(kind, true, |part| {
+            matches!(part, EvaluationPart::Expression(ExprKind::Undecided))
+        })
+    }
+
+    /// Visits evaluated expressions and their block-local declarations. An
+    /// open check can skip ways a not-yet-known condition may not take.
+    fn any_evaluation_part(
+        &self,
+        kind: &ExprKind,
+        include_conditional: bool,
+        mut test: impl FnMut(EvaluationPart<'_>) -> bool,
+    ) -> bool {
+        let mut pending = Vec::new();
+        let mut blocks = Vec::new();
         let mut kind = kind;
         loop {
-            match *kind {
-                ExprKind::Variable(variable) => captures.push(variable),
-                ExprKind::Temporary { variable, .. } => temporaries.push(variable),
-                ExprKind::Block(block) => blocks.push(block),
-                _ => {}
+            if test(EvaluationPart::Expression(kind)) {
+                return true;
+            }
+            if let ExprKind::Block(block) = *kind {
+                blocks.push(block);
             }
             // What runs past `&&`, `||` and `if` is decided by one operand,
             // which a copy may know. Const checking has already folded a
@@ -562,7 +599,9 @@ impl Body {
                 for statement in self.children.lists.items(statements) {
                     match self.stmts[statement] {
                         Stmt::Let { variable, value } => {
-                            temporaries.push(variable);
+                            if test(EvaluationPart::Local(variable)) {
+                                return true;
+                            }
                             pending.extend(value);
                         }
                         Stmt::Expression(value) => pending.push(value),
@@ -576,7 +615,13 @@ impl Body {
                             range,
                             body,
                         } => {
-                            temporaries.extend(index.into_iter().chain(value));
+                            if index
+                                .into_iter()
+                                .chain(value)
+                                .any(|variable| test(EvaluationPart::Local(variable)))
+                            {
+                                return true;
+                            }
                             pending.push(range);
                             blocks.push(body);
                         }
@@ -587,19 +632,7 @@ impl Body {
             let Some(next) = pending.pop() else { break };
             kind = &self.exprs[next].kind;
         }
-        temporaries.sort_unstable();
-        temporaries.dedup();
-        captures.sort_unstable();
-        captures.dedup();
-        captures.retain(|id| temporaries.binary_search(id).is_err());
-        (captures, temporaries)
-    }
-
-    /// Whether `kind` or a part of it is one each copy computes
-    /// (`ExprKind::Undecided`), as `size_of(T) + 1` in a generic body.
-    pub fn holds_undecided(&self, kind: &ExprKind) -> bool {
-        matches!(kind, ExprKind::Undecided)
-            || self.any_part(kind, |part| self.holds_undecided(&self.exprs[part].kind))
+        false
     }
 
     /// Keeps every temporary made in computing `value`, the value a `let` or
@@ -697,6 +730,12 @@ impl Body {
         printer.write_statements(self.blocks[Id::from_index(0)].statements, 1);
         printer.out
     }
+}
+
+/// A part of a THIR expression's evaluation, including its nested blocks.
+enum EvaluationPart<'a> {
+    Expression(&'a ExprKind),
+    Local(Id<Variable>),
 }
 
 /// What `Body::text` writes with.
@@ -1066,6 +1105,40 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_const_dependency_can_be_in_a_conditional_block() {
+        let mut body = Body::default();
+        let span = Span::at(0);
+        let condition = body.add(
+            Expr {
+                ty: TypeId::BOOL,
+                kind: ExprKind::Constant(constant::Value::Bool(true)),
+            },
+            span,
+        );
+        let tail = body.add(
+            Expr {
+                ty: TypeId::BOOL,
+                kind: ExprKind::Undecided,
+            },
+            span,
+        );
+        let then = body.add(
+            Block {
+                parent: None,
+                statements: List::EMPTY,
+                tail: Some(tail),
+            },
+            span,
+        );
+        assert!(body.holds_undecided(&ExprKind::Block(then)));
+        assert!(body.holds_undecided(&ExprKind::If {
+            condition,
+            then,
+            otherwise: None,
+        }));
+    }
 
     #[test]
     fn a_const_slot_walk_distinguishes_conditional_and_required_operands() {

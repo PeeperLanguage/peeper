@@ -19,12 +19,39 @@ use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Expr;
 use model::thir::ExprKind;
+use model::thir::Variable;
 use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
 
 use crate::base::builder;
 use crate::conformance::Conformance;
+
+/// What the ways of one value share. Only a returned value needs the
+/// origins of its local addresses. Its operands have targets of their own.
+#[derive(Default)]
+pub(crate) struct ValueTarget<'a> {
+    pub(crate) ty: Option<TypeId>,
+    pub(crate) local_addresses: Option<&'a mut Vec<(Id<Variable>, Span)>>,
+}
+
+impl ValueTarget<'_> {
+    /// A value used to compute another one, with no shared origins.
+    pub(crate) fn operand(ty: Option<TypeId>) -> Self {
+        Self {
+            ty,
+            local_addresses: None,
+        }
+    }
+
+    /// A nested choice infers its own type but contributes to the same value.
+    pub(crate) fn branch(&mut self, ty: Option<TypeId>) -> ValueTarget<'_> {
+        ValueTarget {
+            ty,
+            local_addresses: self.local_addresses.as_deref_mut(),
+        }
+    }
+}
 
 /// The value of a constant as an expression: each copy's, when only its
 /// type is known.
@@ -49,7 +76,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         expression: Id<ast::Expr>,
         expected: Option<TypeId>,
     ) -> Id<Expr> {
-        let checked = self.check_expr(expression, expected);
+        let checked = self.check_expr(expression, ValueTarget::operand(expected));
         self.body
             .add(checked, self.checker.module().ast.exprs.span(expression))
     }
@@ -282,12 +309,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// The THIR of `expression`, as a value of the type `ty`, or that
     /// converts to it without `as` (`coerce`); a mismatch is reported.
     pub(crate) fn check_required(&mut self, expression: Id<ast::Expr>, ty: TypeId) -> Expr {
-        let checked = self.check_expr(expression, Some(ty));
+        let checked = self.check_expr(expression, ValueTarget::operand(Some(ty)));
         self.require(checked, expression, ty)
     }
 
     /// The THIR of `expression`, not yet added to the body, so that a folded
-    /// operation leaves no nodes for its operands. `expected` is the type a
+    /// operation leaves no nodes for its operands. `target.ty` is the type a
     /// number literal without a suffix takes, if any; the value may have
     /// another type.
     #[deny(
@@ -297,9 +324,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn check_expr(
         &mut self,
         expression: Id<ast::Expr>,
-        expected: Option<TypeId>,
+        target: ValueTarget<'_>,
     ) -> Expr {
-        let checked = self.check_may_leave(expression, expected);
+        let checked = self.check_may_leave(expression, target);
         if checked.ty != TypeId::NEVER {
             return checked;
         }
@@ -313,30 +340,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn check_may_leave(
         &mut self,
         expression: Id<ast::Expr>,
-        expected: Option<TypeId>,
+        mut target: ValueTarget<'_>,
     ) -> Expr {
         // A long chain of operators, calls or parentheses is a deep recursion.
         source::grow_stack(|| {
             let tree = &self.checker.module().ast;
             let span = tree.exprs.span(expression);
-            // Where a `?T` is expected, a value is a `T`, made one by
-            // `Conversion::ToOptional`; only `none` is the optional itself.
-            let mut expected = expected;
-            // A value made of others passes the expected type to them.
-            if !matches!(
-                tree.exprs[expression],
-                ast::Expr::None
-                    | ast::Expr::Parentheses(_)
-                    | ast::Expr::Block(_)
-                    | ast::Expr::If { .. }
-                    | ast::Expr::Match { .. }
-                    | ast::Expr::Unsafe(_)
-            ) {
-                while let Some(Type::Optional { value }) =
-                    expected.map(|ty| &self.checker.tables.types[ty])
-                {
-                    expected = Some(*value);
-                }
+            // A literal can supply the T in ?T. A choice passes the full
+            // target on to its ways, so `none` still sees the optional.
+            let mut expected = target.ty;
+            while let Some(Type::Optional { value }) =
+                expected.map(|ty| &self.checker.tables.types[ty])
+            {
+                expected = Some(*value);
             }
             match tree.exprs[expression] {
                 ast::Expr::ArrayLiteral(entries) => {
@@ -350,7 +366,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
                 ast::Expr::Char { .. } => crate::concepts::chars::check_char_literal(self, span),
                 ast::Expr::OrElse { value, fallback } => {
-                    crate::concepts::optionals::check_or_else(self, value, fallback)
+                    crate::concepts::optionals::check_or_else(self, value, fallback, target)
                 }
                 ast::Expr::Pipe { value, target } => {
                     crate::concepts::pipes::check_pipe(self, value, target, span)
@@ -366,7 +382,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     crate::concepts::leaving::check_jump(self, ExprKind::Continue, span)
                 }
                 ast::Expr::Block(block) => {
-                    let block = self.check_block(block, &mut expected);
+                    let block = self.check_block(block, &mut target);
                     Expr {
                         ty: self.block_type(block),
                         kind: ExprKind::Block(block),
@@ -376,9 +392,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     condition,
                     then,
                     otherwise,
-                } => self.check_if(condition, then, otherwise, expected, span),
+                } => self.check_if(condition, then, otherwise, target, span),
                 ast::Expr::Match { subject, arms } => {
-                    crate::concepts::matching::check_match(self, subject, arms, expected, span)
+                    crate::concepts::matching::check_match(self, subject, arms, target, span)
                 }
                 ast::Expr::Assign {
                     target,
@@ -388,7 +404,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 } => (self.assign(target, op, value, op_span)).unwrap_or(Expr::INVALID),
                 ast::Expr::Unsafe(value) => {
                     let enclosing = std::mem::replace(&mut self.in_unsafe, true);
-                    let checked = self.check_may_leave(value, expected);
+                    let checked = self.check_may_leave(value, target);
                     self.in_unsafe = enclosing;
                     checked
                 }
@@ -398,9 +414,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ast::Expr::Range(written) => {
                     crate::concepts::ranges::check_range(self, written, span, expected)
                 }
-                ast::Expr::RawAddress(place) => {
-                    crate::concepts::raw_pointers::check_raw_address(self, place, span)
-                }
+                ast::Expr::RawAddress(place) => self.check_address(place, span, target),
                 ast::Expr::StructLiteral { fields } => {
                     crate::concepts::structs::check_struct_literal(self, fields, span, expected)
                 }
@@ -416,7 +430,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
                                     self.checker.as_value_path(path, resolved)
                                 else {
                                     // Reported; its fields still are checked.
-                                    return self.check_expr(literal, Some(TypeId::INVALID));
+                                    return self.check_expr(
+                                        literal,
+                                        ValueTarget::operand(Some(TypeId::INVALID)),
+                                    );
                                 };
                                 return crate::concepts::enums::check_case_payload(
                                     self, owner, place, written, literal, span,
@@ -430,7 +447,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     } else {
                         self.checker.resolve_value_type(path)
                     };
-                    self.check_expr(literal, Some(ty))
+                    self.check_expr(literal, ValueTarget::operand(Some(ty)))
                 }
                 ast::Expr::PathValue { path, value } => {
                     crate::concepts::enums::check_variant_literal(self, path, value, span)
@@ -440,14 +457,17 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     self.check_symbol_value(symbol, span)
                 }
                 ast::Expr::Number => self.check_number(span, None, expected),
-                ast::Expr::Parentheses(inner) => self.check_may_leave(inner, expected),
+                ast::Expr::Parentheses(inner) => self.check_may_leave(inner, target),
                 ast::Expr::Unary { op, value } => self.check_unary(op, value, span, expected),
                 ast::Expr::Binary {
                     op,
                     op_span,
                     left,
                     right,
-                } => self.check_binary(op, op_span, left, right, expected),
+                } => {
+                    target.ty = expected;
+                    self.check_binary(op, op_span, left, right, target)
+                }
                 ast::Expr::Invalid => Expr::INVALID, // the parser reported it
                 // Only an argument that takes a type reads one.
                 ast::Expr::Type(ty) => {
@@ -499,7 +519,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ast::Expr::Reference { mutable, value } => {
                     self.check_reference(mutable, value, span, expected)
                 }
-                ast::Expr::None => self.check_none(span, expected),
+                ast::Expr::None => self.check_none(span, target.ty),
                 ast::Expr::Bool(value) => Expr {
                     ty: TypeId::BOOL,
                     kind: ExprKind::Constant(constant::Value::Bool(value)),
@@ -511,7 +531,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     };
                     self.string_literal(span, ty)
                 }
-                ast::Expr::Cast { value, ty } => self.check_cast(value, ty, span),
+                ast::Expr::Cast { value, ty } => self.check_cast(value, ty, span, target),
             }
         })
     }

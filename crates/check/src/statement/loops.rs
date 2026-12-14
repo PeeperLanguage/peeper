@@ -21,6 +21,7 @@ use tree::ast;
 use tree::ast::Ident;
 
 use crate::base::builder;
+use crate::expression::ValueTarget;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `close_block` for a loop's `body`, in which `break` and `continue`
@@ -33,7 +34,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Id<Block> {
         self.leave_targets.push(builder::LeaveTarget::Loop);
         let written = self.checker.module().ast.blocks[body];
-        let body = self.close_block(written, enclosing, first, &mut Some(TypeId::VOID));
+        let mut target = ValueTarget::operand(Some(TypeId::VOID));
+        let body = self.close_block(written, enclosing, first, &mut target);
         self.leave_targets.pop();
         body
     }

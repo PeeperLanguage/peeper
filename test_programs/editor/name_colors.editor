@@ -50,3 +50,7 @@
 42+6 namespace
 50+5 function
 56+4 variable readonly
+== main.peep:42:9 tokens
+9+5 variable
+== main.peep:44:5 tokens
+5+5 variable

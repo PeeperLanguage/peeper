@@ -571,3 +571,122 @@ fn a_choice_gives_its_ways_type() {
         ])
     );
 }
+
+#[test]
+fn code_after_a_return_does_not_determine_the_choice_type() {
+    let (_, found) = bodies(
+        "fn f(c: bool) -> i32 {
+             let n = if c { return 1; let x = 3; } else { 2 };
+             n
+         }
+         fn g(c: bool) -> i32 {
+             let n = if c { return 1; true } else { 2 };
+             n
+         }",
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn choices_treat_no_value_alike_in_calls_and_blocks() {
+    let (_, found) = bodies(
+        "fn Log() {}
+         fn f(c: bool, o: ?i32) {
+             o orelse Log();
+             o orelse { Log(); };
+             match c { true => 2, false => Log(), };
+             match c { true => 2, false => { Log(); } };
+             if c { } else { 2 };
+             if c { 2 } else { };
+         }",
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn returned_addresses_are_checked_through_choices() {
+    let (_, found) = bodies(
+        "fn f(c: bool) -> *i32 {
+             let mut x = 1;
+             if c { @x } else { @x }
+         }
+         fn g(c: bool, p: *i32) -> *i32 {
+             let mut y = 1;
+             return match c { true => @y, false => p, };
+         }
+         fn h(c: bool, p: *i32) -> *i32 {
+             if c { p } else { p }
+         }",
+    );
+    assert_eq!(
+        found,
+        reported(&[
+            (
+                "T0036",
+                "returns a pointer to `x`, which is gone once the function returns",
+                "@x"
+            ),
+            (
+                "T0036",
+                "returns a pointer to `x`, which is gone once the function returns",
+                "@x"
+            ),
+            (
+                "T0036",
+                "returns a pointer to `y`, which is gone once the function returns",
+                "@y"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn only_addresses_contributing_to_a_return_escape() {
+    let (_, found) = bodies(
+        "fn pick(c: bool, q: ?*i32, p: *i32) -> *i32 {
+             let mut a = 1;
+             let mut b = 2;
+             let mut scratch = 3;
+             let mut wrong = false;
+             if @scratch == p { return q orelse { @a }; }
+             match c { true => q orelse @b, false => @wrong, }
+         }
+         fn pass(q: ?*i32, p: *i32) -> *i32 {
+             let mut local = 4;
+             q orelse { @local; unsafe @p.* }
+         }
+         fn compare(p: *i32) -> bool {
+             let mut x = 5;
+             @x == p
+         }
+         fn offset(p: *i32) -> rawptr {
+             let mut base = 6;
+             ((@base as ?*i32) orelse p) as rawptr + 1
+         }",
+    );
+    assert_eq!(
+        found,
+        reported(&[
+            (
+                "T0036",
+                "returns a pointer to `a`, which is gone once the function returns",
+                "@a"
+            ),
+            (
+                "T0001",
+                "mismatched types: expected `*i32`, found `*bool`",
+                "@wrong"
+            ),
+            (
+                "T0036",
+                "returns a pointer to `b`, which is gone once the function returns",
+                "@b"
+            ),
+            (
+                "T0036",
+                "returns a pointer to `base`, which is gone once the function returns",
+                "@base"
+            ),
+        ])
+    );
+}

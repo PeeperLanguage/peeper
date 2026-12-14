@@ -1,0 +1,16 @@
+fn Tail(flag: bool) -> i32 {
+    if flag { 2 } else { 3 } + 4
+}
+
+fn Arm(flag: bool) -> i32 {
+    match flag {
+        true => { 1 } + 2,
+        false => ({ [7, 8] }[1]),
+    }
+}
+
+fn main() {
+    unsafe unsafe { println(Tail(true)); }
+    println(Arm(true));
+    println(Arm(false));
+}

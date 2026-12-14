@@ -3,10 +3,8 @@
 //! pointer's operations (`==`, `rawptr + usize`), `.*` through it and `none`
 //! read that checked type wherever they are checked.
 
-use crate::base::builder;
 use arena::Id;
 use model::semantic_types;
-use model::thir;
 use source::Span;
 use tree::ast;
 
@@ -36,14 +34,4 @@ pub(crate) fn resolve_pointer_type(
             }),
         None => semantic_types::TypeId::INVALID,
     }
-}
-
-/// `@place`, written at `span`.
-pub(crate) fn check_raw_address(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    place: Id<ast::Expr>,
-    span: Span,
-) -> thir::Expr {
-    let checked_place = builder.add_expr(place, None);
-    builder.check_address(checked_place, span)
 }

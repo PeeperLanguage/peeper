@@ -34,6 +34,9 @@ use crate::Checker;
 use crate::Checking;
 use crate::Frame;
 use crate::base::builder;
+use crate::base::builder::BindingSite;
+use crate::concepts::leaving;
+use crate::expression::ValueTarget;
 
 impl Checker<'_, '_> {
     /// Puts in `body` the THIR of the function `copy`, given its checked
@@ -109,7 +112,7 @@ impl Checker<'_, '_> {
                     let local = builder.names[position].local;
                     builder
                         .checker
-                        .record(span, FactKind::Name(Symbol::Local(local)));
+                        .record(span, FactKind::BoundParameter(local));
                 }
             }
             // The body's names are a scope inside the parameters' own, so a
@@ -168,7 +171,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     && let Some(&(span, local)) = variables.peek()
                     && fact.span == span
                 {
-                    fact.kind = FactKind::Name(Symbol::Local(local));
+                    fact.kind = FactKind::BoundParameter(local);
                     variables.next();
                 }
             }
@@ -176,8 +179,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         for declared in &self.names {
             if let local @ Local::Constant(_) = declared.local {
                 let span = self.body.declared_at(local);
-                self.checker
-                    .record(span, FactKind::Name(Symbol::Local(local)));
+                self.checker.record(span, FactKind::BoundParameter(local));
             }
         }
     }
@@ -224,7 +226,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     name.span,
                 );
                 let local = Local::Variable(variable);
-                self.bind(name, local, "parameter list", visible_from);
+                self.bind(name, local, BindingSite::Parameter, visible_from);
                 continue;
             }
             let given = given.next();
@@ -247,7 +249,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 };
                 let constant = self.body.constants.push(constant, name.span);
                 let local = Local::Constant(constant);
-                self.bind(name, local, "parameter list", visible_from);
+                self.bind(name, local, BindingSite::Parameter, visible_from);
             }
         }
     }
@@ -266,13 +268,23 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         let ast::Block { statements, tail } = written;
         let mut checked: Vec<NonZeroU32> = Vec::with_capacity(first.len() + statements.len());
         checked.extend(first.iter().map(|&statement| NonZeroU32::from(statement)));
+        let mut reaches_tail = !first
+            .iter()
+            .any(|&stmt| leaving::statement_exit(self.body, stmt).is_some());
         // A copy's constants may rule out code.
         let in_copy = self.checker.in_copy();
         for written in self.checker.module().ast.children.lists.items(statements) {
-            if let Some(statement) = self.check_statement(written, &mut checked) {
-                checked.push(statement.into());
-                // A decided `if` is checked as the one way it takes; code
-                // after a written `return` is checked, as in any function.
+            let Some(statement) = self.check_statement(written, &mut checked) else {
+                continue;
+            };
+            checked.push(statement.into());
+            if leaving::statement_exit(self.body, statement).is_none() {
+                continue;
+            }
+            reaches_tail = false;
+            // A decided `if` in a copy may make otherwise invalid code
+            // unreachable. A written `return` still permits checking it.
+            if in_copy {
                 let tree = &self.checker.module().ast;
                 let decided = matches!(
                     tree.stmts[written],
@@ -282,10 +294,17 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     self.body.stmts[statement],
                     Stmt::Expression(value) if matches!(self.body.exprs[value].kind, ExprKind::If { .. })
                 );
-                if in_copy && decided && self.leaves(statement) {
+                if decided {
                     return (checked, None);
                 }
             }
+        }
+        if !reaches_tail && let Some(tail) = tail {
+            let span = self.checker.module().ast.exprs.span(tail);
+            let value = self.check_may_leave(tail, ValueTarget::default());
+            let value = self.body.add(value, span);
+            checked.push(self.body.add(Stmt::Expression(value), span).into());
+            return (checked, None);
         }
         (checked, tail)
     }
@@ -297,9 +316,8 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     fn check_body_tail(&mut self, tail: Id<ast::Expr>, result: TypeId) -> Id<Stmt> {
         let span = self.checker.module().ast.exprs.span(tail);
         let value = if result == TypeId::VOID {
-            let value = self.check_may_leave(tail, None);
-            let value = self.body.add(value, span);
-            let ty = self.body.exprs[value].ty;
+            let value = self.check_may_leave(tail, ValueTarget::default());
+            let ty = value.ty;
             if !ty.gives_no_value() && ty != TypeId::INVALID {
                 let fix = self
                     .checker
@@ -315,46 +333,19 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             }
             value
         } else {
-            let checked = self.check_may_leave(tail, Some(result));
-            // One that gives nothing ends the body as a statement does,
-            // which the path checks see.
-            if checked.ty.gives_no_value() {
-                self.body.add(checked, span)
-            } else {
-                let value = self.require(checked, tail, result);
-                let value = self.body.add(value, span);
-                crate::concepts::leaving::report_local_address(self, value);
-                let returned = Expr {
-                    ty: TypeId::NEVER,
-                    kind: ExprKind::Return(Some(value)),
-                };
-                self.body.add(returned, span)
-            }
+            leaving::check_return_value(self, tail, result, leaving::ReturnSite::Tail)
         };
+        let value = self.body.add(value, span);
         self.body.add(Stmt::Expression(value), span)
     }
 
-    /// Whether the checked `statement` always leaves its block: a value of
-    /// type `never`, as `return`, or a block or `if` whose every way through
-    /// leaves, which have that type too.
-    fn leaves(&self, statement: Id<Stmt>) -> bool {
-        matches!(
-            self.body.stmts[statement],
-            Stmt::Expression(value) if self.body.exprs[value].ty == TypeId::NEVER
-        )
-    }
-
-    /// The type of the checked `block`'s value: its tail's; without one,
-    /// `never` when its last statement leaves, else `void`.
+    /// The reachable tail's type; without one, `never` when a statement
+    /// always leaves, otherwise `void`.
     pub(crate) fn block_type(&self, block: Id<Block>) -> TypeId {
-        let Block {
-            statements, tail, ..
-        } = self.body.blocks[block];
-        if let Some(tail) = tail {
+        if let Some(tail) = self.body.blocks[block].tail {
             return self.body.exprs[tail].ty;
         }
-        let last = self.body.children.lists.items(statements).last();
-        if last.is_some_and(|last| self.leaves(last)) {
+        if leaving::block_exit(self.body, block).is_some() {
             TypeId::NEVER
         } else {
             TypeId::VOID
@@ -367,7 +358,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     pub(crate) fn check_block(
         &mut self,
         block: Id<ast::Block>,
-        target: &mut Option<TypeId>,
+        target: &mut ValueTarget<'_>,
     ) -> Id<Block> {
         let tree = &self.checker.module().ast;
         let enclosing = self.open_block(tree.blocks.span(block));
@@ -375,7 +366,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     }
 
     /// `if condition { } else ...`: the value of its branches
-    /// (`check_way`), checked against `expected`; without `else`, `void`.
+    /// (`check_way`), checked against `target`; without `else`, `void`.
     /// In a copy, a condition its constants decide gives the one branch it
     /// takes, which alone is checked.
     pub(crate) fn check_if(
@@ -383,7 +374,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         condition: Id<ast::Expr>,
         then: Option<Id<ast::Block>>,
         otherwise: Option<Id<ast::Expr>>,
-        expected: Option<TypeId>,
+        mut target: ValueTarget<'_>,
         span: Span,
     ) -> Expr {
         let condition = self.add_required(condition, TypeId::BOOL);
@@ -392,8 +383,8 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         };
         // Without `else`, the `if` gives no value, so `then` gives none
         // either: unless one is needed, where the `if` itself is reported.
-        let mut target = match expected {
-            _ if otherwise.is_some() => expected,
+        target.ty = match target.ty {
+            expected if otherwise.is_some() => expected,
             Some(ty) if !ty.gives_no_value() && ty != TypeId::INVALID => None,
             _ => Some(TypeId::VOID),
         };
@@ -432,7 +423,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         let otherwise_type =
             otherwise.map_or(TypeId::VOID, |otherwise| self.body.exprs[otherwise].ty);
         Expr {
-            ty: self.choice_type([then_type, otherwise_type], target),
+            ty: self.choice_type([then_type, otherwise_type], target.ty),
             kind: ExprKind::If {
                 condition,
                 then,
@@ -468,17 +459,24 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// the type it gives becomes `target`. A value of `never` fits any type,
     /// and a choice that gives nothing makes the one it is in give nothing
     /// too (`choice_type`): neither is made one.
-    pub(crate) fn check_way(&mut self, value: Id<ast::Expr>, target: &mut Option<TypeId>) -> Expr {
-        let checked = self.check_may_leave(value, *target);
-        let fits = checked.ty == TypeId::NEVER
-            || checked.ty == TypeId::VOID
-                && matches!(checked.kind, ExprKind::If { .. } | ExprKind::Block(_));
-        let checked = match *target {
-            Some(ty) if !fits => self.require(checked, value, ty),
+    pub(crate) fn check_way(&mut self, value: Id<ast::Expr>, target: &mut ValueTarget<'_>) -> Expr {
+        let before = target
+            .local_addresses
+            .as_ref()
+            .map_or(0, |addresses| addresses.len());
+        let checked = self.check_may_leave(value, target.branch(target.ty));
+        let checked = match target.ty {
+            Some(ty) if !checked.ty.gives_no_value() => self.require(checked, value, ty),
             _ => checked,
         };
-        if target.is_none() && !checked.ty.gives_no_value() {
-            *target = Some(checked.ty);
+        if target.ty.is_none() && !checked.ty.gives_no_value() {
+            target.ty = Some(checked.ty);
+        }
+        // A failed conversion or a way that gives nothing contributes no value.
+        if (checked.ty == TypeId::INVALID || checked.ty.gives_no_value())
+            && let Some(addresses) = &mut target.local_addresses
+        {
+            addresses.truncate(before);
         }
         checked
     }
@@ -522,14 +520,13 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// Checks the statements of `written`, opened by `open_block`, after
     /// `first` (`check_statements`), then its tail against `target`
     /// (`check_way`), and makes `enclosing` the current block again.
-    /// Without a tail, the block gives `void` unless it leaves, which
-    /// becomes `target` when there is none yet.
+    /// A block without a reachable tail does not constrain `target`.
     pub(crate) fn close_block(
         &mut self,
         written: ast::Block,
         enclosing: (Id<Block>, usize),
         first: &[Id<Stmt>],
-        target: &mut Option<TypeId>,
+        target: &mut ValueTarget<'_>,
     ) -> Id<Block> {
         let (statements, tail) = self.check_statements(first, written);
         let statements = self.body.children.lists.add(&statements);
@@ -541,9 +538,6 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 .add(value, self.checker.module().ast.exprs.span(tail))
         });
         self.body.blocks[closed].tail = tail;
-        if target.is_none() && self.block_type(closed) == TypeId::VOID {
-            *target = Some(TypeId::VOID);
-        }
         for declared in self.names.drain(self.block_start..).rev() {
             match declared.hides {
                 Some(outer) => self.innermost.insert(declared.name, outer),
@@ -577,21 +571,26 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// Declares `name` in the current block as `local`, visible from
     /// `visible_from` (`bind`), recorded as what it is where it is declared.
     pub(crate) fn declare(&mut self, name: Ident, local: Local, visible_from: Option<u32>) {
-        if self.bind(name, local, "block", visible_from) {
+        if self.bind(name, local, BindingSite::Block, visible_from) {
             self.checker
                 .record(name.span, FactKind::Name(Symbol::Local(local)));
         }
     }
 
-    /// Brings `name` into the current scope as `local`, the `place` messages
-    /// name: a block, or the parameter list, a scope of its own around the
-    /// body's (`check_body`); whether it did. Then `local` is visible from
+    /// Binds `name` as `local` in a block or the enclosing parameter list.
+    /// On success `local` is visible from
     /// `visible_from` (`Variable::visible_from`). It may shadow a name of an
     /// outer scope until the scope ends. A name the scope already declares is
     /// reported and keeps its first meaning. A type's name, built-in or
     /// declared, is reported and stays the type's: a value never hides a
     /// type.
-    fn bind(&mut self, name: Ident, local: Local, place: &str, visible_from: Option<u32>) -> bool {
+    fn bind(
+        &mut self,
+        name: Ident,
+        local: Local,
+        site: BindingSite,
+        visible_from: Option<u32>,
+    ) -> bool {
         let text = name.text(&self.checker.module().ast.file);
         if text.is_empty() {
             return false; // missing after a syntax error
@@ -600,6 +599,10 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             && position >= self.block_start
         {
             let first = self.body.declared_at(self.names[position].local);
+            let place = match site {
+                BindingSite::Parameter => "parameter list",
+                BindingSite::Block => "block",
+            };
             let diagnostic = Diagnostic::redeclared(
                 self.checker.current_declaration(),
                 text,
@@ -622,6 +625,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         self.names.push(builder::Declared {
             name: text,
             local,
+            site,
             hides,
         });
         match local {
@@ -641,15 +645,20 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// declares it.
     pub(crate) fn resolve(&mut self, span: Span) -> Option<Symbol> {
         let name = self.checker.module().ast.file.slice(span);
-        let symbol = if let Some(&position) = self.innermost.get(name) {
-            Symbol::Local(self.names[position].local)
-        } else {
-            let Some(symbol) = self.checker.resolve_global(name) else {
-                let locals = self.names.iter().map(|declared| declared.name);
-                self.checker.report_unknown_name(name, span, locals);
-                return None;
+        if let Some(&position) = self.innermost.get(name) {
+            let declared = &self.names[position];
+            let symbol = Symbol::Local(declared.local);
+            let fact = match declared.site {
+                BindingSite::Parameter => FactKind::BoundParameter(declared.local),
+                BindingSite::Block => FactKind::Name(symbol),
             };
-            symbol
+            self.checker.record(span, fact);
+            return Some(symbol);
+        }
+        let Some(symbol) = self.checker.resolve_global(name) else {
+            let locals = self.names.iter().map(|declared| declared.name);
+            self.checker.report_unknown_name(name, span, locals);
+            return None;
         };
         self.checker.record(span, FactKind::Name(symbol));
         Some(symbol)
@@ -711,7 +720,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     return None;
                 }
                 ast::Stmt::Expression(value) => {
-                    let checked = self.check_may_leave(value, None);
+                    let checked = self.check_may_leave(value, ValueTarget::default());
                     Stmt::Expression(self.body.add(checked, tree.exprs.span(value)))
                 }
                 // `let .{ a, b } = value;`: a `let` for each name, in this
@@ -733,7 +742,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 ast::Stmt::Loop { control, body } => 'checked: {
                     let mut condition = None;
                     if let Some(control) = control {
-                        let checked = self.check_expr(control, None);
+                        let checked = self.check_expr(control, ValueTarget::default());
                         let control_span = tree.exprs.span(control);
                         if let Type::Range { .. } = self.checker.tables.types[checked.ty] {
                             let range = self.body.add(checked, control_span);

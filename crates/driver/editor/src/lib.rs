@@ -82,13 +82,19 @@ pub fn definition<'p>(
 }
 
 /// What a name stands for, as references count its uses: a declaration, a
-/// member of a struct or interface, or a local of one function, whose
-/// signature's facts and body's facts name the same locals.
+/// member, or a local of one checked body. Only parameters are shared
+/// between a function's constraints and its body.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Named {
     Declaration(DefId),
-    Member { owner: DefId, place: u32 },
-    Local { function: DefId, local: thir::Local },
+    Member {
+        owner: DefId,
+        place: u32,
+    },
+    Local {
+        owner: check::Checking,
+        local: thir::Local,
+    },
 }
 
 /// What the fact `fact`, found by `by`, names, if a name.
@@ -103,8 +109,11 @@ fn named(by: check::Checking, fact: &editor_facts::Fact) -> Option<Named> {
             Some(Named::Declaration(function.definition))
         }
         editor_facts::FactKind::Member { owner, place } => Some(Named::Member { owner, place }),
-        editor_facts::FactKind::Name(thir::Symbol::Local(local)) => Some(Named::Local {
-            function: by.definition(),
+        editor_facts::FactKind::Name(thir::Symbol::Local(local)) => {
+            Some(Named::Local { owner: by, local })
+        }
+        editor_facts::FactKind::BoundParameter(local) => Some(Named::Local {
+            owner: check::Checking::Declaration(by.copy()),
             local,
         }),
         _ => None,
@@ -177,7 +186,7 @@ pub fn rename<'p>(
     let text_of = |module: ModuleId, span: Span| modules[module.index()].ast.file.slice(span);
     // The functions the rename reaches, and the names written in them.
     let reached: Vec<DefId> = match target {
-        Named::Local { function, .. } => vec![function],
+        Named::Local { owner, .. } => vec![owner.definition()],
         Named::Declaration(_) | Named::Member { .. } => {
             let uses = (results.facts()).filter(|&(by, fact)| named(by, fact) == Some(target));
             let mut users: Vec<DefId> = uses.map(|(by, _)| by.definition()).collect();
@@ -281,19 +290,9 @@ pub fn name_classes(
     let Some(&module) = program.order.iter().find(holds_file) else {
         return Vec::new();
     };
-    let facts: Vec<(check::Checking, &editor_facts::Fact)> = (results.facts())
-        .filter(|&(by, _)| by.definition().module == module)
-        .collect();
-    // A function's parameters are the locals its signature's facts name.
-    let parameters: Vec<(DefId, thir::Local)> = (facts.iter())
-        .filter_map(|&(by, fact)| match (by, fact.kind) {
-            (
-                check::Checking::Declaration(_),
-                editor_facts::FactKind::Name(thir::Symbol::Local(local)),
-            ) => Some((by.definition(), local)),
-            _ => None,
-        })
-        .collect();
+    let facts = results
+        .facts()
+        .filter(|(by, _)| by.definition().module == module);
     let declared_class = |definition: DefId| match &model::program::entry(modules, definition).kind
     {
         EntryKind::Function(function) if function.owner.is_some() => NameClass::Method,
@@ -309,7 +308,7 @@ pub fn name_classes(
         let text = written.slice(span);
         (token::KEYWORDS.iter().chain(token::NAMES)).any(|word| word.text() == text)
     };
-    let used = (facts.iter()).filter_map(|&(by, fact)| {
+    let used = facts.filter_map(|(_, fact)| {
         if is_word(fact.span) {
             return None;
         }
@@ -328,15 +327,12 @@ pub fn name_classes(
             editor_facts::FactKind::Name(thir::Symbol::TypeArgument { .. }) => {
                 NameClass::TypeParameter
             }
-            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(_))) => {
+            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(_)))
+            | editor_facts::FactKind::BoundParameter(thir::Local::Constant(_)) => {
                 NameClass::Constant
             }
-            editor_facts::FactKind::Name(thir::Symbol::Local(local)) => {
-                if parameters.contains(&(by.definition(), local)) {
-                    NameClass::Parameter
-                } else {
-                    NameClass::Variable
-                }
+            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(_))) => {
+                NameClass::Variable
             }
             editor_facts::FactKind::Member { owner, .. } => {
                 match model::program::entry(modules, owner).kind {
@@ -345,7 +341,10 @@ pub fn name_classes(
                     _ => NameClass::Field,
                 }
             }
-            editor_facts::FactKind::Parameter { .. } => NameClass::Parameter,
+            editor_facts::FactKind::Parameter { .. }
+            | editor_facts::FactKind::BoundParameter(thir::Local::Variable(_)) => {
+                NameClass::Parameter
+            }
             editor_facts::FactKind::Literal(_)
             | editor_facts::FactKind::PathType(_)
             | editor_facts::FactKind::Part(_) => {
@@ -495,7 +494,7 @@ struct Found<'p> {
     declaration: Option<DefId>, // the one holding the place, checked
     tables: Tables,
     session: Session<'p>,
-    body: thir::Body, // the checked function's or constant's; empty for another declaration
+    body: thir::Body, // the checked body at the cursor
     facts: Vec<editor_facts::Fact>,
 }
 
@@ -586,16 +585,14 @@ impl<'p> Found<'p> {
                         // Without a checked body, no local its names stand
                         // for is declared (`other_facts`).
                         if checker.check_body(function, signature, name, &mut body) {
-                            checker.function_facts(function)
+                            checker.declaration_facts(definition, offset, &mut body)
                         } else {
                             checker.other_facts(module)
                         }
                     }
                     ast::Decl::Const { .. } => {
                         checker.constant(definition, name);
-                        let (facts, constant_body) = checker.constant_facts(definition);
-                        body = constant_body;
-                        facts
+                        checker.declaration_facts(definition, offset, &mut body)
                     }
                     ast::Decl::Type(_) | ast::Decl::Alias(_) => {
                         checker.declared_type(definition, name);
@@ -647,9 +644,8 @@ impl<'p> Found<'p> {
         });
         if let Some(name) = names.next() {
             let span = match name.kind {
-                editor_facts::FactKind::Name(thir::Symbol::Local(local)) => {
-                    self.body.declared_at(local)
-                }
+                editor_facts::FactKind::Name(thir::Symbol::Local(local))
+                | editor_facts::FactKind::BoundParameter(local) => self.body.declared_at(local),
                 _ => name.span,
             };
             return Some(editor_facts::Fact {
@@ -723,9 +719,7 @@ impl<'p> Found<'p> {
             Some(editor_facts::FactKind::Literal(ty)) => {
                 model::program::type_text(&self.program.modules, &self.tables.types, ty)
             }
-            Some(editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(
-                variable,
-            )))) => {
+            Some(editor_facts::FactKind::BoundParameter(thir::Local::Variable(variable))) => {
                 let variable = &self.body.variables[variable];
                 binding(
                     variable.mutable,
@@ -745,6 +739,7 @@ impl<'p> Found<'p> {
     fn definition_of(&self, fact: editor_facts::Fact) -> Option<(&'p Arc<SourceFile>, Span)> {
         match fact.kind {
             editor_facts::FactKind::Name(thir::Symbol::Local(_))
+            | editor_facts::FactKind::BoundParameter(_)
             | editor_facts::FactKind::Parameter { .. } => {
                 Some((&self.module().ast.file, fact.span))
             }
@@ -800,7 +795,8 @@ impl<'p> Found<'p> {
             editor_facts::FactKind::Name(thir::Symbol::Case { .. }) => {
                 unreachable!("a case's fact is a member (`FactKind::named`)")
             }
-            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable))) => {
+            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable)))
+            | editor_facts::FactKind::BoundParameter(thir::Local::Variable(variable)) => {
                 let variable = &self.body.variables[variable];
                 let ty = self.known_type(variable.ty);
                 Some(self.binding_hover(variable.mutable, span, ty.as_deref()))
@@ -809,7 +805,8 @@ impl<'p> Found<'p> {
                 let ty = self.known_type(ty);
                 Some(self.binding_hover(mutable, span, ty.as_deref()))
             }
-            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(constant))) => {
+            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(constant)))
+            | editor_facts::FactKind::BoundParameter(thir::Local::Constant(constant)) => {
                 let text = match &self.body.constants[constant].value {
                     Some(semantic_types::CheckedConstant::Known(constant)) => Some(
                         markdown::ConstantText::new(modules, constant, &self.tables.types),

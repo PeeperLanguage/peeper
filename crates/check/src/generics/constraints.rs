@@ -34,7 +34,11 @@ impl Checker<'_, '_> {
         let tree = &self.module().ast;
         let constraints: Vec<Id<ast::Constraint>> =
             tree.children.lists.items(signature.constraints).collect();
-        let span = tree.children.constraints.span(constraints[0]);
+        let last = *constraints.last().expect("the signature has constraints");
+        let span = Span {
+            start: tree.children.constraints.span(constraints[0]).start,
+            end: tree.children.constraints.span(last).end,
+        };
         let mut body = thir::Body::default();
         let outermost = builder::LeaveTarget::ConstantValue;
         let mut builder = builder::ThirBuilder::new(self, &mut body, outermost);
@@ -58,6 +62,9 @@ impl Checker<'_, '_> {
                     holds &= !found.iter().any(|finding| finding.diagnostic.is_error());
                 }
             }
+        }
+        if self.tables.facts.is_some() && !self.in_copy() {
+            self.tables.declaration_bodies.insert(copy.definition, body);
         }
         let tree = &self.module().ast;
         let spans: Vec<Span> = (false_ones.iter())

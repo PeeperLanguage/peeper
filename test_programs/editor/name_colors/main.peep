@@ -37,3 +37,10 @@ fn main() {
     let moved = Keep::<i32>(spot.Get() + shapes::Twice(STEP));
     // ^ tokens
 }
+
+const AREA: i32 = {
+    let width = 2;
+    //  ^ tokens
+    width * 3
+//  ^ tokens
+};

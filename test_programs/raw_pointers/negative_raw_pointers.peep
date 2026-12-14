@@ -56,4 +56,21 @@ fn untyped_escape() -> rawptr {
     return @kept; //~ error[T0036]: returns a pointer to `kept`, which is gone once the function returns
 }
 
+fn choice_escape(flag: bool, other: *i32) -> *i32 {
+    let mut local = 1; //~ label: declared here
+    if flag {
+        @local //~ error[T0036]: returns a pointer to `local`, which is gone once the function returns
+    } else { other }
+}
+
+fn fallback_escape(const n: i32, maybe: ?*i32) -> *i32 {
+    let mut fallback = n; //~ label: declared here
+    maybe orelse { @fallback } //~ error[T0036]: returns a pointer to `fallback`, which is gone once the function returns
+}
+
+fn offset_escape(p: *i32) -> rawptr {
+    let mut base = 1; //~ label: declared here
+    ((@base as ?*i32) orelse p) as rawptr + 1 //~ error[T0036]: returns a pointer to `base`, which is gone once the function returns
+}
+
 fn main() {}

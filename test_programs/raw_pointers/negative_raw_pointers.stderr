@@ -132,4 +132,32 @@
 56 |     return @kept; //~ error[T0036]: returns a pointer to `kept`, which is gone once the function returns
    |            ^^^^^
 
-Compilation failed with 16 error(s)
+[T0036]: returns a pointer to `local`, which is gone once the function returns
+   --> src/main.peep:62:9
+   |
+59 | fn choice_escape(flag: bool, other: *i32) -> *i32 {
+60 |     let mut local = 1; //~ label: declared here
+   |             ----- declared here
+61 |     if flag {
+62 |         @local //~ error[T0036]: returns a pointer to `local`, which is gone once the function returns
+   |         ^^^^^^
+
+[T0036]: returns a pointer to `fallback`, which is gone once the function returns
+   --> src/main.peep:68:20
+   |
+66 | fn fallback_escape(const n: i32, maybe: ?*i32) -> *i32 {
+67 |     let mut fallback = n; //~ label: declared here
+   |             -------- declared here
+68 |     maybe orelse { @fallback } //~ error[T0036]: returns a pointer to `fallback`, which is gone once the function returns
+   |                    ^^^^^^^^^
+
+[T0036]: returns a pointer to `base`, which is gone once the function returns
+   --> src/main.peep:73:7
+   |
+71 | fn offset_escape(p: *i32) -> rawptr {
+72 |     let mut base = 1; //~ label: declared here
+   |             ---- declared here
+73 |     ((@base as ?*i32) orelse p) as rawptr + 1 //~ error[T0036]: returns a pointer to `base`, which is gone once the function returns
+   |       ^^^^^
+
+Compilation failed with 19 error(s)

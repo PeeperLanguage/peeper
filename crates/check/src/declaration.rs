@@ -223,7 +223,7 @@ impl Checker<'_, '_> {
         builder.body.add(root, span);
         let checked = builder.check_const_statement(declaration);
         if self.tables.facts.is_some() {
-            self.tables.constant_bodies.insert(definition, body);
+            self.tables.declaration_bodies.insert(definition, body);
         }
         match checked? {
             CheckedConstant::Known(constant) => Some(constant),

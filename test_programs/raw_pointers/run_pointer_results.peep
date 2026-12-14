@@ -1,0 +1,15 @@
+//@ run
+
+fn pick(maybe: ?*i32, other: *i32) -> *i32 {
+    let mut scratch = 0;
+    if other == @scratch { return other; }
+    maybe orelse { @scratch; other }
+}
+
+fn main() {
+    let mut a = 7;
+    let mut b = 9;
+    let first = pick(@a, @b);
+    let second = pick(none, @b);
+    unsafe { println(first.*, second.*); }
+}
