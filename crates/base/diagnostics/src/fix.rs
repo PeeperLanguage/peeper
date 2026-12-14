@@ -16,24 +16,23 @@ pub struct Fix {
     pub new_text: String,
 }
 
-/// The fixes to apply for `all`, with the help line each comes from: each
-/// diagnostic's first help line with fixes (the next ones are alternatives),
-/// when it is sure; a guess is left for the programmer. A help line is left
-/// out whole, so it is never applied in part, when one of its fixes is outside
-/// `root` (a bundled library) or overlaps a fix taken before it. `map` finds
-/// each fix's file.
+/// The fixes to apply for `all`. Only the first edit of each help line
+/// carries its text, so it can be reported once after sorting the edits.
+/// Take a diagnostic's first help line with fixes when it is sure. Leave
+/// guesses and alternatives to the programmer. Skip the whole line if any
+/// edit lies outside `root` or overlaps a fix taken before it.
 pub fn chosen<'d>(
     all: impl IntoIterator<Item = &'d Diagnostic>,
     root: &Path,
     map: &SourceMap,
-) -> Vec<(&'d Fix, &'d str)> {
+) -> Vec<(&'d Fix, Option<&'d str>)> {
     let overlaps = |a: &Fix, b: &Fix| {
         let ((a_file, a_span), (b_file, b_span)) = (map.locate(&a.at), map.locate(&b.at));
         a_file.path == b_file.path
             && (a_span.start == b_span.start
                 || a_span.start < b_span.end && b_span.start < a_span.end)
     };
-    let mut chosen: Vec<(&Fix, &str)> = Vec::new();
+    let mut chosen: Vec<(&Fix, Option<&str>)> = Vec::new();
     for diagnostic in all {
         let Some(help) = diagnostic
             .notes
@@ -48,17 +47,21 @@ pub fn chosen<'d>(
                     && !chosen.iter().any(|&(taken, _)| overlaps(fix, taken))
             });
         if fits {
-            chosen.extend(help.fixes().iter().map(|fix| (fix, help.text.as_str())));
+            let mut text = Some(help.text.as_str());
+            chosen.extend(help.fixes().iter().map(|fix| (fix, text.take())));
         }
     }
     chosen
 }
 
-/// Writes each file `fixes` touch with its fixes applied, from the last one
-/// up so the earlier spans still point at the same text, and lists each fix
-/// in `out` by where it is and its help line. `map` finds each fix's file.
-pub fn write(fixes: &[(&Fix, &str)], map: &SourceMap, out: &mut impl Write) -> std::io::Result<()> {
-    let mut fixes: Vec<_> = (fixes.iter())
+/// Applies the chosen edits from the end of each file so earlier spans
+/// stay valid. Lists each help line at its first edit in source order.
+pub fn write(
+    chosen: &[(&Fix, Option<&str>)],
+    map: &SourceMap,
+    out: &mut impl Write,
+) -> std::io::Result<()> {
+    let mut fixes: Vec<_> = (chosen.iter())
         .map(|&(fix, help)| {
             let (file, span) = map.locate(&fix.at);
             (file, span, fix, help)
@@ -78,6 +81,7 @@ pub fn write(fixes: &[(&Fix, &str)], map: &SourceMap, out: &mut impl Write) -> s
             std::io::Error::new(error.kind(), format!("{}: {error}", file.path))
         })?;
         for (_, span, _, help) in in_file.iter().rev() {
+            let Some(help) = help else { continue };
             let (line, column) = file.position(span.start as usize);
             writeln!(out, "fixed {}:{line}:{column}: {help}", file.path)?;
         }
@@ -144,8 +148,8 @@ mod tests {
             Diagnostic::new(code, "").help("after", vec![fix(&file, 12, 12)]),
         ];
         let chosen = super::chosen(&all, Path::new("/app"), &SourceMap::new(Vec::new()));
-        let helps: Vec<&str> = chosen.iter().map(|&(_, help)| help).collect();
-        assert_eq!(helps, ["first", "after"]);
+        let helps: Vec<_> = chosen.iter().map(|&(_, help)| help).collect();
+        assert_eq!(helps, [Some("first"), Some("after")]);
     }
 
     /// A replaced file keeps its permissions and leaves no sibling behind; a

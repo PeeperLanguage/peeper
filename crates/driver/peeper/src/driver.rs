@@ -343,9 +343,9 @@ mod tests {
         }
     }
 
-    /// Checks `path` with the libraries of `installation`; gives the exit
-    /// code and what was printed.
-    fn checked(path: &Path, installation: &Path) -> (u8, String) {
+    /// Runs `check` or `fix` on `path` with the libraries of `installation`
+    /// and gives the exit code and what was printed.
+    fn checked(path: &Path, installation: &Path, apply_fixes: bool) -> (u8, String) {
         let mut command = Command {
             path: path.to_path_buf(),
             target: Machine::host().unwrap(),
@@ -355,7 +355,7 @@ mod tests {
         };
         let check = Goal::Check {
             dumps: Vec::new(),
-            apply_fixes: false,
+            apply_fixes,
             mode: BuildMode::Debug,
         };
         let code = command.execute(&check);
@@ -370,20 +370,7 @@ mod tests {
         let text = b"fn main() {\n    let count = 1;\n    let a = cout\n    let b = gone;\n}\n";
         write(&root, &[("app.peep", text)]);
         let file = root.join("app.peep");
-        let mut command = Command {
-            path: file.clone(),
-            target: Machine::host().unwrap(),
-            installation: PathBuf::new(),
-            out: Vec::new(),
-            colored: false,
-        };
-        let fix = Goal::Check {
-            dumps: Vec::new(),
-            apply_fixes: true,
-            mode: BuildMode::Debug,
-        };
-        let code = command.execute(&fix);
-        let out = String::from_utf8(command.out).unwrap();
+        let (code, out) = checked(&file, Path::new(""), true);
         let fixed = std::fs::read_to_string(&file).unwrap();
         assert_eq!(
             fixed,
@@ -393,6 +380,26 @@ mod tests {
         assert!(out.starts_with(&first), "{out}");
         assert!(out.contains("unknown name `gone`"), "{out}");
         assert_eq!(code, 1, "`gone` has no fix");
+    }
+
+    #[test]
+    fn lists_each_help_once_at_its_first_edit() {
+        let root = temp_dir("fix-help");
+        let text = b"fn f() -> i32 { 1 }\nfn g() -> i32 { 2 }\n";
+        write(&root, &[("app.peep", text)]);
+        let file = root.join("app.peep");
+        let (code, out) = checked(&file, Path::new(""), true);
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "fn f() -> i32 { return 1; }\nfn g() -> i32 { return 2; }\n"
+        );
+        let path = path_text(&file);
+        let help = "add `return` and a trailing `;`";
+        assert_eq!(
+            out,
+            format!("fixed {path}:1:17: {help}\nfixed {path}:2:17: {help}\n")
+        );
     }
 
     #[test]
@@ -411,7 +418,7 @@ mod tests {
                 ("libs/core/src/global.peep", b""),
             ],
         );
-        let (code, out) = checked(&root.join("app"), &root);
+        let (code, out) = checked(&root.join("app"), &root, false);
         let gone = root.join("app/src/gone.peep");
         let main = root.join("app/src/main.peep");
         let want = format!(
@@ -429,7 +436,7 @@ mod tests {
             &root,
             &[("app/src/main.peep", b"import \"myapp:util\";\nfn main() {}")],
         );
-        assert_eq!(checked(&root.join("app"), &root), (0, String::new()));
+        assert_eq!(checked(&root.join("app"), &root, false), (0, String::new()));
     }
 
     #[test]
@@ -443,10 +450,10 @@ mod tests {
             ],
         );
         assert_eq!(
-            checked(&root.join("tool.peep"), Path::new("")),
+            checked(&root.join("tool.peep"), Path::new(""), false),
             (0, String::new())
         );
-        let (code, out) = checked(&root.join("bad.peep"), Path::new(""));
+        let (code, out) = checked(&root.join("bad.peep"), Path::new(""), false);
         assert_eq!(code, 1);
         assert!(
             out.starts_with("[L0001]: illegal character \"$\"\n"),
@@ -454,13 +461,16 @@ mod tests {
         );
 
         write(&root, &[("invalid.peep", b"fn f() {}\n// \xff\n")]);
-        let (code, out) = checked(&root.join("invalid.peep"), Path::new(""));
+        let (code, out) = checked(&root.join("invalid.peep"), Path::new(""), false);
         assert_eq!(code, 1);
         assert!(
             out.starts_with("[L0001]: file is not valid UTF-8\n") && out.contains(":2:4\n"),
             "{out}"
         );
-        assert_eq!(checked(&root.join("missing.peep"), Path::new("")).0, 1);
+        assert_eq!(
+            checked(&root.join("missing.peep"), Path::new(""), false).0,
+            1
+        );
     }
 
     #[test]
@@ -479,7 +489,7 @@ mod tests {
             ("empty", "no peeper.toml in this folder"),
             ("core", "project name `core` is taken by a bundled library"),
         ] {
-            let (code, out) = checked(&root.join(folder), &root);
+            let (code, out) = checked(&root.join(folder), &root, false);
             let said = out.strip_prefix("[M0007]: ").unwrap_or_default();
             assert!(code == 1 && said.contains(want), "{folder}: {code} {out}");
         }
@@ -525,7 +535,7 @@ mod tests {
                 "{file}: {out}"
             );
             assert_eq!(
-                checked(&path, Path::new("")).0,
+                checked(&path, Path::new(""), false).0,
                 0,
                 "{file}: check needs no main"
             );
