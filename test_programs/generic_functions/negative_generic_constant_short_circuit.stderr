@@ -28,4 +28,14 @@
 16 |     const Value = (true && right) == RUN; //~ error[T0004]: the value of a constant must be known at compile time
    |                   ^^^^^^^^^^^^^^^^^^^^^^
 
-Compilation failed with 3 error(s)
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:28:18
+   |
+25 | // A known condition picks one branch even before a copy is made.
+26 | fn UncalledIf(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
+   |                             ------- `runtime` gets its value only when the program runs
+27 |     const Skipped = if true { n } else { runtime };
+28 |     const Read = if false { n } else { runtime }; //~ error[T0004]: the value of a constant must be known at compile time
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 4 error(s)

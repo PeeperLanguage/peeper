@@ -173,8 +173,10 @@ functions, on top of `bigint` for integer arithmetic. Two paths reuse them:
   runtime code (`docs/feature-free-mir.md`), entered without runtime arguments.
   An expression entry takes only its reachable temporaries and enclosing
   variables; an enclosing variable is unavailable if execution touches it.
-  An open generic const rejects required runtime reads, but leaves operands
-  behind an unknown `&&` or `||` condition to the concrete copy.
+  An open generic const rejects required runtime reads. A known `if`
+  condition selects one branch. An unknown `if`, `&&` or `||` condition
+  leaves conditional reads to the concrete copy. Lowering still needs
+  slots for both branches.
   Calls inside the expression use ordinary argument and result passing. Inferred
   range spread lengths use the same evaluator when the type needs a count and
   retain the evaluated range rather than run it twice.
