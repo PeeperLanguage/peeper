@@ -151,6 +151,11 @@ fn NoValue(o: ?i32) -> i32 {
     n
 }
 
+fn AfterReturn() -> ?i32 {
+    return 5;
+    none //~ warning[W0001]: unreachable code
+}
+
 fn main() {
     let mut x = 7;
     println(Double(4), Size(5), Size(50), Size(500));
@@ -173,4 +178,5 @@ fn main() {
     - Double(1);
     println(x);
     println(Reachable(true), Reachable(false), NoValue(none), NoValue(7));
+    println(AfterReturn() orelse 0);
 }

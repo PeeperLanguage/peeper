@@ -119,7 +119,8 @@ impl Checker<'_, '_> {
             // `let` there may hide a parameter, as an inner block's may hide
             // an outer name.
             builder.block_start = builder.names.len();
-            let (mut checked, tail) = builder.check_statements(&[], tree.blocks[block]);
+            // Even an unreachable function tail must match the declared result.
+            let (mut checked, tail, _) = builder.check_statements(&[], tree.blocks[block]);
             if let Some(tail) = tail {
                 let result = builder.check_body_tail(tail, result);
                 checked.push(result.into());
@@ -255,8 +256,8 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     }
 
     /// The THIR of `written`'s statements, in the current block, after
-    /// `first`, a statement the checker made for the block; with its tail,
-    /// still to check, when the code reaches it. In a copy, the code after
+    /// `first`, the statements the checker made for the block, with the tail
+    /// still to check and whether control reaches it. In a copy, the code after
     /// an `if` its constants decided that always leaves the block is not
     /// checked: it may be wrong for those constants, as `n - 1` past
     /// `if n == 0 { return 0; }` for an unsigned `n` of 0.
@@ -264,7 +265,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         &mut self,
         first: &[Id<Stmt>],
         written: ast::Block,
-    ) -> (Vec<NonZeroU32>, Option<Id<ast::Expr>>) {
+    ) -> (Vec<NonZeroU32>, Option<Id<ast::Expr>>, bool) {
         let ast::Block { statements, tail } = written;
         let mut checked: Vec<NonZeroU32> = Vec::with_capacity(first.len() + statements.len());
         checked.extend(first.iter().map(|&statement| NonZeroU32::from(statement)));
@@ -295,18 +296,11 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     Stmt::Expression(value) if matches!(self.body.exprs[value].kind, ExprKind::If { .. })
                 );
                 if decided {
-                    return (checked, None);
+                    return (checked, None, false);
                 }
             }
         }
-        if !reaches_tail && let Some(tail) = tail {
-            let span = self.checker.module().ast.exprs.span(tail);
-            let value = self.check_may_leave(tail, ValueTarget::default());
-            let value = self.body.add(value, span);
-            checked.push(self.body.add(Stmt::Expression(value), span).into());
-            return (checked, None);
-        }
-        (checked, tail)
+        (checked, tail, reaches_tail)
     }
 
     /// The statement that ends the function body with `tail`, its last
@@ -528,7 +522,13 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         first: &[Id<Stmt>],
         target: &mut ValueTarget<'_>,
     ) -> Id<Block> {
-        let (statements, tail) = self.check_statements(first, written);
+        let (mut statements, mut tail, reaches_tail) = self.check_statements(first, written);
+        if !reaches_tail && let Some(tail) = tail.take() {
+            let span = self.checker.module().ast.exprs.span(tail);
+            let value = self.check_may_leave(tail, ValueTarget::default());
+            let value = self.body.add(value, span);
+            statements.push(self.body.add(Stmt::Expression(value), span).into());
+        }
         let statements = self.body.children.lists.add(&statements);
         let closed = self.block;
         self.body.blocks[closed].statements = statements;

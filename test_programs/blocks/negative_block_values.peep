@@ -87,3 +87,8 @@ fn Either(ready: bool) -> bool {
 fn main() {
     Pick(false);
 }
+
+fn WrongTail() -> i32 {
+    return 1;
+    "text" //~ error[T0001]: mismatched types: expected `i32`, found `&str`
+}

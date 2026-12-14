@@ -114,4 +114,11 @@
 82 |     let a = ready || 1; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
    |                      ^
 
-Compilation failed with 12 error(s)
+[T0001]: mismatched types: expected `i32`, found `&str`
+   --> src/main.peep:93:5
+   |
+92 |     return 1;
+93 |     "text" //~ error[T0001]: mismatched types: expected `i32`, found `&str`
+   |     ^^^^^^
+
+Compilation failed with 13 error(s)

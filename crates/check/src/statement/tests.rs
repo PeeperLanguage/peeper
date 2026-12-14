@@ -573,6 +573,34 @@ fn a_choice_gives_its_ways_type() {
 }
 
 #[test]
+fn unreachable_function_tails_still_use_the_result_type() {
+    let (checked, found) = bodies(
+        r#"fn wrong() -> i32 { return 1; "text" }
+           fn small() -> u8 { return 1; 300 }
+           fn wide() -> i64 { return 1; 4294967296 }
+           fn optional() -> ?i32 { return none; none }
+           fn no_result() { return; 2 }"#,
+    );
+    assert_eq!(
+        found,
+        reported(&[
+            (
+                "T0001",
+                "mismatched types: expected `i32`, found `&str`",
+                "\"text\""
+            ),
+            ("L0003", "literal `300` does not fit `u8`", "300"),
+            (
+                "T0016",
+                "this function has no result, so its body cannot end in a `i32`",
+                "2"
+            ),
+        ])
+    );
+    assert_eq!(checked.len(), 2);
+}
+
+#[test]
 fn code_after_a_return_does_not_determine_the_choice_type() {
     let (_, found) = bodies(
         "fn f(c: bool) -> i32 {
