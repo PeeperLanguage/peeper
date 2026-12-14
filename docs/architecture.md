@@ -194,6 +194,10 @@ and has one job:
   `rules.infix(kind, precedence, rule)` register each token's rule in one line.
   Whether a token starts an expression is read from the table, never kept in
   a second list.
+  At the start of a statement, operators after a block, `if`, `match` or
+  `unsafe` block use the same infix table across line breaks. An immediate
+  `(` starts a new statement so `(p).* = 1;` can follow a block. Use a
+  semicolon to start a separate negative tail, as in `if c { return 7; }; -1`.
   Literal rules live in `expression/literals.rs`, the operators and the
   table in `expression.rs`.
 - **Recursive descent for everything else**: statements (`statement.rs`), types

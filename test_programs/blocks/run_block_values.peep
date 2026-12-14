@@ -172,9 +172,8 @@ fn main() {
     let y = if x > 0 { x } else { 0 }
     - 1;
     println(y);
-    // A statement ending with a block ends there: `- Double(1)` is the next
-    // one, not a subtraction from a `void`.
-    if x > 0 { x = 8 } else { x = 9 }
+    // End the `if` explicitly so the next `-` is unary.
+    if x > 0 { x = 8 } else { x = 9 };
     - Double(1);
     println(x);
     println(Reachable(true), Reachable(false), NoValue(none), NoValue(7));

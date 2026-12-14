@@ -16,7 +16,6 @@ use crate::RULES;
 use crate::Rules;
 use crate::declaration::const_decl;
 use crate::declaration::starts_declaration;
-use crate::expression::starts_expression;
 use crate::starts_statement;
 
 /// Reads the statement the current keyword begins.
@@ -48,14 +47,12 @@ pub(crate) const fn statement_rows(rules: &mut Rules) {
     });
 }
 
-/// Reads a block-led expression statement. If a token can begin another
-/// statement, the block ends this one. Parentheses can make it an operand.
+/// Reads a statement starting with a block, `if` or `match`. An immediate
+/// `(` starts the next statement, as in `if c {} (p).* = 1;`.
 pub(crate) fn block_ending_statement(p: &mut Parser) -> Id<Stmt> {
     let start = p.tok().span.start;
     let block = p.expr(Precedence::Call);
-    let next = p.tok().kind;
-    // The prefix rule for `+` only reports an error; it cannot start a statement.
-    let value = if next != TokenKind::Plus && starts_expression(next) {
+    let value = if p.at(TokenKind::LeftParen) {
         block
     } else {
         p.expr_rest(block, Precedence::Lowest)
@@ -551,9 +548,8 @@ fn g() { }
         );
     }
 
-    /// A block's last expression without `;` is its tail; an assignment is
-    /// an expression, read from the right; a statement that ends with a
-    /// block ends there, so `- 1` on the next line is a statement of its own.
+    /// Assignment groups to the right, `- 1` continues the `if` across a
+    /// line break, and `x` is the block's tail.
     #[test]
     fn parses_block_values() {
         let text = "fn f() {
@@ -582,15 +578,14 @@ fn g() { }
               dereference expression
                 name reference p
       expression statement
-        if expression
-          name reference c
-          block
-            number literal 1
-          block expression
+        binary expression -
+          if expression
+            name reference c
             block
-              number literal 2
-      expression statement
-        unary expression -
+              number literal 1
+            block expression
+              block
+                number literal 2
           number literal 1
       name reference x
 ";

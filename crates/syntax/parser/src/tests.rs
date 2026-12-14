@@ -651,6 +651,7 @@ fn block_led_values_compose_without_consuming_the_next_item() {
         "fn f() { { 1 }
 + 2 }",
         "fn f() { if c { 1 } else { 2 } + 3 }",
+        "fn f() { { item }.value }",
         "fn f() { ({ values }[0]) }",
         "fn f() { ({ callback }()) }",
         "fn f() { match c { true => { 1 } + 2, false => 0 } }",
@@ -674,7 +675,12 @@ fn block_led_statement_boundary_does_not_depend_on_newlines() {
 -1; }",
     );
     assert_eq!(same_line, next_line);
-    assert!(same_line.contains("unary expression -"));
+    assert!(same_line.contains("binary expression -"));
+    assert!(dump_of("fn f() { { 3 }; -1; }").contains("unary expression -"));
+    assert_eq!(
+        dump_of("fn f() { if c {} (p).* = 1; }"),
+        dump_of("fn f() { if c {}; (p).* = 1; }")
+    );
 }
 
 #[test]
