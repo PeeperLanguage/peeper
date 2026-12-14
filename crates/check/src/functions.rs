@@ -340,19 +340,26 @@ impl Checker<'_, '_> {
         let Some(origins) = self.result_origins(&signature, &parameters, result) else {
             return semantic_types::TypeId::INVALID;
         };
-        if check_constraints
-            && !signature.constraints.is_empty()
-            && !self.constraints_hold(signature, &parameters)
-        {
-            return semantic_types::TypeId::INVALID;
-        }
-        let parameters = parameters.into();
-        self.tables.types.intern(semantic_types::Type::Function {
-            parameters,
+        let constraints_hold = !check_constraints
+            || signature.constraints.is_empty()
+            || self.constraints_hold(signature, &parameters);
+        let ty = self.tables.types.intern(semantic_types::Type::Function {
+            parameters: parameters.into(),
             result,
             origins,
             variadic,
-        })
+        });
+        if constraints_hold {
+            return ty;
+        }
+        if kind.has_body && !self.in_copy() {
+            let definition = self.current_declaration();
+            let found = &mut self.tables.module_checks[definition.module.index()].found;
+            found
+                .failed_constraint_signatures
+                .insert(definition.index, ty);
+        }
+        semantic_types::TypeId::INVALID
     }
 
     /// The positions of the parameters a `result` of `signature` holding

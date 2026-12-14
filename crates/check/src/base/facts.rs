@@ -75,7 +75,7 @@ impl Checker<'_, '_> {
 
     /// The facts of `module` no function or constant took (`declaration_facts`),
     /// by declaration: of its types and constants, and of
-    /// functions with no body or an error in their signature, with no name
+    /// functions with no body or no usable signature, with no name
     /// standing for a local, as no body that declares one is given; then
     /// each import's alias, naming the module the loader found for it.
     pub fn other_facts(&mut self, module: ModuleId) -> Vec<Fact> {

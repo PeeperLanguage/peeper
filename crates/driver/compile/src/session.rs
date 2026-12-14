@@ -109,7 +109,7 @@ impl<'p> Session<'p> {
     /// checked, to `use_output` with its MIR: built now into `thir`, or
     /// kept from a run at compile time that built it first; then each copy
     /// it calls that another module built (`hand_on_copies`). Nothing when
-    /// it has no body or its signature has an error.
+    /// it has no body or no usable signature.
     pub(crate) fn hand_on(
         &mut self,
         tables: &mut Tables,
@@ -200,7 +200,7 @@ impl<'p> Session<'p> {
     /// Checks the body of the function `function`, asked for at `used_at`,
     /// into `thir`, lowers it, runs the path checks and its loan check, and
     /// reports what they find. Gives its MIR, `None` when it has an error;
-    /// `None` when it has no body or its signature has an error.
+    /// `None` when it has no body or no usable signature.
     fn build(
         &mut self,
         tables: &mut Tables,

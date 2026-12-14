@@ -1,10 +1,14 @@
-// A parameter named in the `where` of a signature with an error has no
-// checked body to be declared in: hover there finds nothing, and the name
-// after it still answers.
-fn Value(value: i32)
+// A failed constraint leaves the parameter bound and the result type known.
+// Rename covers the declaration, the constraint and the body.
+
+fn Value(value: i32) -> bool
 where
     value: Positive //~ error[T0004]: the value of a constant must be known at compile time
 //   ^ hover
     //      ^ hover
-{}
+//   ^ rename input
+{
+    return value; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+//         ^ hover
+}
 fn Positive(const n: i32) -> bool { return n > 0; }

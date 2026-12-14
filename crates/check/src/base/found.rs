@@ -11,6 +11,7 @@ use model::editor_facts::FactKind;
 use model::entries;
 use model::semantic_types;
 use model::thir::Symbol;
+use rustc_hash::FxHashMap;
 use source::Span;
 
 use crate::Checker;
@@ -25,6 +26,9 @@ pub(crate) struct Found {
     /// Each type declaration, alias and function: the type it declares
     /// (`check_type_declaration`), or the function's type (`check_function`).
     declared_types: Vec<State<semantic_types::TypeId>>,
+    /// When a constraint fails, keep the function's real type only for
+    /// checking its own body. Callers still get `INVALID` from `declared_types`.
+    pub(crate) failed_constraint_signatures: FxHashMap<u32, semantic_types::TypeId>,
     /// Each module constant: its type and value, `None` when it had an error
     /// (`check_constant`).
     constants: Vec<State<Option<semantic_types::Constant>>>,
@@ -35,6 +39,7 @@ impl Found {
     pub(crate) fn new(declarations: usize) -> Found {
         Found {
             declared_types: vec![State::NotStarted; declarations],
+            failed_constraint_signatures: FxHashMap::default(),
             constants: vec![State::NotStarted; declarations],
         }
     }
@@ -42,6 +47,9 @@ impl Found {
     /// Takes the type or constant `previous` found in `index`, for a result
     /// a later compile reuses (`Checker::reuse_result`).
     pub(crate) fn reuse_slot(&mut self, previous: &Found, index: u32) {
+        if let Some(&ty) = previous.failed_constraint_signatures.get(&index) {
+            self.failed_constraint_signatures.insert(index, ty);
+        }
         let index = index as usize;
         self.declared_types[index] = previous.declared_types[index].clone();
         self.constants[index] = previous.constants[index].clone();

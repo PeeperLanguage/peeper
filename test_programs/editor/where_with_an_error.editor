@@ -1,5 +1,11 @@
 == main.peep:6:6 hover
-nothing
+```peeper
+value: i32
+```
+
+---
+
+*in* `where_with_an_error:main` *· line 4*
 == main.peep:6:13 hover
 ```peeper
 fn Positive(const n: i32) -> bool { /* ... */ }
@@ -7,4 +13,16 @@ fn Positive(const n: i32) -> bool { /* ... */ }
 
 ---
 
-*in* `where_with_an_error:main` *· line 10*
+*in* `where_with_an_error:main` *· line 14*
+== main.peep:6:6 rename input
+src/main.peep:4:10
+src/main.peep:6:5
+src/main.peep:11:12
+== main.peep:11:12 hover
+```peeper
+value: i32
+```
+
+---
+
+*in* `where_with_an_error:main` *· line 4*

@@ -54,6 +54,12 @@ select the checked body at the cursor, including a constraint or a
 module constant's initializer (3.3). Only a cursor query keeps that
 initializer or constraint body. Reusable checks drop it immediately.
 
+When a constraint fails, callers still see an invalid function type.
+The checker keeps the real type for the function's own body, even when
+it reuses the declaration. This keeps parameter bindings available in
+the signature, constraints and body. The CLI reports errors in the body
+too. The body is never lowered.
+
 ### 3.3 What reads the kept facts
 
 **Hover, definition and completion keep their own check** of the

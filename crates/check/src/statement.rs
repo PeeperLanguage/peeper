@@ -43,8 +43,9 @@ impl Checker<'_, '_> {
     /// one check, when the compile keeps them (`Checker::record`), and sets
     /// `has_errors` when the body has an error (`Body`);
     /// what `body` held is dropped, its memory kept. False, with `body`
-    /// untouched, for a function without a body or whose signature had
-    /// an error. A function a copy is made for, given nothing, is checked
+    /// untouched, for a function without a body or usable signature.
+    /// A failed constraint leaves the parameter and result types known,
+    /// but prevents lowering. A generic given nothing is checked
     /// as its signature is, each type parameter standing for itself and no
     /// value for a `const` one (`own_arguments`): what its body names is
     /// found, and it reports what is wrong whatever those are.
@@ -61,6 +62,16 @@ impl Checker<'_, '_> {
         } = copy;
         let module = definition.module.index();
         let reported = self.tables.module_checks[module].findings.len();
+        let invalid_signature = signature == TypeId::INVALID;
+        let signature = if invalid_signature && arguments == ConstArguments::NONE {
+            let found = &self.tables.module_checks[module].found;
+            let Some(&ty) = found.failed_constraint_signatures.get(&definition.index) else {
+                return false;
+            };
+            ty
+        } else {
+            signature
+        };
         let Type::Function {
             parameters, result, ..
         } = &self.tables.types[signature]
@@ -134,7 +145,8 @@ impl Checker<'_, '_> {
         // A part of the signature that failed was reported with the signature,
         // and so was what a call of another function with such a signature
         // leaves here: an invalid expression, with nothing reported again.
-        body.has_errors = parameters.contains(&TypeId::INVALID)
+        body.has_errors = invalid_signature
+            || parameters.contains(&TypeId::INVALID)
             || result == TypeId::INVALID
             || self.tables.module_checks[module].findings[reported..]
                 .iter()
