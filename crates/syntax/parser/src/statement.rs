@@ -16,6 +16,7 @@ use crate::RULES;
 use crate::Rules;
 use crate::declaration::const_decl;
 use crate::declaration::starts_declaration;
+use crate::expression::starts_expression;
 use crate::starts_statement;
 
 /// Reads the statement the current keyword begins.
@@ -34,33 +35,42 @@ pub(crate) const fn statement_rows(rules: &mut Rules) {
     rules.statement(TokenKind::For, for_statement);
     rules.statement(TokenKind::LeftBrace, block_ending_statement);
     rules.statement(TokenKind::Unsafe, |p| {
-        if !matches!(
-            p.ahead(1).kind,
-            TokenKind::Let | TokenKind::For | TokenKind::Const
-        ) {
-            return if p.at_block_ending() {
-                block_ending_statement(p)
-            } else {
-                p.expression_statement()
-            };
+        let subject = p.after_unsafe();
+        if ends_with_block(subject) {
+            return block_ending_statement(p);
         }
-        let start = p.next().span.start;
+        if !matches!(subject, TokenKind::Let | TokenKind::For | TokenKind::Const) {
+            return p.expression_statement();
+        }
+        let start = p.unsafe_prefix();
         let statement = p.stmt();
         p.add(start, Stmt::Unsafe(statement))
     });
 }
 
-/// Reads a statement that ends with a block, `if`, `match` or `{ }`, also
-/// after `unsafe`: nothing after the block joins it, so it needs no `;`. A
-/// `;` after it is its own, so it is a block's tail only when nothing
-/// follows it.
+/// Reads a block-led expression statement. If a token can begin another
+/// statement, the block ends this one. Parentheses can make it an operand.
 pub(crate) fn block_ending_statement(p: &mut Parser) -> Id<Stmt> {
     let start = p.tok().span.start;
-    let value = p.expr(Precedence::Call);
-    if p.at(TokenKind::Semicolon) {
-        p.next();
+    let block = p.expr(Precedence::Call);
+    let next = p.tok().kind;
+    // The prefix rule for `+` only reports an error; it cannot start a statement.
+    let value = if next != TokenKind::Plus && starts_expression(next) {
+        block
+    } else {
+        p.expr_rest(block, Precedence::Lowest)
+    };
+    if value != block && !p.at(TokenKind::RightBrace) || p.at(TokenKind::Semicolon) {
+        p.end();
     }
     p.add(start, Stmt::Expression(value))
+}
+
+fn ends_with_block(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::If | TokenKind::Match | TokenKind::LeftBrace
+    )
 }
 
 /// Whether `kind` begins a statement other than an expression statement.
@@ -69,17 +79,27 @@ pub(crate) fn is_statement_keyword(kind: TokenKind) -> bool {
 }
 
 impl Parser {
+    /// Repeated `unsafe` keywords mark the same statement or expression.
+    pub(crate) fn unsafe_prefix(&mut self) -> u32 {
+        let start = self.next().span.start;
+        while self.at(TokenKind::Unsafe) {
+            self.next();
+        }
+        start
+    }
+
     /// Whether the expression starting here ends with its block: `if`,
     /// `match` or `{ }`, after `unsafe` too.
     pub(crate) fn at_block_ending(&self) -> bool {
-        let ends_with_block = |kind| {
-            matches!(
-                kind,
-                TokenKind::If | TokenKind::Match | TokenKind::LeftBrace
-            )
-        };
-        ends_with_block(self.tok().kind)
-            || self.at(TokenKind::Unsafe) && ends_with_block(self.ahead(1).kind)
+        ends_with_block(self.after_unsafe())
+    }
+
+    fn after_unsafe(&self) -> TokenKind {
+        self.tokens[self.current()..]
+            .iter()
+            .map(|token| token.kind)
+            .find(|&kind| !matches!(kind, TokenKind::Unsafe | TokenKind::DocComment))
+            .unwrap_or(TokenKind::Eof)
     }
 
     /// Reads a block. A keyword that begins a declaration but not a statement

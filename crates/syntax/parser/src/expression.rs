@@ -156,14 +156,20 @@ impl Parser {
                 );
                 return self.add(self.last_end, Expr::Invalid);
             };
-            let mut left = read(self);
-            while let Some((precedence, read)) = RULES.infix[self.tok().kind as usize]
-                && precedence > min
-            {
-                left = read(self, left);
-            }
-            left
+            let left = read(self);
+            self.expr_rest(left, min)
         })
+    }
+
+    /// Continues an expression from its already-read left side. Block-led
+    /// statements and match arms first read the block to check its boundary.
+    pub(crate) fn expr_rest(&mut self, mut left: Id<Expr>, min: Precedence) -> Id<Expr> {
+        while let Some((precedence, read)) = RULES.infix[self.tok().kind as usize]
+            && precedence > min
+        {
+            left = read(self, left);
+        }
+        left
     }
 
     /// Reads the current token as an expression without children.
@@ -215,7 +221,7 @@ fn block_value(p: &mut Parser) -> Id<Expr> {
 /// Reads `unsafe value`. Before a block, an `if` or a `match`, the value
 /// ends with its block, so `unsafe { p.* } + 1` adds to the block's value.
 fn unsafe_value(p: &mut Parser) -> Id<Expr> {
-    let start = p.next().span.start;
+    let start = p.unsafe_prefix();
     let min = if p.at_block_ending() {
         Precedence::Call
     } else {

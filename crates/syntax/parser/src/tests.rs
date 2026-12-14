@@ -643,3 +643,36 @@ fn tuple_errors() {
         Some("fn f() { let (..., a, ) = b; }"),
     );
 }
+
+#[test]
+fn block_led_values_compose_without_consuming_the_next_item() {
+    for text in [
+        "fn f() { { 1 } + 2 }",
+        "fn f() { { 1 }
++ 2 }",
+        "fn f() { if c { 1 } else { 2 } + 3 }",
+        "fn f() { ({ values }[0]) }",
+        "fn f() { ({ callback }()) }",
+        "fn f() { match c { true => { 1 } + 2, false => 0 } }",
+        "fn f() { match c { true => ({ callback }()), false => 0 } }",
+        "fn f() { match c { true => ({ values }[0]), false => 0 } }",
+        "fn f() { match c { 0 => {} -1 => {} -(2) => {} -limit => {} } }",
+        "fn f() { match c { _ => {} (a, b) => {} [a, b] => {} .{ a } => {} } }",
+        "fn f() { unsafe unsafe { let x = 1; } let y = 2; }",
+        "fn f() { unsafe unsafe let x = 1; let y = x; }",
+    ] {
+        let errors = testing::messages(text);
+        assert!(errors.is_empty(), "{text}: {errors:?}");
+    }
+}
+
+#[test]
+fn block_led_statement_boundary_does_not_depend_on_newlines() {
+    let same_line = dump_of("fn f() { { 3 } -1; }");
+    let next_line = dump_of(
+        "fn f() { { 3 }
+-1; }",
+    );
+    assert_eq!(same_line, next_line);
+    assert!(same_line.contains("unary expression -"));
+}
