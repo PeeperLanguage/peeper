@@ -144,6 +144,13 @@ fn Reachable(c: bool) -> i32 {
     n
 }
 
+fn NoValue(o: ?i32) -> i32 {
+    let mut n = 0;
+    o orelse { n = 3 };
+    if o == none { } else { 2 };
+    n
+}
+
 fn main() {
     let mut x = 7;
     println(Double(4), Size(5), Size(50), Size(500));
@@ -165,5 +172,5 @@ fn main() {
     if x > 0 { x = 8 } else { x = 9 }
     - Double(1);
     println(x);
-    println(Reachable(true), Reachable(false));
+    println(Reachable(true), Reachable(false), NoValue(none), NoValue(7));
 }

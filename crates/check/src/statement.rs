@@ -474,9 +474,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// too (`choice_type`): neither is made one.
     pub(crate) fn check_way(&mut self, value: Id<ast::Expr>, target: &mut Option<TypeId>) -> Expr {
         let checked = self.check_may_leave(value, *target);
-        let fits = checked.ty == TypeId::NEVER
-            || checked.ty == TypeId::VOID
-                && matches!(checked.kind, ExprKind::If { .. } | ExprKind::Block(_));
+        let fits = checked.ty.gives_no_value();
         let checked = match *target {
             Some(ty) if !fits => self.require(checked, value, ty),
             _ => checked,
@@ -526,8 +524,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// Checks the statements of `written`, opened by `open_block`, after
     /// `first` (`check_statements`), then its tail against `target`
     /// (`check_way`), and makes `enclosing` the current block again.
-    /// Without a tail, the block gives `void` unless it leaves, which
-    /// becomes `target` when there is none yet.
+    /// A block without a reachable tail does not constrain `target`.
     pub(crate) fn close_block(
         &mut self,
         written: ast::Block,
@@ -545,9 +542,6 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 .add(value, self.checker.module().ast.exprs.span(tail))
         });
         self.body.blocks[closed].tail = tail;
-        if target.is_none() && self.block_type(closed) == TypeId::VOID {
-            *target = Some(TypeId::VOID);
-        }
         for declared in self.names.drain(self.block_start..).rev() {
             match declared.hides {
                 Some(outer) => self.innermost.insert(declared.name, outer),

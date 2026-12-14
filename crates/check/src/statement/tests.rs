@@ -586,3 +586,19 @@ fn code_after_a_return_does_not_determine_the_choice_type() {
     );
     assert!(found.is_empty(), "{found:?}");
 }
+
+#[test]
+fn choices_treat_no_value_alike_in_calls_and_blocks() {
+    let (_, found) = bodies(
+        "fn Log() {}
+         fn f(c: bool, o: ?i32) {
+             o orelse Log();
+             o orelse { Log(); };
+             match c { true => 2, false => Log(), };
+             match c { true => 2, false => { Log(); } };
+             if c { } else { 2 };
+             if c { 2 } else { };
+         }",
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
