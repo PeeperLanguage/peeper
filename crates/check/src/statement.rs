@@ -34,6 +34,7 @@ use crate::Checker;
 use crate::Checking;
 use crate::Frame;
 use crate::base::builder;
+use crate::concepts::leaving;
 
 impl Checker<'_, '_> {
     /// Puts in `body` the THIR of the function `copy`, given its checked
@@ -266,13 +267,23 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         let ast::Block { statements, tail } = written;
         let mut checked: Vec<NonZeroU32> = Vec::with_capacity(first.len() + statements.len());
         checked.extend(first.iter().map(|&statement| NonZeroU32::from(statement)));
+        let mut reaches_tail = !first
+            .iter()
+            .any(|&stmt| leaving::statement_exit(self.body, stmt).is_some());
         // A copy's constants may rule out code.
         let in_copy = self.checker.in_copy();
         for written in self.checker.module().ast.children.lists.items(statements) {
-            if let Some(statement) = self.check_statement(written, &mut checked) {
-                checked.push(statement.into());
-                // A decided `if` is checked as the one way it takes; code
-                // after a written `return` is checked, as in any function.
+            let Some(statement) = self.check_statement(written, &mut checked) else {
+                continue;
+            };
+            checked.push(statement.into());
+            if leaving::statement_exit(self.body, statement).is_none() {
+                continue;
+            }
+            reaches_tail = false;
+            // A decided `if` in a copy may make otherwise invalid code
+            // unreachable. A written `return` still permits checking it.
+            if in_copy {
                 let tree = &self.checker.module().ast;
                 let decided = matches!(
                     tree.stmts[written],
@@ -282,10 +293,17 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     self.body.stmts[statement],
                     Stmt::Expression(value) if matches!(self.body.exprs[value].kind, ExprKind::If { .. })
                 );
-                if in_copy && decided && self.leaves(statement) {
+                if decided {
                     return (checked, None);
                 }
             }
+        }
+        if !reaches_tail && let Some(tail) = tail {
+            let span = self.checker.module().ast.exprs.span(tail);
+            let value = self.check_may_leave(tail, None);
+            let value = self.body.add(value, span);
+            checked.push(self.body.add(Stmt::Expression(value), span).into());
+            return (checked, None);
         }
         (checked, tail)
     }
@@ -323,7 +341,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             } else {
                 let value = self.require(checked, tail, result);
                 let value = self.body.add(value, span);
-                crate::concepts::leaving::report_local_address(self, value);
+                leaving::report_local_address(self, value);
                 let returned = Expr {
                     ty: TypeId::NEVER,
                     kind: ExprKind::Return(Some(value)),
@@ -334,27 +352,13 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         self.body.add(Stmt::Expression(value), span)
     }
 
-    /// Whether the checked `statement` always leaves its block: a value of
-    /// type `never`, as `return`, or a block or `if` whose every way through
-    /// leaves, which have that type too.
-    fn leaves(&self, statement: Id<Stmt>) -> bool {
-        matches!(
-            self.body.stmts[statement],
-            Stmt::Expression(value) if self.body.exprs[value].ty == TypeId::NEVER
-        )
-    }
-
-    /// The type of the checked `block`'s value: its tail's; without one,
-    /// `never` when its last statement leaves, else `void`.
+    /// The reachable tail's type; without one, `never` when a statement
+    /// always leaves, otherwise `void`.
     pub(crate) fn block_type(&self, block: Id<Block>) -> TypeId {
-        let Block {
-            statements, tail, ..
-        } = self.body.blocks[block];
-        if let Some(tail) = tail {
+        if let Some(tail) = self.body.blocks[block].tail {
             return self.body.exprs[tail].ty;
         }
-        let last = self.body.children.lists.items(statements).last();
-        if last.is_some_and(|last| self.leaves(last)) {
+        if leaving::block_exit(self.body, block).is_some() {
             TypeId::NEVER
         } else {
             TypeId::VOID

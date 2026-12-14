@@ -571,3 +571,18 @@ fn a_choice_gives_its_ways_type() {
         ])
     );
 }
+
+#[test]
+fn code_after_a_return_does_not_determine_the_choice_type() {
+    let (_, found) = bodies(
+        "fn f(c: bool) -> i32 {
+             let n = if c { return 1; let x = 3; } else { 2 };
+             n
+         }
+         fn g(c: bool) -> i32 {
+             let n = if c { return 1; true } else { 2 };
+             n
+         }",
+    );
+    assert!(found.is_empty(), "{found:?}");
+}

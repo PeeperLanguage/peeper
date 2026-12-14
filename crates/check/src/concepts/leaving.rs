@@ -232,17 +232,31 @@ fn leaving_places(body: &thir::Body, kind: &thir::ExprKind, span: Span, places: 
         thir::ExprKind::Block(block) => block,
         _ => return places.push(span),
     };
-    let thir::Block {
-        statements, tail, ..
-    } = body.blocks[block];
-    let last = tail.or_else(|| {
-        let last = body.children.lists.items(statements).last()?;
-        match body.stmts[last] {
-            thir::Stmt::Expression(value) => Some(value),
-            _ => None,
-        }
-    });
-    if let Some(last) = last {
-        leaving_places(body, &body.exprs[last].kind, body.exprs.span(last), places);
+    if let Some(leaving) = block_exit(body, block).or(body.blocks[block].tail) {
+        leaving_places(
+            body,
+            &body.exprs[leaving].kind,
+            body.exprs.span(leaving),
+            places,
+        );
+    }
+}
+
+/// The first statement that necessarily leaves `block`, before its tail.
+pub(crate) fn block_exit(body: &thir::Body, block: Id<thir::Block>) -> Option<Id<thir::Expr>> {
+    body.children
+        .lists
+        .items(body.blocks[block].statements)
+        .find_map(|statement| statement_exit(body, statement))
+}
+
+/// An expression statement that cannot reach the next statement.
+pub(crate) fn statement_exit(
+    body: &thir::Body,
+    statement: Id<thir::Stmt>,
+) -> Option<Id<thir::Expr>> {
+    match body.stmts[statement] {
+        thir::Stmt::Expression(value) if body.never_arrives(value) => Some(value),
+        _ => None,
     }
 }

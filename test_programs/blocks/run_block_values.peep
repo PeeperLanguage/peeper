@@ -136,6 +136,14 @@ fn Quiet(ready: bool, o: ?i32) -> i32 {
     runs
 }
 
+fn Reachable(c: bool) -> i32 {
+    let n = if c {
+        return 1;
+        let unused = 3; //~ warning[W0001]: unreachable code
+    } else { 2 };
+    n
+}
+
 fn main() {
     let mut x = 7;
     println(Double(4), Size(5), Size(50), Size(500));
@@ -157,4 +165,5 @@ fn main() {
     if x > 0 { x = 8 } else { x = 9 }
     - Double(1);
     println(x);
+    println(Reachable(true), Reachable(false));
 }
