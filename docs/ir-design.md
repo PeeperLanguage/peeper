@@ -173,8 +173,10 @@ functions, on top of `bigint` for integer arithmetic. Two paths reuse them:
   runtime code (`docs/feature-free-mir.md`), entered without runtime arguments.
   An expression entry takes only its reachable temporaries and enclosing
   variables; an enclosing variable is unavailable if execution touches it.
-  An open generic const rejects required runtime reads, but leaves operands
-  behind an unknown `&&` or `||` condition to the concrete copy.
+  An open generic const rejects required runtime reads. A known `if`
+  condition selects one branch. An unknown `if`, `&&` or `||` condition
+  leaves conditional reads to the concrete copy. Lowering still needs
+  slots for both branches.
   Calls inside the expression use ordinary argument and result passing. Inferred
   range spread lengths use the same evaluator when the type needs a count and
   retain the evaluated range rather than run it twice.
@@ -414,13 +416,13 @@ value is known at compile time is a constant node holding its value, and keeps
 its span for messages. Implicit steps the source leaves out (an implicit
 conversion, an auto reference) are explicit nodes.
 
-When checking a returned value, the checker records the local and source
-span at each `@place` that takes the address of local storage. Expressions
-that supply the result share a `ValueTarget`. Conditions, discarded values
-and other independent operands get their own targets. A rejected branch
-contributes no addresses. Both a written `return` and a function's tail
-report T0036 from these facts without walking THIR again. Following a
-pointer stored in a variable or field first still needs flow analysis.
+A written `return` and a function tail both produce a THIR `Return`.
+The checker follows its operand through block results, choices, conversions,
+temporaries and the pointer in an offset. If a local address supplies that
+value, T0036 marks the address and its declaration. This also works for a
+generic body before any copy has MIR. The check stops at variables, calls
+and reads from storage. Following stored pointers such as `let p = @x; p`
+needs flow analysis alongside [#93](https://github.com/PeeperLanguage/peeper/issues/93).
 
 ## MIR
 

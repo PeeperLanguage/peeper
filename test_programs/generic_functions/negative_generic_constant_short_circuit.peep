@@ -21,3 +21,9 @@ fn main() {
     ReadIfWide::<u8>(true);
     ReadIfWide::<i32>(false); //~ label: in `ReadIfWide<i32>`, the copy made here
 }
+
+// A known condition picks one branch even before a copy is made.
+fn UncalledIf(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
+    const Skipped = if true { n } else { runtime };
+    const Read = if false { n } else { runtime }; //~ error[T0004]: the value of a constant must be known at compile time
+}

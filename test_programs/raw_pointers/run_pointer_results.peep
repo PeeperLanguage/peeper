@@ -3,7 +3,37 @@
 fn pick(maybe: ?*i32, other: *i32) -> *i32 {
     let mut scratch = 0;
     if other == @scratch { return other; }
-    maybe orelse { @scratch; other }
+    let mut result = @scratch;
+    result = [@scratch, other][1];
+    maybe orelse { @scratch; (result, @scratch).0 }
+}
+
+fn reset(slot: &mut *i32, to: *i32) {
+    slot.* = to;
+}
+
+fn by_reference(other: *i32) -> *i32 {
+    let mut x = 1;
+    let mut p = @x;
+    reset(&mut p, other);
+    p
+}
+
+fn by_pointer(other: *i32) -> *i32 {
+    let mut x = 1;
+    let mut p = @x;
+    let q = @p;
+    unsafe { q.* = other; }
+    return p;
+}
+
+fn early_alias(other: *i32) -> *i32 {
+    let mut x = 1;
+    let mut p = other;
+    let q = @p;
+    p = @x;
+    unsafe { q.* = other; }
+    p
 }
 
 fn main() {
@@ -12,4 +42,5 @@ fn main() {
     let first = pick(@a, @b);
     let second = pick(none, @b);
     unsafe { println(first.*, second.*); }
+    println(by_reference(@a) == @a, by_pointer(@b) == @b, early_alias(@b) == @b);
 }

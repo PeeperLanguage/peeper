@@ -1,12 +1,13 @@
 //@ run
 
 fn Values(const n: i32) -> (i32, i32, i32) {
+    let runtime = 5;
     const TAIL: i32 = { n };
     const STATEMENT: i32 = {
-        let value = n;
+        let value = if false { runtime } else { n };
         value
     };
-    const BRANCH: i32 = if true { n } else { 0 };
+    const BRANCH: i32 = if true { n } else { runtime };
     (TAIL, STATEMENT, BRANCH)
 }
 

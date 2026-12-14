@@ -551,15 +551,6 @@ impl<'p> Found<'p> {
     ) -> Found<'p> {
         let modules = program.modules.as_slice();
         let tree = &modules[module.index()].ast;
-        let types = semantic_types::Types::new(target);
-        let mut tables = Tables::new(modules, types, true);
-        let mut session = Session::new(modules, false);
-        let mut checker = Checker::new(modules, &mut tables, &mut session);
-        checker.begin_module(module);
-        if program.checkable {
-            checker.declare_types(module);
-        }
-        let mut body = thir::Body::default();
         let declarations = modules[module.index()].declarations.in_order();
         let declared = declarations
             .map(|(slot, entry)| (slot, entry.declaration))
@@ -571,6 +562,16 @@ impl<'p> Found<'p> {
             module,
             index: slot,
         });
+        let types = semantic_types::Types::new(target);
+        let mut tables = Tables::new(modules, types, false);
+        tables.record_at(declaration.map(|definition| (definition, offset)));
+        let mut session = Session::new(modules, false);
+        let mut checker = Checker::new(modules, &mut tables, &mut session);
+        checker.begin_module(module);
+        if program.checkable {
+            checker.declare_types(module);
+        }
+        let mut body = thir::Body::default();
         let facts = match declared.zip(declaration) {
             _ if !program.checkable => Vec::new(),
             Some(((_, declaration), definition)) => {
@@ -585,14 +586,14 @@ impl<'p> Found<'p> {
                         // Without a checked body, no local its names stand
                         // for is declared (`other_facts`).
                         if checker.check_body(function, signature, name, &mut body) {
-                            checker.declaration_facts(definition, offset, &mut body)
+                            checker.declaration_facts(&mut body)
                         } else {
                             checker.other_facts(module)
                         }
                     }
                     ast::Decl::Const { .. } => {
                         checker.constant(definition, name);
-                        checker.declaration_facts(definition, offset, &mut body)
+                        checker.declaration_facts(&mut body)
                     }
                     ast::Decl::Type(_) | ast::Decl::Alias(_) => {
                         checker.declared_type(definition, name);

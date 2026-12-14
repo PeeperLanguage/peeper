@@ -20,7 +20,7 @@ impl Checker<'_, '_> {
     /// Checks the body of the function `copy`, of the type `signature`
     /// (`copy_type`), asked for at `used_at`, into `thir`, and reports what
     /// it finds, under the body's result. Whether it found an error; `None`
-    /// when there is no body or the signature had an error.
+    /// when there is no body or no usable signature.
     pub fn check_function_body(
         &mut self,
         copy: DeclarationCopy,

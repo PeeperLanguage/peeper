@@ -114,4 +114,18 @@
 82 |     let a = ready || 1; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
    |                      ^
 
-Compilation failed with 12 error(s)
+[T0001]: mismatched types: expected `i32`, found `&str`
+   --> src/main.peep:93:5
+   |
+92 |     return 1;
+93 |     "text" //~ error[T0001]: mismatched types: expected `i32`, found `&str`
+   |     ^^^^^^
+
+[T0004]: operator `-` cannot be applied to `void`
+   --> src/main.peep:97:24
+   |
+96 | fn MissingSeparator(c: bool) -> i32 {
+97 |     if c { return 7; } -1 //~ error[T0004]: operator `-` cannot be applied to `void`
+   |     ------------------ ^
+
+Compilation failed with 14 error(s)

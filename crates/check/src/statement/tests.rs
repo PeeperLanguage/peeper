@@ -573,6 +573,34 @@ fn a_choice_gives_its_ways_type() {
 }
 
 #[test]
+fn unreachable_function_tails_still_use_the_result_type() {
+    let (checked, found) = bodies(
+        r#"fn wrong() -> i32 { return 1; "text" }
+           fn small() -> u8 { return 1; 300 }
+           fn wide() -> i64 { return 1; 4294967296 }
+           fn optional() -> ?i32 { return none; none }
+           fn no_result() { return; 2 }"#,
+    );
+    assert_eq!(
+        found,
+        reported(&[
+            (
+                "T0001",
+                "mismatched types: expected `i32`, found `&str`",
+                "\"text\""
+            ),
+            ("L0003", "literal `300` does not fit `u8`", "300"),
+            (
+                "T0016",
+                "this function has no result, so its body cannot end in a `i32`",
+                "2"
+            ),
+        ])
+    );
+    assert_eq!(checked.len(), 2);
+}
+
+#[test]
 fn code_after_a_return_does_not_determine_the_choice_type() {
     let (_, found) = bodies(
         "fn f(c: bool) -> i32 {
@@ -612,7 +640,7 @@ fn returned_addresses_are_checked_through_choices() {
          }
          fn g(c: bool, p: *i32) -> *i32 {
              let mut y = 1;
-             return match c { true => @y, false => p, };
+             return match c { true => (@y) as *i32, false => p, };
          }
          fn h(c: bool, p: *i32) -> *i32 {
              if c { p } else { p }
@@ -658,6 +686,12 @@ fn only_addresses_contributing_to_a_return_escape() {
          fn compare(p: *i32) -> bool {
              let mut x = 5;
              @x == p
+         }
+         fn overwritten(p: *i32) -> *i32 {
+             let mut x = 1;
+             let mut a = @x;
+             if true { a = p; }
+             a
          }
          fn offset(p: *i32) -> rawptr {
              let mut base = 6;

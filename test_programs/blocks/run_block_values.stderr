@@ -5,4 +5,11 @@
 142 |         let unused = 3; //~ warning[W0001]: unreachable code
     |         ^^^^^^^^^^^^^^^ this never runs
 
-Compilation succeeded with 1 warning(s)
+[W0001]: unreachable code
+    --> src/main.peep:156:5
+    |
+155 |     return 5;
+156 |     none //~ warning[W0001]: unreachable code
+    |     ^^^^ this never runs
+
+Compilation succeeded with 2 warning(s)

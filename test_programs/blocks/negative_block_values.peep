@@ -87,3 +87,12 @@ fn Either(ready: bool) -> bool {
 fn main() {
     Pick(false);
 }
+
+fn WrongTail() -> i32 {
+    return 1;
+    "text" //~ error[T0001]: mismatched types: expected `i32`, found `&str`
+}
+
+fn MissingSeparator(c: bool) -> i32 {
+    if c { return 7; } -1 //~ error[T0004]: operator `-` cannot be applied to `void`
+}

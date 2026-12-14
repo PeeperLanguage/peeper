@@ -1305,6 +1305,29 @@ fn a_function_moved_to_another_type_checks_its_importers() {
 }
 
 #[test]
+fn a_struct_edit_rechecks_a_body_with_a_failed_constraint() {
+    let text = "struct Point { x: i32 }
+fn Read(point: Point) -> i32 where point: Missing { return point.x; }
+fn Other() {}";
+    let original = [("app:main", text)];
+    let (first, _) = rechecked_functions(&original, Results::reusable());
+    let (same, checked) = rechecked_functions(&original, first);
+    assert!(checked.is_empty());
+
+    let edited = text.replace("x: i32", "x: bool");
+    let changed = [("app:main", edited.as_str())];
+    let (results, checked) = rechecked_functions(&changed, same);
+    assert_eq!(checked, ["Read"]);
+    assert_eq!(
+        messages(&load(&changed), &results),
+        [
+            "unknown name `Missing`",
+            "mismatched types: expected `i32`, found `bool`"
+        ]
+    );
+}
+
+#[test]
 fn a_struct_field_edit_checks_its_importers() {
     let utils = |point: &str| format!("fn Add(a: i32, b: i32) -> i32 {{ return a + b; }}\n{point}");
     let (start, retyped, renamed) = (

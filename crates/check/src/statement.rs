@@ -36,7 +36,6 @@ use crate::Frame;
 use crate::base::builder;
 use crate::base::builder::BindingSite;
 use crate::concepts::leaving;
-use crate::expression::ValueTarget;
 
 impl Checker<'_, '_> {
     /// Puts in `body` the THIR of the function `copy`, given its checked
@@ -44,8 +43,9 @@ impl Checker<'_, '_> {
     /// one check, when the compile keeps them (`Checker::record`), and sets
     /// `has_errors` when the body has an error (`Body`);
     /// what `body` held is dropped, its memory kept. False, with `body`
-    /// untouched, for a function without a body or whose signature had
-    /// an error. A function a copy is made for, given nothing, is checked
+    /// untouched, for a function without a body or usable signature.
+    /// A failed constraint leaves the parameter and result types known,
+    /// but prevents lowering. A generic given nothing is checked
     /// as its signature is, each type parameter standing for itself and no
     /// value for a `const` one (`own_arguments`): what its body names is
     /// found, and it reports what is wrong whatever those are.
@@ -62,6 +62,16 @@ impl Checker<'_, '_> {
         } = copy;
         let module = definition.module.index();
         let reported = self.tables.module_checks[module].findings.len();
+        let invalid_signature = signature == TypeId::INVALID;
+        let signature = if invalid_signature && arguments == ConstArguments::NONE {
+            let found = &self.tables.module_checks[module].found;
+            let Some(&ty) = found.failed_constraint_signatures.get(&definition.index) else {
+                return false;
+            };
+            ty
+        } else {
+            signature
+        };
         let Type::Function {
             parameters, result, ..
         } = &self.tables.types[signature]
@@ -119,7 +129,8 @@ impl Checker<'_, '_> {
             // `let` there may hide a parameter, as an inner block's may hide
             // an outer name.
             builder.block_start = builder.names.len();
-            let (mut checked, tail) = builder.check_statements(&[], tree.blocks[block]);
+            // Even an unreachable function tail must match the declared result.
+            let (mut checked, tail, _) = builder.check_statements(&[], tree.blocks[block]);
             if let Some(tail) = tail {
                 let result = builder.check_body_tail(tail, result);
                 checked.push(result.into());
@@ -134,7 +145,8 @@ impl Checker<'_, '_> {
         // A part of the signature that failed was reported with the signature,
         // and so was what a call of another function with such a signature
         // leaves here: an invalid expression, with nothing reported again.
-        body.has_errors = parameters.contains(&TypeId::INVALID)
+        body.has_errors = invalid_signature
+            || parameters.contains(&TypeId::INVALID)
             || result == TypeId::INVALID
             || self.tables.module_checks[module].findings[reported..]
                 .iter()
@@ -255,8 +267,8 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     }
 
     /// The THIR of `written`'s statements, in the current block, after
-    /// `first`, a statement the checker made for the block; with its tail,
-    /// still to check, when the code reaches it. In a copy, the code after
+    /// `first`, the statements the checker made for the block, with the tail
+    /// still to check and whether control reaches it. In a copy, the code after
     /// an `if` its constants decided that always leaves the block is not
     /// checked: it may be wrong for those constants, as `n - 1` past
     /// `if n == 0 { return 0; }` for an unsigned `n` of 0.
@@ -264,7 +276,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         &mut self,
         first: &[Id<Stmt>],
         written: ast::Block,
-    ) -> (Vec<NonZeroU32>, Option<Id<ast::Expr>>) {
+    ) -> (Vec<NonZeroU32>, Option<Id<ast::Expr>>, bool) {
         let ast::Block { statements, tail } = written;
         let mut checked: Vec<NonZeroU32> = Vec::with_capacity(first.len() + statements.len());
         checked.extend(first.iter().map(|&statement| NonZeroU32::from(statement)));
@@ -295,18 +307,11 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     Stmt::Expression(value) if matches!(self.body.exprs[value].kind, ExprKind::If { .. })
                 );
                 if decided {
-                    return (checked, None);
+                    return (checked, None, false);
                 }
             }
         }
-        if !reaches_tail && let Some(tail) = tail {
-            let span = self.checker.module().ast.exprs.span(tail);
-            let value = self.check_may_leave(tail, ValueTarget::default());
-            let value = self.body.add(value, span);
-            checked.push(self.body.add(Stmt::Expression(value), span).into());
-            return (checked, None);
-        }
-        (checked, tail)
+        (checked, tail, reaches_tail)
     }
 
     /// The statement that ends the function body with `tail`, its last
@@ -316,7 +321,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     fn check_body_tail(&mut self, tail: Id<ast::Expr>, result: TypeId) -> Id<Stmt> {
         let span = self.checker.module().ast.exprs.span(tail);
         let value = if result == TypeId::VOID {
-            let value = self.check_may_leave(tail, ValueTarget::default());
+            let value = self.check_may_leave(tail, None);
             let ty = value.ty;
             if !ty.gives_no_value() && ty != TypeId::INVALID {
                 let fix = self
@@ -358,7 +363,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     pub(crate) fn check_block(
         &mut self,
         block: Id<ast::Block>,
-        target: &mut ValueTarget<'_>,
+        target: &mut Option<TypeId>,
     ) -> Id<Block> {
         let tree = &self.checker.module().ast;
         let enclosing = self.open_block(tree.blocks.span(block));
@@ -374,7 +379,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         condition: Id<ast::Expr>,
         then: Option<Id<ast::Block>>,
         otherwise: Option<Id<ast::Expr>>,
-        mut target: ValueTarget<'_>,
+        mut target: Option<TypeId>,
         span: Span,
     ) -> Expr {
         let condition = self.add_required(condition, TypeId::BOOL);
@@ -383,7 +388,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         };
         // Without `else`, the `if` gives no value, so `then` gives none
         // either: unless one is needed, where the `if` itself is reported.
-        target.ty = match target.ty {
+        target = match target {
             expected if otherwise.is_some() => expected,
             Some(ty) if !ty.gives_no_value() && ty != TypeId::INVALID => None,
             _ => Some(TypeId::VOID),
@@ -423,7 +428,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         let otherwise_type =
             otherwise.map_or(TypeId::VOID, |otherwise| self.body.exprs[otherwise].ty);
         Expr {
-            ty: self.choice_type([then_type, otherwise_type], target.ty),
+            ty: self.choice_type([then_type, otherwise_type], target),
             kind: ExprKind::If {
                 condition,
                 then,
@@ -459,24 +464,14 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// the type it gives becomes `target`. A value of `never` fits any type,
     /// and a choice that gives nothing makes the one it is in give nothing
     /// too (`choice_type`): neither is made one.
-    pub(crate) fn check_way(&mut self, value: Id<ast::Expr>, target: &mut ValueTarget<'_>) -> Expr {
-        let before = target
-            .local_addresses
-            .as_ref()
-            .map_or(0, |addresses| addresses.len());
-        let checked = self.check_may_leave(value, target.branch(target.ty));
-        let checked = match target.ty {
+    pub(crate) fn check_way(&mut self, value: Id<ast::Expr>, target: &mut Option<TypeId>) -> Expr {
+        let checked = self.check_may_leave(value, *target);
+        let checked = match *target {
             Some(ty) if !checked.ty.gives_no_value() => self.require(checked, value, ty),
             _ => checked,
         };
-        if target.ty.is_none() && !checked.ty.gives_no_value() {
-            target.ty = Some(checked.ty);
-        }
-        // A failed conversion or a way that gives nothing contributes no value.
-        if (checked.ty == TypeId::INVALID || checked.ty.gives_no_value())
-            && let Some(addresses) = &mut target.local_addresses
-        {
-            addresses.truncate(before);
+        if target.is_none() && !checked.ty.gives_no_value() {
+            *target = Some(checked.ty);
         }
         checked
     }
@@ -526,9 +521,15 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         written: ast::Block,
         enclosing: (Id<Block>, usize),
         first: &[Id<Stmt>],
-        target: &mut ValueTarget<'_>,
+        target: &mut Option<TypeId>,
     ) -> Id<Block> {
-        let (statements, tail) = self.check_statements(first, written);
+        let (mut statements, mut tail, reaches_tail) = self.check_statements(first, written);
+        if !reaches_tail && let Some(tail) = tail.take() {
+            let span = self.checker.module().ast.exprs.span(tail);
+            let value = self.check_may_leave(tail, None);
+            let value = self.body.add(value, span);
+            statements.push(self.body.add(Stmt::Expression(value), span).into());
+        }
         let statements = self.body.children.lists.add(&statements);
         let closed = self.block;
         self.body.blocks[closed].statements = statements;
@@ -720,7 +721,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     return None;
                 }
                 ast::Stmt::Expression(value) => {
-                    let checked = self.check_may_leave(value, ValueTarget::default());
+                    let checked = self.check_may_leave(value, None);
                     Stmt::Expression(self.body.add(checked, tree.exprs.span(value)))
                 }
                 // `let .{ a, b } = value;`: a `let` for each name, in this
@@ -742,7 +743,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 ast::Stmt::Loop { control, body } => 'checked: {
                     let mut condition = None;
                     if let Some(control) = control {
-                        let checked = self.check_expr(control, ValueTarget::default());
+                        let checked = self.check_expr(control, None);
                         let control_span = tree.exprs.span(control);
                         if let Type::Range { .. } = self.checker.tables.types[checked.ty] {
                             let range = self.body.add(checked, control_span);

@@ -1,5 +1,20 @@
+//@ run
+
 fn Tail(flag: bool) -> i32 {
     if flag { 2 } else { 3 } + 4
+}
+
+fn Offset(n: i32) -> i32 {
+    if n > 0 { n } else { 0 } - 1
+}
+
+fn Early(flag: bool) -> i32 {
+    if flag { return 7; };
+    -1
+}
+
+fn Pick(flag: bool) -> i32 {
+    match flag { true => [1, 2], false => [3, 4] }[1]
 }
 
 fn Arm(flag: bool) -> i32 {
@@ -13,4 +28,7 @@ fn main() {
     unsafe unsafe { println(Tail(true)); }
     println(Arm(true));
     println(Arm(false));
+    println(Offset(5), Offset(0));
+    println(Early(true), Early(false));
+    println(Pick(true), Pick(false));
 }

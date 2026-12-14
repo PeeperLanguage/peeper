@@ -21,7 +21,6 @@ use tree::operators::BinaryOp;
 use tree::operators::UnaryOp;
 
 use crate::base::builder;
-use crate::expression::ValueTarget;
 use crate::expression::unsuffixed_literal;
 
 impl builder::ThirBuilder<'_, '_, '_> {
@@ -113,7 +112,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             UnaryOp::LogicalNot => Some(TypeId::BOOL),
             _ => expected,
         };
-        let checked = self.check_expr(operand, ValueTarget::operand(expected));
+        let checked = self.check_expr(operand, expected);
         if checked.ty == TypeId::INVALID {
             return Expr::INVALID;
         }
@@ -158,7 +157,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         op_span: Span,
         left_operand: Id<ast::Expr>,
         right_operand: Id<ast::Expr>,
-        target: ValueTarget<'_>,
+        expected: Option<TypeId>,
     ) -> Expr {
         let tree = &self.checker.module().ast;
         let (left_span, right_span) = (
@@ -180,16 +179,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             && matches!(tree.exprs[left_operand], ast::Expr::None)
             && !matches!(tree.exprs[right_operand], ast::Expr::None)
         {
-            return self.check_binary(op, op_span, right_operand, left_operand, target);
+            return self.check_binary(op, op_span, right_operand, left_operand, expected);
         }
-        let left = self.check_expr(
-            left_operand,
-            if comparison {
-                ValueTarget::default()
-            } else {
-                target
-            },
-        );
+        let left = self.check_expr(left_operand, if comparison { None } else { expected });
         // Comparing with `none` reads only whether a value is held, so the
         // inner type needs no `==`.
         let equality = matches!(op, BinaryOp::EqualTo | BinaryOp::NotEqualTo);
@@ -313,18 +305,18 @@ impl builder::ThirBuilder<'_, '_, '_> {
             // Beside a left operand of no known type, the right one's is
             // not known either: a `none` there needs none.
             let unknown = (left == TypeId::INVALID).then_some(TypeId::INVALID);
-            self.check_expr(right_operand, ValueTarget::operand(unknown))
+            self.check_expr(right_operand, unknown)
         } else if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) {
             // It runs only when the left one does not decide: a way of a
             // choice, as an `if`'s.
-            self.check_way(right_operand, &mut ValueTarget::operand(Some(left)))
+            self.check_way(right_operand, &mut Some(left))
         } else {
             let right_type = if pointer_offset {
                 self.checker.tables.types.usize
             } else {
                 left
             };
-            let checked = self.check_expr(right_operand, ValueTarget::operand(Some(right_type)));
+            let checked = self.check_expr(right_operand, Some(right_type));
             let found = checked.ty;
             match self.coerce(checked, right_operand, right_type) {
                 Ok(right) => right,
@@ -455,11 +447,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         value: Id<ast::Expr>,
         ty: Id<ast::Type>,
         span: Span,
-        mut target: ValueTarget<'_>,
     ) -> Expr {
         let to = self.checker.resolve_value_type(ty);
-        target.ty = Some(to);
-        let checked = self.check_expr(value, target);
+        let checked = self.check_expr(value, Some(to));
         if checked.ty == TypeId::INVALID || to == TypeId::INVALID {
             return Expr::INVALID;
         }

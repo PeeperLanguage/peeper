@@ -1,11 +1,17 @@
 [T0004]: the value of a constant must be known at compile time
   --> src/main.peep:6:5
   |
-3 | // after it still answers.
-4 | fn Value(value: i32)
+4 | fn Value(value: i32) -> bool
   |          ----- `value` gets its value only when the program runs
 5 | where
 6 |     value: Positive //~ error[T0004]: the value of a constant must be known at compile time
   |     ^^^^^
 
-Compilation failed with 1 error(s)
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:11:12
+   |
+10 | {
+11 |     return value; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |            ^^^^^
+
+Compilation failed with 2 error(s)

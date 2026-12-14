@@ -140,7 +140,9 @@ impl Lowering<'_> {
                 | thir::ExprKind::Range { .. }
                 | thir::ExprKind::Borrow(_)
                 | thir::ExprKind::Slice { .. } => self.in_temporary(expression, ty, span)?,
-                thir::ExprKind::Address(addressed) => {
+                thir::ExprKind::Address {
+                    place: addressed, ..
+                } => {
                     let place = self.place_of(*addressed, false)?;
                     let addressed_type = self.types.real(self.thir.exprs[*addressed].ty);
                     let (size, _) = layout::layout(self.types, addressed_type);

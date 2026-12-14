@@ -222,9 +222,7 @@ impl Checker<'_, '_> {
         };
         builder.body.add(root, span);
         let checked = builder.check_const_statement(declaration);
-        if self.tables.facts.is_some() {
-            self.tables.declaration_bodies.insert(definition, body);
-        }
+        self.record_declaration_body(span, body);
         match checked? {
             CheckedConstant::Known(constant) => Some(constant),
             CheckedConstant::PerCopy(_) => {

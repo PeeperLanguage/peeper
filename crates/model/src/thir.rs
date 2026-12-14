@@ -268,9 +268,12 @@ pub enum ExprKind {
     /// or `Index` of a place. As a slice, the place is an array, whose elements it views,
     /// or a slice, whose elements it lends again.
     Borrow(Id<Expr>),
-    /// `@place`: the place's address as a raw pointer, which no loan
-    /// follows; the place is as a `Borrow`'s.
-    Address(Id<Expr>),
+    /// `@place` as a raw pointer, which no loan follows. The address keeps
+    /// its own span because a no-op cast can widen the expression's span.
+    Address {
+        place: Id<Expr>,
+        span: Span,
+    },
     /// The reference to a value as the interface reference `ty`, with its
     /// type's functions that are the interface's methods.
     ToInterface {
@@ -539,13 +542,17 @@ impl Body {
     }
 
     /// Visits evaluated expressions and their block-local declarations. An
-    /// open check can skip ways a not-yet-known condition may not take.
+    /// open check follows only branches the condition guarantees will run.
     fn any_evaluation_part(
         &self,
         kind: &ExprKind,
         include_conditional: bool,
         mut test: impl FnMut(EvaluationPart<'_>) -> bool,
     ) -> bool {
+        let known_bool = |id: Id<Expr>| match self.exprs[id].kind {
+            ExprKind::Constant(constant::Value::Bool(value)) => Some(value),
+            _ => None,
+        };
         let mut pending = Vec::new();
         let mut blocks = Vec::new();
         let mut kind = kind;
@@ -553,42 +560,34 @@ impl Body {
             if test(EvaluationPart::Expression(kind)) {
                 return true;
             }
-            if let ExprKind::Block(block) = *kind {
-                blocks.push(block);
-            }
-            // What runs past `&&`, `||` and `if` is decided by one operand,
-            // which a copy may know. Const checking has already folded a
-            // known `&&` or `||` operand that skips the rest; a surviving
-            // known one requires the rest.
-            let decided_by = match *kind {
+            match *kind {
+                ExprKind::Block(block) => blocks.push(block),
+                ExprKind::If {
+                    condition,
+                    then,
+                    otherwise,
+                } => {
+                    let taken = known_bool(condition);
+                    if include_conditional || taken == Some(true) {
+                        blocks.push(then);
+                    }
+                    if include_conditional || taken == Some(false) {
+                        pending.extend(otherwise);
+                    }
+                    pending.push(condition);
+                }
+                // A known left operand that skips the right was already folded.
                 ExprKind::Binary {
                     op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
                     left,
                     ..
-                } => Some(left),
-                ExprKind::If { condition, .. } => Some(condition),
-                _ => None,
-            };
-            if !include_conditional
-                && let Some(decider) = decided_by
-                && !matches!(
-                    self.exprs[decider].kind,
-                    ExprKind::Constant(constant::Value::Bool(_))
-                )
-            {
-                pending.push(decider);
-            } else {
-                if let ExprKind::If {
-                    then, otherwise, ..
-                } = *kind
-                {
-                    blocks.push(then);
-                    pending.extend(otherwise);
+                } if !include_conditional && known_bool(left).is_none() => pending.push(left),
+                _ => {
+                    self.any_part(kind, |part| {
+                        pending.push(part);
+                        false
+                    });
                 }
-                self.any_part(kind, |part| {
-                    pending.push(part);
-                    false
-                });
             }
             while pending.is_empty()
                 && let Some(block) = blocks.pop()
@@ -686,7 +685,7 @@ impl Body {
             | ExprKind::Panic(value)
             | ExprKind::Dereference(value)
             | ExprKind::Borrow(value)
-            | ExprKind::Address(value)
+            | ExprKind::Address { place: value, .. }
             | ExprKind::ToInterface {
                 reference: value, ..
             }
@@ -1002,7 +1001,7 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.out.push_str(if mutable { "&mut " } else { "&" });
                 self.write_expr(*place);
             }
-            ExprKind::Address(place) => {
+            ExprKind::Address { place, .. } => {
                 self.out.push('@');
                 self.write_expr(*place);
             }
@@ -1159,7 +1158,7 @@ mod tests {
         let left = body.add(
             Expr {
                 ty: TypeId::BOOL,
-                kind: ExprKind::Undecided,
+                kind: ExprKind::Constant(constant::Value::Bool(true)),
             },
             span,
         );
@@ -1170,12 +1169,22 @@ mod tests {
             },
             span,
         );
-        let then = Block {
-            parent: None,
-            statements: List::EMPTY,
-            tail: None,
+        let then = body.add(
+            Block {
+                parent: None,
+                statements: List::EMPTY,
+                tail: Some(left),
+            },
+            span,
+        );
+        let choice = ExprKind::If {
+            condition: left,
+            then,
+            otherwise: Some(right),
         };
-        let then = body.add(then, span);
+        assert!(body.expression_variables(&choice, false).0.is_empty());
+        assert_eq!(body.expression_variables(&choice, true).0, [capture]);
+
         let choices = [
             (
                 ExprKind::Binary {
@@ -1193,14 +1202,7 @@ mod tests {
                 },
                 false,
             ),
-            (
-                ExprKind::If {
-                    condition: left,
-                    then,
-                    otherwise: Some(right),
-                },
-                false,
-            ),
+            (choice, false),
         ];
         for (kind, continues) in choices {
             body.exprs[left].kind = ExprKind::Undecided;
