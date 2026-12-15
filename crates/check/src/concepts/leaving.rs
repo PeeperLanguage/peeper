@@ -30,7 +30,7 @@ pub(crate) fn check_return(
         }
         return thir::Expr::INVALID;
     };
-    match value {
+    let value = match value {
         Some(value) if result == TypeId::VOID => {
             let message = "this function has no result, so `return` takes no value";
             builder.checker.error(
@@ -39,8 +39,9 @@ pub(crate) fn check_return(
                 builder.checker.module().ast.exprs.span(value),
             );
             builder.add_expr(value, None); // for its own errors
+            None
         }
-        Some(value) => return check_return_value(builder, value, result, ReturnSite::Explicit),
+        Some(value) => Some(builder.add_required(value, result)),
         None => {
             if result != TypeId::VOID && result != TypeId::INVALID {
                 let result = builder.checker.type_text(result);
@@ -49,45 +50,23 @@ pub(crate) fn check_return(
                     .checker
                     .error(diagnostics::INVALID_RETURN, message, span);
             }
-        }
-    }
-    thir::Expr {
-        ty: TypeId::NEVER,
-        kind: thir::ExprKind::Return(None),
-    }
-}
-
-pub(crate) enum ReturnSite {
-    Explicit,
-    Tail,
-}
-
-/// A tail that gives nothing ends the body as a statement. A written
-/// `return` always needs its operand to give a value.
-pub(crate) fn check_return_value(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    written: Id<ast::Expr>,
-    result: TypeId,
-    site: ReturnSite,
-) -> thir::Expr {
-    let checked = match site {
-        ReturnSite::Explicit => builder.check_expr(written, Some(result)),
-        ReturnSite::Tail => {
-            let checked = builder.check_may_leave(written, Some(result));
-            if checked.ty.gives_no_value() {
-                return checked;
-            }
-            checked
+            None
         }
     };
-    let checked = builder.require(checked, written, result);
-    let value = builder
-        .body
-        .add(checked, builder.checker.module().ast.exprs.span(written));
-    report_returned_addresses(builder, value);
+    return_expression(builder, value)
+}
+
+/// Both a written `return` and a function tail leave the function here.
+pub(crate) fn return_expression(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    value: Option<Id<thir::Expr>>,
+) -> thir::Expr {
+    if let Some(value) = value {
+        report_returned_addresses(builder, value);
+    }
     thir::Expr {
         ty: TypeId::NEVER,
-        kind: thir::ExprKind::Return(Some(value)),
+        kind: thir::ExprKind::Return(value),
     }
 }
 

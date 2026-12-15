@@ -62,9 +62,9 @@ pub enum Highlight {
 /// lines. Text between the pieces that is not white space is a comment.
 pub type HighlightsOf<'a> = &'a dyn Fn(&Arc<SourceFile>) -> Vec<(Span, Option<Highlight>)>;
 
-/// Writes `diagnostics`, ordered by the file and position of their primary
-/// place (those without a place first), at most `MOST_WRITTEN` of them, then a
-/// summary line that counts them all. With `colored`, output has terminal
+/// Writes up to `MOST_WRITTEN` diagnostics in file and position order
+/// (those without a place first), then counts all errors and warnings.
+/// Editor hints take no space in that limit. With `colored`, output has terminal
 /// colors and source lines are highlighted from the pieces it returns for a
 /// file (read once per file). A span outside its file's text is
 /// clamped, so printing never fails on a bad span.
@@ -74,7 +74,10 @@ pub fn print(
     map: &SourceMap,
     colored: Option<HighlightsOf>,
 ) -> io::Result<()> {
-    let mut ordered: Vec<&Diagnostic> = diagnostics.iter().collect();
+    let mut ordered: Vec<&Diagnostic> = diagnostics
+        .iter()
+        .filter(|d| d.code.severity != Severity::Hint)
+        .collect();
     let place = |label: &Label| {
         let (file, span) = map.locate(&label.at);
         (file.path.clone(), span.start)

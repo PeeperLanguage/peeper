@@ -1455,15 +1455,19 @@ fn test_programs_in_the_editor() {
             }
         }
         if program.mode == Mode::Check && program.target.is_none() {
+            let check_hints = program.marks.iter().any(Mark::is_hint);
             let reported = published.iter().flat_map(|(uri, diagnostics)| {
                 let path = shown(&project::path_text(&uri.to_file_path().unwrap()));
                 let file = path.strip_prefix("src/").unwrap_or(&path).to_string();
                 (diagnostics.iter())
-                    .filter(|diagnostic| diagnostic.severity != Some(DiagnosticSeverity::HINT))
+                    .filter(|diagnostic| {
+                        check_hints || diagnostic.severity != Some(DiagnosticSeverity::HINT)
+                    })
                     .map(move |diagnostic| {
                         let severity = match diagnostic.severity {
                             Some(DiagnosticSeverity::ERROR) => "error".to_string(),
                             Some(DiagnosticSeverity::WARNING) => "warning".to_string(),
+                            Some(DiagnosticSeverity::HINT) => "hint".to_string(),
                             other => format!("{other:?}"),
                         };
                         let Some(NumberOrString::String(code)) = &diagnostic.code else {
@@ -1478,11 +1482,8 @@ fn test_programs_in_the_editor() {
                     })
             });
             let reported: Vec<Mark> = reported.collect();
-            let marked: Vec<Mark> = (program.marks.iter())
-                .filter(|mark| mark.is_diagnostic())
-                .cloned()
-                .collect();
-            for problem in test_programs::mismatches(&marked, &reported) {
+            let marked = program.marks.iter().filter(|mark| mark.is_diagnostic());
+            for problem in test_programs::mismatches(marked, &reported) {
                 failures.push(format!("{}: {problem}", program.name));
             }
             compared += 1;

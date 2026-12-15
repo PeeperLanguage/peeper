@@ -1,0 +1,15 @@
+fn choose(c: bool) -> i32 {
+    let n = if c { 4 } else { 5 };
+    match c { //~ hint[S0008]: write `return` to make the function result explicit
+        true => { n + 1 },
+        false => { n - 1 },
+    }
+}
+
+fn identity<T>(value: T) -> T {
+    value //~ hint[S0008]: write `return` to make the function result explicit
+}
+
+fn main() {
+    println(identity::<i32>(choose(true)), identity::<bool>(false));
+}

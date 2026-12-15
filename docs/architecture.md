@@ -257,7 +257,11 @@ Every step reports problems, so this must be right before more steps exist.
 - Notes and help lines; help may carry fixes (insert, remove or replace text),
   shown as the fixed line. Several alternative fixes are just several help lines.
 - No place at all (a file that cannot be read, an import cycle summary).
-- Errors, warnings and style notes (`S` codes), counted in a final summary.
+- The terminal shows errors, warnings and style notes such as `S0004`.
+  Its summary counts errors and warnings.
+- Only the editor shows hints. For example, `S0008` suggests writing
+  `return` before a function's final value. The value stays legal and
+  `peeper fix` can apply the edit.
 
 ### Design
 

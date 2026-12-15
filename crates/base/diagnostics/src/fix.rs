@@ -3,6 +3,7 @@
 
 use source::Origin;
 use source::SourceMap;
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
@@ -16,24 +17,18 @@ pub struct Fix {
     pub new_text: String,
 }
 
-/// The fixes to apply for `all`, with the help line each comes from: each
-/// diagnostic's first help line with fixes (the next ones are alternatives),
-/// when it is sure; a guess is left for the programmer. A help line is left
-/// out whole, so it is never applied in part, when one of its fixes is outside
-/// `root` (a bundled library) or overlaps a fix taken before it. `map` finds
-/// each fix's file.
+/// The fixes to apply for `all`. Only the first edit of each help line
+/// carries its text, so it can be reported once after sorting the edits.
+/// Take a diagnostic's first help line with fixes when it is sure. Leave
+/// guesses and alternatives to the programmer. Skip the whole line if any
+/// edit lies outside `root` or overlaps a fix taken before it.
 pub fn chosen<'d>(
     all: impl IntoIterator<Item = &'d Diagnostic>,
     root: &Path,
     map: &SourceMap,
-) -> Vec<(&'d Fix, &'d str)> {
-    let overlaps = |a: &Fix, b: &Fix| {
-        let ((a_file, a_span), (b_file, b_span)) = (map.locate(&a.at), map.locate(&b.at));
-        a_file.path == b_file.path
-            && (a_span.start == b_span.start
-                || a_span.start < b_span.end && b_span.start < a_span.end)
-    };
-    let mut chosen: Vec<(&Fix, &str)> = Vec::new();
+) -> Vec<(&'d Fix, Option<&'d str>)> {
+    let mut taken: BTreeMap<&str, BTreeMap<u32, u32>> = BTreeMap::new();
+    let mut chosen = Vec::new();
     for diagnostic in all {
         let Some(help) = diagnostic
             .notes
@@ -44,21 +39,43 @@ pub fn chosen<'d>(
         };
         let fits = help.has_sure_fix()
             && help.fixes().iter().all(|fix| {
-                Path::new(&map.locate(&fix.at).0.path).starts_with(root)
-                    && !chosen.iter().any(|&(taken, _)| overlaps(fix, taken))
+                let (file, span) = map.locate(&fix.at);
+                if !Path::new(&file.path).starts_with(root) {
+                    return false;
+                }
+                let Some(spans) = taken.get(file.path.as_str()) else {
+                    return true;
+                };
+                // Taken spans are disjoint, so only the neighbors can overlap.
+                let before = spans.range(..span.start).next_back();
+                let after = spans.range(span.start..).next();
+                before.is_none_or(|(_, &end)| end <= span.start)
+                    && after.is_none_or(|(&start, _)| start != span.start && span.end <= start)
             });
-        if fits {
-            chosen.extend(help.fixes().iter().map(|fix| (fix, help.text.as_str())));
+        if !fits {
+            continue;
+        }
+        let mut text = Some(help.text.as_str());
+        for fix in help.fixes() {
+            let (file, span) = map.locate(&fix.at);
+            taken
+                .entry(&file.path)
+                .or_default()
+                .insert(span.start, span.end);
+            chosen.push((fix, text.take()));
         }
     }
     chosen
 }
 
-/// Writes each file `fixes` touch with its fixes applied, from the last one
-/// up so the earlier spans still point at the same text, and lists each fix
-/// in `out` by where it is and its help line. `map` finds each fix's file.
-pub fn write(fixes: &[(&Fix, &str)], map: &SourceMap, out: &mut impl Write) -> std::io::Result<()> {
-    let mut fixes: Vec<_> = (fixes.iter())
+/// Applies the chosen edits from the end of each file so earlier spans
+/// stay valid. Lists each help line at its first edit in source order.
+pub fn write(
+    chosen: &[(&Fix, Option<&str>)],
+    map: &SourceMap,
+    out: &mut impl Write,
+) -> std::io::Result<()> {
+    let mut fixes: Vec<_> = (chosen.iter())
         .map(|&(fix, help)| {
             let (file, span) = map.locate(&fix.at);
             (file, span, fix, help)
@@ -78,6 +95,7 @@ pub fn write(fixes: &[(&Fix, &str)], map: &SourceMap, out: &mut impl Write) -> s
             std::io::Error::new(error.kind(), format!("{}: {error}", file.path))
         })?;
         for (_, span, _, help) in in_file.iter().rev() {
+            let Some(help) = help else { continue };
             let (line, column) = file.position(span.start as usize);
             writeln!(out, "fixed {}:{line}:{column}: {help}", file.path)?;
         }
@@ -124,6 +142,7 @@ mod tests {
     #[test]
     fn chooses_fixes() {
         let file = Arc::new(SourceFile::new("/app/main.peep", "let a = cout"));
+        let other = Arc::new(SourceFile::new("/app/other.peep", "let b = cout"));
         let library = Arc::new(SourceFile::new("/libs/core/x.peep", "x"));
         let fix = |file: &Arc<SourceFile>, start: usize, end: usize| Fix {
             at: Origin {
@@ -142,10 +161,28 @@ mod tests {
             Diagnostic::new(code, "").help("library", vec![fix(&file, 0, 0), fix(&library, 0, 1)]),
             Diagnostic::new(code, "").guess("a guess", vec![fix(&file, 0, 0)]),
             Diagnostic::new(code, "").help("after", vec![fix(&file, 12, 12)]),
+            Diagnostic::new(code, "").help("same insertion", vec![fix(&file, 12, 12)]),
+            Diagnostic::new(code, "").help("before", vec![fix(&file, 0, 4)]),
+            Diagnostic::new(code, "").help("crosses right", vec![fix(&file, 6, 9)]),
+            Diagnostic::new(code, "").help("crosses left", vec![fix(&file, 3, 5)]),
+            // The rejected "overlaps" pair must leave 4..5 free.
+            Diagnostic::new(code, "").help("between", vec![fix(&file, 4, 8)]),
+            Diagnostic::new(code, "")
+                .help("other file", vec![fix(&other, 8, 12), fix(&other, 4, 8)]),
         ];
         let chosen = super::chosen(&all, Path::new("/app"), &SourceMap::new(Vec::new()));
-        let helps: Vec<&str> = chosen.iter().map(|&(_, help)| help).collect();
-        assert_eq!(helps, ["first", "after"]);
+        let helps: Vec<_> = chosen.iter().map(|&(_, help)| help).collect();
+        assert_eq!(
+            helps,
+            [
+                Some("first"),
+                Some("after"),
+                Some("before"),
+                Some("between"),
+                Some("other file"),
+                None,
+            ]
+        );
     }
 
     /// A replaced file keeps its permissions and leaves no sibling behind; a

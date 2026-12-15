@@ -51,6 +51,13 @@ const fn info(id: &'static str) -> Code {
     }
 }
 
+const fn hint(id: &'static str) -> Code {
+    Code {
+        id,
+        severity: Severity::Hint,
+    }
+}
+
 pub const UNEXPECTED_CHARACTER: Code = error("L0001");
 pub const UNTERMINATED_STRING: Code = error("L0002");
 pub const INVALID_NUMBER: Code = error("L0003");
@@ -98,6 +105,7 @@ pub const UNREACHABLE_ARM: Code = error("T0047");
 pub const UNREACHABLE_CODE: Code = warning("W0001");
 pub const HIDDEN_MUTABLE: Code = warning("W0018");
 pub const REDUNDANT_PRELUDE_IMPORT: Code = info("S0004");
+pub const IMPLICIT_RETURN: Code = hint("S0008");
 
 /// One message about the source.
 #[derive(Clone, Debug)]

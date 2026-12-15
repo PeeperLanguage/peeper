@@ -9,7 +9,7 @@ const N: i32
 == main.peep:18:7 references
 src/main.peep:17:15
 src/main.peep:18:7
-src/main.peep:28:5
+src/main.peep:28:12
 == main.peep:21:5 definition
 src/main.peep:20:9
 == main.peep:21:5 rename minimum
@@ -17,6 +17,6 @@ src/main.peep:20:9
 src/main.peep:21:5
 == main.peep:21:5 tokens
 5+9 variable
-== main.peep:28:9 references
+== main.peep:28:16 references
 src/main.peep:27:9
-src/main.peep:28:9
+src/main.peep:28:16

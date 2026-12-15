@@ -209,7 +209,8 @@ fn test_programs() {
                 continue;
             };
             let reported = test_programs::reported(&stderr, &folder);
-            for problem in test_programs::mismatches(&program.marks, &reported.marks) {
+            let marked = program.marks.iter().filter(|mark| !mark.is_hint());
+            for problem in test_programs::mismatches(marked, &reported.marks) {
                 failures.push(format!("{name}: {problem}"));
             }
             // As a reader sees it: paths from the project's folder or the

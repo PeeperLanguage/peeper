@@ -8,6 +8,8 @@ use super::reported;
 use super::run;
 use check::ModuleChecks;
 use diagnostics::Diagnostic;
+use diagnostics::Severity;
+use ids::ConstArguments;
 use ids::ModuleId;
 use source::Owner;
 use source::Span;
@@ -1088,7 +1090,7 @@ fn a_copy_used_by_two_modules_is_made_once() {
         Results::reusable(),
         false,
         &mut |function: CheckedFunction| {
-            if function.function.arguments == ids::ConstArguments::NONE {
+            if function.function.arguments == ConstArguments::NONE {
                 return;
             }
             match function.thir {
@@ -2143,6 +2145,44 @@ fn a_prelude_function_made_builtin_checks_its_callers() {
         messages(&load(&[builtin, main]), &second),
         messages(&load(&[builtin, main]), &fresh)
     );
+}
+
+#[test]
+fn generic_copies_do_not_repeat_the_return_hint() {
+    let program = load(&[(
+        "app:main",
+        "fn id<T>(x: T) -> T { x }
+         fn main() { id::<i32>(1); id::<bool>(true); }",
+    )]);
+    let mut copies = 0;
+    let results = run(
+        &program,
+        x86_64(),
+        Results::default(),
+        false,
+        &mut |checked| {
+            if checked.function.arguments != ConstArguments::NONE {
+                copies += 1;
+            }
+        },
+    );
+    assert_eq!(copies, 2);
+    let findings = &results.checks(program.entry.unwrap()).findings;
+    assert_eq!(findings.len(), 1);
+    let diagnostic = &findings[0].diagnostic;
+    assert_eq!(diagnostic.code.severity, Severity::Hint);
+    let [help] = diagnostic.notes.as_slice() else {
+        panic!("expected one fix")
+    };
+    assert!(help.has_sure_fix());
+    let [before, after] = help.fixes() else {
+        panic!("expected two edits")
+    };
+    let tail = diagnostic.labels[0].at.span;
+    assert_eq!(before.at.span, Span::at(tail.start as usize));
+    assert_eq!(before.new_text, "return ");
+    assert_eq!(after.at.span, Span::at(tail.end as usize));
+    assert_eq!(after.new_text, ";");
 }
 
 /// What a copy's check finds goes to the module that called for it, with
