@@ -13,7 +13,7 @@ where
     return N + value;
 }
 
-fn Above(const n: i32, const limit: i32) -> bool { n > limit }
+fn Above(const n: i32, const limit: i32) -> bool { return n > limit; }
 fn Keep(const n: i32) -> i32
 where n: Above({
 //    ^ references
@@ -25,6 +25,6 @@ where n: Above({
 })
 {
     let unrelated = 1;
-    n + unrelated
-//      ^ references
+    return n + unrelated;
+//             ^ references
 }
