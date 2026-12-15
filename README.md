@@ -25,6 +25,9 @@ unfinished language and runtime work.
 
 ## Learning the compiler
 
+Look up terms like [place](docs/glossary.md#place), [aggregate](docs/glossary.md#aggregate)
+and [borrowing](docs/glossary.md#borrowing) in the [compiler glossary](docs/glossary.md).
+
 The design documents record the compiler's decisions and their reasons. Verify
 details against the source when extending it.
 
