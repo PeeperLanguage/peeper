@@ -1,0 +1,43 @@
+== main.peep:2:13 references
+src/main.peep:2:13
+src/main.peep:2:23
+src/main.peep:2:29
+== main.peep:2:23 rename Item
+src/main.peep:2:13
+src/main.peep:2:23
+src/main.peep:2:29
+== main.peep:2:29 highlight
+2:13
+2:23
+2:29
+== main.peep:2:13 rename value
+refused: `value` is a name already where this one is written
+== main.peep:2:13 rename Point
+refused: `Point` is a name already where this one is written
+== main.peep:2:13 rename u24
+refused: `u24` is a name already where this one is written
+== main.peep:2:16 rename T
+refused: `T` is a name already where this one is written
+== main.peep:12:12 references
+src/main.peep:12:12
+src/main.peep:12:24
+== main.peep:14:8 rename Element
+src/main.peep:14:8
+src/main.peep:14:40
+== main.peep:14:17 rename T
+refused: `T` is a name already where this one is written
+== main.peep:19:7 references
+src/main.peep:18:9
+src/main.peep:18:19
+src/main.peep:18:25
+src/main.peep:19:7
+src/main.peep:22:15
+== main.peep:22:15 rename Number
+src/main.peep:18:9
+src/main.peep:18:19
+src/main.peep:18:25
+src/main.peep:19:7
+src/main.peep:22:15
+== main.peep:27:15 rename Kind
+src/main.peep:27:15
+src/main.peep:27:50

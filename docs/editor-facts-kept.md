@@ -1,8 +1,7 @@
 # Design page: editor facts kept, and references
 
 Status: **approved 2026-12-08; 3.3 revised the same day: a hover is cheap
-(4.4 ms), so the requests at the cursor keep their own check.** Step 8 of
-[target-architecture.md](target-architecture.md).
+(4.4 ms), so the requests at the cursor keep their own check.**
 
 ## 1. The problem
 
@@ -38,17 +37,20 @@ whole program.
 
 A reusable session (`compile::Results::reusable`) records facts, and each
 result keeps the facts its check recorded, as it keeps its findings
-(step 7): a function's body result keeps its signature's and its body's, a
+([reuse-per-declaration.md](reuse-per-declaration.md)): a function's body result keeps its signature's and its body's, a
 type's, constant's or signature's result its own. A reused result's facts
 come back with it, their places moved with their declaration (`Owner`,
-step 7, 3.1). Facts name `TypeId`s of the compile's table, which the
+3.1 there). Facts name `TypeId`s of the compile's table, which the
 results keep.
 
 ### 3.2 No table of locals
 
 Each local's declaration and uses name its slot in one checked body.
 A `where` clause and the function body can use the same slot for unrelated
-locals. Only parameters (`BoundParameter`) share an identity across both.
+locals. Value parameters (`BoundParameter`) share an identity across both.
+For a type parameter, the generic's own check records the same `TypeId`
+at the declaration and each use. It identifies the declaration and the
+parameter's position, not its spelling or the type given by a caller.
 References use those facts directly. Hover, definition and completion
 select the checked body at the cursor, including a constraint or a
 module constant's initializer (3.3). Only a cursor query keeps that
@@ -73,12 +75,12 @@ expression before a `.`, the locals in scope) and the checker's names.
 **References, document highlight, rename and semantic tokens read the kept
 facts:** they need every declaration's, which a check of one does not
 give, and a check of all would be a compile per request. The playground,
-which keeps no results until step 9, compiles the program as a reusable
+which keeps no results, compiles the program as a reusable
 session for the request and reads the same way.
 
 ### 3.4 References, without a stored index
 
-The uses of a declaration, a member (`owner`, `place`) or a local are the
+The uses of a declaration, a member, a type parameter or a local are the
 kept facts that name it, plus its declared name. They are found by
 scanning the program's kept facts; an index kept between compiles would
 store what the facts already hold (`RULES.md`, 5.1). An index is added
@@ -86,16 +88,22 @@ only if the scan measures too slow on the benchmark program.
 
 - **Find references:** every use, in every module.
 - **Document highlight:** the uses in the file asked about.
-- **Rename:** every use and the declaration, as one workspace edit. It is
-  refused when the new name is not one identifier (the lexer decides);
-  when it is written as a name already where the rename reaches (a
-  local's function; a declaration's module and each function using it; a
-  member's or a type's function's: its type's fields and functions), so it could stand for something else; when it
-  changes whether a declaration another module uses is exported (its
-  first letter's case); or when a place is in a module of another
-  package than the project's, as a bundled library's are (a lone file is
-  in no package, and is the project's). The package, not a folder,
-  decides, so the playground, whose files are on no disk, keeps the rule.
+- **Rename:** every use and the declaration, as one workspace edit. The
+  new name must be one identifier (the lexer decides) and not already
+  used in a declaration the rename reaches or taken in its scope. Type
+  parameters and module-level types, functions and constants cannot be
+  renamed to a built-in type, a module declaration or an import name.
+  Rename and the module loader use the same lookup: a function
+  declared on a type cannot take the name of a struct field, interface
+  method or enum case on that type, and vice versa. If another module
+  uses a declaration or enum case, rename must preserve whether it is
+  exported (the case of its first letter). Rename never edits a different
+  package, such as a bundled library. A lone file belongs to the project.
+  The package, not a folder, decides, so the playground keeps the same rule.
+  A method required by an interface cannot be renamed, even from a call.
+  The kept facts link the call to the requirement, not to its implementations.
+  Renaming just those two could silently call a different function. A function
+  declared separately on the interface is still an ordinary declaration.
 - **Semantic tokens:** each name fact and each declaration's own name, by
   what it stands for (`editor::name_classes`): a module, a type (struct,
   interface, enum, alias or built-in), a type parameter, a function or
@@ -154,9 +162,9 @@ Each part keeps every test passing and stops for review.
 
 1. Completion keeps a check of its own (3.3), on the text as typed; the
    other requests read kept facts.
-2. Rename is refused when the new name would stand for something else
-   where it is used, would change whether a declaration another module
-   uses is exported, or would edit a file outside the project (3.4).
+2. Rename must preserve what each use means or refuse the whole edit (3.4).
+   Renaming interface requirements needs the checker's links to the
+   implementing functions first.
 
 ## 10. What was built
 

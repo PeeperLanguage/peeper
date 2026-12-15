@@ -63,23 +63,8 @@ pub fn module_names(
             );
             continue;
         };
-        // A struct's fields, an interface's methods and an enum's cases are
-        // its names too: `p.x`, a call through an interface and
-        // `Shape::Circle` must each mean one thing.
         let text = entry.name.text(file);
-        let members = match &declarations.entry(owner_type).kind {
-            entries::EntryKind::Struct { fields } => &fields[..],
-            entries::EntryKind::Interface { methods } => &methods[..],
-            entries::EntryKind::Enum { cases } => &cases[..],
-            _ => &[],
-        };
-        let first = (members.iter().map(|member| member.span))
-            .find(|&member| file.slice(member) == text)
-            .or_else(|| {
-                let functions = names.functions.get(&owner_type)?;
-                Some(declarations.entry(*functions.get(text)?).name.span)
-            });
-        if let Some(first) = first {
+        if let Some(first) = names.member_span(declarations, file, owner_type, text) {
             let diagnostic = Diagnostic::redeclared(file, text, "type", entry.name.span, first);
             diagnostics.push(diagnostic);
             continue;
@@ -196,7 +181,11 @@ mod tests {
             fn Point::x() {}\n\
             fn Point::y(&self) {}\n\
             fn Box::value(&self) {}\n\
-            fn Point::sum(&self) {}\n",
+            fn Point::sum(&self) {}\n\
+            iface Shape { fn area(&self) -> i32 }\n\
+            enum Color { Red, Green }\n\
+            fn Shape::area(&self) -> i32 { return 1; }\n\
+            fn Color::Green() {}\n",
         );
         let entries = crate::entries::module_entries(&tree);
         let declarations = model::entries::Declarations::new(entries, &tree.file, None);
@@ -205,7 +194,7 @@ mod tests {
         assert_eq!((point.get("x"), point.get("y")), (None, None));
         assert_eq!(point.get("sum"), Some(&5));
         assert!(!names.functions.contains_key(&1), "`Box` has no function");
-        // Each error points at the function, then at the field.
+        // Each error points at the function, then at the member.
         let found: Vec<_> = errors
             .iter()
             .map(|d| {
@@ -225,6 +214,16 @@ mod tests {
                     "T0003",
                     "`value` is already declared in this type",
                     vec![5, 2]
+                ),
+                (
+                    "T0003",
+                    "`area` is already declared in this type",
+                    vec![9, 7]
+                ),
+                (
+                    "T0003",
+                    "`Green` is already declared in this type",
+                    vec![10, 8]
                 ),
             ]
         );

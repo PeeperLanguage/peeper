@@ -12,8 +12,19 @@ src/shapes.peep:1:4
 refused: another module uses `Twice`, and `twice` would change whether it is exported
 == main.peep:13:17 rename Input
 refused: `Stdin` is written in `<libraries>/core/src/global.peep`, outside this project
-== main.peep:17:4 rename main
+== main.peep:15:32 rename Lime
+src/main.peep:15:32
+src/shapes.peep:33:19
+== main.peep:15:32 rename lime
+refused: another module uses `Green`, and `lime` would change whether it is exported
+== main.peep:20:4 rename main
 refused: `main` is a name already where this one is written
+== main.peep:20:4 rename i32
+refused: `i32` is a name already where this one is written
+== main.peep:20:4 rename shapes
+refused: `shapes` is a name already where this one is written
+== main.peep:20:11 rename shapes
+refused: `shapes` is a name already where this one is written
 == shapes.peep:5:15 rename y
 src/shapes.peep:5:15
 src/shapes.peep:13:17
@@ -26,3 +37,34 @@ src/shapes.peep:17:17
 refused: `x` is a name already where this one is written
 == shapes.peep:9:10 rename Raw
 refused: `Raw` is a name already where this one is written
+== shapes.peep:21:8 rename size
+refused: renaming this interface method to `size` could change which implementation runs
+== shapes.peep:21:8 rename sides
+refused: `sides` is a name already where this one is written
+== shapes.peep:21:8 rename twice
+refused: `twice` is a name already where this one is written
+== shapes.peep:28:11 rename sides
+refused: `sides` is a name already where this one is written
+== shapes.peep:33:14 rename blue
+src/shapes.peep:33:14
+src/shapes.peep:41:29
+== shapes.peep:33:14 rename Green
+refused: `Green` is a name already where this one is written
+== shapes.peep:33:14 rename /*x*/Green
+refused: `/*x*/Green` is not a name
+== shapes.peep:33:14 rename is_red
+refused: `is_red` is a name already where this one is written
+== shapes.peep:39:11 rename Green
+refused: `Green` is a name already where this one is written
+== shapes.peep:45:14 rename warm
+src/shapes.peep:39:11
+src/shapes.peep:45:14
+== shapes.peep:45:38 rename doubled
+src/shapes.peep:28:11
+src/shapes.peep:45:38
+== shapes.peep:48:18 rename surface
+refused: renaming this interface method to `surface` could change which implementation runs
+== shapes.peep:48:18 references
+src/shapes.peep:21:8
+src/shapes.peep:30:17
+src/shapes.peep:48:18

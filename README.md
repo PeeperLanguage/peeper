@@ -30,10 +30,9 @@ details against the source when extending it.
 
 - [`docs/architecture.md`](docs/architecture.md): loading files, parsing in
   parallel, imports, the module graph, and diagnostics.
-- [`docs/overall-design.md`](docs/overall-design.md): incremental compiles for
-  the command line and the LSP.
+- [`docs/reuse-per-declaration.md`](docs/reuse-per-declaration.md): what a
+  compile reuses after an edit.
 - [`docs/ir-design.md`](docs/ir-design.md): checking, THIR, MIR and LLVM.
-- [`docs/roadmap.md`](docs/roadmap.md): milestones, done and next.
 
 ### How the per-function callback works
 

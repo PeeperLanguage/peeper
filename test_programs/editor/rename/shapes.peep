@@ -16,3 +16,36 @@ fn Spot::Get(&self) -> i32 {
 fn Spot::Raw(&self) -> i32 {
     return self.Get();
 }
+
+iface Shape {
+    fn area(&self) -> i32,
+    // ^ rename size
+    // ^ rename sides
+    // ^ rename twice
+    fn sides(&self) -> i32,
+}
+
+fn Shape::twice(&self) -> i32 {
+//        ^ rename sides
+    return self.area() * 2;
+}
+
+enum Color { Red, Green }
+//           ^ rename blue
+//           ^ rename Green
+//           ^ rename /*x*/Green
+//           ^ rename is_red
+
+fn Color::is_red(&self) -> bool {
+//        ^ rename Green
+    return self.* is Color::Red;
+}
+
+fn measure(shape: &Shape, color: &Color) -> i32 {
+    if color.is_red() { return shape.twice(); }
+    //       ^ rename warm
+    //                               ^ rename doubled
+    return shape.area();
+    //           ^ rename surface
+    //           ^ references
+}
