@@ -7,9 +7,8 @@
 Status: PROPOSAL. Decided by the owner (2026-10-17): the points marked
 **decided**. Open points are listed at the end.
 
-This replaces two statements in older documents: `overall-design.md` (no `thir`
-package; check writes tables over the AST) and the "Later phases" contract in
-`architecture.md` (work scheduled per module, phase by phase).
+This replaces the "Later phases" contract in `architecture.md` (work scheduled
+per module, phase by phase).
 
 ## Goals
 
@@ -112,7 +111,7 @@ enum variants, function types) are `model` data, written by check.
 | `runtime_abi` | what a running program does as seen from outside, shared by `llvm` and `eval`: streams and the exit code, runtime function names, panic messages, number text. The two `runtime/` files the runtime library needs too are read from there by `#[path]`, as that library is built with no crates |
 | `lower` | lowering from THIR; the MIR operation of each operator and `as` (`arithmetic`) |
 | `llvm` | LLVM text for a module; running clang and the linker |
-| `compile` | a compile: walks the modules in order, reuses unchanged ones, lowers each body (the `build` of `overall-design.md`, renamed) |
+| `compile` | a compile: walks the modules in order, reuses unchanged ones, lowers each body |
 
 A `project::Module` holds only what loading read and never changes. What a
 compile finds (each module's `Scope`, types, declaration results, diagnostics)
@@ -321,8 +320,8 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   by the compile's session (`compile::session`), for the compile's walk or
   for a call run at compile time, whichever comes first; a check asks the
   session for a run through `check::Demands`, and `check` no longer calls
-  `lower` or `flow` (session-owns-scheduling.md, 2026-12-06, which replaces
-  the owner's 2026-10-26 choice that check call them). The session keeps
+  `lower` or `flow` (2026-12-06, which replaces the owner's 2026-10-26
+  choice that check call them). The session keeps
   every body's MIR, and a body a run built before the walk reached it keeps
   its THIR until the walk hands it on. A run first builds every function it
   may reach, except one still being checked, then only reads the session. A run that calls a function still being checked
@@ -990,5 +989,5 @@ entry and no `main`, and `build`, `run` and `-interpret` refuse it;
 ## Open decisions
 
 1. **Disk cache.** `TypeId` is not stable between runs, so a cached module
-   interface stores types by structure. Decide with the cache (roadmap M3);
+   interface stores types by structure. Decide with the cache;
    nothing in this design blocks it.

@@ -1,8 +1,7 @@
 # Design page: editor facts kept, and references
 
 Status: **approved 2026-12-08; 3.3 revised the same day: a hover is cheap
-(4.4 ms), so the requests at the cursor keep their own check.** Step 8 of
-[target-architecture.md](target-architecture.md).
+(4.4 ms), so the requests at the cursor keep their own check.**
 
 ## 1. The problem
 
@@ -38,10 +37,10 @@ whole program.
 
 A reusable session (`compile::Results::reusable`) records facts, and each
 result keeps the facts its check recorded, as it keeps its findings
-(step 7): a function's body result keeps its signature's and its body's, a
+([reuse-per-declaration.md](reuse-per-declaration.md)): a function's body result keeps its signature's and its body's, a
 type's, constant's or signature's result its own. A reused result's facts
 come back with it, their places moved with their declaration (`Owner`,
-step 7, 3.1). Facts name `TypeId`s of the compile's table, which the
+3.1 there). Facts name `TypeId`s of the compile's table, which the
 results keep.
 
 ### 3.2 No table of locals
@@ -76,7 +75,7 @@ expression before a `.`, the locals in scope) and the checker's names.
 **References, document highlight, rename and semantic tokens read the kept
 facts:** they need every declaration's, which a check of one does not
 give, and a check of all would be a compile per request. The playground,
-which keeps no results until step 9, compiles the program as a reusable
+which keeps no results, compiles the program as a reusable
 session for the request and reads the same way.
 
 ### 3.4 References, without a stored index

@@ -6,8 +6,7 @@ Guidance is split by concern:
 
 - [RULES.md](RULES.md) defines mandatory, durable engineering requirements.
 - [AGENTS.md](AGENTS.md) defines agent workflow and review gates.
-- [docs/language-spec.md](docs/language-spec.md) and focused design documents
-  record approved language intent.
+- The focused design documents in [docs](docs) record approved language intent.
 - Architecture maps record current source structure.
 
 None of these documents proves technical correctness through precedence. Verify claims against explicit requirements, source, tests, and engineering purpose.

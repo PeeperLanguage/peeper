@@ -1,7 +1,6 @@
 # Design page: reuse per declaration
 
-Status: **approved 2026-12-07; 3.1 revised the same day (spans stay file offsets).** Step 7 of
-[target-architecture.md](target-architecture.md).
+Status: **approved 2026-12-07; 3.1 revised the same day (spans stay file offsets).**
 
 ## 1. The problem
 
@@ -59,7 +58,7 @@ in one place, the source map:
   it points into, which the site knows (a cycle's step, a copy's use,
   `Copied::used_by`). Nothing works the owner out again from an offset. A
   place outside any declaration (an import) keeps `Owner::File`. Flow and the LLVM writer already locate MIR through
-  the body's declaration (step 6).
+  the body's declaration.
 - **A kept result remembers where its declaration started** when it was
   checked. The source map holds each declaration's shift since then, and
   `locate_in_declaration` adds it. In a fresh compile every shift is 0; after
@@ -91,8 +90,7 @@ Read  Name(owner, name) | Names(owner) | Declaration(DefId) | Loans(DefId) | Bod
   whose body a run used; its fingerprint is the body's text.
 - `checked` is the type, signature or constant; `body` the function's checked
   findings and its MIR, kept so a run of a reused function needs no new check
-  (3.4). Editor facts are not kept between compiles; keeping them is
-  step 8.
+  (3.4). [editor-facts-kept.md](editor-facts-kept.md) covers the editor's facts.
 
 A result is reused when its text and every read's fingerprint are the same.
 The session keeps results by `DefId` in `Results`; `ModuleChecks` and
@@ -292,8 +290,7 @@ A function's result keeps its MIR (the session's `Arc`). A run of a reused
 function uses it, so nothing is checked twice, and
 `Checker::report_from_body`'s rule for reused modules goes. Debug types are
 kept by type with the fingerprint of the type they describe, so an edited
-struct, which keeps its `TypeId`, gets new ones (the reason MIR was not kept
-in step 5).
+struct, which keeps its `TypeId`, gets new ones.
 
 #### Plan for part 4
 
@@ -386,9 +383,9 @@ of the benchmark; every fixture's LLVM text unchanged in each):
   now; neither result is kept.
 - **A name that appears.** A declaration that looked up `x` and found
   nothing recorded `Name(module, x)` as `None`; declaring `x` changes it.
-- **A declaration removed or renamed.** Its id is never reused (step 2);
+- **A declaration removed or renamed.** Its id is never reused;
   readers that read it find no fingerprint and are checked again.
-- **Two declarations of one name.** Both keep their slots (step 2); the
+- **Two declarations of one name.** Both keep their slots; the
   error is the module's, `Owner::File`, found when names are gathered.
 - **A copy's errors and the use that shows them.** The first use in program
   order can change with an edit elsewhere; the label is picked at gathering,
