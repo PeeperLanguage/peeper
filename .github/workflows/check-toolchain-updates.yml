@@ -71,6 +71,8 @@ jobs:
           fi
           echo "value=$changed" >> "$GITHUB_OUTPUT"
           echo "source_update_available=$changed" >> "$GITHUB_STEP_SUMMARY"
+          # With no pull request, only this says that a machine stays behind.
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Mint peeper-bot token
         id: mint-token
         if: steps.changed.outputs.value == 'true'

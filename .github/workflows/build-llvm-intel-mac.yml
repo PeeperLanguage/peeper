@@ -1,8 +1,8 @@
 name: Build LLVM for Intel Macs
 
 # LLVM publishes no macOS x86-64 release, so this builds the version the
-# sources lock pins for the other machines and publishes it as a release of
-# this repository, shaped as LLVM's own: `toolchain pack` and scripts/setup.sh
+# sources lock pins for x86-64 Linux and publishes it as a release of this
+# repository, shaped as LLVM's own: `toolchain pack` and scripts/setup.sh
 # read it as they read those. `toolchain update-sources` names no
 # `llvm-darwin-amd64`, so this workflow alone writes that lock entry. It takes
 # hours, which is why `toolchain pack` does not do it: a pack rerun takes minutes.
