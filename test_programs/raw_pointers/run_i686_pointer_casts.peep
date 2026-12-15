@@ -1,0 +1,29 @@
+//@ run
+//@ target: i686-linux
+
+// run_pointer_casts on a 32-bit target.
+
+fn returned(p: *i32) -> rawptr { return p as *u8 as rawptr; }
+
+fn kept(p: *i32) -> rawptr {
+    let untyped: rawptr = p as *u8;
+    return untyped;
+}
+
+fn same(left: rawptr, right: rawptr) -> bool { return left == right; }
+
+fn optional(p: *i32) -> ?rawptr { return p as *u8; }
+
+// In the copy for `u8`, the first cast is to the type `p` has already.
+fn generic<T>(p: *T) -> rawptr { return p as *u8 as rawptr; }
+
+fn main() {
+    let mut x = 7;
+    let mut byte = 1u8;
+    let p = @x;
+    println(returned(p) == p, kept(p) == p, same(p as *u8, p));
+    println(generic(p) == p, generic(@byte) == @byte);
+    println((optional(p) orelse none) == p);
+    let back = p as *u8 as rawptr as *i32;
+    unsafe println(back.*);
+}
