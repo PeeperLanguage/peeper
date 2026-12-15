@@ -133,6 +133,31 @@ pub struct Names {
     pub functions: FxHashMap<u32, FxHashMap<Box<str>, u32>>,
 }
 
+impl Names {
+    /// Where `name` is first declared on the type in slot `owner`. A
+    /// struct's fields, an interface's methods and an enum's cases share
+    /// their type's namespace with functions declared as `fn Type::name`.
+    pub fn member_span(
+        &self,
+        declarations: &Declarations,
+        file: &SourceFile,
+        owner: u32,
+        name: &str,
+    ) -> Option<Span> {
+        let members = match &declarations.entry(owner).kind {
+            EntryKind::Struct { fields } => fields,
+            EntryKind::Interface { methods } => methods,
+            EntryKind::Enum { cases } => cases,
+            EntryKind::Alias | EntryKind::Constant | EntryKind::Function(_) => return None,
+        };
+        if let Some(member) = members.iter().find(|member| member.text(file) == name) {
+            return Some(member.span);
+        }
+        let &function = self.functions.get(&owner)?.get(name)?;
+        Some(declarations.entry(function).name.span)
+    }
+}
+
 /// The name of the attribute that makes a function a C function.
 pub const EXTERN_ATTRIBUTE: &str = "extern";
 

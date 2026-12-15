@@ -360,6 +360,19 @@ fn a_place_answers_references_rename_and_tokens() {
     assert_eq!(on_line_2, [(variable, 0), (variable, 1)]);
 }
 
+// Fixture marks trim whitespace. Send the new name as the editor wrote it.
+#[test]
+fn rename_rejects_whitespace_around_a_name() {
+    let main = "fn main() {\n    let area = 9;\n    if true { let size = 42; println(area); }\n}\n";
+    open(&files(&[("main.peep", main)]));
+    for name in [" size", "\twidth", "width "] {
+        let reply = at("textDocument/rename", 1, 8, json!({ "newName": name }));
+        assert!(reply.result.is_none(), "{reply:?}");
+        let error = reply.error.expect("rename must refuse the whole edit");
+        assert_eq!(error.message, format!("`{name}` is not a name"));
+    }
+}
+
 /// The files a page gives for `program`: its peeper.toml and sources.
 fn page_files(program: &TestProgram) -> HashMap<String, String> {
     let sources =

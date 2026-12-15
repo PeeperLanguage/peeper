@@ -137,14 +137,11 @@ pub fn references<'p>(
 }
 
 /// The places `references` gives, to be written as `new_name`, or why the
-/// rename is refused: `new_name` is not a name; it is written as a name
-/// already where the rename reaches (the function of a local, else the
-/// declaration's module and each function that uses it), so it could
-/// stand for something else; it changes whether a declaration another
-/// module uses is exported; or a place is in a module of a package other
-/// than `package`, the project's, as a bundled library's are, which the
-/// editor does not change. A lone file is in no package, and is the
-/// project's.
+/// rename is refused. The name must be valid, free where the rename reaches
+/// and preserve the visibility of names used by another module. The editor
+/// cannot rename an interface method together with its implementations.
+/// It edits only the project's `package` or a lone file, never a library
+/// from another package.
 pub fn rename<'p>(
     program: &'p Program,
     results: &compile::Results,
@@ -154,14 +151,11 @@ pub fn rename<'p>(
 ) -> Result<Vec<(&'p Arc<SourceFile>, Span)>, String> {
     let written = Arc::new(SourceFile::new("", new_name));
     let (tokens, errors) = lexer::scan(&written);
-    let one_name = (tokens.iter())
-        .filter(|token| token.kind != TokenKind::Eof)
-        .count()
-        == 1
-        && tokens[0].kind == TokenKind::Ident
-        && tokens[0].span.end as usize == new_name.len()
-        && errors.is_empty();
-    if !one_name {
+    // The lexer skips spaces and comments, but name lookup uses the whole input.
+    if !errors.is_empty()
+        || tokens[0].kind != TokenKind::Ident
+        || tokens[0].span.range() != (0..new_name.len())
+    {
         return Err(format!("`{new_name}` is not a name"));
     }
     let Some(target) = named_at(program, results, file, line, column) else {
@@ -198,7 +192,7 @@ pub fn rename<'p>(
     let written_there = (results.facts())
         .filter(|&(by, fact)| reached.contains(&by.definition()) && named(by, fact).is_some())
         .any(|(by, fact)| text_of(by.definition().module, fact.span) == new_name);
-    // A member's names, a type's function's too, are its type's members.
+    // A type's function is a separate declaration, not a member fact.
     let member_of = match target {
         Named::Member { owner, .. } => Some(owner),
         Named::Declaration(definition) => {
@@ -218,13 +212,16 @@ pub fn rename<'p>(
     };
     let declared_there = match (member_of, target) {
         (Some(owner), _) => {
-            let mut fields = model::program::field_names(modules, owner);
-            let methods = modules[owner.module.index()]
+            let module = &modules[owner.module.index()];
+            module
                 .names
-                .functions
-                .get(&owner.index);
-            fields.any(|field| field == new_name)
-                || methods.is_some_and(|methods| methods.contains_key(new_name))
+                .member_span(
+                    &module.declarations,
+                    &module.ast.file,
+                    owner.index,
+                    new_name,
+                )
+                .is_some()
         }
         (None, Named::Declaration(definition)) => {
             let names = &modules[definition.module.index()].names;
@@ -237,15 +234,27 @@ pub fn rename<'p>(
             "`{new_name}` is a name already where this one is written"
         ));
     }
-    if let Named::Declaration(definition) = target {
-        let old = modules[definition.module.index()]
-            .declarations
-            .entry(definition.index);
-        let old = text_of(definition.module, old.name.span);
-        let elsewhere = places
-            .iter()
-            .any(|(file, _)| file.path != modules[definition.module.index()].ast.file.path);
-        if model::program::is_exported(old) != model::program::is_exported(new_name) && elsewhere {
+    // Of the members, only enum cases are reached through a path (`Color::Red`).
+    let path_name = match target {
+        Named::Declaration(definition) => Some(model::program::declared_name(modules, definition)),
+        Named::Member { owner, place } => match &model::program::entry(modules, owner).kind {
+            EntryKind::Interface { .. } => {
+                return Err(format!(
+                    "renaming this interface method to `{new_name}` could change which implementation runs"
+                ));
+            }
+            EntryKind::Enum { cases } => cases
+                .get(place as usize)
+                .map(|&case| (case, &modules[owner.module.index()].ast.file)),
+            _ => None,
+        },
+        Named::Local { .. } => None,
+    };
+    if let Some((name, declared_in)) = path_name {
+        let old = name.text(declared_in);
+        if model::program::is_exported(old) != model::program::is_exported(new_name)
+            && places.iter().any(|(file, _)| file.path != declared_in.path)
+        {
             return Err(format!(
                 "another module uses `{old}`, and `{new_name}` would change whether it is exported"
             ));

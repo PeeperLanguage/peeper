@@ -86,16 +86,20 @@ only if the scan measures too slow on the benchmark program.
 
 - **Find references:** every use, in every module.
 - **Document highlight:** the uses in the file asked about.
-- **Rename:** every use and the declaration, as one workspace edit. It is
-  refused when the new name is not one identifier (the lexer decides);
-  when it is written as a name already where the rename reaches (a
-  local's function; a declaration's module and each function using it; a
-  member's or a type's function's: its type's fields and functions), so it could stand for something else; when it
-  changes whether a declaration another module uses is exported (its
-  first letter's case); or when a place is in a module of another
-  package than the project's, as a bundled library's are (a lone file is
-  in no package, and is the project's). The package, not a folder,
-  decides, so the playground, whose files are on no disk, keeps the rule.
+- **Rename:** every use and the declaration, as one workspace edit. The
+  new name must be one identifier (the lexer decides) and not already
+  used in a function the rename reaches or taken in the declaration's
+  scope. Rename and the module loader use the same lookup: a function
+  declared on a type cannot take the name of a struct field, interface
+  method or enum case on that type, and vice versa. If another module
+  uses a declaration or enum case, rename must preserve whether it is
+  exported (the case of its first letter). Rename never edits a different
+  package, such as a bundled library. A lone file belongs to the project.
+  The package, not a folder, decides, so the playground keeps the same rule.
+  A method required by an interface cannot be renamed, even from a call.
+  The kept facts link the call to the requirement, not to its implementations.
+  Renaming just those two could silently call a different function. A function
+  declared separately on the interface is still an ordinary declaration.
 - **Semantic tokens:** each name fact and each declaration's own name, by
   what it stands for (`editor::name_classes`): a module, a type (struct,
   interface, enum, alias or built-in), a type parameter, a function or
@@ -154,9 +158,9 @@ Each part keeps every test passing and stops for review.
 
 1. Completion keeps a check of its own (3.3), on the text as typed; the
    other requests read kept facts.
-2. Rename is refused when the new name would stand for something else
-   where it is used, would change whether a declaration another module
-   uses is exported, or would edit a file outside the project (3.4).
+2. Rename must preserve what each use means or refuse the whole edit (3.4).
+   Renaming interface requirements needs the checker's links to the
+   implementing functions first.
 
 ## 10. What was built
 
