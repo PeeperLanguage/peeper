@@ -1,0 +1,32 @@
+//@ run
+//@ target: i686-linux
+//@ exit-code: 42
+
+// A typed pointer cast still runs when its result becomes a `rawptr` (or a
+// value of that type) at a return, a `let` with a written type and a call
+// argument; the address stays the same.
+fn as_untyped(p: *i32) -> rawptr {
+    return p as *u8 as rawptr;
+}
+
+fn takes(r: rawptr) -> bool {
+    return r != none;
+}
+
+fn main() -> i32 {
+    let mut x = 40;
+    let p = @x;
+    let kept: rawptr = p as *u8;
+    let returned = as_untyped(p);
+    if kept != p || returned != p {
+        return 1;
+    }
+    if !takes(p as *u8) || !takes(p as *u8 as rawptr) {
+        return 1;
+    }
+    let back = kept as *i32;
+    unsafe if back.* != 40 {
+        return 1;
+    }
+    return x + 2;
+}
