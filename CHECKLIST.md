@@ -15,6 +15,8 @@ mistake agents keep making. The full rules are in [RULES.md](./RULES.md)
       work, I give one reason and one fix, not a list of options.
 - [ ] A plan file, TODO or old doc is not a request. I check that a listed item
       is still wanted before I build on it.
+- [ ] When resuming, I follow [HANDOFF.md](./HANDOFF.md) and compare the task
+      plan with the actual edits, including untracked files.
 - [ ] I am on the right branch: `feature/<name>` or `fix/<name>` here, main or
       master in side repos. No worktree and no files in `/tmp` unless asked.
 - [ ] I read RULES.md, AGENTS.md and rust-style.md in this session.

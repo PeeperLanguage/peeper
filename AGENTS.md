@@ -89,7 +89,7 @@ Do not add it to the owner's commits, and ask the owner before adding it anywher
 
 ## 4) Stepwise workflow
 
-1. Keep a persistent local tracking file with the `*.localplan.md` naming pattern. Do not commit it. For explicitly read-only work, read an existing plan but do not create or modify one unless the user authorizes writes.
+1. Keep one `<task>.localplan.md` in the repo root using [HANDOFF.md](./HANDOFF.md). Reuse the task's existing plan. Do not commit it. For explicitly read-only work, read an existing plan but do not create or modify one unless the user authorizes writes.
 2. Implement one approved step at a time.
 3. Stop after each step and wait for review, unless user explicitly asks for multiple steps in one pass.
 4. Commit only after explicit approval.
@@ -104,88 +104,19 @@ Experimental work must follow this lifecycle:
 
 A completed experiment with temporary production instrumentation still present is not complete.
 
-The local plan must preserve completed work, current work, remaining work, risks, validation, and resume context in one place.
+### Keep the plan ready for an interruption
 
-### Minimum local plan header
+Use the [handoff template](./HANDOFF.md#task-plan) for the required fields.
+Write for someone who has the working tree and no chat history.
 
-```text
-TASK: <short task title>
-
-STATUS: active|done|blocked
-
-STEP: <one-line current step>
-
-NEXT: <one-line next step>
-
-NOTES:
- 1. [x] <completed task 1>
- 2. [x] <completed task 2>
- 3. [ ] <pending task 3>
- 4. [ ] <pending task 4>
-```
-
-### Required full local plan body
-
-#### `DONE:`
-
-Include:
-
-- completed steps
-- important decisions already made
-- validations already run
-- branch info
-- commit info once something is committed
-
-#### `CURRENT STATE:`
-
-Include:
-
-- current architecture/code state
-- current active branch, if relevant
-- current files/modules being worked on, if relevant
-- constraints that still matter
-- known issues that still matter
-
-#### `STEP N:`
-
-Include one section for each known remaining step.
-
-Each step must include:
-
-- goal
-- why
-- how to do it
-- what must be maintained
-- how to validate
-- exact stop condition for review
-
-#### `KNOWN RISKS:`
-
-Include:
-
-- pitfalls
-- invariants
-- easy-to-break assumptions
-- files/areas that should not be modified carelessly
-- assumptions future developers must preserve
-
-#### `RESUME CHECKLIST:`
-
-Include:
-
-- what to read/check before continuing later
-- latest relevant files
-- latest validation command/results
-- next expected edit or decision
-
-### Progress checklist rule
-
-- `NOTES:` must show main task progress at a glance.
-- Use `[x]` for completed items.
-- Use `[ ]` for pending items.
-- Keep each checklist item short.
-- Update the checklist whenever a step is completed, blocked, or added.
-- Do not rewrite the local plan to only current and next step. Keep whole workflow visible.
+- Before a change that may leave the tree broken, record the intended end
+  state, the last working point, the expected failure and the next edit.
+- Update the plan as decisions change, steps are added, completed or blocked,
+  and checks finish. Record surprises while the evidence is available.
+  Mark results that predate a relevant edit.
+- Keep `STEP`, `NEXT` and the short `NOTES` checklist current. Preserve the
+  decisions, evidence and remaining steps below them. Include the plan path
+  when handing work back to the owner.
 
 ---
 
