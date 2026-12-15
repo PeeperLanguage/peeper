@@ -231,15 +231,20 @@ pub(crate) fn check_value(
 }
 
 /// What `constant`, a value of the type `ty`, matches as a pattern: what the
-/// same value written out does. An optional's is its case, then its
-/// payload's, if the case has one; a tuple's or an array's, its parts'; any
-/// other value's, itself.
+/// same value written out does. A reference matches what it points to.
+/// An optional matches its case and any payload. A tuple or array matches
+/// its parts. Other values match themselves.
 fn constant_matches(
     types: &semantic_types::Types,
     constant: &constant::Value,
     ty: semantic_types::TypeId,
 ) -> Matches {
     let ty = types.real(ty);
+    if let (constant::Value::Reference(pointed), semantic_types::Type::Reference { target, .. }) =
+        (constant, &types[ty])
+    {
+        return constant_matches(types, pointed, *target);
+    }
     if let Some(cases) = types.builtin_cases(ty) {
         let (_, case, payload) = types.case_constant(ty, constant);
         let payload = payload.map_or(Matches::Every, |(payload, payload_type)| {
@@ -266,13 +271,8 @@ fn constant_matches(
     {
         return Matches::Shape(parts);
     }
-    // Kept as `==` tells values apart: `-0.0` equals `0.0`.
-    let value = match *constant {
-        constant::Value::Float(bits) if f64::from_bits(bits) == 0.0 => constant::Value::Float(0),
-        _ => constant.clone(),
-    };
     Matches::Value {
-        value,
+        value: constant.clone(),
         of: types.value_count(ty),
     }
 }

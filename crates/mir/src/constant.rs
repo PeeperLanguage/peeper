@@ -27,6 +27,9 @@ pub enum Value {
     /// The array elements or struct/range fields in layout order. Their
     /// types come from the enclosing constant's type, not this payload.
     Aggregate(Arc<[Value]>),
+    /// What a reference refers to, or a slice's elements as an `Aggregate`:
+    /// the value itself, as an address is known only when the program runs.
+    Reference(Arc<Value>),
 }
 
 /// The bits of an integer in full: decimal when they fit one limb, else hex

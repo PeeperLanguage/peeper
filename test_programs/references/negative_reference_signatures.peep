@@ -1,8 +1,8 @@
 //@ library
 
 // What `in` and a reference result may not say: one error per function.
-fn Nothing(n: i32) -> &i32 { //~ error[T0016]: a reference or slice result needs a reference or slice parameter to borrow from
-    return &n;
+fn Nothing(n: i32) -> &i32 {
+    return &n; //~ error[T0036]: returns a reference into `n`, which is gone once the function returns
 }
 
 fn NoMutableSource(a: &i32) -> &mut i32 { //~ error[T0016]: a `&mut` reference or slice result needs a `&mut` reference or slice parameter to borrow from

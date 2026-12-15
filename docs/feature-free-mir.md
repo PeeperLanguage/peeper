@@ -123,9 +123,9 @@ end, so a write before the start is allowed while the slice is in use.
 `Value(id)`, `Constant { class, bits: [u64; 2] }` (128 bits, so `i128`
 fits), `Parameter(n)`, `Function(id)`, `Global(id)`.
 
-Globals are read-only data: string bytes, panic messages, and interface
-tables (an array of function addresses). v4's `Global { parts }` with
-byte and function-address parts covers all three.
+Globals hold read-only data. `Global::Bytes` holds text and panic messages.
+`Global::Data` holds a constant's laid-out bytes and the offsets where
+addresses of other globals go. `Global::Functions` holds an interface table.
 
 ### 3.5 Instructions
 

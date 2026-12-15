@@ -26,17 +26,17 @@
 12 |     let short: [2]i32 = [a...]; //~ error[T0001]: `[2]i32` needs 2 values, found 3
    |                         ^^^^^^
 
-[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+[T0001]: a slice's type does not specify its length; give the array a type with its length
    --> src/main.peep:17:21
    |
 16 | fn slices(s: &[]i32, f: &[]f64) {
-17 |     let inferred = [s...]; //~ error[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+17 |     let inferred = [s...]; //~ error[T0001]: a slice's type does not specify its length; give the array a type with its length
    |                     ^^^^
 
 [T0001]: `...` here spreads a range, an array or a slice of `i32`, found `&[]f64`
    --> src/main.peep:18:27
    |
-17 |     let inferred = [s...]; //~ error[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+17 |     let inferred = [s...]; //~ error[T0001]: a slice's type does not specify its length; give the array a type with its length
 18 |     let floats: [2]i32 = [f...]; //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `&[]f64`
    |                           ^
 
@@ -58,4 +58,11 @@
 25 |     element.* = 1;
    |     ------------- reference used later here
 
-Compilation failed with 8 error(s)
+[T0001]: a slice's type does not specify its length; give the array a type with its length
+   --> src/main.peep:29:20
+   |
+28 | const Pair: &[]i32 = &[1, 2];
+29 | const Uncounted = [Pair...]; //~ error[T0001]: a slice's type does not specify its length; give the array a type with its length
+   |                    ^^^^^^^
+
+Compilation failed with 9 error(s)

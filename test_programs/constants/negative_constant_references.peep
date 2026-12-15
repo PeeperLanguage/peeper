@@ -1,0 +1,101 @@
+// What a constant cannot hold, and what a function cannot return for one.
+struct Point { x: i32 }
+struct Pair { at: &i32, count: i32 }
+struct Holder { at: &mut i32 }
+
+iface Shown { fn Show(&self) -> i32 }
+fn Point::Show(&self) -> i32 { return self.x; }
+
+const Limit: i32 = 7;
+const Origin: Point = .{ x = 1 };
+const Values: &[]i32 = &[1, 2];
+
+const Writable: &mut i32 = &mut 5; //~ error[T0004]: a constant cannot hold a mutable reference, as all its uses would share one value
+const Held: Holder = .{ at = &mut 5 }; //~ error[T0004]: a constant cannot hold a mutable reference, as all its uses would share one value
+const Behind: &Holder = &Holder::{ at = &mut 5 }; //~ error[T0004]: a constant cannot hold a mutable reference, as all its uses would share one value
+const Viewed: &Shown = &Origin; //~ error[T0004]: an address is known only when the program runs
+const Wrong: &[]i32 = &Values[1..5]; //~ error[T0044]: this expression cannot be evaluated at compile time
+
+// A block's own variable is gone when the block ends, in a constant too.
+const Gone: &i32 = { let inner = 5; &inner }; //~ error[T0036]: returns a reference into `inner`, which is gone once the function returns
+
+fn Captured(x: i32) -> i32 {
+    const At: &i32 = &x; //~ error[T0004]: the value of a constant must be known at compile time
+    return At.*;
+}
+
+fn Local() -> &i32 {
+    let x = 5;
+    return &x; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
+}
+
+// A plain number is a temporary; only a `const` is kept.
+fn Number() -> &i32 {
+    return &5; //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
+}
+
+fn Literal() -> &[]i32 {
+    return &[1, 2]; //~ error[T0036]: returns a slice of a temporary value, which is gone once the function returns
+}
+
+fn Given(values: [2]i32) -> &[]i32 {
+    return &values; //~ error[T0036]: returns a slice of `values`, which is gone once the function returns
+}
+
+fn Either(first: bool) -> Pair {
+    let count = 2;
+    if first {
+        return .{ at = &Limit, count = count };
+    }
+    return .{ at = &count, count = count }; //~ error[T0036]: returns a reference into `count`, which is gone once the function returns
+}
+
+fn Copied() -> &i32 {
+    let copy = Origin;
+    return &copy.x; //~ error[T0036]: returns a reference into `copy`, which is gone once the function returns
+}
+
+// Each `&mut` gets its own copy of a constant, which ends like any other.
+fn OwnCopy(a: &mut i32) -> &mut i32 {
+    return &mut Origin.x; //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
+}
+
+fn Writes() {
+    Values[0] = 3; //~ error[T0007]: cannot assign to `Values[0]` through shared slice `Values`
+    let address = @Values[0]; //~ error[T0007]: cannot take the address of `Values[0]` through shared slice `Values`
+    let changed = &mut Values[0]; //~ error[T0007]: cannot mutably borrow `Values[0]` through shared slice `Values`
+    let whole = &mut Limit; //~ error[T0018]: cannot mutably borrow constant `Limit`
+}
+
+// What a reference refers to cannot move out, though it is a constant's.
+const Kept: &Point = &Origin;
+
+fn Moves() {
+    let whole = Kept.*; //~ error[T0035]: cannot move out of a reference or pointer
+}
+
+fn Taken(const r: &i32) -> i32 { return r.*; }
+fn Table(const r: &[]i32) -> usize { return r.len; }
+
+fn Arguments() {
+    println(Taken(&Limit)); //~ error[T0043]: references as `const` arguments are not supported
+    println(Table(Values)); //~ error[T0043]: references as `const` arguments are not supported
+}
+
+// No body shows that C gives a constant's address.
+#[extern("limit")]
+fn FromC() -> &i32; //~ error[T0016]: a reference or slice result needs a reference or slice parameter to borrow from
+
+const KeptLimit: &i32 = &Limit;
+
+fn Pick(a: &i32, b: &i32, first: bool) -> &i32 {
+    if first { return a; }
+    return b;
+}
+
+fn Mixed(first: bool) -> &i32 {
+    let local = 4;
+    return Pick(KeptLimit, &local, first); //~ error[T0036]: returns a reference into `local`, which is gone once the function returns
+}
+
+fn main() {}

@@ -6,6 +6,7 @@
 
 mod aggregates;
 mod c_abi;
+mod constants;
 mod equality;
 mod expression;
 mod statement;
@@ -146,8 +147,9 @@ pub fn lower_constant(
     // A capture's keeper is outside it, with no slot here.
     lowering.find_kept(temporaries.iter().copied());
     lowering.block = lowering.new_block(span);
-    let terminator = lowering.lower_return(Some(expression), span)?;
-    lowering.finish(terminator);
+    // No `Dead`s: what the value refers to is read with it, after the run.
+    let value = lowering.lower_result(expression)?;
+    lowering.finish(mir::Terminator::Return { value, span });
     Some(lowering.mir)
 }
 
@@ -172,6 +174,8 @@ struct Lowering<'t> {
     /// each joins `declared` just before its variable (`declare`), so it
     /// ends with it on every path.
     kept: Vec<Vec<Id<mir::Slot>>>,
+    /// The global of each constant the body keeps in memory (`constant_data`).
+    constants: FxHashMap<(semantic_types::TypeId, constants::Contents<'t>), u32>,
     usize: mir::Class, // the class of a pointer-wide integer
 }
 
@@ -269,6 +273,7 @@ impl<'t> Lowering<'t> {
             loops: Vec::new(),
             declared: Vec::new(),
             kept: Vec::new(),
+            constants: FxHashMap::default(),
             usize: mir::Class::integer(types.target.pointer_bits),
         }
     }
@@ -581,9 +586,12 @@ impl<'t> Lowering<'t> {
 
     /// Whether reading the value of the type `ty` at `place` moves it out:
     /// it does not copy, and it is not in one of lowering's temporaries,
-    /// which nothing reads again.
+    /// which nothing reads again, nor part of a constant, whose uses are
+    /// each a new value.
     fn moves_out(&self, place: &mir::Place, ty: semantic_types::TypeId) -> bool {
-        !self.types.is_copy(ty) && !self.in_temporary_slot(place)
+        let in_constant = matches!(place.root, mir::Root::At(mir::Operand::Global(_)))
+            && !place.steps.iter().any(mir::Step::is_through);
+        !self.types.is_copy(ty) && !self.in_temporary_slot(place) && !in_constant
     }
 
     /// Whether `place` is in one of lowering's temporaries, which nothing
@@ -654,10 +662,10 @@ impl<'t> Lowering<'t> {
         )
     }
 
-    /// Adds read-only data and gives its operand.
-    fn global(&mut self, global: mir::Global) -> mir::Operand {
+    /// Adds read-only data and gives its index (`mir::Operand::Global`).
+    fn add_global(&mut self, global: mir::Global) -> u32 {
         self.mir.globals.push(global);
-        mir::Operand::Global((self.mir.globals.len() - 1) as u32)
+        (self.mir.globals.len() - 1) as u32
     }
 
     /// The class of a value of the type `ty`, or `None` for a value kept

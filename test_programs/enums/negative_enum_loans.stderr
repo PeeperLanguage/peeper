@@ -118,10 +118,11 @@
 132 |     Use(&r);
     |         -- reference used later here
 
-[T0016]: a result holding references needs a parameter that holds one
-    --> src/main.peep:135:15
+[T0036]: returns a reference into `x`, which is gone once the function returns
+    --> src/main.peep:137:5
     |
-135 | fn Local() -> Ref { //~ error[T0016]: a result holding references needs a parameter that holds one
-    |               ^^^
+136 |     let x = 1;
+137 |     return Ref::Some::(&x); //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
+    |     ^^^^^^^^^^^^^^^^^^^^^^
 
 Compilation failed with 11 error(s)

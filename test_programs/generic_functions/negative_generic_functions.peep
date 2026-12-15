@@ -86,7 +86,7 @@ fn WrongForEvery<T>(pair: [2]T, value: T, pointer: *T, list: &[]T, values: range
     let sliced: [4]i32 = [list...];
     let ranged: [4]i32 = [values...];
     let full: [2]i32 = [1, 2, 3, value...]; //~ error[T0001]: `[2]i32` needs 2 values, found at least 3
-    let mixed = [elements..., value...]; //~ error[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+    let mixed = [elements..., value...]; //~ error[T0001]: a slice's type does not specify its length; give the array a type with its length
     print(value, -value, value + value);
 }
 

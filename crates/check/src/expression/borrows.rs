@@ -3,6 +3,7 @@
 
 use arena::Id;
 use diagnostics::Diagnostic;
+use mir::constant;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Expr;
@@ -46,7 +47,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// variable holding it, unless it is behind a shared reference, through
     /// which nothing is written.
     pub(crate) fn check_lending(&mut self, ty: TypeId, place: Id<Expr>) {
-        let (variable, decider) = self.make_place(place);
+        let mutable = self.checker.tables.types[ty].borrows() == Some(true);
+        let (start, decider) = self.place_root(place);
+        if !mutable && self.is_kept_constant(start) {
+            return;
+        }
+        // Each `&mut` of a constant gets a copy to change.
+        let variable = self.place_variable(start);
         let types = &self.checker.tables.types;
         let decider = if types.lends_slice_elements(self.body.exprs[place].ty, ty) {
             decider
@@ -55,7 +62,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         } else {
             decider
         };
-        if types[ty].borrows() == Some(true) {
+        if mutable {
             self.report_unwritable(place, variable, decider, "mutably borrow");
         }
     }
@@ -75,8 +82,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let (start, decider) = self.place_root(place);
         let variable = match self.body.exprs[start].kind {
             ExprKind::Variable(variable) => variable,
-            // Behind a reference or pointer that a temporary holds.
-            ExprKind::Temporary { variable, .. } if decider.is_some() => variable,
+            // Behind a reference or pointer that a temporary or a constant holds.
+            _ if decider.is_some() => self.place_variable(start),
             // A temporary is gone when its statement ends, and no loan follows
             // a raw pointer to report a later use (Rust's E0745).
             _ => {
@@ -93,14 +100,25 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// The variable the checked place `place` starts from and the pointer
-    /// that decides whether it can be written (`place_root`), first storing
-    /// a value it starts from that is not in a variable (a call's result, a
-    /// literal) in a temporary: only a place can be lent, indexed or gone
+    /// Stores the value that the checked place `place` starts from in a
+    /// temporary when it is in no variable (a call's result, a literal) and
+    /// is no constant's: only a place can be read in part, indexed or gone
     /// through.
-    pub(crate) fn make_place(&mut self, place: Id<Expr>) -> (Id<Variable>, Option<Id<Expr>>) {
-        let (start, decider) = self.place_root(place);
-        (self.place_variable(start), decider)
+    pub(crate) fn make_place(&mut self, place: Id<Expr>) {
+        let (start, _) = self.place_root(place);
+        if !self.is_kept_constant(start) {
+            self.place_variable(start);
+        }
+    }
+
+    /// Whether `start`, where a place starts (`place_root`), is a constant
+    /// whose value is kept for the whole run, so it is a place as it is: one
+    /// with parts, or a reference. No literal is either, so it was named.
+    fn is_kept_constant(&self, start: Id<Expr>) -> bool {
+        matches!(
+            self.body.exprs[start].kind,
+            ExprKind::Constant(constant::Value::Aggregate(_) | constant::Value::Reference(_))
+        )
     }
 
     /// The variable at an already resolved place root, making a temporary if needed.

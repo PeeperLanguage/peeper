@@ -38,24 +38,24 @@
 38 |     let unknown = missing(a...); //~ error[T0002]: unknown name `missing`
    |                   ^^^^^^^
 
-[T0001]: a slice has a length known only when the program runs, so a call cannot build an array around it; pass a slice as the only argument for `...`
+[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
    --> src/main.peep:39:21
    |
 38 |     let unknown = missing(a...); //~ error[T0002]: unknown name `missing`
-39 |     let first = sum(s..., 2); //~ error[T0001]: a slice has a length known only when the program runs, so a call cannot build an array around it; pass a slice as the only argument for `...`
+39 |     let first = sum(s..., 2); //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
    |                     ^^^^
 
-[T0001]: a slice has a length known only when the program runs, so a call cannot build an array around it; pass a slice as the only argument for `...`
+[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
    --> src/main.peep:40:24
    |
-39 |     let first = sum(s..., 2); //~ error[T0001]: a slice has a length known only when the program runs, so a call cannot build an array around it; pass a slice as the only argument for `...`
-40 |     let mixed = sum(1, s...); //~ error[T0001]: a slice has a length known only when the program runs, so a call cannot build an array around it; pass a slice as the only argument for `...`
+39 |     let first = sum(s..., 2); //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+40 |     let mixed = sum(1, s...); //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
    |                        ^^^^
 
 [T0001]: a range needs constant ends and step
    --> src/main.peep:41:23
    |
-40 |     let mixed = sum(1, s...); //~ error[T0001]: a slice has a length known only when the program runs, so a call cannot build an array around it; pass a slice as the only argument for `...`
+40 |     let mixed = sum(1, s...); //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
 41 |     let runtime = sum(r...); //~ error[T0001]: a range needs constant ends and step
    |                       ^
 

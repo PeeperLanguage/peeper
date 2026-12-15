@@ -1,0 +1,8 @@
+[T0044]: this expression cannot be evaluated at compile time
+  --> src/main.peep:3:30
+  |
+2 | const Row = [(0..60_000)...];
+3 | const All: &[]&[60_000]i32 = &[&Row, &Row, &Row, &Row];
+  |                              ^^^^^^^^^^^^^^^^^^^^^^^^^ aggregate constant exceeds the compile-time size or nesting limit
+
+Compilation failed with 1 error(s)

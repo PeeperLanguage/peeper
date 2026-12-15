@@ -80,9 +80,9 @@ fn MoveOut() {
     println(m.*);
 }
 
-fn ReturnsLocal() -> [1]&i32 { //~ error[T0016]: a result holding references needs a parameter that holds one
+fn ReturnsLocal() -> [1]&i32 {
     let a = 1;
-    return [&a];
+    return [&a]; //~ error[T0036]: returns a reference into `a`, which is gone once the function returns
 }
 
 fn TwoMuts() {

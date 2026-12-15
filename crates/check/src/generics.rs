@@ -410,6 +410,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     .not_supported(written, "aggregate values as `const` arguments");
                 None
             }
+            Some(semantic_types::CheckedConstant::Known(semantic_types::Constant {
+                value: constant::Value::Reference(_),
+                ..
+            })) => {
+                self.checker
+                    .not_supported(written, "references as `const` arguments");
+                None
+            }
             value => value,
         }
     }

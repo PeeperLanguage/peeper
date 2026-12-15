@@ -1,0 +1,11 @@
+// Constants of another module that hold references.
+struct Group { Name: &str, Values: &[]i32 }
+
+const Odd: [3]i32 = [1, 3, 5];
+
+const Groups: [2]Group = [
+    .{ Name = "even", Values = &[2, 4] },
+    .{ Name = "odd", Values = &Odd },
+];
+
+const Limit: &i32 = &40;

@@ -2996,15 +2996,35 @@ fn a_const_call_result_field_does_not_move_from_an_enclosing_slot() {
 }
 
 #[test]
+fn repeated_constant_places_share_their_data() {
+    let (text, mir) = main_mir(
+        r#"const Four: &i32 = &4;
+           const Rows: &[]i32 = &[1, 2];
+           const Limit = 7;
+           const Word = "word";
+           fn read(x: &i32) -> i32 { return x.*; }
+           fn size(x: &&str) -> usize { return x.*.len; }
+           fn main() {
+               let total = Four.* + Four.* + Rows[0] + Rows[1] + read(&Limit) + read(&Limit);
+               let count = size(&Word) + size(&Word);
+           }"#,
+    );
+    // Four, Rows and Word each have a place and what it points to. Limit has one place.
+    assert_eq!(mir.globals.len(), 7, "{text}");
+}
+
+#[test]
 fn a_constant_projection_reads_only_the_selected_value() {
     let (text, mir) = main_mir(
         "struct Point { x: i32, y: i32 }
          const Points: [2]Point = [.{ x = 1, y = 2 }, .{ x = 37, y = 4 }];
          fn main() -> i32 { return Points[1].x; }",
     );
-    assert_eq!(mir.slots.len(), 1, "{text}");
-    assert_eq!(mir.slots[mir.slots.ids().next().unwrap()].size, 4, "{text}");
-    assert!(text.contains("store i32 .0, 37\n"), "{text}");
+    assert_eq!(mir.slots.len(), 0, "{text}");
+    assert!(
+        text.contains("global 0 = data \"%\\x00\\x00\\x00\"\n"),
+        "{text}"
+    );
 }
 
 /// A function of a reused module that an edited module's constant runs is

@@ -158,7 +158,10 @@ fn limbs(value: &constant::Value) -> Vec<u64> {
         constant::Value::Bool(value) => vec![u64::from(*value)],
         constant::Value::Integer(limbs) => limbs.as_slice().to_vec(),
         constant::Value::Float(bits) => vec![*bits],
-        constant::Value::Bytes(_) | constant::Value::Null | constant::Value::Aggregate(_) => {
+        constant::Value::Bytes(_)
+        | constant::Value::Null
+        | constant::Value::Aggregate(_)
+        | constant::Value::Reference(_) => {
             unreachable!("this test only evaluates numeric operations")
         }
     }

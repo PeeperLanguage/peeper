@@ -127,10 +127,8 @@ pub(crate) fn check_length(
             _ => break false,
         }
     };
-    // An array's length is its type's constant, each copy's when only its
-    // type is known; a slice's or a `&str`'s is known only when the program
-    // runs: read from the value, so through the reference to it, as an
-    // array's that must still be computed.
+    // An array's type gives its length. A slice or `&str` carries the
+    // length in the value, read through any reference to it.
     if runs_nothing
         && let semantic_types::Type::Array { length, .. } = &builder.checker.tables.types[viewed]
     {
@@ -180,19 +178,8 @@ pub(crate) fn check_element(
             return thir::Expr::INVALID;
         }
     }
+    builder.make_place(array);
     let kind = thir::ExprKind::Index { array, index };
-    let (start, _) = builder.place_root(array);
-    // A known projection read needs no parent storage. A borrow still calls `make_place`.
-    if !matches!(
-        builder.body.exprs[start].kind,
-        thir::ExprKind::Constant(constant::Value::Aggregate(_))
-    ) || builder
-        .body
-        .constant_value(&kind, &builder.checker.tables.types)
-        .is_none()
-    {
-        builder.place_variable(start);
-    }
     thir::Expr { ty: element, kind }
 }
 

@@ -739,9 +739,9 @@ impl Lowering<'_> {
     /// `expression`, of an array or a slice: the borrow of the elements
     /// from the start, after stopping the program when an end is outside
     /// them or the ends are out of order. The checker rejected such ends
-    /// known at compile time for an array, so they get no check; a slice's
-    /// length is known only when the program runs, so each of its ends but
-    /// a start of 0 is checked. Its two words go at `to`.
+    /// known at compile time for an array, so they get no check. A slice
+    /// carries its length, so check each end except a start of 0 against
+    /// that length. Its two words go at `to`.
     pub(super) fn lower_slice(&mut self, expression: Id<thir::Expr>, to: mir::Place) -> Option<()> {
         let span = self.thir.exprs.span(expression);
         let thir::Expr {
@@ -761,7 +761,7 @@ impl Lowering<'_> {
         let Some(mutable) = self.types[ty].borrows() else {
             unreachable!("a slice's type is a slice")
         };
-        let mut place = self.place_of(array, false)?;
+        let mut place = self.place_of(array)?;
         let viewed = self.types.real(self.thir.exprs[array].ty);
         let mut lent = None;
         let (element, length) = match &self.types[viewed] {

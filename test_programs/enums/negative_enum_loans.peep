@@ -132,9 +132,9 @@ fn MovedWhileHeld() {
     Use(&r);
 }
 
-fn Local() -> Ref { //~ error[T0016]: a result holding references needs a parameter that holds one
+fn Local() -> Ref {
     let x = 1;
-    return Ref::Some::(&x);
+    return Ref::Some::(&x); //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
 }
 
 fn main() {}

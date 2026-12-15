@@ -36,7 +36,9 @@ pub fn convert(
         }
         // The only constant pointer is `none`, null as every pointer type.
         constant::Value::Null => return constant::Value::Null,
-        constant::Value::Bytes(_) | constant::Value::Aggregate(_) => {
+        constant::Value::Bytes(_)
+        | constant::Value::Aggregate(_)
+        | constant::Value::Reference(_) => {
             unreachable!("a numeric conversion does not take strings or aggregates")
         }
     };

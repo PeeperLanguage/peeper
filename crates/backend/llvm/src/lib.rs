@@ -45,7 +45,7 @@ pub struct Module<'p> {
     file: Arc<SourceFile>, // the module's own
     module: ModuleId,
     functions: String, // each `define`
-    strings: String,   // each string and function table constant's global
+    strings: String,   // each string's, constant's and function table's global
     /// The `declare` of each function called, by symbol; sorted, so the text
     /// is the same every run. Those the module defines are left out.
     declarations: BTreeMap<String, String>,
@@ -58,7 +58,7 @@ pub struct Module<'p> {
 #[derive(Default)]
 struct Written {
     strings: FxHashMap<Vec<u8>, usize>, // each string's number
-    tables: FxHashMap<String, usize>,   // each function table's number, by its constant
+    tables: FxHashMap<String, usize>,   // each function table's and constant's number, by its text
     functions: HashSet<String>,         // each `define`'s symbol
 }
 

@@ -1,8 +1,11 @@
-[T0016]: a `Shape` result needs a parameter to come from: a struct the function moves into it is gone once it returns
-   --> src/main.peep:16:17
+[T0036]: returns an interface holding a temporary value, which is gone once the function returns
+   --> src/main.peep:18:5
    |
-16 | fn escapes() -> Shape { //~ error[T0016]: a `Shape` result needs a parameter to come from: a struct the function moves into it is gone once it returns
-   |                 ^^^^^
+16 | fn escapes() -> Shape {
+17 |     let s: Shape = Square::{ side = 2 };
+   |                    -------------------- reference made here
+18 |     return s; //~ error[T0036]: returns an interface holding a temporary value, which is gone once the function returns
+   |     ^^^^^^^^
 
 [T0036]: returns an interface holding a temporary value, which is gone once the function returns
    --> src/main.peep:23:5
@@ -92,11 +95,12 @@
    |
    = help: a temporary lasts until its statement ends, or as long as the variable a `let` or `=` gives it to
 
-[T0016]: a result holding references needs a parameter that holds one
-   --> src/main.peep:88:14
+[T0036]: returns a reference into a temporary value, which is gone once the function returns
+   --> src/main.peep:89:5
    |
-88 | fn held() -> Holder { //~ error[T0016]: a result holding references needs a parameter that holds one
-   |              ^^^^^^
+88 | fn held() -> Holder {
+89 |     return Holder::{ shape = Square::{ side = 1 } }; //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0035]: cannot move a field out of its struct or tuple
    --> src/main.peep:94:13

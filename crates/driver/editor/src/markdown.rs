@@ -207,7 +207,7 @@ pub(crate) fn copy_signature(
                 semantic_types::ConstArgument::Value(semantic_types::CheckedConstant::Known(
                     constant,
                 )) => {
-                    let value = semantic_types::value_text(&constant.value, &types[constant.ty]);
+                    let value = semantic_types::value_text(&constant.value, types, constant.ty);
                     _ = write!(signature, "const {name}: {} = {value}", text(constant.ty));
                 }
                 // As `Types::argument_text` writes it: each copy gives it.
@@ -258,7 +258,7 @@ impl ConstantText {
     ) -> ConstantText {
         ConstantText {
             ty: model::program::type_text(modules, types, constant.ty),
-            value: semantic_types::value_text(&constant.value, &types[constant.ty]).to_string(),
+            value: semantic_types::value_text(&constant.value, types, constant.ty).to_string(),
         }
     }
 }

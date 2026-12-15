@@ -122,27 +122,31 @@ impl Lowering<'_> {
         span: Span,
     ) -> Option<mir::Terminator> {
         let value = match value {
-            Some(value)
-                if matches!(self.mir.signature.result, Some(mir::Passing::Memory { .. })) =>
-            {
-                let result = mir::Place {
-                    root: mir::Root::Result,
-                    steps: Box::default(),
-                };
-                self.lower_into(value, result)?;
-                None
-            }
-            Some(value) => match self.lower_expr(value)? {
-                Value::Register(operand) => Some(operand),
-                Value::Nothing => None,
-                Value::Memory(_) | Value::Moving(..) => {
-                    unreachable!("a value kept in memory is given there")
-                }
-            },
+            Some(value) => self.lower_result(value)?,
             None => None,
         };
         self.emit_scope_ends(0, span);
         Some(mir::Terminator::Return { value, span })
+    }
+
+    /// Computes `value`, what the body returns: in a register, given, or
+    /// where a result kept in memory goes.
+    pub(super) fn lower_result(&mut self, value: Id<thir::Expr>) -> Option<Option<mir::Operand>> {
+        if let Some(mir::Passing::Memory { .. }) = self.mir.signature.result {
+            let result = mir::Place {
+                root: mir::Root::Result,
+                steps: Box::default(),
+            };
+            self.lower_into(value, result)?;
+            return Some(None);
+        }
+        match self.lower_expr(value)? {
+            Value::Register(operand) => Some(Some(operand)),
+            Value::Nothing => Some(None),
+            Value::Memory(_) | Value::Moving(..) => {
+                unreachable!("a value kept in memory is given there")
+            }
+        }
     }
 
     #[deny(

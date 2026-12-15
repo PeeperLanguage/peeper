@@ -371,7 +371,10 @@ impl<'b> Holders<'b> {
             .map_or(&[][..], |summary| &summary.stores);
         (stores.iter())
             .map(|store| {
-                let pointer = self.argument_holder(arguments, store.into).index();
+                let pointer = self
+                    .argument_holder(arguments, store.into)
+                    .expect("a store cannot write through a read-only global")
+                    .index();
                 StoreBehindPointer {
                     reached: self.stored_through(held, pointer..pointer + 1, &[], None),
                     loans: self.passed_loans(held, arguments, store.loan),
@@ -493,9 +496,10 @@ impl<'b> Holders<'b> {
         arguments: &[mir::Operand],
         parameter: ParameterLoan,
     ) -> Vec<Id<Loan>> {
-        let passed = held
-            .loans(self.argument_holder(arguments, parameter.of))
-            .collect();
+        let Some(holder) = self.argument_holder(arguments, parameter.of) else {
+            return Vec::new();
+        };
+        let passed = held.loans(holder).collect();
         if parameter.pointee {
             self.pointee_loans(held, passed)
         } else {

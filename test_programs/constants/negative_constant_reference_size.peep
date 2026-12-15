@@ -1,0 +1,7 @@
+// The size limit counts Row once for each reference in the slice.
+const Row = [(0..60_000)...];
+const All: &[]&[60_000]i32 = &[&Row, &Row, &Row, &Row];
+//~ error[T0044]: this expression cannot be evaluated at compile time
+//~ label: aggregate constant exceeds the compile-time size or nesting limit
+
+fn main() {}

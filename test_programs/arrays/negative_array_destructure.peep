@@ -10,7 +10,7 @@ fn Literals(s: &[]i32) {
     let mixed = [1, true]; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
     let empty = []; //~ error[P0007]: `[]` has no values to give its type: write the type it is given, as `let values: [0]i32 = [];`
     let over: [2]i32 = [1, 2, 3]; //~ error[T0001]: `[2]i32` needs 2 values, found 3
-    let counted = [s...]; //~ error[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+    let counted = [s...]; //~ error[T0001]: a slice's type does not specify its length; give the array a type with its length
     let number = [5...]; //~ error[T0001]: `...` here spreads a range, an array or a slice, found `i32`
     let unknown = [none]; //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
     let held = [Nothing(), Nothing()]; //~ error[T0004]: this expression has no value to hold

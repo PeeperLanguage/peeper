@@ -83,8 +83,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let (start, decider) = self.place_root(place);
         let variable = match self.body.exprs[start].kind {
             ExprKind::Variable(variable) => variable,
-            // Behind a reference or pointer that a temporary holds.
-            ExprKind::Temporary { variable, .. } if decider.is_some() => variable,
+            // Behind a reference or pointer that a temporary or a constant holds.
+            _ if decider.is_some() => self.place_variable(start),
             _ => {
                 // The value is gone when the statement ends, so nothing could
                 // read what is written.

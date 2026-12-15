@@ -81,11 +81,14 @@ fn matches_more(rows: &[Vec<&pattern::Matches>], row: &[&pattern::Matches]) -> b
                             cases.insert(*place);
                             count = Some(*of as u128);
                         }
-                        pattern::Matches::Value { value, of } => {
+                        pattern::Matches::Value {
+                            value,
+                            of: Some(of),
+                        } => {
                             values.insert(value);
-                            count = *of;
+                            count = Some(*of);
                         }
-                        pattern::Matches::Every => {}
+                        pattern::Matches::Value { of: None, .. } | pattern::Matches::Every => {}
                     }
                 }
                 // The rows that take any value here match each value too: when
@@ -111,6 +114,21 @@ fn matches_more(rows: &[Vec<&pattern::Matches>], row: &[&pattern::Matches]) -> b
     })
 }
 
+/// A pattern must split by itself, even for NaN. Signed zeros match each
+/// other too, including inside a slice's elements.
+fn same_value(left: &constant::Value, right: &constant::Value) -> bool {
+    match (left, right) {
+        (constant::Value::Float(a), constant::Value::Float(b)) => {
+            a == b || f64::from_bits(*a) == f64::from_bits(*b)
+        }
+        (constant::Value::Reference(a), constant::Value::Reference(b)) => same_value(a, b),
+        (constant::Value::Aggregate(a), constant::Value::Aggregate(b)) => {
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| same_value(a, b))
+        }
+        _ => left == right,
+    }
+}
+
 /// `row` with its first pattern split by `split`: in its place, what that
 /// pattern matches inside it; `None` when it matches none of it.
 fn split_row<'m>(
@@ -129,7 +147,7 @@ fn split_row<'m>(
             vec![&**payload]
         }
         (pattern::Matches::Value { value, .. }, Split::Value(split)) => {
-            if value != *split {
+            if !same_value(value, split) {
                 return None;
             }
             Vec::new()

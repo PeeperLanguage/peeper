@@ -1,0 +1,189 @@
+//@ run
+//@ target: i686-linux
+
+import "run_i686_constant_references:data";
+
+// A constant's data is kept for the whole run, so a constant may hold
+// references to it, and a function may return them.
+struct Point { x: i32, y: i32 }
+struct Item { value: i32, next: ?&Point }
+struct Mixed { small: u8, wide: i64, name: &str, at: &Point, half: f32, odd: i200 }
+
+const Five: &i32 = &5;
+const Limit: i32 = 7;
+const SameLimit: &i32 = &Limit;
+const Twice: &&i32 = &Five;
+const Primes: &[]i32 = &[2, 3, 5, 7];
+const Middle: &[]i32 = &Primes[1..3];
+const Nothing: [0]i32 = [];
+const Empty: &[]i32 = &Nothing;
+const Names: &[]&str = &["add", "sub"];
+const Rows: &[]&[]i32 = &[&[1], &[2, 3], Primes];
+const Origin: Point = .{ x = 1, y = 2 };
+const AtY: &i32 = &Origin.y;
+const Last: Item = .{ value = 3, next = none };
+const Items: &[]Item = &[.{ value = 1, next = &Origin }, Last];
+const Everything: &Mixed = &Mixed::{
+    small = 200,
+    wide = -9_000_000_000,
+    name = "mixed",
+    at = &Origin,
+    half = 0.5,
+    odd = -3,
+};
+
+fn Squares() -> [4]i32 {
+    let mut all = [0, 0, 0, 0];
+    for i in 0..4 {
+        all[i] = i * i;
+    }
+    return all;
+}
+
+const Table: &[]i32 = &Squares();
+
+fn First(values: &[]i32) -> &i32 {
+    return &values[0];
+}
+
+const FirstPrime: &i32 = First(Primes);
+
+fn Pass(value: &i32) -> &i32 {
+    return value;
+}
+
+fn Set(slot: &mut &i32, value: &i32) {
+    slot.* = value;
+}
+
+const Passed: &i32 = Pass(Five);
+const Copy: [2]i32 = [Middle...];
+
+const Yes: &bool = &true;
+const No: &bool = &false;
+
+fn Flag(value: &&bool) -> i32 {
+    return match value { Yes => 1, No => 0 };
+}
+
+// Nothing is passed in, so each of these can only give a constant's data.
+fn Whole() -> &[]i32 {
+    return Primes;
+}
+
+fn Named() -> &i32 {
+    return &Limit;
+}
+
+fn Part(index: i32) -> &i32 {
+    return &Squared[index];
+}
+
+const Squared: [4]i32 = Squares();
+const Some: ?i32 = 6;
+const Word: &str = "word";
+
+fn SomeAt() -> &?i32 {
+    return &Some;
+}
+
+fn WordAt() -> &&str {
+    return &Word;
+}
+
+fn Made(odd: bool) -> data::Group {
+    if odd {
+        return data::Groups[1];
+    }
+    return .{ Name = "made", Values = &Squared };
+}
+
+fn Taken(index: i32) -> data::Group {
+    return data::Groups[index];
+}
+
+fn Chosen(index: i32) -> &data::Group {
+    return &data::Groups[index];
+}
+
+fn Through<T>(value: T) -> &i32 {
+    return Named();
+}
+
+fn Point::X(&self) -> &i32 {
+    return &self.x;
+}
+
+fn OriginX() -> &i32 {
+    return Origin.X();
+}
+
+iface Tagged {
+    fn Tag(self) -> &str,
+    fn Codes(self) -> &[]i32
+}
+
+struct Plain { id: i32 }
+
+fn Plain::Tag(self) -> &str {
+    return "plain";
+}
+
+fn Plain::Codes(self) -> &[]i32 {
+    return Primes;
+}
+
+fn Count(tagged: Tagged) -> usize {
+    return tagged.Codes().len;
+}
+
+fn Sum(values: &[]i32) -> i32 {
+    let mut total = 0;
+    for value in values {
+        total += value.*;
+    }
+    return total;
+}
+
+// Data read while compiling, through every kind of reference.
+const Total: i32 = Sum(Primes) + Five.* + Rows[1][1] + data::Groups[1].Values[2];
+const Size: usize = Middle.len;
+
+fn main() {
+    println(Five.*, SameLimit.*, Twice.*.*, AtY.*, FirstPrime.*);
+    println(Primes.len, Sum(Primes), Middle.len, Middle[0], Middle[1], Empty.len);
+    println(Names[0], Names[1], Rows.len, Rows[0][0], Rows[1][1], Rows[2].len);
+    println(Everything.small, Everything.wide, Everything.name, Everything.at.y);
+    println(Everything.half, Everything.odd, Table[3], Total, Size);
+
+    for item in Items {
+        let next = item.next orelse &Point::{ x = -1, y = -1 };
+        println(item.value, next.y);
+    }
+
+    for group in &data::Groups {
+        print(group.Name, Sum(group.Values), "");
+    }
+    println(data::Limit.*);
+
+    println(Sum(Whole()), Named().*, Part(3).*, Through("x").*, OriginX().*);
+    println(Made(false).Name, Sum(Made(false).Values), Made(true).Name, Taken(1).Name, Chosen(0).Name);
+    println(Count(Plain::{ id = 1 }), SomeAt().* orelse 0, WordAt().*);
+
+    // A reference to a constant outlives the block and the loop it is made in.
+    let mut kept = &Limit;
+    for i in 0..4 {
+        kept = &Squared[i];
+    }
+    println(kept.*);
+
+    // Each `&mut` gets its own copy; the constant never changes.
+    let changed = &mut Squared[1];
+    changed.* = 90;
+    println(changed.*, Squared[1]);
+    println(Five == &5, Primes[0] == 2);
+
+    let mut picked = Passed;
+    Set(&mut picked, data::Limit);
+    println(Passed.*, picked.*, Pass(Five).*, Copy[1], Flag(&Yes), Flag(&No));
+}

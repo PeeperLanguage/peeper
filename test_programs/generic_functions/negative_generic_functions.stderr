@@ -128,11 +128,11 @@
 88 |     let full: [2]i32 = [1, 2, 3, value...]; //~ error[T0001]: `[2]i32` needs 2 values, found at least 3
    |                        ^^^^^^^^^^^^^^^^^^^
 
-[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+[T0001]: a slice's type does not specify its length; give the array a type with its length
    --> src/main.peep:89:18
    |
 88 |     let full: [2]i32 = [1, 2, 3, value...]; //~ error[T0001]: `[2]i32` needs 2 values, found at least 3
-89 |     let mixed = [elements..., value...]; //~ error[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+89 |     let mixed = [elements..., value...]; //~ error[T0001]: a slice's type does not specify its length; give the array a type with its length
    |                  ^^^^^^^^^^^
 
 [P0005]: an `extern` function takes no type or `const` parameter: C gives one function for every call

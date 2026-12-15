@@ -1,9 +1,9 @@
-[T0016]: a reference or slice result needs a reference or slice parameter to borrow from
-  --> src/main.peep:4:23
+[T0036]: returns a reference into `n`, which is gone once the function returns
+  --> src/main.peep:5:5
   |
-3 | // What `in` and a reference result may not say: one error per function.
-4 | fn Nothing(n: i32) -> &i32 { //~ error[T0016]: a reference or slice result needs a reference or slice parameter to borrow from
-  |                       ^^^^
+4 | fn Nothing(n: i32) -> &i32 {
+5 |     return &n; //~ error[T0036]: returns a reference into `n`, which is gone once the function returns
+  |     ^^^^^^^^^
 
 [T0016]: a `&mut` reference or slice result needs a `&mut` reference or slice parameter to borrow from
   --> src/main.peep:8:32

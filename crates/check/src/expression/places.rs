@@ -253,7 +253,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
             _ => target,
         };
-        // Lowering takes a place only from a variable or a temporary.
         self.make_place(reference);
         Expr {
             ty,

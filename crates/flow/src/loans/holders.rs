@@ -107,6 +107,9 @@ pub(super) struct Holders<'b> {
     /// By slot, the borrows of places through a pointer in it (`&mut r.*`),
     /// whose loans a write to that pointer ends.
     pub(super) borrows_through: Vec<Vec<Id<mir::Instruction>>>,
+    /// Slots with a `Dead` anywhere in the body. A constant's outer
+    /// temporaries survive until its result has been read.
+    pub(super) ended: Bits<mir::Slot>,
 }
 
 /// What a holder belongs to: the section of the numbering it is in.
@@ -139,7 +142,11 @@ impl<'b> Holders<'b> {
             holder_count += body.slots[slot].holders.len();
             holder_starts.push(holder_count);
         }
+        let mut ended = Bits::new(body.slots.len());
         for id in body.instructions.ids() {
+            if let mir::InstructionKind::Dead(slot) = body.instructions[id].kind {
+                ended.set(slot);
+            }
             let gives_pointer = body.class_of(mir::Operand::Value(id)) == Some(mir::Class::Pointer);
             let holds = matches!(
                 body.instructions[id].kind,
@@ -172,6 +179,7 @@ impl<'b> Holders<'b> {
             borrows,
             holder_starts,
             borrows_through,
+            ended,
         }
     }
 
@@ -302,13 +310,17 @@ impl<'b> Holders<'b> {
         }
     }
 
-    /// The holder a call with `arguments` passes as the parameter holder `of`.
+    /// The holder a call passes as `of`. A global passes no caller loan.
     pub(super) fn argument_holder(
         &self,
         arguments: &[mir::Operand],
         of: ParameterHolder,
-    ) -> Id<Holder> {
-        let holders = self.argument_holders(arguments[of.position as usize]);
+    ) -> Option<Id<Holder>> {
+        let argument = arguments[of.position as usize];
+        if matches!(argument, mir::Operand::Global(_)) {
+            return None;
+        }
+        let holders = self.argument_holders(argument);
         // The argument has the parameter's type, so its holders are the
         // parameter's, in order.
         let holder = holders.start + of.holder as usize;
@@ -316,7 +328,7 @@ impl<'b> Holders<'b> {
             holder < holders.end,
             "an argument has its parameter's holders"
         );
-        Id::from_index(holder)
+        Some(Id::from_index(holder))
     }
 
     /// The holders a call's argument passes: a register's, or those of the
@@ -364,9 +376,9 @@ impl<'b> Holders<'b> {
         let stored = summary.stores.iter().map(|store| &store.loan);
         (summary.result.iter().chain(stored))
             .filter(|loan| !loan.pointee)
-            .map(|loan| {
-                let holder = self.argument_holder(arguments, loan.of).index();
-                holder..holder + 1
+            .filter_map(|loan| {
+                let holder = self.argument_holder(arguments, loan.of)?.index();
+                Some(holder..holder + 1)
             })
             .collect()
     }

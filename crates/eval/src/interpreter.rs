@@ -103,23 +103,28 @@ pub enum ConstantShape {
         payload_offset: u64,
         payloads: Box<[Option<ConstantShape>]>,
     },
+    /// The address of a value of `size` bytes.
+    Reference {
+        target: Box<ConstantShape>,
+        size: u64,
+    },
+    /// The address, then the count, of elements `stride` bytes apart.
+    Slice {
+        element: Box<ConstantShape>,
+        stride: u64,
+    },
 }
 
 impl ConstantShape {
     /// Budget the expanded fixed-size payload without walking every array
-    /// element. String bytes are charged when their length is known.
+    /// element. String bytes and a slice's elements are charged when their
+    /// length is known.
     fn fixed_payload_cost(&self, depth: usize, limit: usize) -> Option<usize> {
         let limit = limit.checked_sub(constant::AGGREGATE_VALUE_COST)?;
         let extra = match self {
             ConstantShape::Array {
                 length, element, ..
-            } => {
-                let depth = depth.checked_sub(1)?;
-                match usize::try_from(*length).ok()? {
-                    0 => 0,
-                    length => element.fixed_payload_cost(depth, limit / length)? * length,
-                }
-            }
+            } => element.elements_cost(*length, depth.checked_sub(1)?, limit)?,
             ConstantShape::Record(fields) => {
                 let depth = depth.checked_sub(1)?;
                 let mut remaining = limit;
@@ -139,11 +144,22 @@ impl ConstantShape {
                 }
                 tag + largest
             }
+            ConstantShape::Reference { target, .. } => {
+                target.fixed_payload_cost(depth.checked_sub(1)?, limit)?
+            }
             // `Limbs::as_slice` includes both inline limbs even for narrow integers.
             ConstantShape::Integer(width) => width.div_ceil(64).max(2) as usize * size_of::<u64>(),
             _ => 0,
         };
         (extra <= limit).then_some(constant::AGGREGATE_VALUE_COST + extra)
+    }
+
+    /// An array or slice needs one payload per element, even at zero stride.
+    fn elements_cost(&self, length: u64, depth: usize, limit: usize) -> Option<usize> {
+        match usize::try_from(length).ok()? {
+            0 => Some(0),
+            count => Some(self.fixed_payload_cost(depth, limit / count)? * count),
+        }
     }
 }
 
@@ -266,7 +282,11 @@ pub fn run_function<'b>(
     let mut remaining = usize::MAX;
     if matches!(
         result,
-        ConstantShape::Array { .. } | ConstantShape::Record(_) | ConstantShape::Variants { .. }
+        ConstantShape::Array { .. }
+            | ConstantShape::Record(_)
+            | ConstantShape::Variants { .. }
+            | ConstantShape::Reference { .. }
+            | ConstantShape::Slice { .. }
     ) {
         // The payload budget counts the children, not the root node.
         let limit = constant::AGGREGATE_BUDGET + constant::AGGREGATE_VALUE_COST;
@@ -454,19 +474,33 @@ impl<'b, 'f> Interpreter<'b, 'f> {
             })
             .collect();
         let pointer = self.target.pointer_bytes() as usize;
-        let globals = (body.globals.iter())
-            .map(|global| match global {
+        let place = |bytes: &mut [u8], offset: usize, address: u64| {
+            bytes[offset..][..pointer].copy_from_slice(&address.to_le_bytes()[..pointer]);
+        };
+        let mut globals = Vec::with_capacity(body.globals.len());
+        for global in &body.globals {
+            let address = match global {
                 Global::Bytes(bytes) => self.memory.string_address(bytes),
+                Global::Data {
+                    bytes, addresses, ..
+                } => {
+                    let mut bytes = bytes.clone();
+                    for &(offset, pointed) in addresses {
+                        place(&mut bytes, offset as usize, globals[pointed as usize]);
+                    }
+                    self.memory.string_address(&bytes)
+                }
                 Global::Functions(functions) => {
-                    let mut addresses = Vec::with_capacity(functions.len() * pointer);
-                    for &(function, _) in functions {
+                    let mut addresses = vec![0; functions.len() * pointer];
+                    for (index, &(function, _)) in functions.iter().enumerate() {
                         let address = self.function_address(function);
-                        addresses.extend_from_slice(&address.to_le_bytes()[..pointer]);
+                        place(&mut addresses, index * pointer, address);
                     }
                     self.memory.string_address(&addresses)
                 }
-            })
-            .collect();
+            };
+            globals.push(address);
+        }
         Layout {
             slots,
             size,
@@ -685,13 +719,14 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         let first_register = self.first_register;
         self.first_register = frame.caller_first_register;
         self.first_value = frame.caller_first_value;
+        // The first call's memory stays: a constant may refer to it.
+        let Some(result) = frame.result else {
+            return Some(value);
+        };
         for start in frame.slots.iter().flatten() {
             self.memory.close_block(start.get());
         }
         self.memory.leave_call(frame.start);
-        let Some(result) = frame.result else {
-            return Some(value);
-        };
         self.registers.truncate(first_register);
         if let Some(mut value) = value {
             // A wide value moves to the caller's register, as the callee's
@@ -755,8 +790,8 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         Ok(start)
     }
 
-    /// Extract an owned payload; only strings can follow a pointer, and
-    /// their bytes, not their addresses, become part of the constant.
+    /// Extract an owned payload: what an address points to, not the address,
+    /// becomes part of the constant.
     fn constant_of(
         &self,
         shape: &ConstantShape,
@@ -818,13 +853,26 @@ impl<'b, 'f> Interpreter<'b, 'f> {
                 length,
                 stride,
                 element,
-            } => {
-                let mut values = Vec::with_capacity(*length as usize);
-                for index in 0..*length {
-                    let offset = index.checked_mul(*stride).ok_or(INVALID_ACCESS)?;
-                    values.push(self.constant_of(element, location.offset(offset)?, remaining)?);
-                }
-                return Ok(constant::Value::Aggregate(values.into()));
+            } => return self.constant_elements(element, *length, *stride, location, remaining),
+            ConstantShape::Reference { target, size } => {
+                let address = location.bits(Class::Pointer, pointer)? as u64;
+                let pointed = self.memory.bytes(address, *size).ok_or(INVALID_ACCESS)?;
+                let pointed = ConstantLocation::Memory(pointed);
+                let value = self.constant_of(target, pointed, remaining)?;
+                return Ok(constant::Value::Reference(value.into()));
+            }
+            ConstantShape::Slice { element, stride } => {
+                let address = location.bits(Class::Pointer, pointer)? as u64;
+                let length = location.offset(pointer)?.bits(Class::Pointer, pointer)? as u64;
+                *remaining -= element
+                    .elements_cost(length, constant::MAX_AGGREGATE_DEPTH, *remaining)
+                    .ok_or(AGGREGATE_LIMIT)?;
+                let size = length.checked_mul(*stride).ok_or(INVALID_ACCESS)?;
+                let elements = self.memory.bytes(address, size).ok_or(INVALID_ACCESS)?;
+                let elements = ConstantLocation::Memory(elements);
+                let value =
+                    self.constant_elements(element, length, *stride, elements, remaining)?;
+                return Ok(constant::Value::Reference(value.into()));
             }
             ConstantShape::Record(fields) => {
                 let mut values = Vec::with_capacity(fields.len());
@@ -856,6 +904,25 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         };
         *remaining = remaining.checked_sub(text.len()).ok_or(AGGREGATE_LIMIT)?;
         Ok(constant::Value::Bytes(text.into()))
+    }
+
+    /// The `length` values of the shape `element`, `stride` bytes apart, from
+    /// `location` on (`constant_of`).
+    fn constant_elements(
+        &self,
+        element: &ConstantShape,
+        length: u64,
+        stride: u64,
+        location: ConstantLocation<'_>,
+        remaining: &mut usize,
+    ) -> Result<constant::Value, &'static str> {
+        let count = usize::try_from(length).expect("elements_cost checked the count");
+        let mut values = Vec::with_capacity(count);
+        for index in 0..length {
+            let offset = index.checked_mul(stride).ok_or(INVALID_ACCESS)?;
+            values.push(self.constant_of(element, location.offset(offset)?, remaining)?);
+        }
+        Ok(constant::Value::Aggregate(values.into()))
     }
 }
 

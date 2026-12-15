@@ -62,12 +62,19 @@ impl Module<'_> {
             body,
         } = defined;
         let symbol = &symbols[copy];
-        let globals = (body.globals.iter())
-            .map(|global| match global {
+        let mut globals = Vec::with_capacity(body.globals.len());
+        for global in &body.globals {
+            let name = match global {
                 mir::Global::Bytes(bytes) => self.add_string(bytes),
+                mir::Global::Data {
+                    bytes,
+                    align,
+                    addresses,
+                } => self.add_data(bytes, *align, addresses, &globals),
                 mir::Global::Functions(entries) => self.add_table(entries, symbols),
-            })
-            .collect();
+            };
+            globals.push(name);
+        }
         let (subprogram, scopes) = self
             .add_debug_info(*declared_at, map, symbol, shown_name, body, debug_types)
             .unzip();
@@ -167,6 +174,44 @@ impl Module<'_> {
             _ = write!(constant, "{separator}ptr {callee}");
         }
         constant.push(']');
+        self.add_constant(constant)
+    }
+
+    /// The global holding `bytes`, aligned to `align`, with the address of
+    /// one of `globals` at each offset in `addresses`.
+    fn add_data(
+        &mut self,
+        bytes: &[u8],
+        align: u64,
+        addresses: &[(u64, u32)],
+        globals: &[String],
+    ) -> String {
+        let pointer_bytes = self.target.pointer_bytes() as usize;
+        let mut types = Vec::with_capacity(2 * addresses.len() + 1);
+        let mut values = Vec::with_capacity(2 * addresses.len() + 1);
+        let mut start = 0;
+        let ends = (addresses.iter().map(|&(offset, _)| offset as usize)).chain([bytes.len()]);
+        for (index, end) in ends.enumerate() {
+            let part = &bytes[start..end];
+            types.push(format!("[{} x i8]", part.len()));
+            values.push(format!("[{} x i8] c{}", part.len(), text::quoted(part)));
+            if let Some(&(_, pointed)) = addresses.get(index) {
+                types.push("ptr".to_owned());
+                values.push(format!("ptr {}", globals[pointed as usize]));
+            }
+            start = end + pointer_bytes;
+        }
+        // Packed: the bytes hold their own padding.
+        self.add_constant(format!(
+            "<{{ {} }}> <{{ {} }}>, align {align}",
+            types.join(", "),
+            values.join(", ")
+        ))
+    }
+
+    /// The global holding `constant`, LLVM's text of a type and a value of
+    /// it, written once per module.
+    fn add_constant(&mut self, constant: String) -> String {
         let count = self.written.tables.len();
         let id = *self
             .written

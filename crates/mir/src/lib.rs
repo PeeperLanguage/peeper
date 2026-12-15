@@ -284,6 +284,14 @@ impl DebugTypes {
 #[derive(Clone, Debug)]
 pub enum Global {
     Bytes(Box<[u8]>),
+    /// A value's bytes, as it is laid out, aligned to `align`. Each pointer
+    /// in them is zeros, its offset in `addresses`, in order, with the index
+    /// of the global it points to, one before this.
+    Data {
+        bytes: Box<[u8]>,
+        align: u64,
+        addresses: Box<[(u64, u32)]>,
+    },
     /// A table of function addresses, in order, each with how it is called:
     /// a module may hold a table of functions it never calls.
     Functions(Box<[(DeclarationCopy, Signature)]>),
@@ -1031,7 +1039,7 @@ impl Body {
             });
         let tabled = (self.globals.iter()).flat_map(|global| match global {
             Global::Functions(entries) => &entries[..],
-            Global::Bytes(_) => &[],
+            Global::Bytes(_) | Global::Data { .. } => &[],
         });
         called.chain(tabled.map(|&(function, _)| function))
     }
@@ -1118,6 +1126,15 @@ impl Body {
             _ = write!(printer.out, "  global {index} = ");
             match global {
                 Global::Bytes(bytes) => _ = writeln!(printer.out, "\"{}\"", bytes.escape_ascii()),
+                Global::Data {
+                    bytes, addresses, ..
+                } => {
+                    _ = write!(printer.out, "data \"{}\"", bytes.escape_ascii());
+                    for (offset, pointed) in addresses {
+                        _ = write!(printer.out, ", at {offset} global {pointed}");
+                    }
+                    printer.out.push('\n');
+                }
                 Global::Functions(entries) => {
                     let names: Vec<String> =
                         entries.iter().map(|&(copy, _)| name_of(copy)).collect();

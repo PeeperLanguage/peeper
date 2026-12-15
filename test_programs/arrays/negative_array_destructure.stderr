@@ -23,17 +23,17 @@
 12 |     let over: [2]i32 = [1, 2, 3]; //~ error[T0001]: `[2]i32` needs 2 values, found 3
    |                        ^^^^^^^^^
 
-[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+[T0001]: a slice's type does not specify its length; give the array a type with its length
    --> src/main.peep:13:20
    |
 12 |     let over: [2]i32 = [1, 2, 3]; //~ error[T0001]: `[2]i32` needs 2 values, found 3
-13 |     let counted = [s...]; //~ error[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+13 |     let counted = [s...]; //~ error[T0001]: a slice's type does not specify its length; give the array a type with its length
    |                    ^^^^
 
 [T0001]: `...` here spreads a range, an array or a slice, found `i32`
    --> src/main.peep:14:19
    |
-13 |     let counted = [s...]; //~ error[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+13 |     let counted = [s...]; //~ error[T0001]: a slice's type does not specify its length; give the array a type with its length
 14 |     let number = [5...]; //~ error[T0001]: `...` here spreads a range, an array or a slice, found `i32`
    |                   ^
 

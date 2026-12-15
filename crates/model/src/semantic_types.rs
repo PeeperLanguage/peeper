@@ -93,7 +93,7 @@ pub enum Type {
     /// this type stands for the reference.
     Str,
     /// `origins`: the positions of the parameters a returned reference may
-    /// point into, in order; empty when the result holds no reference.
+    /// point into, in order. A result borrowing only constants has none.
     /// `variadic`: the last parameter, a slice, takes all the arguments past
     /// the others.
     Function {
@@ -166,16 +166,14 @@ pub enum Type {
     Range {
         element: TypeId,
     },
-    /// `&T`, or `&mut T` when `mutable`: a view of a `target` value held
-    /// elsewhere, never itself a reference.
+    /// `&T`, or `&mut T` when `mutable`, views a `target` value held elsewhere.
     Reference {
         mutable: bool,
         target: TypeId,
     },
-    /// `&[]T`, or `&mut []T` when `mutable`: a view of some `element`
-    /// values held elsewhere, one after another, with how many there are
-    /// known only when the program runs. The loan rules hold for it as for
-    /// a reference (`Type::borrows`).
+    /// `&[]T`, or `&mut []T` when `mutable`, views consecutive `element`
+    /// values and carries their count. The same loan rules apply as for a
+    /// reference (`Type::borrows`).
     Slice {
         mutable: bool,
         element: TypeId,
@@ -244,10 +242,8 @@ impl Type {
     )]
     pub fn borrows(&self) -> Option<bool> {
         // shortcut: `&str` and `&cstr` hold no loan, as each is a literal's
-        // (which borrows nothing) or C's (which Peeper cannot see); make them
-        // loan holders when one can view memory that ends, with a way for a
-        // literal's to be returned with no parameter, which a loan holder's
-        // cannot be today.
+        // (which borrows nothing) or C's (which Peeper cannot see). Make them
+        // loan holders when one can view memory that ends.
         match *self {
             Type::Reference { mutable, .. }
             | Type::Slice { mutable, .. }
@@ -278,9 +274,8 @@ impl Type {
         }
     }
 
-    /// The element type of an array or a slice, with its length when known
-    /// now: a slice's is known only when the program runs, and an array's
-    /// may be each copy's.
+    /// The element type of an array or a slice, with its length when the
+    /// type gives it. Each copy may decide an array's length.
     pub fn elements(&self) -> Option<(TypeId, Option<u64>)> {
         match self {
             Type::Array {
@@ -491,7 +486,7 @@ impl Types {
     fn value_text<'v>(&'v self, value: &'v CheckedConstant) -> impl Display + 'v {
         fmt::from_fn(move |out| match value {
             CheckedConstant::Known(Constant { ty, value }) => {
-                write!(out, "{}", value_text(value, &self[*ty]))
+                write!(out, "{}", value_text(value, self, *ty))
             }
             CheckedConstant::PerCopy(_) => out.write_str("_"),
         })
@@ -1297,12 +1292,21 @@ pub enum CheckedConstant {
 /// (`integer_text`); a float as the shortest text that reads back as it, in
 /// its own precision when it holds an `f32` exactly (a value that does not
 /// shows in full); a `&str` as a `"..."` literal, a `&cstr` as `c"..."`; `none` for the null
-/// address.
-pub fn value_text<'v>(value: &'v constant::Value, ty: &'v Type) -> impl Display + 'v {
-    fmt::from_fn(move |out| match (value, ty) {
+/// address; a reference as `&` and what it refers to.
+pub fn value_text<'v>(
+    value: &'v constant::Value,
+    types: &'v Types,
+    ty: TypeId,
+) -> impl Display + 'v {
+    fmt::from_fn(move |out| match (value, &types[ty]) {
         (constant::Value::Bool(value), _) => write!(out, "{value}"),
         (constant::Value::Null, _) => out.write_str("none"),
         (constant::Value::Aggregate(parts), _) => write!(out, "<{} values>", parts.len()),
+        (constant::Value::Reference(pointed), viewed) => {
+            // A slice's elements are values of no type of their own.
+            let pointed_type = viewed.pointee().unwrap_or(ty);
+            write!(out, "&{}", value_text(pointed, types, pointed_type))
+        }
         (constant::Value::Bytes(bytes), Type::Str) => write!(out, "\"{}\"", bytes.escape_ascii()),
         (constant::Value::Bytes(bytes), _) => write!(out, "c\"{}\"", bytes.escape_ascii()),
         (constant::Value::Float(bits), Type::Float(Float::F32))

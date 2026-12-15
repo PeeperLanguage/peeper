@@ -89,4 +89,17 @@ fn NegativeZero(f: f64) {
     }
 }
 
+const One: &[]f64 = &[0.0];
+const Two: &[]f64 = &[0.0, 0.0];
+const Negative: &[]f64 = &[-0.0];
+
+fn SliceValues(values: &[]f64) {
+    match values {
+        One => {}
+        Two => {}
+        Negative => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        _ => {}
+    }
+}
+
 fn main() {}

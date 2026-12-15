@@ -453,7 +453,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     let reference = self.body.exprs[spread].clone();
                     self.body.exprs[spread] = self.reborrow(reference, span, shared);
                 }
-                let reason = "a slice has a length known only when the program runs";
+                let reason = "a slice's type does not specify its length";
                 return Some((spread, EntryCount::later(entry, reason)));
             }
             Type::Range { element: from, .. } if gives(from) => {}

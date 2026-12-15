@@ -156,6 +156,16 @@ const [deep] = published(recursion.messages)[uri("src/deep.peep")];
 assert.equal(deep.code, "T0044");
 assert.equal(deep.relatedInformation[0].message, "this went 100000 calls deep");
 
+// Zero-sized elements fit in memory even when their count exceeds wasm32's usize.
+let rows = "fn Rows() -> [6442450944][0]i32 { let a0: [3][0]i32 = [[], [], []];\n";
+for (let i = 0; i < 31; i++) {
+    rows += `let a${i + 1} = [a${i}..., a${i}...];\n`;
+}
+rows += "return a31; }\nconst Huge: &[][0]i32 = &Rows();\n";
+const [huge] = published(open("src/rows.peep", rows).messages)[uri("src/rows.peep")];
+assert.equal(huge.code, "T0044");
+assert.equal(huge.relatedInformation[0].message, "aggregate constant exceeds the compile-time size or nesting limit");
+
 // Hover and go to definition: a call's copy, and a name in another file.
 const hover = request("textDocument/hover", at("src/main.peep", 5, 23)).answer.result;
 assert.match(hover.contents.value, /fn Value\(\) -> i32/);

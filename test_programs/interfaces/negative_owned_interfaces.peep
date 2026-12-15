@@ -13,9 +13,9 @@ fn Square::area(&self) -> i32 { return self.side * self.side; }
 fn Square::grow(&mut self, by: i32) { self.side = self.side + by; }
 fn Square::retire(self) -> i32 { return self.side; }
 
-fn escapes() -> Shape { //~ error[T0016]: a `Shape` result needs a parameter to come from: a struct the function moves into it is gone once it returns
+fn escapes() -> Shape {
     let s: Shape = Square::{ side = 2 };
-    return s;
+    return s; //~ error[T0036]: returns an interface holding a temporary value, which is gone once the function returns
 }
 
 fn replaced(given: Shape) -> Shape {
@@ -85,8 +85,8 @@ fn overwritten() {
 // any loan.
 struct Holder { shape: Shape }
 
-fn held() -> Holder { //~ error[T0016]: a result holding references needs a parameter that holds one
-    return Holder::{ shape = Square::{ side = 1 } };
+fn held() -> Holder {
+    return Holder::{ shape = Square::{ side = 1 } }; //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
 }
 
 fn field_moved_out() {

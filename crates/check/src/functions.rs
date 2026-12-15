@@ -337,7 +337,7 @@ impl Checker<'_, '_> {
             .map_or(semantic_types::TypeId::VOID, |result| {
                 self.resolve_signature_type(result, kind.c_types)
             });
-        let Some(origins) = self.result_origins(&signature, &parameters, result) else {
+        let Some(origins) = self.result_origins(&signature, &parameters, result, kind) else {
             return semantic_types::TypeId::INVALID;
         };
         let constraints_hold = !check_constraints
@@ -364,13 +364,15 @@ impl Checker<'_, '_> {
 
     /// The positions of the parameters a `result` of `signature` holding
     /// references may point into, in order: those `in` names, else every
-    /// parameter that holds one (every `&mut` one for a `&mut` result).
-    /// `None` when an error was reported.
+    /// parameter that holds one (every `&mut` one for a `&mut` result). With
+    /// none, what it points to is a constant's data, which each body is
+    /// checked for; C's is not. `None` when an error was reported.
     fn result_origins(
         &mut self,
         signature: &ast::Signature,
         parameters: &[semantic_types::TypeId],
         result: semantic_types::TypeId,
+        kind: &FunctionKind,
     ) -> Option<Box<[u32]>> {
         let tree = &self.module().ast;
         let file = &tree.file;
@@ -464,22 +466,13 @@ impl Checker<'_, '_> {
                 })
                 .map(|position| position as u32)
                 .collect();
-            if origins.is_empty() {
-                let kind = if mutable {
+            if origins.is_empty() && (mutable || kind.c_types) {
+                let what = if mutable {
                     "`&mut` reference or slice"
                 } else {
                     "reference or slice"
                 };
-                let message = if self.tables.types[result].borrows().is_some() {
-                    format!("a {kind} result needs a {kind} parameter to borrow from")
-                } else if self.is_interface(result) {
-                    let ty = self.type_text(result);
-                    format!(
-                        "a `{ty}` result needs a parameter to come from: a struct the function moves into it is gone once it returns"
-                    )
-                } else {
-                    "a result holding references needs a parameter that holds one".to_owned()
-                };
+                let message = format!("a {what} result needs a {what} parameter to borrow from");
                 let result = signature.result.expect("a reference result is written");
                 self.error(
                     diagnostics::INVALID_RETURN,

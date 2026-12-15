@@ -95,11 +95,12 @@
    |
 79 |     let m = &muts[0].*; //~ error[T0035]: cannot move an element out of its array
 
-[T0016]: a result holding references needs a parameter that holds one
-   --> src/main.peep:83:22
+[T0036]: returns a reference into `a`, which is gone once the function returns
+   --> src/main.peep:85:5
    |
-83 | fn ReturnsLocal() -> [1]&i32 { //~ error[T0016]: a result holding references needs a parameter that holds one
-   |                      ^^^^^^^
+84 |     let a = 1;
+85 |     return [&a]; //~ error[T0036]: returns a reference into `a`, which is gone once the function returns
+   |     ^^^^^^^^^^^
 
 [T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
    --> src/main.peep:90:38

@@ -265,8 +265,8 @@ pub enum ExprKind {
     Dereference(Id<Expr>),
     /// `&place` or `&mut place`, as its reference or slice type says, and a
     /// `&mut` or `&mut []` variable passed to a call (lent again, not moved);
-    /// the place is a `Variable`, a `Temporary`, a `Dereference`, or a `Field`
-    /// or `Index` of a place. As a slice, the place is an array, whose elements it views,
+    /// the place is a `Variable`, a `Temporary`, a `Dereference`, a `Constant`,
+    /// whose data lasts for the whole run, or a `Field` or `Index` of a place. As a slice, the place is an array, whose elements it views,
     /// or a slice, whose elements it lends again.
     Borrow(Id<Expr>),
     /// `@place` as a raw pointer, which no loan follows. The address keeps
@@ -283,7 +283,7 @@ pub enum ExprKind {
     },
     /// `value`, stored into the hidden `variable` where it is computed, so
     /// a place starts there: a value not in a variable (a call's result, a
-    /// literal) that is lent, indexed or gone through. The variable ends
+    /// literal, a constant's copy to change) that is lent, indexed or gone through. The variable ends
     /// as its `Variable::kept_by` says.
     Temporary {
         variable: Id<Variable>,
@@ -884,7 +884,7 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
         let Expr { ty, kind } = &self.body.exprs[expr];
         match kind {
             ExprKind::Constant(value) => {
-                _ = write!(self.out, "{}", value_text(value, &self.types[*ty]));
+                _ = write!(self.out, "{}", value_text(value, self.types, *ty));
                 if !matches!(value, constant::Value::Bool(_) | constant::Value::Bytes(_)) {
                     _ = write!(self.out, ":{}", self.types.text(*ty, self.name_of));
                 }

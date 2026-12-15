@@ -101,17 +101,11 @@
 57 | fn shared_only(p: Pair) -> &mut i32 in p { //~ error[T0016]: a `&mut` result cannot borrow from `p`, which holds only shared references
    |                                        ^
 
-[T0016]: a result holding references needs a parameter that holds one
-   --> src/main.peep:62:14
+[T0036]: returns a reference into a temporary value, which is gone once the function returns
+   --> src/main.peep:63:5
    |
-61 | // Nothing to borrow from.
-62 | fn made() -> Pair {} //~ error[T0016]: a result holding references needs a parameter that holds one
-   |              ^^^^
+62 | fn made() -> Pair {
+63 |     return .{ first = &1, second = &2 }; //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-[T0004]: an address is known only when the program runs
-   --> src/main.peep:64:14
-   |
-64 | const Held = Pair::{ first = &1, second = &2 }; //~ error[T0004]: an address is known only when the program runs
-   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-Compilation failed with 14 error(s)
+Compilation failed with 13 error(s)

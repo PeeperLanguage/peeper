@@ -235,17 +235,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if skips_right && ty == left.ty {
             return left;
         }
-        // An offset of `none` is an address, which cannot be folded. Values
-        // made of parts, and text, are compared when the program runs, part
-        // by part, as `==` compares each part's type: a float part is not
-        // equal to itself when it is NaN, which equal constants would not show.
+        // An offset of `none` is an address. Comparisons through references
+        // or by parts need the same element operations as at run time.
         if let (ExprKind::Constant(left_value), ExprKind::Constant(right_value)) =
             (&left.kind, &right.kind)
             && !matches!((op, left_value), (BinaryOp::Add, constant::Value::Null))
-            && !matches!(
-                left_value,
-                constant::Value::Aggregate(_) | constant::Value::Bytes(_)
-            )
+            && self.checker.tables.types[left.ty].compares_held()
         {
             let folded = crate::fold::operators::binary(
                 op,

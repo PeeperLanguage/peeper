@@ -150,8 +150,9 @@ body and a MIR body each list their arenas once with it.
 - **Constants.** A constant value is an integer of any width (1 to 2^23 bits,
   held as 64-bit limbs, inline up to 128 bits; the arithmetic is the
   `pkg/bigint` crate's, which works like LLVM's APInt), a float, `bool`,
-  `char`, string bytes, or an aggregate (struct fields, enum variant and payload,
-  array elements). Integer arithmetic wraps to the type's width, as the fixtures
+  `char`, string bytes, an aggregate (struct fields, enum variant and payload,
+  array elements), or a reference, which holds the value it refers to (a
+  slice, its elements), never an address. Integer arithmetic wraps to the type's width, as the fixtures
   expect (`127i8 + 1i8 == -128i8`); division rounds toward zero, `MIN / -1` is
   `MIN`; division by zero and out-of-range shifts give no value (they trap at
   run time). The same functions serve the checker's folding and the future
@@ -166,7 +167,7 @@ functions, on top of `bigint` for integer arithmetic. Two paths reuse them:
 
 - **Check folds** scalar expressions and names of known constants while building
   ordinary THIR. A known field or index value read takes only the selected part,
-  even in runtime code. Borrows still need a place.
+  even in runtime code.
 - **The interpreter** runs checked expressions that must produce a compile-time
   value (`Checker::evaluate_constant`). Expressions lower to the same MIR as in
   runtime code (`docs/feature-free-mir.md`), entered without runtime arguments.
@@ -180,10 +181,19 @@ functions, on top of `bigint` for integer arithmetic. Two paths reuse them:
   range spread lengths use the same evaluator when the type needs a count and
   retain the evaluated range rather than run it twice.
 - **Result extraction** reads the target layout into a portable structural
-  payload with no padding or process-local addresses. It bounds expanded depth
-  and size, including repeated zero-size values. Runtime by-value uses get fresh
-  storage. During execution references, slices and raw pointers are real
-  interpreter addresses, checked at each access. `print` and `extern` functions are errors at compile time (T0044),
+  payload with no padding or process-local addresses: a reference or slice is
+  read as what it refers to, so the run's first call never ends what it made
+  (no `dead` for its temporaries, which the loan check takes as lasting). It
+  bounds expanded depth and size, including repeated zero-size values and what
+  is behind references.
+- **Constants in the program.** Lowering keeps a constant with parts, or one
+  that is lent, as read-only data once per body (`lower::constants`,
+  `mir::Global::Data`): its laid out bytes, with the addresses of other
+  globals where it refers to them. A use reads the data in place. The data
+  lasts for the whole run, so a reference to it holds no loan.
+- **At compile time,** the interpreter uses its own addresses for references,
+  slices and raw pointers. It checks each memory access.
+  Calls to `print` and `extern` functions are errors at compile time (T0044),
   as are a `panic`, a failed check, a bad address, running out of stack,
   100,000 calls at once and more than 1,000,000 steps (owner, 2026-10-26: a
   fixed limit, no setting until a program needs one), where each
@@ -597,19 +607,18 @@ storage is never written (T0007, "cannot assign to a temporary value") and its
 address never taken (T0004, "cannot take address of a temporary value", Rust's
 E0745), since it is gone before anything could read it; through a reference
 it holds, both are normal: `id(&mut x).* = 7`. `&mut` of a constant's name is
-an error (T0018, "cannot mutably borrow constant `LIMIT`"), since a constant
-has no storage and the write would not change it; Rust only warns
-(`const_item_mutation`). `&LIMIT`, `&mut 5` and `&mut (LIMIT + 1)` are
-temporaries; Rust's promotion of `&LIMIT` to a value that lasts forever is not
-done, so such a reference cannot outlive its statement unless a `let` or an
-assignment keeps it.
+an error (T0018, "cannot mutably borrow constant `LIMIT`"), since a write
+would change every use. `&LIMIT`, `&TABLE[i]` and `&TABLE` lend the constant's
+own data, which lasts for the whole run, so a function may return them.
+`&mut TABLE[i]` lends a copy made for it, and `&5`, `&mut 5` and
+`&mut (LIMIT + 1)` are temporaries: such a reference cannot outlive its
+statement unless a `let` or an assignment keeps it.
 
-A slice (`&[]T`, `&mut []T`) is its own type, not a reference to some
-unsized `[]T`: the address of some elements and their count, known only when
-the program runs. The loan rules hold for it as for a reference: both answer
-`Type::borrows`, which the write checks ask, so no rule is
-copied. A slice may be an array element, a struct field or behind a
-reference, never behind a raw pointer. THIR writes
+A slice (`&[]T`, `&mut []T`) is its own type. Each value carries the address
+of its elements and their count. Slices and references follow the same loan
+rules. The write checks use `Type::borrows` for both. A slice may be an
+array element, a struct field or behind a reference, never behind a raw
+pointer. THIR writes
 `s[i]` as an `Index` of `s` with no dereference; lowering adds a `*` step
 through the slice's first word before the index, so a write through a slice
 is behind a reference for every check, as `r.*[i]` is. `&a` where a slice is expected is
@@ -626,8 +635,8 @@ struct where a `Shape` is expected (`Conversion::ToInterface`) is moved into
 a hidden variable, a `Temporary` that a `let` or an assignment keeps as long
 as the variable it sets, and THIR's `ToInterface` of a `&mut` `Borrow` of it views it; so the
 `Shape` holds a `&mut` loan on that variable (`Types::holds_loans`), and
-the loan check keeps it inside the struct's block and refuses it as a
-result with no parameter to borrow from (T0016). A borrow of a `Shape`
+the loan check keeps it inside the struct's block and refuses to return it
+(T0036). A borrow of a `Shape`
 place, `&s` or a method's `&self`, is a `Borrow` of `s.*`, which lends
 again what it views as its own two words (`Place::lent_again`); a method
 taking `self` whole moves `s` and gets the struct's address. A struct
@@ -666,8 +675,8 @@ to `&items[i]` or `&mut items[i]`, as for a loop over a reference. The loop
 lends the slice for all its passes, so its body cannot use `s`.
 `[s...]` given the type `[N]T` copies the slice's elements into the literal;
 they must copy, and a `&mut []` variable is lent as a `&[]`, so it is usable
-after. Its count is known only when the program runs, so `[s...]` with no
-array type is rejected.
+after. The slice type gives no length, so `[s...]` needs an array type
+even when `s` is a constant.
 
 A use (`load`, `copy`, `borrow`, `address`, or a read or write of a place) not set on
 every path is T0034 ("`x` is used after it was moved", with each place it was
@@ -774,7 +783,10 @@ reserved too (owner, 2026-11-11).
 A function may return a reference (owner, 2026-10-25). Its type's
 `origins` are the parameters the result may point into: those `-> &T in a`
 or `in (a, b)` names, else every parameter holding a reference, or every one
-holding a `&mut` for a `&mut` result; the signature errors are T0016 (and T0002 for a name
+holding a `&mut` for a `&mut` result. With none, a shared result can only
+point into a constant's data, as the check of the body's `return`s makes sure;
+a `&mut` result, or one of an `extern` function, whose body no check sees,
+needs one. The signature errors are T0016 (and T0002 for a name
 that is no parameter). The loan check gives each parameter holding one a
 parameter loan, numbered after the borrows, at the entry `store` of its
 argument, or at the start for one kept in memory; it conflicts with nothing in the body. A `return` uses its value,

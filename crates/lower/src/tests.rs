@@ -220,9 +220,10 @@ fn a_constant_entry_places_captures_before_its_temporaries() {
     let slot = Id::from_index(1);
     assert!(mir.slots[capture_slot].initialized);
     assert_eq!(mir.slots[slot].debug_scope, block.debug_scope);
-    assert_eq!(block.instructions.len(), 4);
-    let [read_capture, store, load, dead] =
-        [0, 1, 2, 3].map(|index| mir.lists.get(block.instructions, index));
+    // The temporary never ends, as the value may refer to it.
+    assert_eq!(block.instructions.len(), 3);
+    let [read_capture, store, load] =
+        [0, 1, 2].map(|index| mir.lists.get(block.instructions, index));
     let place = mir::Place::whole(slot);
     assert!(matches!(
         &mir.instructions[read_capture].kind,
@@ -237,9 +238,6 @@ fn a_constant_entry_places_captures_before_its_temporaries() {
         &mir.instructions[load].kind,
         mir::InstructionKind::Load { place: at, .. } if *at == place
     ));
-    assert!(
-        matches!(mir.instructions[dead].kind, mir::InstructionKind::Dead(ended) if ended == slot)
-    );
     assert!(
         matches!(block.terminator, mir::Terminator::Return { value: Some(mir::Operand::Value(value)), .. } if value == load)
     );

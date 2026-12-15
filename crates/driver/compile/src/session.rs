@@ -432,9 +432,9 @@ fn builder(tables: &Tables, function: DeclarationCopy) -> ModuleId {
     tables.result_module(Checking::Body(function))
 }
 
-/// How the interpreter holds a value of `ty`, aggregates at most `depth`
-/// deep and within the `remaining` budget; the error says why no constant
-/// can hold one.
+/// How the interpreter holds a value of `ty` and what it refers to, at most
+/// `depth` values in values deep and within the `remaining` budget; the
+/// error says why no constant can hold one.
 fn constant_shape(
     types: &semantic_types::Types,
     ty: semantic_types::TypeId,
@@ -447,15 +447,16 @@ fn constant_shape(
     *remaining = remaining
         .checked_sub(constant::AGGREGATE_VALUE_COST)
         .ok_or(interpreter::AGGREGATE_LIMIT)?;
-    let aggregate = matches!(
-        types.representation(ty),
-        Some(
-            layout::Representation::Record { .. }
-                | layout::Representation::Repeat { .. }
-                | layout::Representation::Variants { .. }
-        )
-    );
-    if aggregate && depth == 0 {
+    let nests = matches!(types[ty], Type::Reference { .. } | Type::Slice { .. })
+        || matches!(
+            types.representation(ty),
+            Some(
+                layout::Representation::Record { .. }
+                    | layout::Representation::Repeat { .. }
+                    | layout::Representation::Variants { .. }
+            )
+        );
+    if nests && depth == 0 {
         return Err(interpreter::AGGREGATE_LIMIT);
     }
     let mut nested = |ty| constant_shape(types, ty, depth.saturating_sub(1), remaining);
@@ -512,6 +513,14 @@ fn constant_shape(
                 "a constant cannot hold a mutable reference, as all its uses would share one value",
             );
         }
+        &Type::Reference { target, .. } => ConstantShape::Reference {
+            size: layout::layout(types, target).0,
+            target: Box::new(nested(target)?),
+        },
+        &Type::Slice { element, .. } => ConstantShape::Slice {
+            stride: layout::layout(types, element).0,
+            element: Box::new(nested(element)?),
+        },
         _ => return Err(interpreter::ADDRESS_NOT_KNOWN),
     })
 }

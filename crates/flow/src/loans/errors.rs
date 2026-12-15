@@ -175,6 +175,9 @@ impl<'b> Loans<'b> {
                     let Some(slot) = borrow.own_slot() else {
                         continue;
                     };
+                    if !self.holders.ended.has(slot) {
+                        continue;
+                    }
                     let name = self.holders.slot_name(slot);
                     let message = format!(
                         "returns {returned} {name}, which is gone once the function returns"

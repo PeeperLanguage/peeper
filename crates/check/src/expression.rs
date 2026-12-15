@@ -521,20 +521,28 @@ impl builder::ThirBuilder<'_, '_, '_> {
             types[ty].pointee().or(slice.then_some(ty))
         });
         let place = self.add_expr(value, target);
-        // A constant has no storage: each use is a new value, so a
-        // write through the reference would not change it.
         let named = tree.unparenthesized(value);
-        if mutable
-            && let ast::Expr::Name | ast::Expr::Path(_) = tree.exprs[named]
-            && let ExprKind::Constant(_) = self.body.exprs[place].kind
+        if let ast::Expr::Name | ast::Expr::Path(_) = tree.exprs[named]
+            && let Expr {
+                ty,
+                kind: ExprKind::Constant(_),
+            } = self.body.exprs[place]
         {
-            let name = tree.file.slice(tree.exprs.span(named));
-            let message = format!("cannot mutably borrow constant `{name}`");
-            self.checker
-                .error(diagnostics::CONSTANT_REASSIGNMENT, message, span);
-            return Expr::INVALID;
+            // A write through the reference would change every use.
+            if mutable {
+                let name = tree.file.slice(tree.exprs.span(named));
+                let message = format!("cannot mutably borrow constant `{name}`");
+                self.checker
+                    .error(diagnostics::CONSTANT_REASSIGNMENT, message, span);
+                return Expr::INVALID;
+            }
+            // Its value is kept for the whole run, so it needs no temporary.
+            return Expr {
+                ty: self.checker.reference_type(false, ty),
+                kind: ExprKind::Borrow(place),
+            };
         }
-        // `len` has no storage either.
+        // `len` has no storage.
         if mutable
             && let ast::Expr::Selector { .. } = tree.exprs[named]
             && let Some(message) = self.fixed_length(place)
