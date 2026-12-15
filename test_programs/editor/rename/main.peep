@@ -17,7 +17,10 @@ fn main() {
     //                         ^ rename lime
 }
 
-fn Helper(a: i32) -> i32 {
+fn Helper<T>(a: T, color: shapes::Color) -> (T, shapes::Color) {
 // ^ rename main
-    return a;
+// ^ rename i32
+// ^ rename shapes
+//        ^ rename shapes
+    return (a, color);
 }

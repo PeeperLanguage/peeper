@@ -48,7 +48,10 @@ results keep.
 
 Each local's declaration and uses name its slot in one checked body.
 A `where` clause and the function body can use the same slot for unrelated
-locals. Only parameters (`BoundParameter`) share an identity across both.
+locals. Value parameters (`BoundParameter`) share an identity across both.
+For a type parameter, the generic's own check records the same `TypeId`
+at the declaration and each use. It identifies the declaration and the
+parameter's position, not its spelling or the type given by a caller.
 References use those facts directly. Hover, definition and completion
 select the checked body at the cursor, including a constraint or a
 module constant's initializer (3.3). Only a cursor query keeps that
@@ -78,7 +81,7 @@ session for the request and reads the same way.
 
 ### 3.4 References, without a stored index
 
-The uses of a declaration, a member (`owner`, `place`) or a local are the
+The uses of a declaration, a member, a type parameter or a local are the
 kept facts that name it, plus its declared name. They are found by
 scanning the program's kept facts; an index kept between compiles would
 store what the facts already hold (`RULES.md`, 5.1). An index is added
@@ -88,8 +91,10 @@ only if the scan measures too slow on the benchmark program.
 - **Document highlight:** the uses in the file asked about.
 - **Rename:** every use and the declaration, as one workspace edit. The
   new name must be one identifier (the lexer decides) and not already
-  used in a function the rename reaches or taken in the declaration's
-  scope. Rename and the module loader use the same lookup: a function
+  used in a declaration the rename reaches or taken in its scope. Type
+  parameters and module-level types, functions and constants cannot be
+  renamed to a built-in type, a module declaration or an import name.
+  Rename and the module loader use the same lookup: a function
   declared on a type cannot take the name of a struct field, interface
   method or enum case on that type, and vice versa. If another module
   uses a declaration or enum case, rename must preserve whether it is

@@ -1968,14 +1968,16 @@ fn closing_unsaved_standalone_clears_its_diagnostics() {
 #[test]
 fn references_respect_include_declaration() {
     let uri = Url::from_file_path(MAIN_FILE).unwrap();
-    let text = "const Value: i32 = 1;\nfn main() { let local = Value; let other = local; }\n";
+    let text = "const Value: i32 = 1;\nfn main() { let local = Value; let other = local; }\n\
+                fn Identity<T>(value: T) -> T { return value; }\n";
     let mut server = started(Path::new("no-libraries"), json!({}));
     let open = json!({
         "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": text }
     });
     server.receive(Notification::new("textDocument/didOpen".to_string(), open).into());
-    for name in ["Value", "local"] {
-        for (include_declaration, expected) in [(false, 1), (true, 2)] {
+    for (name, uses) in [("Value", 1), ("local", 1), ("T", 2)] {
+        for include_declaration in [false, true] {
+            let expected = uses + usize::from(include_declaration);
             let mut params = place(&uri, text, name, 1);
             params["context"] = json!({ "includeDeclaration": include_declaration });
             let response = server.answer_request(Request::new(
@@ -1992,7 +1994,7 @@ fn references_respect_include_declaration() {
             );
             assert_eq!(
                 places[expected - 1]["range"]["start"],
-                place(&uri, text, name, 1)["position"]
+                place(&uri, text, name, uses)["position"]
             );
         }
     }

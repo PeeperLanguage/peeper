@@ -19,6 +19,12 @@ src/shapes.peep:33:19
 refused: another module uses `Green`, and `lime` would change whether it is exported
 == main.peep:20:4 rename main
 refused: `main` is a name already where this one is written
+== main.peep:20:4 rename i32
+refused: `i32` is a name already where this one is written
+== main.peep:20:4 rename shapes
+refused: `shapes` is a name already where this one is written
+== main.peep:20:11 rename shapes
+refused: `shapes` is a name already where this one is written
 == shapes.peep:5:15 rename y
 src/shapes.peep:5:15
 src/shapes.peep:13:17

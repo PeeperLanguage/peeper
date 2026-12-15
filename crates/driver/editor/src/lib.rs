@@ -81,15 +81,18 @@ pub fn definition<'p>(
     checks[index].definition_of(fact)
 }
 
-/// What a name stands for, as references count its uses: a declaration, a
-/// member, or a local of one checked body. Only parameters are shared
-/// between a function's constraints and its body.
+/// What a name stands for, as references count its uses. Only parameters
+/// are shared between a function's constraints and its body.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Named {
     Declaration(DefId),
     Member {
         owner: DefId,
         place: u32,
+    },
+    TypeParameter {
+        owner: DefId,
+        ty: semantic_types::TypeId,
     },
     Local {
         owner: check::Checking,
@@ -109,6 +112,14 @@ fn named(by: check::Checking, fact: &editor_facts::Fact) -> Option<Named> {
             Some(Named::Declaration(function.definition))
         }
         editor_facts::FactKind::Member { owner, place } => Some(Named::Member { owner, place }),
+        // Only a generic's own check records facts. Its type parameter is
+        // interned by declaration and position, independent of source offsets.
+        editor_facts::FactKind::Name(thir::Symbol::TypeArgument { ty, .. }) => {
+            Some(Named::TypeParameter {
+                owner: by.definition(),
+                ty,
+            })
+        }
         editor_facts::FactKind::Name(thir::Symbol::Local(local)) => {
             Some(Named::Local { owner: by, local })
         }
@@ -122,8 +133,7 @@ fn named(by: check::Checking, fact: &editor_facts::Fact) -> Option<Named> {
 
 /// Every place the name at the 1-based `line` and UTF-16 `column` of `file`
 /// is written, its declaration included, in `program` as `results`, a
-/// reusable compile of it, found it: the facts they kept that name the
-/// same declaration, member or local. Ordered by file and place; none when
+/// reusable compile of it, found it. Ordered by file and place; none when
 /// no name is there, or a built-in one.
 pub fn references<'p>(
     program: &'p Program,
@@ -178,9 +188,10 @@ pub fn rename<'p>(
     }
     let modules = program.modules.as_slice();
     let text_of = |module: ModuleId, span: Span| modules[module.index()].ast.file.slice(span);
-    // The functions the rename reaches, and the names written in them.
+    // The declarations the rename reaches, and the names written in them.
     let reached: Vec<DefId> = match target {
         Named::Local { owner, .. } => vec![owner.definition()],
+        Named::TypeParameter { owner, .. } => vec![owner],
         Named::Declaration(_) | Named::Member { .. } => {
             let uses = (results.facts()).filter(|&(by, fact)| named(by, fact) == Some(target));
             let mut users: Vec<DefId> = uses.map(|(by, _)| by.definition()).collect();
@@ -208,7 +219,7 @@ pub fn rename<'p>(
                 index,
             })
         }
-        Named::Local { .. } => None,
+        Named::Local { .. } | Named::TypeParameter { .. } => None,
     };
     let declared_there = match (member_of, target) {
         (Some(owner), _) => {
@@ -223,9 +234,11 @@ pub fn rename<'p>(
                 )
                 .is_some()
         }
-        (None, Named::Declaration(definition)) => {
-            let names = &modules[definition.module.index()].names;
-            names.declarations.contains_key(new_name)
+        (None, Named::Declaration(owner) | Named::TypeParameter { owner, .. }) => {
+            let module = &modules[owner.module.index()];
+            semantic_types::builtin::names_a_builtin_type(new_name)
+                || module.names.declarations.contains_key(new_name)
+                || (module.imports.iter()).any(|import| import.name() == Some(new_name))
         }
         (None, Named::Member { .. } | Named::Local { .. }) => false,
     };
@@ -234,21 +247,27 @@ pub fn rename<'p>(
             "`{new_name}` is a name already where this one is written"
         ));
     }
+    if let Named::Member { owner, .. } = target
+        && let EntryKind::Interface { .. } = model::program::entry(modules, owner).kind
+    {
+        return Err(format!(
+            "renaming this interface method to `{new_name}` could change which implementation runs"
+        ));
+    }
     // Of the members, only enum cases are reached through a path (`Color::Red`).
     let path_name = match target {
         Named::Declaration(definition) => Some(model::program::declared_name(modules, definition)),
         Named::Member { owner, place } => match &model::program::entry(modules, owner).kind {
-            EntryKind::Interface { .. } => {
-                return Err(format!(
-                    "renaming this interface method to `{new_name}` could change which implementation runs"
-                ));
-            }
             EntryKind::Enum { cases } => cases
                 .get(place as usize)
                 .map(|&case| (case, &modules[owner.module.index()].ast.file)),
-            _ => None,
+            EntryKind::Struct { .. }
+            | EntryKind::Interface { .. }
+            | EntryKind::Function(_)
+            | EntryKind::Alias
+            | EntryKind::Constant => None,
         },
-        Named::Local { .. } => None,
+        Named::Local { .. } | Named::TypeParameter { .. } => None,
     };
     if let Some((name, declared_in)) = path_name {
         let old = name.text(declared_in);
@@ -423,7 +442,7 @@ fn places_of<'p>(
         Named::Declaration(definition) => (modules[definition.module.index()].declarations)
             .get(definition.index)
             .map(|entry| (definition.module, entry.name.span)),
-        Named::Member { .. } | Named::Local { .. } => None,
+        Named::Member { .. } | Named::Local { .. } | Named::TypeParameter { .. } => None,
     };
     let mut places: Vec<(ModuleId, Span)> = used.chain(name).collect();
     places.sort_by_key(|&(module, span)| (file_of(module).path.clone(), span.start, span.end));

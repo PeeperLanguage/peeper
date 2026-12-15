@@ -1,0 +1,32 @@
+// A type parameter belongs to one declaration, not to every generic with a T.
+fn Identity<T>(value: T) -> T { return value; }
+//          ^ references
+//                    ^ rename Item
+//                          ^ highlight
+//          ^ rename value
+//          ^ rename Point
+//          ^ rename u24
+//             ^ rename T
+
+struct Point { x: i32 }
+struct Box<T> { value: T }
+//         ^ references
+fn Box<T>::Pick<U>(&self, other: U) -> T { return self.value; }
+//     ^ rename Element
+//              ^ rename T
+
+fn Keep<T>(value: T) -> T
+where T: is_int
+//    ^ references
+{
+    let copy: T = value;
+    //        ^ rename Number
+    return copy;
+}
+
+fn Wide(const T: type) -> usize { return size_of(T); }
+//            ^ rename Kind
+
+fn main() {
+    println(Identity(1), Identity(true), Keep(2), Wide(i32));
+}
