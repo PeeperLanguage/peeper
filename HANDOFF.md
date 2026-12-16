@@ -63,8 +63,13 @@ STATUS: active|blocked|done
 STEP: <what is happening now, including any partial edit>
 NEXT: <one precise action at file and symbol, or decision needed from owner>
 NOTES:
- 1. [x] <completed step>
- 2. [ ] <pending or blocked step>
+Status: [ ] not started, [-] in progress, [x] done.
+
+- [x] <completed step, with its commit>
+- [-] <step in progress>
+  - [x] <a part of it, done>
+  - [ ] <a part of it, not started>
+- [ ] <pending or blocked step>
 
 DONE:
 - <completed work, branch, base, commits if any, validation and results>
@@ -92,3 +97,9 @@ RESUME CHECKLIST:
 - <latest commands and outcomes, what changed since, skipped checks and why>
 - <next edit or decision, how to prove it works, remaining design review>
 ```
+
+Keep `NOTES` one nested checklist in working order, with no numbers or ids.
+A part of a step, or an issue found while doing it, is its child, indented
+two spaces more. Each line starts with `[ ]`, `[-]` or `[x]`. Put an issue
+found by a review or a measurement on the list at once, fixed or not; one
+outside every step goes under a "Found while working" parent.
