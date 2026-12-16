@@ -58,4 +58,52 @@
    |
    = note: a `&mut` argument takes hold when the call starts
 
-Compilation failed with 5 error(s)
+[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+   --> src/main.peep:68:37
+   |
+67 |     let mut s = long;
+68 |     let part = &s[2][0..RepointRows(&mut s, short)]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+   |                ~----~~~~~~~~~~~~~~~~^^^^^^~~~~~~~~~ reference used later here
+   |                 |                   |
+   |                 |                   borrowed as `&mut` here
+   |                 reference made here
+   |
+   = note: a `&mut` argument takes hold when the call starts
+
+[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+   --> src/main.peep:74:34
+   |
+73 |     let mut s = long;
+74 |     let part = &s[2][RepointRows(&mut s, short)..]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+   |                ~----~~~~~~~~~~~~~^^^^^^~~~~~~~~~~~ reference used later here
+   |                 |                |
+   |                 |                borrowed as `&mut` here
+   |                 reference made here
+   |
+   = note: a `&mut` argument takes hold when the call starts
+
+[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+   --> src/main.peep:80:38
+   |
+79 |     let mut s = long;
+80 |     let part = &s[2][0..=RepointRows(&mut s, short)]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+   |                ~----~~~~~~~~~~~~~~~~~^^^^^^~~~~~~~~~ reference used later here
+   |                 |                    |
+   |                 |                    borrowed as `&mut` here
+   |                 reference made here
+   |
+   = note: a `&mut` argument takes hold when the call starts
+
+[T0037]: `g` is borrowed as `&mut` while a reference to it is still in use
+   --> src/main.peep:96:41
+   |
+95 |     let mut g = grid;
+96 |     let part = &g.rows[1][0..ShrinkGrid(&mut g, short)]; //~ error[T0037]: `g` is borrowed as `&mut` while a reference to it is still in use
+   |                ~---------~~~~~~~~~~~~~~~^^^^^^~~~~~~~~~ reference used later here
+   |                 |                       |
+   |                 |                       borrowed as `&mut` here
+   |                 reference made here
+   |
+   = note: a `&mut` argument takes hold when the call starts
+
+Compilation failed with 9 error(s)

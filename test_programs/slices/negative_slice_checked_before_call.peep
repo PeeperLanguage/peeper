@@ -55,3 +55,44 @@ fn WholeStruct(table: Table, short: &[]&[]i32) -> i32 {
     let mut t = table;
     return t.rows[1][Shrink(&mut t, short)]; //~ error[T0037]: `t` is borrowed as `&mut` while a reference to it is still in use
 }
+
+// An array row is checked through `s` as a slice row is: a range of it
+// whose end calls keeps `s` lent until the part is taken.
+fn RepointRows(view: &mut &[][2]i32, other: &[][2]i32) -> usize {
+    view.* = other;
+    return 0;
+}
+
+fn RangeOfArrayRow(long: &[][2]i32, short: &[][2]i32) -> i32 {
+    let mut s = long;
+    let part = &s[2][0..RepointRows(&mut s, short)]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+    return part[0];
+}
+
+fn RangeFromArrayRow(long: &[][2]i32, short: &[][2]i32) -> i32 {
+    let mut s = long;
+    let part = &s[2][RepointRows(&mut s, short)..]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+    return part[0];
+}
+
+fn RangeThroughArrayRow(long: &[][2]i32, short: &[][2]i32) -> i32 {
+    let mut s = long;
+    let part = &s[2][0..=RepointRows(&mut s, short)]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+    return part[0];
+}
+
+struct Grid {
+    rows: &[][2]i32,
+    count: usize,
+}
+
+fn ShrinkGrid(grid: &mut Grid, other: &[][2]i32) -> usize {
+    grid.rows = other;
+    return 0;
+}
+
+fn RangeOfFieldRow(grid: Grid, short: &[][2]i32) -> i32 {
+    let mut g = grid;
+    let part = &g.rows[1][0..ShrinkGrid(&mut g, short)]; //~ error[T0037]: `g` is borrowed as `&mut` while a reference to it is still in use
+    return part[0];
+}

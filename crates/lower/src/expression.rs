@@ -364,14 +364,31 @@ impl<'t> Lowering<'t> {
         Some(Value::Register(self.load(self.usize, length, span)))
     }
 
+    /// The place `expression` names, taken before any more code runs
+    /// (`place_lent`).
+    pub(super) fn place_of(&mut self, expression: Id<thir::Expr>) -> Option<mir::Place> {
+        let (place, lent) = self.place_lent(expression, false)?;
+        let span = self.thir.exprs.span(expression);
+        for loan in lent {
+            self.emit(mir::InstructionKind::Hold(loan), span);
+        }
+        Some(place)
+    }
+
     /// The place `expression` names: a variable or a temporary, whose value
     /// is stored here, then each field, dereference and element from it
     /// (`s.start.x` is one place), each element's index computed here, in
     /// the order written; or, for a value not in a variable, the memory
-    /// its value is computed into. A slice checked here before a later
-    /// index's call is held only until this returns, so the caller takes
-    /// the place before running more code, or lends it itself.
-    pub(super) fn place_of(&mut self, expression: Id<thir::Expr>) -> Option<mir::Place> {
+    /// its value is computed into. A slice checked here before a call that
+    /// runs before the place is taken, in a later index or, when
+    /// `called_after`, in the caller's code, is lent: the loans come back
+    /// for the caller to hold once the place is taken, so the call cannot
+    /// change the slice meanwhile.
+    pub(super) fn place_lent(
+        &mut self,
+        expression: Id<thir::Expr>,
+        called_after: bool,
+    ) -> Option<(mir::Place, Vec<mir::Operand>)> {
         // From the last step: each one, or the index expression of an element.
         let mut steps = Vec::new();
         let mut outer = expression;
@@ -423,7 +440,7 @@ impl<'t> Lowering<'t> {
                     // A part named by known steps is kept without the rest.
                     let thir::Expr { ty, kind } = &self.thir.exprs[expression];
                     if let Some(part) = self.thir.constant_value(kind, self.types) {
-                        return Some(self.constant_place(part, self.types.real(*ty)));
+                        return Some((self.constant_place(part, self.types.real(*ty)), Vec::new()));
                     }
                     let ty = self.types.real(self.thir.exprs[outer].ty);
                     break self.constant_place(value, ty);
@@ -446,8 +463,6 @@ impl<'t> Lowering<'t> {
                 },
             }
         };
-        // A slice checked before a later index's call stays lent until
-        // the element is taken, so the call cannot change it meanwhile.
         let index_has_call = |step: &Result<mir::Step, Id<thir::Expr>>| match *step {
             Ok(_) => false,
             Err(indexing) => match self.thir.exprs[indexing].kind {
@@ -462,7 +477,8 @@ impl<'t> Lowering<'t> {
             let step = match step {
                 Ok(step) => step,
                 Err(indexing) => {
-                    let called_later = first_call.is_some_and(|first| first < position);
+                    let called_later =
+                        called_after || first_call.is_some_and(|first| first < position);
                     let (step, lent) = self.lower_index(indexing, &place, called_later)?;
                     held.extend(lent);
                     step
@@ -470,11 +486,7 @@ impl<'t> Lowering<'t> {
             };
             place = place.then(step);
         }
-        let span = self.thir.exprs.span(expression);
-        for lent in held {
-            self.emit(mir::InstructionKind::Hold(lent), span);
-        }
-        Some(place)
+        Some((place, held))
     }
 
     /// Whether `pointer`, a reference, slice or raw pointer, is a shared

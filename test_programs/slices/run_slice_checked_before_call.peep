@@ -46,4 +46,10 @@ fn main() {
     println(table.rows[1][Bump(&mut table.count)]);
     table.rows[1][Bump(&mut table.count)] = 9;
     println(table.rows[1][0], table.count);
+    // An array row's range whose end changes another variable.
+    let grid: [3][2]i32 = [[1, 2], [3, 4], [5, 6]];
+    let squares: &[][2]i32 = &grid[..];
+    let mut n: usize = 0;
+    let part = &squares[2][0..Bump(&mut n) + 2];
+    println(part[1], n);
 }
