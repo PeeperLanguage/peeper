@@ -15,7 +15,28 @@ fn SkipNested(const RUN: bool, given: bool) -> bool {
     return !Nested;
 }
 
+// A loop that may run no pass reads only what each copy's passes read.
+fn Passes(const n: i32, runtime: i32) -> i32 {
+    const Value = {
+        let mut a = n;
+        for i in 0..0 {
+            a = runtime;
+        }
+        for i in 0..n {
+            a = runtime;
+        }
+        for a < 0 {
+            a = runtime;
+        }
+        a
+    };
+    return Value;
+}
+
 fn main() -> i32 {
+    if Passes(0, 9) != 0 {
+        return 2;
+    }
     if Skip::<u8>(true) && SkipNested(false, true) {
         return 37;
     }

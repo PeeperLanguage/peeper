@@ -27,3 +27,29 @@ fn UncalledIf(const n: i32, runtime: i32) { //~ label: `runtime` gets its value 
     const Skipped = if true { n } else { runtime };
     const Read = if false { n } else { runtime }; //~ error[T0004]: the value of a constant must be known at compile time
 }
+
+// A loop sure to run a pass reads what its body reads, before a copy is
+// made; one that may not is left to each copy.
+fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
+    const Maybe = {
+        let mut a = n;
+        for i in 0..n {
+            a = runtime;
+        }
+        a
+    };
+    const Once = { //~ error[T0004]: the value of a constant must be known at compile time
+        let mut a = n;
+        for i in 0..1 {
+            a = runtime;
+        }
+        a
+    };
+    const Inclusive = { //~ error[T0004]: the value of a constant must be known at compile time
+        let mut a = n;
+        for i in n..=n {
+            a = runtime;
+        }
+        a
+    };
+}

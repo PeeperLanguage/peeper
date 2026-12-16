@@ -543,7 +543,10 @@ impl Body {
     }
 
     /// Visits evaluated expressions and their block-local declarations. An
-    /// open check follows only branches the condition guarantees will run.
+    /// open check follows only branches the condition guarantees will run,
+    /// and a loop's body only when it is sure to run once: a `for` without a
+    /// condition, a known `true` one, a `..=` range, or a `..` range of known
+    /// ends that differ.
     fn any_evaluation_part(
         &self,
         kind: &ExprKind,
@@ -553,6 +556,20 @@ impl Body {
         let known_bool = |id: Id<Expr>| match self.exprs[id].kind {
             ExprKind::Constant(constant::Value::Bool(value)) => Some(value),
             _ => None,
+        };
+        let known_not_empty = |range: Id<Expr>| match self.exprs[range].kind {
+            ExprKind::Range {
+                start,
+                end,
+                inclusive,
+                ..
+            } => match (&self.exprs[start].kind, &self.exprs[end].kind) {
+                // It counts up or down to its end, so `..=` gives one at least.
+                _ if inclusive => true,
+                (ExprKind::Constant(start), ExprKind::Constant(end)) => start != end,
+                _ => false,
+            },
+            _ => false,
         };
         let mut pending = Vec::new();
         let mut blocks = Vec::new();
@@ -607,7 +624,11 @@ impl Body {
                         Stmt::Expression(value) => pending.push(value),
                         Stmt::Loop { condition, body } => {
                             pending.extend(condition);
-                            blocks.push(body);
+                            if include_conditional
+                                || condition.is_none_or(|c| known_bool(c) == Some(true))
+                            {
+                                blocks.push(body);
+                            }
                         }
                         Stmt::ForRange {
                             index,
@@ -623,7 +644,9 @@ impl Body {
                                 return true;
                             }
                             pending.push(range);
-                            blocks.push(body);
+                            if include_conditional || known_not_empty(range) {
+                                blocks.push(body);
+                            }
                         }
                     }
                 }

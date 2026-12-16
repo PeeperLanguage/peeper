@@ -38,4 +38,34 @@
 28 |     const Read = if false { n } else { runtime }; //~ error[T0004]: the value of a constant must be known at compile time
    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Compilation failed with 4 error(s)
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:41:18
+   |
+32 | // made; one that may not is left to each copy.
+33 | fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
+   |                                ------- `runtime` gets its value only when the program runs
+...
+40 |     };
+41 |     const Once = { //~ error[T0004]: the value of a constant must be known at compile time
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+46 |         a
+47 |     };
+   | ^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:48:23
+   |
+32 | // made; one that may not is left to each copy.
+33 | fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
+   |                                ------- `runtime` gets its value only when the program runs
+...
+47 |     };
+48 |     const Inclusive = { //~ error[T0004]: the value of a constant must be known at compile time
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+53 |         a
+54 |     };
+   | ^^^^^
+
+Compilation failed with 6 error(s)
