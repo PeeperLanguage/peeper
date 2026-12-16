@@ -459,12 +459,13 @@ impl<'b, 'f> Interpreter<'b, 'f> {
 
     /// Where the slots and globals of `body` are, its globals placed in the
     /// run's data. Keep slot indices stable without reserving space for
-    /// captures that execution cannot access.
+    /// captures that execution cannot access, or for a parameter passed in
+    /// memory, which is at the caller's copy (`slot_address`).
     fn layout_of(&mut self, body: &'b Body, unavailable: usize) -> Layout {
         let mut size = 0u64;
         let slots = (body.slots.ids())
             .map(|id| {
-                if id.index() < unavailable {
+                if id.index() < unavailable || body.parameter_in_memory(id).is_some() {
                     return 0;
                 }
                 let slot = &body.slots[id];

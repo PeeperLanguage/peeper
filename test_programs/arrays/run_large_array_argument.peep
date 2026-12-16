@@ -1,0 +1,21 @@
+//@ run
+
+// An array passed by value is the caller's private copy, made once: a
+// 4,800,000 byte one fits a frame, the callee's own copy is changed, and
+// the caller's is not.
+fn First(x: [1200000]i32) -> i32 {
+    return x[0];
+}
+
+fn Touch(mut x: [4]i64, y: u8) -> i64 {
+    let mut local: [3]i64 = [7, 8, 9];
+    x[0] = 100;
+    local[2] = x[1] + local[0];
+    return x[0] + local[2] + y as i64;
+}
+
+fn main() {
+    println(First([(0..1200000)...]));
+    let a: [4]i64 = [1, 2, 3, 4];
+    println(Touch(a, 5), a[0]);
+}
