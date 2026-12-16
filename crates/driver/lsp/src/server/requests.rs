@@ -113,6 +113,13 @@ impl Server {
                 }
                 places.extend(found);
             }
+            if method == "textDocument/documentHighlight" {
+                places.retain(|(written, _)| Path::new(&written.path) == file);
+            }
+            // Programs sharing a library each find its places.
+            places.sort_by(|a, b| {
+                (&a.0.path, a.1.start, a.1.end).cmp(&(&b.0.path, b.1.start, b.1.end))
+            });
             places.dedup_by(|a, b| a.0.path == b.0.path && a.1 == b.1);
             if method == "textDocument/references" {
                 let locations: Vec<Location> = (places.into_iter())
@@ -127,7 +134,6 @@ impl Server {
                 return Response::new_ok(id, locations);
             }
             let highlights: Vec<DocumentHighlight> = (places.into_iter())
-                .filter(|(written, _)| Path::new(&written.path) == file)
                 .map(|(written, span)| DocumentHighlight {
                     range: range(written, span),
                     kind: None,

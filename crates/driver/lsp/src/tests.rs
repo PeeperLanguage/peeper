@@ -1113,6 +1113,55 @@ fn completes_generic_calls_with_what_they_cannot_infer() {
     _ = std::fs::remove_dir_all(&folder);
 }
 
+/// Two projects using one library each find its places: every place is
+/// shown once, and a highlight only in the asked file.
+#[test]
+fn merges_places_found_by_two_projects() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-merge-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    let libraries = folder.join("libs");
+    std::fs::create_dir_all(libraries.join("shared/src")).unwrap();
+    let shared = "name = \"shared\"\nbuild = \"lib\"\n";
+    std::fs::write(libraries.join("shared/peeper.toml"), shared).unwrap();
+    let library = libraries.join("shared/src/values.peep");
+    let values = "const Value: i32 = 1;\nconst Twice: i32 = Value + Value;\n";
+    std::fs::write(&library, values).unwrap();
+    let uses = "import \"shared:values\";\nfn main() { let v = values::Value; }\n";
+    let project = |name: &str| {
+        let main = folder.join(name).join("src/main.peep");
+        std::fs::create_dir_all(main.parent().unwrap()).unwrap();
+        let manifest = format!("name = \"{name}\"\nbuild = \"program\"\n");
+        std::fs::write(folder.join(name).join("peeper.toml"), manifest).unwrap();
+        std::fs::write(&main, uses).unwrap();
+        main
+    };
+    let mut server = started(&libraries, versioned_edits());
+    for main in [project("first"), project("second")] {
+        let uri = Url::from_file_path(&main).unwrap();
+        let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": uses });
+        let notification = Notification::new(
+            "textDocument/didOpen".to_string(),
+            json!({ "textDocument": document }),
+        );
+        server.receive(notification.into());
+    }
+    // `Value` where the library declares it.
+    let count = |method: &str, include_declaration: bool| {
+        let place = json!({
+            "textDocument": { "uri": Url::from_file_path(&library).unwrap() },
+            "position": { "line": 0, "character": 7 },
+            "context": { "includeDeclaration": include_declaration },
+        });
+        let request = Request::new(RequestId::from(1), method.to_string(), place);
+        let Response { result, .. } = server.answer_request(request);
+        result.unwrap().as_array().unwrap().len()
+    };
+    assert_eq!(count("textDocument/references", true), 5);
+    assert_eq!(count("textDocument/references", false), 4);
+    assert_eq!(count("textDocument/documentHighlight", true), 3);
+    _ = std::fs::remove_dir_all(&folder);
+}
+
 /// A request answers only from a check of the text the editor has now:
 /// not while an edit waits for its check, nor after an edit that could not
 /// be loaded. An edit of a bundled library's module checks every program
