@@ -1,0 +1,28 @@
+// `a = a` reads `a`, then writes it, wherever its value is kept: in a
+// register or in memory, the same reads, writes and moves are checked.
+struct Rows { row: [2]i32 }
+struct Holder { to: &mut i32, n: i32 }
+
+fn main() {
+    let unset: [1]i32;
+    unset = unset; //~ error[T0039]: `unset` is used before it is set
+    unset = [1];
+    println(unset[0]);
+
+    let mut lent = [1, 2];
+    let edit = &mut lent;
+    lent = lent; //~ error[T0037]: `lent` is read while a `&mut` reference to it is still in use
+    println(edit[0]);
+
+    let mut rows = Rows::{ row = [1, 2] };
+    let first = &mut rows.row;
+    rows.row = rows.row; //~ error[T0037]: `rows` is read while a `&mut` reference to it is still in use
+    println(first[0]);
+
+    let mut x = 1;
+    let mut holder = Holder::{ to = &mut x, n = 2 };
+    let taken = holder; //~ label: `holder` is moved here
+    holder = holder; //~ error[T0034]: `holder` is used after it was moved
+    //~ note: a value moves when used by value, unless its type copies
+    println(taken.n);
+}

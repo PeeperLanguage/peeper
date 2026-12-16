@@ -18,6 +18,20 @@ use crate::Lowering;
 use crate::Value;
 use crate::c_abi;
 
+/// The kinds of expression that name a place (`Lowering::place_lent`),
+/// whose value is read there: a variable, a temporary, a field, a
+/// dereference or an element. A pattern, so `lower_expr`'s match stays
+/// complete and `names_place` asks the same list.
+macro_rules! place_kinds {
+    () => {
+        thir::ExprKind::Variable(_)
+            | thir::ExprKind::Temporary { .. }
+            | thir::ExprKind::Field { .. }
+            | thir::ExprKind::Dereference(_)
+            | thir::ExprKind::Index { .. }
+    };
+}
+
 /// The length of what an index or a slice is taken of: an array's, from
 /// its type, or a slice's, read when the program runs.
 #[derive(Clone, Copy)]
@@ -53,13 +67,7 @@ impl<'t> Lowering<'t> {
                     Value::Memory(self.constant_place(value, ty))
                 }
                 thir::ExprKind::Constant(value) => self.constant(value, ty, span),
-                thir::ExprKind::Variable(variable) => {
-                    self.read(mir::Place::whole(self.slot_of(*variable)), ty, span)
-                }
-                thir::ExprKind::Temporary { .. }
-                | thir::ExprKind::Field { .. }
-                | thir::ExprKind::Dereference(_)
-                | thir::ExprKind::Index { .. } => {
+                place_kinds!() => {
                     let place = self.place_of(expression)?;
                     self.read(place, ty, span)
                 }
@@ -1513,4 +1521,9 @@ impl<'t> Lowering<'t> {
             None => Value::Nothing,
         })
     }
+}
+
+/// Whether an expression of `kind` names a place (`place_kinds`).
+pub(super) fn names_place(kind: &thir::ExprKind) -> bool {
+    matches!(kind, place_kinds!())
 }

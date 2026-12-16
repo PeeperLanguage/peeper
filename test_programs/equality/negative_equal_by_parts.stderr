@@ -135,4 +135,16 @@
    |
    = note: `Point` does not define `==`
 
-Compilation failed with 14 error(s)
+[T0037]: `x` is changed while a `&mut` reference to it is still in use
+   --> src/main.peep:60:23
+   |
+57 |     let mut y = 2;
+58 |     let left = &mut x;
+   |                ------ reference made here
+59 |     let right = &mut y;
+60 |     println(left == { x = 5; right }); //~ error[T0037]: `x` is changed while a `&mut` reference to it is still in use
+   |             ~~~~~~~~~~^^^^^~~~~~~~~~ reference used later here
+   |                       |
+   |                       changed here
+
+Compilation failed with 15 error(s)

@@ -1,0 +1,17 @@
+//@ run
+
+// `a = a` on a value that is set and not lent leaves it as it was, also
+// for a value that moves: it moves to where it already is.
+struct Holder { to: &mut i32, n: i32 }
+
+fn main() {
+    let mut numbers = [1, 2, 3];
+    numbers = numbers;
+    println(numbers[0] + numbers[1] + numbers[2]);
+
+    let mut x = 4;
+    let mut holder = Holder::{ to = &mut x, n = 5 };
+    holder = holder;
+    holder.to.* = holder.to.* + holder.n;
+    println(x);
+}

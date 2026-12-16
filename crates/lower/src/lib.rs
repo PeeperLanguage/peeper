@@ -510,8 +510,8 @@ impl<'t> Lowering<'t> {
     }
 
     /// Puts `value`, of the type `ty`, at `place`: a store, or a copy of
-    /// the bytes of a value kept in memory. Nothing when the value is
-    /// already there.
+    /// the bytes of a value kept in memory. A value copied to where it is
+    /// (`a = a`) is still read and written, and moves nothing: it stays.
     fn put(&mut self, place: mir::Place, value: Value, ty: semantic_types::TypeId, span: Span) {
         let (from, moved_at) = match value {
             Value::Register(value) => {
@@ -527,9 +527,7 @@ impl<'t> Lowering<'t> {
             Value::Moving(from, read) => (from, Some(read)),
             Value::Nothing => unreachable!("only a value is put somewhere"),
         };
-        if from == place {
-            return; // `a = a`: the bytes are already there
-        }
+        let stays = from == place;
         let (size, _) = layout::layout(self.types, ty);
         let kind = mir::InstructionKind::Copy {
             to: place,
@@ -538,7 +536,9 @@ impl<'t> Lowering<'t> {
             holds_loans: self.types.holds_loans(ty).is_some(),
         };
         self.emit(kind, span);
-        if let Some(read) = moved_at {
+        if let Some(read) = moved_at
+            && !stays
+        {
             self.mark_moved(from, ty, read);
         }
     }

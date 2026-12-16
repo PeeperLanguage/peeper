@@ -24,3 +24,5 @@ long text: true false
 long text: false false
 cstr: true false false false true false
 cstr held: true false false
+same reference: true false 7
+same pair: true false 8

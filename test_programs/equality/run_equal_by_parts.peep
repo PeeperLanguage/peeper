@@ -170,4 +170,12 @@ fn main() {
     let second = c"ab";
     println("cstr:", SameC(c"ab", c"ab"), SameC(c"ab", c"ac"), SameC(c"ab", c"abc"), SameC(c"abc", c"ab"), SameC(c"", c""), SameC(c"", c"a"));
     println("cstr held:", first == second, first != second, first == c"abc");
+    // `==` takes nothing from either side: a `&mut` compared with itself,
+    // alone or in a tuple, is still used after.
+    let mut kept = 7;
+    let edit = &mut kept;
+    println("same reference:", edit == edit, edit != edit, edit.*);
+    edit.* = 8;
+    let pair = (edit, 1);
+    println("same pair:", pair == pair, pair != pair, pair.0.*);
 }

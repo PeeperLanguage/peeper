@@ -1,0 +1,46 @@
+[T0039]: `unset` is used before it is set
+  --> src/main.peep:8:5
+  |
+6 | fn main() {
+7 |     let unset: [1]i32;
+  |         ----- declared here without a value
+8 |     unset = unset; //~ error[T0039]: `unset` is used before it is set
+  |     ^^^^^^^^^^^^^ `unset` is not set yet here
+  |
+  = help: set `unset` on every path before this use, or give it a value where it is declared
+
+[T0037]: `lent` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:14:5
+   |
+12 |     let mut lent = [1, 2];
+13 |     let edit = &mut lent;
+   |                --------- reference made here
+14 |     lent = lent; //~ error[T0037]: `lent` is read while a `&mut` reference to it is still in use
+   |     ^^^^^^^^^^^ read here
+15 |     println(edit[0]);
+   |             ------- reference used later here
+
+[T0037]: `rows` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:19:5
+   |
+17 |     let mut rows = Rows::{ row = [1, 2] };
+18 |     let first = &mut rows.row;
+   |                 ------------- reference made here
+19 |     rows.row = rows.row; //~ error[T0037]: `rows` is read while a `&mut` reference to it is still in use
+   |     ^^^^^^^^^^^^^^^^^^^ read here
+20 |     println(first[0]);
+   |             -------- reference used later here
+
+[T0034]: `holder` is used after it was moved
+   --> src/main.peep:25:5
+   |
+23 |     let mut holder = Holder::{ to = &mut x, n = 2 };
+24 |     let taken = holder; //~ label: `holder` is moved here
+   |                 ------ `holder` is moved here
+25 |     holder = holder; //~ error[T0034]: `holder` is used after it was moved
+   |     ^^^^^^^^^^^^^^^ `holder` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `holder` again before this use, or stop moving it
+
+Compilation failed with 4 error(s)

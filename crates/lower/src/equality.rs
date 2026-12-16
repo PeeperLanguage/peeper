@@ -12,13 +12,13 @@ use tree::operators;
 
 use crate::Lowering;
 use crate::Value;
+use crate::expression::names_place;
 
 impl Lowering<'_> {
     /// `left == right`, or `!=` as `op` says, of a type compared by what it
-    /// holds, part by part (`equal_at`). `left` is set aside before
-    /// `right` runs, which may change it, as a register is read before the
-    /// right operand runs: a value `==` compares holds no loan. A variable
-    /// or a constant runs nothing that could change it.
+    /// holds, part by part (`equal_at`). `left` is copied aside before
+    /// `right` runs, which may change it; a variable or a constant runs
+    /// nothing that could.
     pub(super) fn lower_equal_in_memory(
         &mut self,
         op: operators::BinaryOp,
@@ -28,27 +28,17 @@ impl Lowering<'_> {
     ) -> Option<Value> {
         let ty = self.types.real(self.thir.exprs[left].ty);
         let left_span = self.thir.exprs.span(left);
-        let left = self.lower_expr(left)?;
-        let mut left = self.in_memory(left, ty, left_span);
+        let mut left = self.compared_place(left, ty, left_span)?;
         let right_runs_nothing = matches!(
             self.thir.exprs[right].kind,
             thir::ExprKind::Variable(_) | thir::ExprKind::Constant(_)
         );
         if !right_runs_nothing && !self.in_temporary_slot(&left) {
-            let slot = self.temporary(ty, left_span);
-            let (size, _) = layout::layout(self.types, ty);
-            let to = mir::Place::whole(slot);
-            let copy = mir::InstructionKind::Copy {
-                to: to.clone(),
-                from: left,
-                size,
-                holds_loans: false,
-            };
-            self.emit(copy, left_span);
-            left = to;
+            let aside = mir::Place::whole(self.temporary(ty, left_span));
+            self.put(aside.clone(), Value::Memory(left), ty, left_span);
+            left = aside;
         }
-        let right = self.lower_expr(right)?;
-        let right = self.in_memory(right, ty, span);
+        let right = self.compared_place(right, ty, span)?;
         let equal = self.equal_at(ty, left, right, span);
         if op == operators::BinaryOp::EqualTo {
             return Some(Value::Register(equal));
@@ -56,6 +46,23 @@ impl Lowering<'_> {
         let no = mir::Operand::integer(mir::Class::I8, 0);
         let differ = self.compare(mir::Comparison::Equal, mir::Class::I8, equal, no, span);
         Some(Value::Register(differ))
+    }
+
+    /// The place `operand`, of the type `ty`, is compared at: where it is,
+    /// when it names one, read there and never taken, as `==` takes nothing
+    /// from either side, however its value is kept; else where its value,
+    /// computed at `span`, is put (`in_memory`).
+    fn compared_place(
+        &mut self,
+        operand: Id<thir::Expr>,
+        ty: semantic_types::TypeId,
+        span: Span,
+    ) -> Option<mir::Place> {
+        if names_place(&self.thir.exprs[operand].kind) {
+            return self.place_of(operand);
+        }
+        let value = self.lower_expr(operand)?;
+        Some(self.in_memory(value, ty, span))
     }
 
     /// `value` as a place: a reference arrives in a register, so it is

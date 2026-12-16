@@ -50,5 +50,15 @@ fn Shapes(area: &Area, text: &str) {
     let generic = Same(p, p);
 }
 
+// The left side is read in place, and still borrowed while the right side
+// runs.
+fn ChangedWhileCompared() {
+    let mut x = 1;
+    let mut y = 2;
+    let left = &mut x;
+    let right = &mut y;
+    println(left == { x = 5; right }); //~ error[T0037]: `x` is changed while a `&mut` reference to it is still in use
+}
+
 fn main() {
 }
