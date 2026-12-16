@@ -13,7 +13,7 @@ use mir::Class;
 /// takes, worked out once, when the type is made (`represent`). The walks
 /// over values read this, not the kind, so a kind laid out as one of these
 /// needs nothing more.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash)]
 pub enum Representation {
     /// One number of this class: `bool`, an integer, a float, `&cstr`, a
     /// reference or a raw pointer.
@@ -54,7 +54,7 @@ pub enum Representation {
 }
 
 /// What the second of two words holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SecondWord {
     /// How many values the address points to: a slice's and `&str`'s.
     Length,

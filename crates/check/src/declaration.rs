@@ -247,43 +247,33 @@ impl Checker<'_, '_> {
         self.value_type_at(resolved, span)
     }
 
-    /// `resolved`, written at `span`, as a value's type: a named type, or
+    /// `resolved`, written at `span`, as a value's type: a named type, or a
     /// copy of one, is checked (`copy_type`); one given an open type
-    /// (`open_type`) is not copied.
+    /// (`open_type`) is not copied. A copy is made once a compile: one an
+    /// earlier compile left in the table is made again, as what it is made
+    /// from may have changed. A declared type this compile has checked
+    /// already is read, so the result being built is checked again when
+    /// the type's face, its layout too, changes, whatever the order of
+    /// the declarations.
     pub(crate) fn value_type_at(&mut self, resolved: TypeId, span: Span) -> TypeId {
-        match self.tables.types[resolved] {
-            Type::Named {
-                definition,
-                arguments,
-            } if self.tables.types.is_open(resolved) => {
-                self.open_type(resolved, definition, arguments, span)
-            }
-            Type::Named {
-                definition,
-                arguments,
-            } => self.copy_type(
-                DeclarationCopy {
-                    definition,
-                    arguments,
-                },
-                span,
-            ),
-            // A copy is made once a compile (`copy_type`): one an earlier
-            // compile left in the table is made again, as what it is made
-            // from may have changed.
-            Type::Struct {
-                definition,
-                arguments,
-                ..
-            } if arguments != ConstArguments::NONE => self.copy_type(
-                DeclarationCopy {
-                    definition,
-                    arguments,
-                },
-                span,
-            ),
-            _ => resolved,
+        let ty = &self.tables.types[resolved];
+        let Some(definition) = ty.definition() else {
+            return resolved;
+        };
+        let arguments = ty.arguments();
+        let named = matches!(ty, Type::Named { .. });
+        if named && self.tables.types.is_open(resolved) {
+            return self.open_type(resolved, definition, arguments, span);
         }
+        if named || arguments != ConstArguments::NONE {
+            let copy = DeclarationCopy {
+                definition,
+                arguments,
+            };
+            return self.copy_type(copy, span);
+        }
+        self.read_declaration(definition);
+        resolved
     }
 
     /// Whether `ty` is an interface, checked or only named.

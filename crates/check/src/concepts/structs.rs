@@ -235,7 +235,8 @@ pub(crate) fn struct_parts(
 }
 
 /// The declaration of `ty`, the struct type a literal or a pattern written
-/// at `span` lists the fields of. `None` for a type with no fields:
+/// at `span` lists the fields of, read by the result being built, as its
+/// type may be given, not written (`.{`). `None` for a type with no fields:
 /// reported, unless it was reported where it was written, or each copy
 /// decides it, as `T` in a generic function, whose own check reads no
 /// fields.
@@ -246,7 +247,11 @@ fn struct_definition(
 ) -> Option<DefId> {
     let types = &builder.checker.tables.types;
     if has_fields(builder.checker, ty) {
-        return types[ty].definition();
+        let definition = types[ty]
+            .definition()
+            .expect("a type with fields is declared");
+        builder.checker.read_declaration(definition);
+        return Some(definition);
     }
     if ty != semantic_types::TypeId::INVALID && !types[ty].is_decided_per_copy() {
         let message = format!("`{}` is not a struct", builder.checker.type_text(ty));
@@ -352,6 +357,9 @@ fn field_index(
     else {
         unreachable!("only a struct has fields")
     };
+    // A field named on a value whose type was given, not written, as a
+    // payload's binding is, reads the struct only here.
+    builder.checker.read_declaration(definition);
     let file = &builder.checker.module().ast.file;
     let text = name.text(file);
     let modules = builder.checker.modules;

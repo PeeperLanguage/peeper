@@ -562,11 +562,12 @@ impl Checker<'_, '_> {
         entry.hash_text(file, &mut hasher);
         if let Some(ty) = self.checked_type(definition) {
             ty.hash(&mut hasher);
-            let parts = match &self.tables.types[ty] {
-                Type::Interface { methods, .. } => Some(&**methods),
-                _ => self.tables.types.members(ty).map(|members| members.fields),
-            };
-            parts.hash(&mut hasher);
+            // A struct's fields and an enum's payloads, with where each is
+            // laid out, which a type holding it is laid out from.
+            match &self.tables.types[ty] {
+                Type::Interface { methods, .. } => methods.hash(&mut hasher),
+                _ => self.tables.types.representation(ty).hash(&mut hasher),
+            }
         }
         if let Some(constant) = self.checked_constant(definition) {
             constant.ty.hash(&mut hasher);

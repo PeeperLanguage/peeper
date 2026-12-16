@@ -3069,3 +3069,84 @@ fn a_reused_function_run_by_an_edited_module_reports_once() {
         previous = results;
     }
 }
+
+/// An edit of `S` from `i32` to `i64` and back checks again each declaration
+/// laid out from it, however the declarations are ordered: what the compile
+/// after the edit reports is what a fresh compile does. `N % size` is zero
+/// for the wider `S` only, so a stale size hides the division by zero or
+/// keeps it.
+#[test]
+fn an_edit_of_a_type_checks_again_what_is_laid_out_from_it() {
+    let core = (
+        "core:global",
+        "#[builtin]\nfn size_of(const T: type) -> usize;",
+    );
+    let shapes = [
+        ("struct S { x: W }\nstruct T { s: S }", "T", 8),
+        ("struct T { s: S }\nstruct S { x: W }", "T", 8),
+        (
+            "struct S { x: W }\nstruct U { s: S }\nstruct T { u: U }",
+            "T",
+            8,
+        ),
+        ("struct S { x: W }\nenum E { A: S, B: u8 }", "E", 16),
+        ("enum E { A: S, B: u8 }\nstruct S { x: W }", "E", 16),
+        (
+            "struct S { x: W }\nenum Opt<V> { A: V, B: u8 }",
+            "Opt<S>",
+            16,
+        ),
+        (
+            "enum Opt<V> { A: V, B: u8 }\nstruct S { x: W }",
+            "Opt<S>",
+            16,
+        ),
+    ];
+    for (declarations, held, size) in shapes {
+        let text = |width: &str| {
+            format!(
+                "{}\ntype Held = {held};\nconst N: usize = size_of(Held);\nconst C: usize = 10 / (N % {size});\nfn main() {{}}",
+                declarations.replace('W', width)
+            )
+        };
+        for (from, to) in [("i32", "i64"), ("i64", "i32")] {
+            let (before, after) = (text(from), text(to));
+            let (first, _) = recompile(&[core, ("app:main", &before)], Results::reusable());
+            let (second, _) = recompile(&[core, ("app:main", &after)], first);
+            let (fresh, _) = recompile(&[core, ("app:main", &after)], Results::reusable());
+            let program = load(&[core, ("app:main", &after)]);
+            let expected = messages(&program, &fresh);
+            assert_eq!(expected.is_empty(), to == "i32", "{after}");
+            assert_eq!(messages(&program, &second), expected, "{after}");
+        }
+    }
+}
+
+/// A struct whose type is given, not written, as a payload's literal is,
+/// reads its fields: deleting one checks again the constant that names it,
+/// and the function that reads it, which a kept constant would reach past
+/// the struct's end. The enum's larger payload keeps its layout the same,
+/// so only the struct's own face tells.
+#[test]
+fn a_field_deleted_from_a_struct_given_by_its_place_checks_its_uses_again() {
+    let shape = |fields: &str| {
+        format!(
+            "struct Size {{ {fields} }}\nenum Shape {{ Empty, Box: Size, Wide: [4]i64 }}\nconst Square: Shape = Shape::Box::{{ width = 2, height = 3 }};\nfn Area(s: Shape) -> i32 {{\n    match s {{\n        Shape::Box::(size) => {{\n            return size.width * size.height;\n        }}\n        Shape::Empty => {{\n            return 0;\n        }}\n        Shape::Wide::(_) => {{\n            return 0;\n        }}\n    }}\n}}\nconst SquareArea: i32 = Area(Square);\nfn main() {{}}"
+        )
+    };
+    let before = shape("width: i32, height: i32");
+    let after = shape("width: i32");
+    let (first, _) = recompile(&[("app:main", &before)], Results::reusable());
+    let (second, _) = recompile(&[("app:main", &after)], first);
+    let (fresh, _) = recompile(&[("app:main", &after)], Results::reusable());
+    let program = load(&[("app:main", &after)]);
+    let expected = messages(&program, &fresh);
+    assert_eq!(
+        expected,
+        [
+            "`Size` has no field `height`",
+            "`Size` has no field `height`"
+        ]
+    );
+    assert_eq!(messages(&program, &second), expected);
+}
