@@ -7,6 +7,15 @@ server, and executable source fixtures.
 > Peeper is pre-release software. Language, package, and compiler interfaces may
 > change without compatibility guarantees.
 
+## Contributing
+
+We are not accepting pull requests right now. The compiler's core is being
+reworked, so its structure, names and rules change often, and a change made
+against today's code would likely have to be redone. Every open issue is part
+of the maintainer's planned work and is assigned to them. You are welcome to
+open an issue to report a bug or suggest an idea. We will open the project to
+pull requests once the core is stable.
+
 ## Current capabilities
 
 The compiler is being rebuilt in Rust; this list covers what the rebuild does
