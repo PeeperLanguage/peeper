@@ -334,7 +334,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         name: ast::Ident,
         span: Span,
     ) -> Option<Option<(Id<thir::Expr>, Callee, semantic_types::TypeId)>> {
-        let value = self.add_expr(value, None);
+        let value = self.add_member_owner(value, name);
         let ty = self.body.exprs[value].ty;
         let interface = match self.checker.tables.types[ty] {
             semantic_types::Type::InterfaceReference { interface, .. } => Some(interface),

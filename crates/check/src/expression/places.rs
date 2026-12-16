@@ -8,6 +8,7 @@
 
 use arena::Id;
 use diagnostics::Diagnostic;
+use model::editor_facts::FactKind;
 use model::semantic_types::Integer;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
@@ -29,7 +30,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// typed raw pointer points to; or `len`, an array's, a slice's or a
     /// `&str`'s, read without going through a reference to it.
     pub(super) fn check_field(&mut self, value: Id<ast::Expr>, field: Ident) -> Expr {
-        let value = self.add_expr(value, None);
+        let value = self.add_member_owner(value, field);
         let ty = self.body.exprs[value].ty;
         let viewed = self.checker.tables.types[ty].pointee().unwrap_or(ty);
         let span = self.body.exprs.span(value);
@@ -219,6 +220,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         self.checker.report(error);
         Expr::INVALID
+    }
+
+    /// `value`, the value before a `.`, checked, its type recorded at
+    /// `field`, the name after the `.`, as what it is a member of
+    /// (`FactKind::MemberOf`). Only a query at a place reads it, so a
+    /// compile keeps none.
+    pub(crate) fn add_member_owner(&mut self, value: Id<ast::Expr>, field: Ident) -> Id<Expr> {
+        let value = self.add_expr(value, None);
+        if self.checker.tables.cursor.is_some() {
+            let ty = self.body.exprs[value].ty;
+            self.checker.record(field.span, FactKind::MemberOf(ty));
+        }
+        value
     }
 
     /// `value`, or what it refers to when it is a reference or a typed raw

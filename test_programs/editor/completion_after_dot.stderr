@@ -1,0 +1,15 @@
+[P0002]: expected `identifier`, found `;`
+   --> src/main.peep:15:22
+   |
+14 |     let counter = Counter::{ total = 1 };
+15 |     let a = counter .; //~ error[P0002]: expected `identifier`, found `;`
+   |                      ^ expected `identifier` here
+
+[P0002]: expected `identifier`, found `;`
+   --> src/main.peep:18:10
+   |
+17 |     let b = counter
+18 |         .; //~ error[P0002]: expected `identifier`, found `;`
+   |          ^ expected `identifier` here
+
+Compilation failed with 2 error(s)

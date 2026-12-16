@@ -29,17 +29,20 @@ pub(crate) fn check_pipe(
             tree.exprs.span(target),
         );
         builder.add_expr(value, None); // for its own errors
-        // A bound local gives completion its receiver type without checking
-        // the member, resolving a global, or evaluating a call.
+        // A bound local, in parentheses or not, gives completion the type
+        // before the `.` without checking the member, resolving a global, or
+        // evaluating a call.
         if let ast::Expr::Selector {
-            value: receiver, ..
+            value: before,
+            field,
         } = tree.exprs[target]
-            && matches!(tree.exprs[receiver], ast::Expr::Name)
+            && let local = tree.unparenthesized(before)
+            && matches!(tree.exprs[local], ast::Expr::Name)
             && builder
                 .innermost
-                .contains_key(tree.file.slice(tree.exprs.span(receiver)))
+                .contains_key(tree.file.slice(tree.exprs.span(local)))
         {
-            builder.add_expr(receiver, None);
+            builder.add_member_owner(before, field);
         }
         return thir::Expr::INVALID;
     };

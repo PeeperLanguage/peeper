@@ -27,6 +27,10 @@ pub enum FactKind {
     /// A tuple's part where it is read, the `0` of `t.0`: the part's type.
     /// No declaration names it, so it is no name.
     Part(TypeId),
+    /// The name after a `.`, written or missing: the type it is a member
+    /// of, the value's before the `.` as written, not yet reached through a
+    /// reference. Completion offers its members there; no name.
+    MemberOf(TypeId),
     /// The name of a function with type or `const` parameters, where it is
     /// called: the copy the call made, and that copy's function type.
     Copy {

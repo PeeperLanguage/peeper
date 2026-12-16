@@ -1,0 +1,30 @@
+== main.peep:15:22 completion
+total Field total: i32
+with Method fn Counter::with(&self, more: ...i32) -> Counter
+scaled Method fn Counter::scaled(&self, factor: i32) -> i32
+== main.peep:18:10 completion
+total Field total: i32
+with Method fn Counter::with(&self, more: ...i32) -> Counter
+scaled Method fn Counter::scaled(&self, factor: i32) -> i32
+== main.peep:20:30 completion
+total Field total: i32
+with Method fn Counter::with(&self, more: ...i32) -> Counter
+scaled Method fn Counter::scaled(&self, factor: i32) -> i32
+== main.peep:22:28 completion
+total Field total: i32
+with Method fn Counter::with(&self, more: ...i32) -> Counter
+scaled Method fn Counter::scaled(&self, factor: i32) -> i32
+== main.peep:24:33 completion
+total Field total: i32
+with Method fn Counter::with(&self, more: ...i32) -> Counter
+scaled Method fn Counter::scaled(&self, factor: i32) -> i32
+== main.peep:26:23 completion
+nothing
+== main.peep:28:21 completion
+total Field total: i32
+with Method fn Counter::with(&self, more: ...i32) -> Counter
+scaled Method fn Counter::scaled(&self, factor: i32) -> i32
+== main.peep:32:18 hover
+```peeper
+1: bool
+```

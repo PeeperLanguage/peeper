@@ -392,7 +392,8 @@ pub fn name_classes(
             }
             editor_facts::FactKind::Literal(_)
             | editor_facts::FactKind::PathType(_)
-            | editor_facts::FactKind::Part(_) => {
+            | editor_facts::FactKind::Part(_)
+            | editor_facts::FactKind::MemberOf(_) => {
                 return None;
             }
         };
@@ -686,6 +687,7 @@ impl<'p> Found<'p> {
                 editor_facts::FactKind::Literal(_)
                     | editor_facts::FactKind::PathType(_)
                     | editor_facts::FactKind::Part(_)
+                    | editor_facts::FactKind::MemberOf(_)
             ) && holds(fact.span)
         });
         if let Some(name) = names.next() {
@@ -746,18 +748,18 @@ impl<'p> Found<'p> {
         if let Some((shown, doc)) = operators.find(|&(symbol, _)| symbol == token.kind.text()) {
             return Some(markdown::doc_hover(shown, doc));
         }
-        let fact = self.facts.iter().find(|fact| fact.span == token.span);
         // A tuple's part, `t.0`, is written as a number but is none.
-        if let Some(&editor_facts::Fact {
-            kind: editor_facts::FactKind::Part(ty),
-            ..
-        }) = fact
-        {
+        let part = self.facts.iter().find_map(|fact| match fact.kind {
+            editor_facts::FactKind::Part(ty) if fact.span == token.span => Some(ty),
+            _ => None,
+        });
+        if let Some(ty) = part {
             let ty = model::program::type_text(&self.program.modules, &self.tables.types, ty);
             let written = tree.file.slice(token.span);
             return Some(format!("```peeper\n{written}: {ty}\n```\n"));
         }
         let doc = token.kind.doc()?;
+        let fact = self.facts.iter().find(|fact| fact.span == token.span);
         // A literal shows the type its check gave it; `self`, which is a
         // variable, its binding.
         let text = token.kind.text();
@@ -826,7 +828,8 @@ impl<'p> Found<'p> {
             editor_facts::FactKind::Name(thir::Symbol::Builtin(_)) => None,
             editor_facts::FactKind::Literal(_)
             | editor_facts::FactKind::PathType(_)
-            | editor_facts::FactKind::Part(_) => {
+            | editor_facts::FactKind::Part(_)
+            | editor_facts::FactKind::MemberOf(_) => {
                 unreachable!("`name_at` gives only names")
             }
         }
@@ -927,7 +930,8 @@ impl<'p> Found<'p> {
             }
             editor_facts::FactKind::Literal(_)
             | editor_facts::FactKind::PathType(_)
-            | editor_facts::FactKind::Part(_) => {
+            | editor_facts::FactKind::Part(_)
+            | editor_facts::FactKind::MemberOf(_) => {
                 unreachable!("`name_at` gives only names")
             }
         }

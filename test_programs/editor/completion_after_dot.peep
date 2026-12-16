@@ -1,0 +1,34 @@
+// Member completion finds the value before the `.` however it is
+// written: with spaces or a line break before the `.`, in parentheses, and
+// in a pipe's target. That value is the whole call, not its variadic
+// arguments, which share its text; a `.` that starts a literal has none.
+// A tuple's part after the `.` shows its type.
+struct Counter { total: i32 }
+fn Counter::scaled(&self, factor: i32) -> i32 {
+    return self.total * factor;
+}
+fn Counter::with(&self, more: ...i32) -> Counter {
+    return Counter::{ total = self.total };
+}
+fn main() {
+    let counter = Counter::{ total = 1 };
+    let a = counter .; //~ error[P0002]: expected `identifier`, found `;`
+    //               ^ completion
+    let b = counter
+        .; //~ error[P0002]: expected `identifier`, found `;`
+    //   ^ completion
+    let c = 2 |> (counter).sca;
+    //                       ^ completion
+    let d = 2 |> counter.sca;
+    //                     ^ completion
+    let e = counter.with(1) .tot;
+    //                          ^ completion
+    let f: Counter = .{ total = 2 };
+    //                ^ completion
+    let h = counter. /// a doc comment the parser skips
+    //              ^ completion
+        total;
+    let pair = (1, true);
+    let g = pair.1;
+    //           ^ hover
+}

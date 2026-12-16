@@ -86,12 +86,22 @@ impl<'p> Found<'p> {
         let (names, owner_type, separator) = match before.map(|token| (token.kind, token.span)) {
             _ if let Some(names) = field_names => (names, None, None),
             Some((TokenKind::Dot, dot)) => {
-                let exprs = &self.body.exprs;
-                let ending = exprs
-                    .ids()
-                    .filter(|&expr| exprs.span(expr).end == dot.start);
-                let receiver = ending.min_by_key(|&expr| exprs.span(expr).start)?;
-                let ty = exprs[receiver].ty;
+                // The check recorded the type the name after this dot is a
+                // member of, at that name: the next token but a doc comment,
+                // which the parser skips, or right after the dot when the
+                // name is missing. A dot that starts `.{` has none.
+                let after = tokens.partition_point(|token| token.span.start < dot.end);
+                let name_start = (tokens[after..].iter())
+                    .find(|token| token.kind != TokenKind::DocComment)
+                    .map(|token| token.span.start);
+                let ty = self.facts.iter().find_map(|fact| match fact.kind {
+                    editor_facts::FactKind::MemberOf(ty)
+                        if fact.span.start == dot.end || Some(fact.span.start) == name_start =>
+                    {
+                        Some(ty)
+                    }
+                    _ => None,
+                })?;
                 let owner = self.tables.types[ty].pointee().unwrap_or(ty);
                 let module = self.module;
                 (self.checker().member_names(ty, module), Some(owner), None)
