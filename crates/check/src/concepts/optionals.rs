@@ -13,16 +13,25 @@ use model::thir;
 use source::Span;
 use tree::ast;
 
-/// `?value`.
+/// `?value`, written at `span`, within the limits (`Checker::within_limits`)
+/// as its tag adds to its value's bytes; an open one's copies are checked.
 pub(crate) fn resolve_optional_type(
     checker: &mut Checker<'_, '_>,
     value: Id<ast::Type>,
+    span: Span,
 ) -> semantic_types::TypeId {
     let value = checker.resolve_value_type(value);
     if value == semantic_types::TypeId::INVALID {
         return value;
     }
-    (checker.tables.types).intern(semantic_types::Type::Optional { value })
+    let optional = (checker.tables.types).intern(semantic_types::Type::Optional { value });
+    // An open one is laid out in each copy.
+    let Some(&layout::Representation::Variants { size, holders, .. }) =
+        checker.tables.types.representation(optional)
+    else {
+        return optional;
+    };
+    checker.within_limits(optional, size, holders, span)
 }
 
 /// `value orelse fallback`: what the optional `value` holds, or else

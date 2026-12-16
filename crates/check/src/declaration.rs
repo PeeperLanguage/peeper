@@ -359,9 +359,8 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// `[length]element`, written at `span` (`element_type`), holding at
-    /// most `MOST_HOLDERS` references and slices and fitting the target;
-    /// an open one's copies are checked for both.
+    /// `[length]element`, written at `span` (`element_type`), within the
+    /// limits (`within_limits`); an open one's copies are checked for them.
     pub(crate) fn array_type(
         &mut self,
         element: TypeId,
@@ -375,43 +374,38 @@ impl Checker<'_, '_> {
         if self.tables.types.is_open(ty) {
             return ty;
         }
-        if self.reports_too_many_holders(ty, self.tables.types.holders_in(ty), span) {
-            return TypeId::INVALID;
-        }
         let (size, _) = layout(&self.tables.types, ty);
-        self.fits_target(ty, size, span)
+        self.within_limits(ty, size, self.tables.types.holders_in(ty), span)
     }
 
-    /// Whether `ty`, written at `span` and holding `holders` references and
-    /// slices, holds more than `MOST_HOLDERS`, after reporting it there.
-    pub(crate) fn reports_too_many_holders(
+    /// `ty`, made at `span` and laid out as `size` bytes holding `holders`
+    /// references and slices; or invalid after an error there for each
+    /// limit it goes over: more bytes than the target allows for a value, or
+    /// more than `MOST_HOLDERS` loans, which no copy of it could count.
+    /// Every type laid out from parts is checked here once, so one that
+    /// holds it is not reported again: it is invalid as its part is.
+    pub(crate) fn within_limits(
         &mut self,
         ty: TypeId,
+        size: u64,
         holders: usize,
         span: Span,
-    ) -> bool {
-        if holders <= MOST_HOLDERS {
-            return false;
-        }
-        let text = self.type_text(ty);
-        let message = format!("`{text}` holds more than {MOST_HOLDERS} references and slices");
-        self.error(diagnostics::INVALID_TYPE, message, span);
-        true
-    }
-
-    /// `ty`, made at `span`, or invalid after an error there when its `size`
-    /// is more bytes than the target allows for a value, which no copy of it
-    /// could count.
-    pub(crate) fn fits_target(&mut self, ty: TypeId, size: u64, span: Span) -> TypeId {
+    ) -> TypeId {
         let largest = self.tables.types.target.largest_object();
-        if size <= largest {
-            return ty;
+        let mut within = ty;
+        if size > largest {
+            let (text, target) = (self.type_text(ty), self.tables.types.target.name);
+            let message = format!(
+                "`{text}` is too big for {target}, where a value takes at most {largest} bytes"
+            );
+            within = self.error(diagnostics::INVALID_TYPE, message, span);
         }
-        let (text, target) = (self.type_text(ty), self.tables.types.target.name);
-        let message = format!(
-            "`{text}` is too big for {target}, where a value takes at most {largest} bytes"
-        );
-        self.error(diagnostics::INVALID_TYPE, message, span)
+        if holders > MOST_HOLDERS {
+            let text = self.type_text(ty);
+            let message = format!("`{text}` holds more than {MOST_HOLDERS} references and slices");
+            within = self.error(diagnostics::INVALID_TYPE, message, span);
+        }
+        within
     }
 
     /// `range[element]`, written or made at `span`: invalid when `element`
@@ -679,7 +673,7 @@ impl Checker<'_, '_> {
                     return crate::concepts::interfaces::resolve_interface_type(self, span);
                 }
                 ast::Type::Optional(value) => {
-                    return crate::concepts::optionals::resolve_optional_type(self, value);
+                    return crate::concepts::optionals::resolve_optional_type(self, value, span);
                 }
                 ast::Type::Pointer { target } => {
                     return crate::concepts::raw_pointers::resolve_pointer_type(self, target, span);

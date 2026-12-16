@@ -87,10 +87,7 @@ pub(crate) fn declare_struct_type(
     let layout::Representation::Record { size, holders, .. } = record else {
         unreachable!("`record` makes a record")
     };
-    let mut ty = checker.fits_target(named, size, written.name.span);
-    if checker.reports_too_many_holders(named, holders, written.name.span) {
-        ty = semantic_types::TypeId::INVALID;
-    }
+    let ty = checker.within_limits(named, size, holders, written.name.span);
     if ty != semantic_types::TypeId::INVALID {
         checker.tables.types.define_struct(named, record);
     }

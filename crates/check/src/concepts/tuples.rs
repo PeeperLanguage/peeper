@@ -31,8 +31,7 @@ pub(crate) fn resolve_tuple_type(
 }
 
 /// The tuple of `parts`, made at `span`: invalid when a part is, or after an
-/// error there when it is too big for the target or holds too many
-/// references, as a struct's declaration reports.
+/// error there when it goes over a limit (`Checker::within_limits`).
 fn tuple_type(
     checker: &mut Checker<'_, '_>,
     parts: Box<[semantic_types::TypeId]>,
@@ -48,11 +47,7 @@ fn tuple_type(
     else {
         return tuple;
     };
-    let ty = checker.fits_target(tuple, size, span);
-    if checker.reports_too_many_holders(tuple, holders, span) {
-        return semantic_types::TypeId::INVALID;
-    }
-    ty
+    checker.within_limits(tuple, size, holders, span)
 }
 
 /// `(a, b, ...)`, written at `span`: a tuple of the values. Given a tuple

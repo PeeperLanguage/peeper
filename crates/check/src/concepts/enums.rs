@@ -86,10 +86,10 @@ pub(crate) fn declare_enum_type(
         return named;
     }
     let variants = layout::variants(&checker.tables.types, payloads.into());
-    let layout::Representation::Variants { size, .. } = variants else {
+    let layout::Representation::Variants { size, holders, .. } = variants else {
         unreachable!("`variants` makes variants")
     };
-    let ty = checker.fits_target(named, size, written.name.span);
+    let ty = checker.within_limits(named, size, holders, written.name.span);
     if ty != semantic_types::TypeId::INVALID {
         checker.tables.types.define_enum(named, variants);
     }

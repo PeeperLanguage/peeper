@@ -1,0 +1,12 @@
+//@ target: i686-linux
+
+// A value takes at most `isize::MAX` bytes, fewer on a 32-bit target.
+fn maybe(value: ?[2147483647]u8) {} //~ error[P0011]: `?[2147483647]u8` is too big for i686-linux, where a value takes at most 2147483647 bytes
+
+fn maybe_fits(value: ?[2147483646]u8) {}
+
+fn pair(value: ([2147483647]u8, u8)) {} //~ error[P0011]: `([2147483647]u8, u8)` is too big for i686-linux, where a value takes at most 2147483647 bytes
+
+fn fits(values: [2147483647]u8) {}
+
+fn main() {}

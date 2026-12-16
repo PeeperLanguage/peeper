@@ -22,4 +22,21 @@ fn takes(values: [18446744073709551615]u64) {} //~ error[P0011]: `[1844674407370
 
 fn fits(values: [9223372036854775807]u8) {}
 
-fn main() {}
+// An optional's tag adds to its value's bytes.
+fn maybe(value: ?[9223372036854775807]u8) {} //~ error[P0011]: `?[9223372036854775807]u8` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
+
+fn maybe_fits(value: ?[9223372036854775806]u8) {}
+
+// A copy lays out its types again, and is checked as written.
+fn Maybe(const T: type) {
+    let empty: ?T = none; //~ error[P0011]: `?[9223372036854775807]u8` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
+}
+
+fn MaybeFits(const T: type) {
+    let empty: ?T = none;
+}
+
+fn main() {
+    Maybe([9223372036854775807]u8);
+    MaybeFits([9223372036854775806]u8);
+}

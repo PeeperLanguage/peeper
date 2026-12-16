@@ -18,4 +18,22 @@
 21 | fn takes(values: [18446744073709551615]u64) {} //~ error[P0011]: `[18446744073709551615]u64` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Compilation failed with 3 error(s)
+[P0011]: `?[9223372036854775807]u8` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
+   --> src/main.peep:26:17
+   |
+25 | // An optional's tag adds to its value's bytes.
+26 | fn maybe(value: ?[9223372036854775807]u8) {} //~ error[P0011]: `?[9223372036854775807]u8` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^
+
+[P0011]: `?[9223372036854775807]u8` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
+   --> src/main.peep:32:16
+   |
+31 | fn Maybe(const T: type) {
+32 |     let empty: ?T = none; //~ error[P0011]: `?[9223372036854775807]u8` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
+   |                ^^
+...
+39 | fn main() {
+40 |     Maybe([9223372036854775807]u8);
+   |     ------------------------------ in `Maybe<[9223372036854775807]u8>`, the copy made here
+
+Compilation failed with 5 error(s)

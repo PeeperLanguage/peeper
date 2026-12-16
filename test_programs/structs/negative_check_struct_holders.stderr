@@ -5,4 +5,18 @@
 17 | struct S13 { a: S12, b: S12 } //~ error[P0011]: `S13` holds more than 4096 references and slices
    |        ^^^
 
-Compilation failed with 1 error(s)
+[P0011]: `Many` holds more than 4096 references and slices
+   --> src/main.peep:22:6
+   |
+21 | // not again where it is held.
+22 | enum Many { Row: [4096]&i32, One: &i32 } //~ error[P0011]: `Many` holds more than 4096 references and slices
+   |      ^^^^
+
+[P0011]: `([4096]&i32, &i32)` holds more than 4096 references and slices
+   --> src/main.peep:32:17
+   |
+31 | // A tuple whose parts fit alone is refused once, not in its optional.
+32 | fn many(value: ?([4096]&i32, &i32)) {} //~ error[P0011]: `([4096]&i32, &i32)` holds more than 4096 references and slices
+   |                 ^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 3 error(s)
