@@ -440,6 +440,22 @@ fn checks_structs_holding_structs_twice() {
     assert_eq!(diagnostics(&[PRINTING, ("app:main", &text)]), []);
 }
 
+/// Each enum holds the last in both cases, so a walk of the payloads, not of
+/// the enums, takes 2^40 steps when asked what loans one holds.
+#[test]
+fn checks_enums_holding_enums_twice() {
+    let chain: String = (1..40)
+        .map(|i| format!("enum E{i} {{ A: E{0}, B: E{0} }}\n", i - 1))
+        .collect();
+    let text = format!(
+        "enum E0 {{ A: i32, B: i32 }}\n{chain}struct S {{ e: E39, o: ?E39 }}
+        fn same(e: E39) -> E39 {{ return e; }}
+        fn replace(to: &mut E39, e: E39) {{ to.* = e; }}
+        fn borrowing(e: E39) -> ?E39 {{ let n = 1; let r = &n; println(r); return e; }}"
+    );
+    assert_eq!(diagnostics(&[PRINTING, ("app:main", &text)]), []);
+}
+
 /// Each struct holds the last twice, and the first a reference, so the loan
 /// check would keep 2^n of them apart. `MOST_HOLDERS` is 2^12: one more level
 /// is refused, once, and those that hold it are not reported again.
@@ -3138,6 +3154,49 @@ fn an_edit_of_a_type_checks_again_what_is_laid_out_from_it() {
             let expected = messages(&program, &fresh);
             assert_eq!(expected.is_empty(), to == "i32", "{after}");
             assert_eq!(messages(&program, &results), expected, "{widths:?} {after}");
+        }
+    }
+}
+
+/// An edit that turns a struct's field into a reference, its size kept,
+/// reaches the loans counted in an enum or optional laid out from it: a
+/// result marked `in` must hold one.
+#[test]
+fn an_edit_of_what_a_struct_holds_reaches_the_enums_laid_out_from_it() {
+    let shapes = [
+        "struct S { x: W }\nenum E { A: S, B: u8 }",
+        "enum E { A: S, B: u8 }\nstruct S { x: W }",
+        "struct S { x: W }\nenum G { A: S }\nenum E { A: G, B: u8 }",
+        "struct S { x: W }\ntype E = ?S;",
+        "struct S { x: W }\nenum E { A: [2]S }",
+        "struct S { x: W }\nenum O<V> { A: V, B: u8 }\ntype E = O<S>;",
+    ];
+    for shape in shapes {
+        let text = |field: &str| {
+            format!(
+                "{}\nfn F(a: &i32) -> E in a {{ panic \"never\"; }}\nfn main() {{}}",
+                shape.replace('W', field)
+            )
+        };
+        let edits = [
+            ["i64", "&i32"].as_slice(),
+            &["&i32", "i64"],
+            &["i64", "Missing", "&i32"],
+            &["&i32", "Missing", "i64"],
+        ];
+        for fields in edits {
+            let mut results = Results::reusable();
+            for field in fields {
+                let text = text(field);
+                (results, _) = recompile(&[("app:main", &text)], results);
+            }
+            let to = fields[fields.len() - 1];
+            let after = text(to);
+            let (fresh, _) = recompile(&[("app:main", &after)], Results::reusable());
+            let program = load(&[("app:main", &after)]);
+            let expected = messages(&program, &fresh);
+            assert_eq!(expected.is_empty(), to == "&i32", "{after}");
+            assert_eq!(messages(&program, &results), expected, "{fields:?} {after}");
         }
     }
 }

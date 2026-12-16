@@ -624,16 +624,19 @@ impl Types {
     /// however deep.
     pub fn holds_loans(&self, id: TypeId) -> Option<bool> {
         match self.representation(id) {
-            Some(&layout::Representation::Record {
-                holders,
-                mutable_holder,
-                ..
-            }) => (holders > 0).then_some(mutable_holder),
+            Some(
+                &layout::Representation::Record {
+                    holders,
+                    mutable_holder,
+                    ..
+                }
+                | &layout::Representation::Variants {
+                    holders,
+                    mutable_holder,
+                    ..
+                },
+            ) => (holders > 0).then_some(mutable_holder),
             Some(&layout::Representation::Repeat { base, .. }) => self.holds_loans(base),
-            Some(layout::Representation::Variants { payloads, .. }) => (payloads.iter())
-                .flatten()
-                .filter_map(|&payload| self.holds_loans(payload))
-                .reduce(|a, b| a || b),
             Some(
                 layout::Representation::Register(_)
                 | layout::Representation::TwoWords { .. }
@@ -649,17 +652,16 @@ impl Types {
     /// enum, as no other type holds one. Not past `usize`.
     pub fn holders_in(&self, id: TypeId) -> usize {
         match self.representation(id) {
-            Some(&layout::Representation::Record { holders, .. }) => holders,
+            Some(
+                &layout::Representation::Record { holders, .. }
+                | &layout::Representation::Variants { holders, .. },
+            ) => holders,
             Some(&layout::Representation::Repeat { base, count }) => {
                 let count = count.expect("only a type whose lengths are all known is laid out");
                 usize::try_from(count)
                     .unwrap_or(usize::MAX)
                     .saturating_mul(self.holders_in(base))
             }
-            Some(layout::Representation::Variants { payloads, .. }) => (payloads.iter())
-                .flatten()
-                .map(|&payload| self.holders_in(payload))
-                .fold(0, usize::saturating_add),
             Some(
                 layout::Representation::Register(_)
                 | layout::Representation::TwoWords { .. }

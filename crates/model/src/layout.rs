@@ -42,12 +42,16 @@ pub enum Representation {
     /// A tag of the class `tag` at the start, the place of the value's case
     /// among its enum's, then one slot at `payload_offset` that every case's
     /// payload shares, `None` for a case without one (`variants`): an enum.
+    /// `holders` and `mutable_holder` are as a record's, over every case's
+    /// payload, worked out once for the same reason.
     Variants {
         tag: Class,
         payloads: Box<[Option<TypeId>]>,
         payload_offset: u64,
         size: u64,
         align: u64,
+        holders: usize,
+        mutable_holder: bool,
     },
     /// No value: an error's type, `void`, or a function's.
     Nothing,
@@ -143,6 +147,7 @@ fn placeable(types: &Types, part: TypeId) -> bool {
 /// The record of `fields`, complete types in order: each field at the next
 /// multiple of its alignment, the size rounded up to the largest.
 pub fn record(types: &Types, fields: Box<[TypeId]>) -> Representation {
+    let (holders, mutable_holder) = held_loans(types, fields.iter().copied());
     let (mut offsets, mut end, mut align) = (Vec::with_capacity(fields.len()), 0u64, 1);
     for &field in &fields {
         let (size, field_align) = layout(types, field);
@@ -157,12 +162,22 @@ pub fn record(types: &Types, fields: Box<[TypeId]>) -> Representation {
         offsets: offsets.into(),
         size: end.checked_next_multiple_of(align).unwrap_or(u64::MAX),
         align,
-        holders: (fields.iter())
-            .map(|&field| types.holders_in(field))
-            .fold(0, usize::saturating_add),
-        mutable_holder: (fields.iter()).any(|&field| types.holds_loans(field) == Some(true)),
+        holders,
+        mutable_holder,
         fields,
     }
+}
+
+/// How many loans values of the types `parts` hold together, not past
+/// `usize`, and whether one is mutable: a record's fields, or every case's
+/// payload of an enum.
+fn held_loans(types: &Types, parts: impl Iterator<Item = TypeId>) -> (usize, bool) {
+    parts.fold((0, false), |(holders, mutable), part| {
+        (
+            holders.saturating_add(types.holders_in(part)),
+            mutable || types.holds_loans(part) == Some(true),
+        )
+    })
 }
 
 /// The variants of an enum whose cases have `payloads`, complete types in
@@ -182,6 +197,7 @@ pub fn variants(types: &Types, payloads: Box<[Option<TypeId>]>) -> Representatio
         slot_size = slot_size.max(size);
         align = align.max(payload_align);
     }
+    let (holders, mutable_holder) = held_loans(types, payloads.iter().flatten().copied());
     let payload_offset = tag_bytes.next_multiple_of(align);
     let end = payload_offset.saturating_add(slot_size);
     Representation::Variants {
@@ -190,6 +206,8 @@ pub fn variants(types: &Types, payloads: Box<[Option<TypeId>]>) -> Representatio
         payload_offset,
         size: end.checked_next_multiple_of(align).unwrap_or(u64::MAX),
         align,
+        holders,
+        mutable_holder,
     }
 }
 
