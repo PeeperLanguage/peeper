@@ -197,3 +197,13 @@ fn SpreadInto<T>(x: T) -> i32 {
     const LENGTH: usize = a.len;
     return view[0] + three[0];
 }
+
+// An optional of an array of `T` waits for a copy to be laid out; the copy
+// checks the array's length as any other.
+fn FirstOr<T>(pair: ?[2]T, fallback: T) -> T {
+    return (pair orelse [fallback, fallback])[0];
+}
+
+fn WrongLength() {
+    FirstOr::<i32>([1, 2, 3], 0); //~ error[T0001]: `[2]i32` needs 2 values, found 3
+}

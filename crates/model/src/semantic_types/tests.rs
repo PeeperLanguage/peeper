@@ -223,6 +223,33 @@ fn conversions() {
     }
 }
 
+/// An optional of an open array is laid out in each copy, as a tuple of one
+/// is: interning it places nothing, and a copy's optional is laid out.
+#[test]
+fn optionals_of_open_arrays_wait_for_copies() {
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
+    let parameter = types.intern(Type::Parameter {
+        definition: DefId {
+            module: ModuleId::from_index(0),
+            index: 0,
+        },
+        place: 0,
+    });
+    let open_pair = types.intern(Type::Array {
+        element: parameter,
+        length: types.array_length(2),
+    });
+    let open = types.intern(Type::Optional { value: open_pair });
+    assert!(types.is_open(open));
+    assert!(types.representation(open).is_none());
+    let pair = types.intern(Type::Array {
+        element: TypeId::I32,
+        length: types.array_length(2),
+    });
+    let copy = types.intern(Type::Optional { value: pair });
+    assert_eq!(layout::layout(&types, copy), (12, 4));
+}
+
 /// A pair holding a type parameter converts as written where it does for
 /// every copy, is undecided where some copy converts it, and never converts
 /// where no copy does.

@@ -355,4 +355,11 @@
 193 |         let flag: bool = value; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     |                          ^^^^^
 
-Compilation failed with 44 error(s)
+[T0001]: `[2]i32` needs 2 values, found 3
+    --> src/main.peep:208:20
+    |
+207 | fn WrongLength() {
+208 |     FirstOr::<i32>([1, 2, 3], 0); //~ error[T0001]: `[2]i32` needs 2 values, found 3
+    |                    ^^^^^^^^^
+
+Compilation failed with 45 error(s)

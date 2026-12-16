@@ -27,6 +27,11 @@ fn Head<T>(list: [3]T) -> T {
     return list[0];
 }
 
+// An optional of an array of `T` is laid out in each copy, where `T` is known.
+fn FirstOr<T>(pair: ?[2]T, fallback: T) -> T {
+    return (pair orelse [fallback, fallback])[0];
+}
+
 fn Read<T>(place: &T) -> T {
     return place.*;
 }
@@ -143,6 +148,7 @@ fn main() {
     let view: &[]i32 = &numbers;
     // A reference to an array is taken as a slice of its elements.
     println(First(view), First(&numbers), Head(numbers));
+    println(FirstOr([4, 5], 0), FirstOr::<u8>(none, 9));
     let mut count = 3;
     Set(&mut count, 8);
     // A `&mut` is lent as the `&T` the copy takes.

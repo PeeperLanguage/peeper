@@ -106,18 +106,17 @@ pub(crate) fn represent(types: &Types, ty: &Type) -> Option<Representation> {
                 count: count.map(|(inner, length)| inner.saturating_mul(length)),
             }
         }
-        // An open one is laid out in each copy, where its parts are known.
         Type::Tuple { parts } => {
-            if (parts.iter())
-                .any(|&part| types.is_open(part) || types.representation(part).is_none())
-            {
+            if !parts.iter().all(|&part| placeable(types, part)) {
                 return None;
             }
             record(types, parts.clone())
         }
         // Cases at `OPTIONAL_NONE`, then `OPTIONAL_HOLDS`.
         Type::Optional { value } => {
-            types.representation(*value)?;
+            if !placeable(types, *value) {
+                return None;
+            }
             variants(types, [None, Some(types.real(*value))].into())
         }
         Type::Invalid | Type::Void | Type::Never | Type::Function { .. } => Representation::Nothing,
@@ -131,6 +130,14 @@ pub(crate) fn represent(types: &Types, ty: &Type) -> Option<Representation> {
             unreachable!("a declared type's is given when it is defined (`define_struct`)")
         }
     })
+}
+
+/// Whether `part` can be placed in a tuple or an optional now: it has a
+/// representation and is not open. An open array still has one, a `Repeat`
+/// of an element not laid out; what holds an open part is laid out in each
+/// copy, where its parts are known.
+fn placeable(types: &Types, part: TypeId) -> bool {
+    !types.is_open(part) && types.representation(part).is_some()
 }
 
 /// The record of `fields`, complete types in order: each field at the next
