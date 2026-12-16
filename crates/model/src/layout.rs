@@ -13,7 +13,7 @@ use mir::Class;
 /// takes, worked out once, when the type is made (`represent`). The walks
 /// over values read this, not the kind, so a kind laid out as one of these
 /// needs nothing more.
-#[derive(Clone, Debug, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Representation {
     /// One number of this class: `bool`, an integer, a float, `&cstr`, a
     /// reference or a raw pointer.

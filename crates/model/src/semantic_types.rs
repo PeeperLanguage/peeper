@@ -9,6 +9,7 @@ use std::mem;
 use std::ops::Index;
 
 use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
 
 use crate::layout;
 use ids::ConstArguments;
@@ -395,6 +396,10 @@ pub struct Types {
     pub usize: TypeId, // as wide as a pointer of the target
     types: Vec<Entry>,
     ids: FxHashMap<Type, TypeId>,
+    /// The layout each struct or enum made a name again (`undefine`) was
+    /// defined with, until it is defined again: what was made from it holds
+    /// that layout (`lay_out_declared`). A check that fails keeps it here.
+    undefined_layouts: FxHashMap<TypeId, layout::Representation>,
     /// Each implementation's functions, in its interface's order, by
     /// `ImplementationId`; the checker adds one at the first conversion of
     /// a reference to its struct to a reference to its interface.
@@ -415,6 +420,7 @@ impl Types {
             usize: TypeId::INVALID,
             types: Vec::new(),
             ids: FxHashMap::default(),
+            undefined_layouts: FxHashMap::default(),
             implementations: Vec::new(),
             implementation_ids: FxHashMap::default(),
             argument_lists: Vec::new(),
@@ -533,7 +539,11 @@ impl Types {
     /// nothing of before.
     pub fn undefine(&mut self, named: TypeId) {
         let entry = &mut self.types[named.0 as usize];
-        entry.representation = None;
+        if let Some(representation) = entry.representation.take()
+            && matches!(entry.ty, Type::Struct { .. } | Type::Enum { .. })
+        {
+            self.undefined_layouts.insert(named, representation);
+        }
         let slot = &mut entry.ty;
         match *slot {
             Type::Struct {
@@ -575,6 +585,32 @@ impl Types {
     /// aliases looked through.
     pub fn representation(&self, id: TypeId) -> Option<&layout::Representation> {
         self.types[self.real(id).0 as usize].representation.as_ref()
+    }
+
+    /// Gives the declared struct or enum `named` the layout `representation`.
+    /// One defined before with another, by an earlier compile whose table
+    /// this one keeps, lays out again each type made from it, however deep:
+    /// a part is added before what holds it, so one pass over the later
+    /// entries meets each after its parts. Each one met counts as changed,
+    /// as an array's or alias's layout names its parts and reads their size
+    /// from them. A declared type is passed over, as its own check defines
+    /// it again.
+    fn lay_out_declared(&mut self, named: TypeId, representation: layout::Representation) {
+        let before = self.undefined_layouts.remove(&named);
+        let same = before.is_none_or(|before| before == representation);
+        self.types[named.0 as usize].representation = Some(representation);
+        if same {
+            return;
+        }
+        let mut changed = FxHashSet::from_iter([named]);
+        for index in named.0 as usize + 1..self.types.len() {
+            let ty = &self.types[index].ty;
+            if ty.definition().is_some() || !self.parts(ty).any(|part| changed.contains(&part)) {
+                continue;
+            }
+            self.types[index].representation = layout::represent(self, ty);
+            changed.insert(TypeId(index as u32));
+        }
     }
 
     /// Whether `a` and `b` are one type, aliases looked through.

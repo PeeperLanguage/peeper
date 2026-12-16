@@ -771,3 +771,60 @@ fn an_implementation_added_again_is_the_same() {
     assert_ne!(first, other);
     assert_eq!(types.implementation(first), [method(1), method(2)]);
 }
+
+/// A struct defined again with another layout, as a table kept from an
+/// earlier compile is, lays out again the tuples and optionals made from
+/// it, through an alias or an array too, and leaves the rest alone; so does one whose
+/// check failed in between, which leaves it a name until it is defined.
+#[test]
+fn a_struct_defined_again_lays_out_again_what_holds_it() {
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
+    let definition = |index| DefId {
+        module: ModuleId::from_index(0),
+        index,
+    };
+    let point = types.intern(Type::Named {
+        definition: definition(0),
+        arguments: ConstArguments::NONE,
+    });
+    let record = layout::record(&types, [TypeId::I32].into());
+    types.define_struct(point, record);
+    let alias = types.intern(Type::Alias {
+        definition: definition(1),
+        real: point,
+    });
+    let pair = types.intern(Type::Tuple {
+        parts: [point, TypeId::U8].into(),
+    });
+    let maybe = types.intern(Type::Optional { value: point });
+    let through = types.intern(Type::Tuple {
+        parts: [alias, TypeId::U8].into(),
+    });
+    let nested = types.intern(Type::Optional { value: pair });
+    let row = types.intern(Type::Array {
+        element: point,
+        length: types.array_length(2),
+    });
+    let row_pair = types.intern(Type::Tuple {
+        parts: [row, TypeId::U8].into(),
+    });
+    let unrelated = types.intern(Type::Tuple {
+        parts: [TypeId::I32, TypeId::U8].into(),
+    });
+    let sizes = |types: &Types| {
+        [pair, maybe, through, nested, row_pair, unrelated].map(|ty| layout::layout(types, ty).0)
+    };
+    assert_eq!(sizes(&types), [8, 8, 8, 12, 12, 8]);
+    for (fields, expected) in [
+        (&[TypeId::I64][..], [16, 16, 16, 24, 24, 8]),
+        (&[TypeId::I32][..], [8, 8, 8, 12, 12, 8]),
+    ] {
+        // A check that fails leaves it a name, with no layout.
+        types.undefine(point);
+        assert!(types.representation(point).is_none());
+        types.undefine(point);
+        let record = layout::record(&types, fields.into());
+        types.define_struct(point, record);
+        assert_eq!(sizes(&types), expected);
+    }
+}

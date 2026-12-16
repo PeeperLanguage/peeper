@@ -23,7 +23,7 @@ impl Types {
             definition,
             arguments,
         };
-        entry.representation = Some(record);
+        self.lay_out_declared(named, record);
     }
 
     /// What a name after `.` can mean on the type `id`: its fields, for a

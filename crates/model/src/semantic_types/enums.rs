@@ -24,7 +24,7 @@ impl Types {
             definition,
             arguments,
         };
-        entry.representation = Some(variants);
+        self.lay_out_declared(named, variants);
     }
 
     /// The payload type of each case of the enum `id`, in case order, `None`

@@ -3070,11 +3070,11 @@ fn a_reused_function_run_by_an_edited_module_reports_once() {
     }
 }
 
-/// An edit of `S` from `i32` to `i64` and back checks again each declaration
-/// laid out from it, however the declarations are ordered: what the compile
-/// after the edit reports is what a fresh compile does. `N % size` is zero
-/// for the wider `S` only, so a stale size hides the division by zero or
-/// keeps it.
+/// An edit of `S` from `i32` to `i64` and back lays out again each type
+/// made from it, however the declarations are ordered, and with a compile
+/// in between where `S` is broken: what the compile after the edit reports
+/// is what a fresh compile does. `N % size` is zero for the wider `S` only,
+/// so a stale size hides the division by zero or keeps it.
 #[test]
 fn an_edit_of_a_type_checks_again_what_is_laid_out_from_it() {
     let core = (
@@ -3101,6 +3101,16 @@ fn an_edit_of_a_type_checks_again_what_is_laid_out_from_it() {
             "Opt<S>",
             16,
         ),
+        ("struct S { x: W }", "(S, u8)", 16),
+        ("struct S { x: W }", "?S", 16),
+        ("struct S { x: W }", "[2](S, u8)", 32),
+        ("struct S { x: W }\ntype A = S;", "(A, u8)", 16),
+        ("struct S { x: W }\nstruct T { p: (S, u8) }", "T", 16),
+        ("struct S { x: W }\nenum E { A: ?S }", "E", 24),
+        ("struct S { x: W }", "([2]S, u8)", 24),
+        ("struct S { x: W }", "?[2]S", 24),
+        ("struct S { x: W }", "([2][2]S, u8)", 40),
+        ("struct S { x: W }\nstruct T { p: ([2]S, u8) }", "T", 24),
     ];
     for (declarations, held, size) in shapes {
         let text = |width: &str| {
@@ -3109,15 +3119,25 @@ fn an_edit_of_a_type_checks_again_what_is_laid_out_from_it() {
                 declarations.replace('W', width)
             )
         };
-        for (from, to) in [("i32", "i64"), ("i64", "i32")] {
-            let (before, after) = (text(from), text(to));
-            let (first, _) = recompile(&[core, ("app:main", &before)], Results::reusable());
-            let (second, _) = recompile(&[core, ("app:main", &after)], first);
+        let edits = [
+            ["i32", "i64"].as_slice(),
+            &["i64", "i32"],
+            &["i32", "Missing", "i64"],
+            &["i64", "Missing", "i32"],
+        ];
+        for widths in edits {
+            let mut results = Results::reusable();
+            for width in widths {
+                let text = text(width);
+                (results, _) = recompile(&[core, ("app:main", &text)], results);
+            }
+            let to = widths[widths.len() - 1];
+            let after = text(to);
             let (fresh, _) = recompile(&[core, ("app:main", &after)], Results::reusable());
             let program = load(&[core, ("app:main", &after)]);
             let expected = messages(&program, &fresh);
             assert_eq!(expected.is_empty(), to == "i32", "{after}");
-            assert_eq!(messages(&program, &second), expected, "{after}");
+            assert_eq!(messages(&program, &results), expected, "{widths:?} {after}");
         }
     }
 }
