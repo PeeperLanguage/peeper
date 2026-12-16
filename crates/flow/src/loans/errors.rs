@@ -27,43 +27,52 @@ use crate::loans::two_phase::Reservation;
 /// Adds to `diagnostics` an error for each table of function addresses
 /// `body` makes, as a function value or an interface's methods, that holds
 /// a function whose summary stores through a parameter: a call through an
-/// address has no summary, so the caller would not see the stores.
+/// address has no summary, so the caller would not see the stores. It is
+/// reported once, where code that runs first uses it; a use in code that
+/// never runs is not (the unreachable-code check warns there).
 pub(super) fn function_value_errors<'b>(
     body: &mir::Body,
     summary_of: &dyn Fn(DeclarationCopy) -> Option<&'b LoanSummary>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let owner = body.declaration;
-    for (index, global) in body.globals.iter().enumerate() {
-        let mir::Global::Functions(functions) = global else {
-            continue;
-        };
-        let stores = |&(function, _): &(DeclarationCopy, _)| {
-            summary_of(function).is_some_and(|summary| !summary.stores.is_empty())
-        };
-        if !functions.iter().any(stores) {
-            continue;
+    let stores = |&(function, _): &(DeclarationCopy, _)| {
+        summary_of(function).is_some_and(|summary| !summary.stores.is_empty())
+    };
+    // The first use of each table that holds one, by global index.
+    let mut used: Vec<Option<Option<Span>>> = (body.globals.iter())
+        .map(|global| match global {
+            mir::Global::Functions(functions) if functions.iter().any(stores) => Some(None),
+            _ => None,
+        })
+        .collect();
+    if used.iter().all(Option::is_none) {
+        return;
+    }
+    let mut note = |operand, span| {
+        if let mir::Operand::Global(index) = operand
+            && let Some(first @ None) = &mut used[index as usize]
+        {
+            *first = Some(span);
         }
-        let names = |operand| operand == mir::Operand::Global(index as u32);
-        let used = (body.instructions.ids()).find(|&id| {
-            let mut found = false;
+    };
+    let reachable = body.reachable();
+    for block in body.blocks.ids().filter(|block| reachable[block.index()]) {
+        for id in body.lists.items(body.blocks[block].instructions) {
+            let span = body.instructions.span(id);
             body.instructions[id]
                 .kind
-                .operands(|operand| found |= names(operand));
-            found
-        });
-        let span = used.map(|id| body.instructions.span(id)).or_else(|| {
-            (body.blocks.ids()).find_map(|block| match body.blocks[block].terminator {
-                mir::Terminator::Return {
-                    value: Some(value),
-                    span,
-                } if names(value) => Some(span),
-                _ => None,
-            })
-        });
-        let Some(span) = span else {
-            unreachable!("a table of functions is made to be used")
-        };
+                .operands(|operand| note(operand, span));
+        }
+        if let mir::Terminator::Return {
+            value: Some(value),
+            span,
+        } = body.blocks[block].terminator
+        {
+            note(value, span);
+        }
+    }
+    let owner = body.declaration;
+    for span in used.into_iter().flatten().flatten() {
         let message = "a function that stores a reference through a parameter cannot be called through its address";
         let error = Diagnostic::new(diagnostics::NOT_SUPPORTED, message)
             .label(owner, span, "")

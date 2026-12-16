@@ -100,6 +100,25 @@ fn ThroughInterface() {
     setter.set(&z);
 }
 
+// Each conversion is reported where it is; one in code that never runs
+// only warns.
+fn ThroughInterfaceTwice() {
+    let z = 0;
+    let mut holder = Holder::{ item = &z, value = 0 };
+    let first: &mut Setter = &mut holder; //~ error[T0043]: a function that stores a reference through a parameter cannot be called through its address
+    first.set(&z);
+    let second: &mut Setter = &mut holder; //~ error[T0043]: a function that stores a reference through a parameter cannot be called through its address
+    second.set(&z);
+}
+
+fn ThroughInterfaceAfterReturn() {
+    let z = 0;
+    let mut holder = Holder::{ item = &z, value = 0 };
+    return;
+    let setter: &mut Setter = &mut holder; //~ warning[W0001]: unreachable code
+    setter.set(&z);
+}
+
 fn ChangedAfterStore() {
     let z = 0;
     let mut y = 2;
