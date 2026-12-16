@@ -2,8 +2,8 @@
 
 This file defines how agents must work in this repository.
 
-Before any work, go through [CHECKLIST.md](./CHECKLIST.md): the short list of
-mistakes agents keep making.
+Start with [CHECKLIST.md](./CHECKLIST.md#before-doing-anything). Its first
+step is to confirm the owner's intent before editing.
 
 `RULES.md` defines durable code-quality and delivery requirements. `AGENTS.md` owns agent workflow only. Specifications and architecture documents record language decisions and current design, but every claim must still be checked against explicit user requirements, source, tests, and engineering purpose.
 
@@ -13,7 +13,12 @@ When documents conflict, do not let a file's self-declared precedence settle tec
 
 ## 1) Required pre-change check
 
-Before editing production code, answer these five lines from inspected source:
+Before editing production code, apply [Simple Design](RULES.md#simple-design)
+in the five answers below. For a language change, use **Owner** and **Reuse**
+to explain [how the feature composes](COMPILER_GUIDELINES.md#how-peeper-features-compose)
+with an existing one. Identify what the feature decides, what the core
+already provides and why any extra traversal is necessary. Base the
+answers on inspected source.
 
 - **Need:** current non-test production behavior or consumer requiring this code.
 - **Owner:** existing function/package that should own it.

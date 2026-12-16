@@ -52,6 +52,35 @@ contract.
 Package names should describe current responsibility. Exact directory layout may
 change as ownership becomes clearer; this document does not freeze it.
 
+### How Peeper features compose
+
+[Simple Design](RULES.md#simple-design) guides how we choose a solution.
+**Feature-oriented design** guides where each rule belongs. A feature owns
+its syntax, checks and translation into simpler operations. The core walks
+types, follows control flow and executes instructions. **Composition** means
+that features work together through shared operations without a separate
+rule for each pair.
+
+**A pipe into a method.** In [`2 |> counter.scaled(1)`](test_programs/pipes/run_pipe_calls.peep#L31),
+the [pipe checker](crates/check/src/concepts/pipes.rs#L46) puts `2` first
+in the written arguments. The [call checker](crates/check/src/functions/calls.rs#L64)
+resolves `counter` as the receiver and checks the arguments just as it
+would for `counter.scaled(2, 1)`. The pipe has no rule for `self`.
+
+**A slice in a constant.** When lowering a slice, the address can come from
+[read-only data](crates/lower/src/expression.rs#L975) or a
+[borrow](crates/lower/src/expression.rs#L1212). Both paths use
+[`slice_words`](crates/lower/src/expression.rs#L1289) to store the address
+and length. Across the [MIR boundary](docs/feature-free-mir.md#1-the-rule-this-page-serves),
+the interpreter and LLVM backend handle ordinary stores.
+
+**Try a future change on paper.** Suppose Peeper gained a vector type.
+If it meets the requirements for an array element, an array of vectors
+should work immediately. Try the reverse nesting wherever it is legal.
+If the array code needs to ask “is this a vector?”, check what the new
+type failed to describe or what the array code assumes about its elements.
+Test the combination through the same operations as other element types.
+
 ## 3. Evaluate Representation Boundaries
 
 A useful starting point is keeping facts near code that can establish them. Current examples are:
@@ -108,23 +137,26 @@ Current tagged-variant narrowing flow is documented in architecture maps. When r
 
 ## 6. Centralize Structural Traversal
 
-Do not duplicate exhaustive AST, THIR, MIR, expression, place, type, or member
-walks for analyses that only need traversal.
+Ask what fact the caller needs before choosing how to get it.
 
-A node-owning package can expose structural traversal when this removes repeated recursion. Prefer designs that make missing child coverage fail compilation or a focused completeness test. Unknown closed node kinds should fail clearly rather than be skipped silently.
+1. **Can we skip the walk?** For example, [`Types::is_open`](crates/model/src/semantic_types.rs#L763)
+   reads whether a type still depends on unresolved arguments. The compiler
+   [already established that fact](crates/model/src/semantic_types.rs#L521)
+   when it first recorded the type. Callers need no recursion.
+2. **Can existing work supply the answer?** Check the current owner and its
+   callers. Reuse a result while it is valid, or collect the fact during a
+   walk that already visits the right nodes in the right order.
+3. **If we must walk, who knows the children?** Define that once on the
+   structure being walked. For example, [`Types::parts`](crates/model/src/semantic_types.rs#L1047)
+   exposes an array's element type. A vector could expose its element there
+   too. Operations that only visit the parts would pick it up automatically.
 
-Semantic switches remain appropriate when each node kind requires distinct
-behavior. Centralize structural recursion, not semantic decisions.
-
-Before adding traversal, projection, graph, or fixed-point machinery, inspect current mechanisms documented in architecture maps. Reuse them when contracts match; replace or keep local logic when evidence shows a clearer design.
-
-Before adding a walker or lookup:
-
-1. search all existing implementations;
-2. identify canonical owner;
-3. reuse it directly when contract matches;
-4. extend canonical implementation when behavior is shared;
-5. keep local logic only when semantics genuinely differ.
+Apply the same test to syntax trees, checked expressions and MIR. A
+`match` that decides a type's layout may need a new arm. A `match` that
+only rediscovers its children duplicates structural knowledge. Keep
+coverage exhaustive so a missing child fails compilation or a focused test.
+Separate passes can be necessary when a later decision needs completed
+results from an earlier one. Explain the dependency.
 
 Do not introduce a generic dataflow framework from similar-looking worklists alone. Compare alternatives first. Shared solver is justified only when several analyses demonstrate stable common mechanics without hiding state, join, direction, edge, or diagnostic rules.
 

@@ -12,6 +12,27 @@ Guidance is separated by concern:
 
 No document's self-declared precedence proves a technical or semantic claim correct. When guidance conflicts, inspect explicit requirements, source behavior, tests, and engineering purpose; resolve conflict rather than silently choosing one file.
 
+## Simple Design
+
+We draw on **Simple Design** from Extreme Programming (XP). Choose the
+simplest design that meets today's requirements and keeps the next change
+easy to understand. Use these principles when comparing designs.
+
+- **Keep it simple (KISS).** Prefer the most direct code a reader can follow.
+  A shorter solution that hides a check or an important distinction is
+  harder to maintain.
+- **Don't repeat yourself (DRY).** Give each decision one owner so a rule
+  changes in one place. Similar code can represent different rules.
+- **You aren't gonna need it (YAGNI).** A field, function or abstraction
+  costs effort to maintain from day one. Add it when a real use needs it.
+- **High cohesion.** Keep the data and operations that change for the same
+  reason together. A reader should know where to find the whole rule.
+- **Low coupling.** Give callers only the facts they need so a change to
+  one component's internals stays local.
+- **Open–closed principle.** Aim to add a case by defining what makes it
+  different while leaving shared algorithms intact. Use a plausible next
+  feature to test the design. Leave its implementation until it is needed.
+
 ## 1. Reuse before writing
 
 Before adding, replacing, renaming, removing, or simplifying code, search for existing implementations, callers, tests, diagnostics, and related backend or phase behavior.
@@ -88,6 +109,17 @@ Then:
 Code is not equivalent merely because remaining return value matches. Never make code look simpler by hiding behavior.
 
 ## 4. Architecture changes
+
+**Orthogonality.** Keep the core independent of individual features.
+Where the language permits it, features must [compose](COMPILER_GUIDELINES.md#how-peeper-features-compose)
+in every valid order and nesting. If a combination fails, find the missing
+behavior in the feature or the shared operation. Do not add a special case
+for the pair. An intentional restriction needs a language rule and a test.
+
+**Avoid unnecessary traversal.** Use an existing fact or direct lookup
+whenever it answers the question. When a walk is necessary, define the
+structure once with its owner. [Reuse that structure](COMPILER_GUIDELINES.md#6-centralize-structural-traversal)
+so a new node reaches existing consumers without a new case in each one.
 
 Compiler architecture is reviewable. Current phase order, package boundaries, result models, identity schemes, and lowering strategy belong in source-verified architecture documents, not permanent coding rules.
 

@@ -7,9 +7,13 @@ mistake agents keep making. The full rules are in [RULES.md](./RULES.md)
 
 ## Before doing anything
 
-- [ ] The owner gave a plain instruction to act: do, add, fix, go, yes. A
-      question, a remark, a view, or picking one of my options is not one:
-      answer, propose, and wait.
+- [ ] **Confirm intent before editing.** I explained the requested outcome
+      in plain language, including what would change and what would stay
+      the same. I clarified any ambiguity and waited for the owner to
+      confirm that scope. If the scope changes, confirm the change first.
+- [ ] I answered questions and requests for suggestions directly. A question,
+      a preference or a choice between options alone gives no permission to
+      edit. Propose the next action and wait for confirmation.
 - [ ] "Explain first" means: restate what I understood, then stop.
 - [ ] I do exactly what was named: the same lines, repo and piece. If it cannot
       work, I give one reason and one fix, not a list of options.
