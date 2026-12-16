@@ -6,6 +6,19 @@ fn measure(mut length: Meters) -> Meters {
     return; //~ error[T0016]: `return` needs a value of type `Meters (aka i64)`
 }
 
+// An alias is looked through, but two types stay two: an optional of
+// another integer, and two structs with the same fields.
+struct Left { n: i32 }
+struct Right { n: i32 }
+
+fn Other(x: ?Meters) -> ?i32 {
+    return x; //~ error[T0001]: mismatched types: expected `?i32`, found `?i64`
+}
+
+fn Sides(x: (Left, Flag)) -> (Right, bool) {
+    return x; //~ error[T0001]: mismatched types: expected `(Right, bool)`, found `(Left, bool)`
+}
+
 fn main() {
     let mut ready: Flag = 1; //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
     let plain: bool = 2; //~ error[T0001]: mismatched types: expected `bool`, found `i32`

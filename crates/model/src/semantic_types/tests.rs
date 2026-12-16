@@ -828,3 +828,56 @@ fn a_struct_defined_again_lays_out_again_what_holds_it() {
         assert_eq!(sizes(&types), expected);
     }
 }
+
+/// A type's parts are never aliases, so a type is one id however its parts
+/// were written; a signature keeps each written type, for messages, and is
+/// the same as one written with the real types.
+#[test]
+fn alias_parts_are_their_real_types() {
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
+    let alias = |types: &mut Types, index, real| {
+        types.intern(Type::Alias {
+            definition: DefId {
+                module: ModuleId::from_index(0),
+                index,
+            },
+            real,
+        })
+    };
+    let meters = alias(&mut types, 0, TypeId::I32);
+    let again = alias(&mut types, 1, meters);
+    assert_eq!(types.real(again), TypeId::I32);
+    let maybe = |types: &mut Types, value| types.intern(Type::Optional { value });
+    assert_eq!(maybe(&mut types, meters), maybe(&mut types, TypeId::I32));
+    let pair = |types: &mut Types, first| {
+        types.intern(Type::Tuple {
+            parts: [first, TypeId::BOOL].into(),
+        })
+    };
+    assert_eq!(pair(&mut types, again), pair(&mut types, TypeId::I32));
+    let held = maybe(&mut types, meters);
+    let through = types.intern(Type::Reference {
+        mutable: false,
+        target: held,
+    });
+    let real = maybe(&mut types, TypeId::I32);
+    let real_through = types.intern(Type::Reference {
+        mutable: false,
+        target: real,
+    });
+    assert_eq!(through, real_through);
+    let signature = |types: &mut Types, parameter| {
+        types.intern(Type::Function {
+            parameters: [parameter].into(),
+            result: held,
+            origins: [].into(),
+            variadic: false,
+        })
+    };
+    let written = signature(&mut types, meters);
+    let plain = signature(&mut types, TypeId::I32);
+    let other = signature(&mut types, TypeId::I64);
+    assert_ne!(written, plain, "a signature keeps its written types");
+    assert!(types.same(written, plain));
+    assert!(!types.same(written, other));
+}

@@ -508,14 +508,23 @@ impl Types {
         }
     }
 
-    /// The id of `ty`, made the first time `ty` is seen. An alias of an alias
-    /// is kept as an alias of that alias's type, so `real` takes one step.
-    pub fn intern(&mut self, mut ty: Type) -> TypeId {
-        if let Type::Alias { real, .. } = &mut ty {
-            *real = self.real(*real);
-        }
+    /// The id of `ty`, made the first time `ty` is seen. A type's parts are
+    /// never aliases: only a whole type names one, for messages, so a type
+    /// is one id however its parts were written, and an alias of an alias is
+    /// one of that alias's type (`real` takes one step). A signature's
+    /// parts are whole types, each as its parameter or result is written,
+    /// so its own are kept (`same` looks through them).
+    pub fn intern(&mut self, ty: Type) -> TypeId {
         if let Some(&id) = self.ids.get(&ty) {
             return id;
+        }
+        // Only a type whose parts are not aliases is kept, so one found
+        // above needs no look.
+        if !matches!(ty, Type::Function { .. })
+            && self.parts(&ty).any(|part| self.real(part) != part)
+        {
+            let parts = self.parts(&ty).map(|part| self.real(part)).collect();
+            return self.with_parts(ty, parts);
         }
         let id = TypeId(u32::try_from(self.types.len()).expect("fewer than 2^32 types"));
         // A type parameter or undecided, or a part or value of it is open.
@@ -613,9 +622,35 @@ impl Types {
         }
     }
 
-    /// Whether `a` and `b` are one type, aliases looked through.
+    /// Whether `a` and `b` are one type, aliases looked through: for two
+    /// signatures, in each parameter and the result too (`intern`).
     pub fn same(&self, a: TypeId, b: TypeId) -> bool {
-        self.real(a) == self.real(b)
+        let (a, b) = (self.real(a), self.real(b));
+        if a == b {
+            return true;
+        }
+        let (
+            Type::Function {
+                parameters: a_parameters,
+                result: a_result,
+                origins: a_origins,
+                variadic: a_variadic,
+            },
+            Type::Function {
+                parameters: b_parameters,
+                result: b_result,
+                origins: b_origins,
+                variadic: b_variadic,
+            },
+        ) = (&self[a], &self[b])
+        else {
+            return false;
+        };
+        a_parameters.len() == b_parameters.len()
+            && (a_parameters.iter().zip(b_parameters.iter())).all(|(&a, &b)| self.same(a, b))
+            && self.same(*a_result, *b_result)
+            && a_origins == b_origins
+            && a_variadic == b_variadic
     }
 
     /// `Some(whether one is mutable)` for a type whose values hold loans: a
@@ -786,10 +821,6 @@ impl Types {
     /// declaration's copy for open `arguments`, which no copy is made for.
     /// A part the copy would reject, as a range of `bool`, is undecided:
     /// the copy, once one is made, reports it.
-    #[deny(
-        clippy::wildcard_enum_match_arm,
-        clippy::match_wildcard_for_single_variants
-    )]
     pub fn substitute(
         &mut self,
         ty: TypeId,
@@ -800,16 +831,6 @@ impl Types {
             return ty;
         }
         let shape = self[ty].clone();
-        let mut parts: Vec<TypeId> = self.parts(&shape).collect();
-        for part in &mut parts {
-            *part = self.substitute(*part, definition, arguments);
-        }
-        let mut parts = parts.into_iter();
-        let mut next = || {
-            parts
-                .next()
-                .expect("a part for each of the shape's (`parts`)")
-        };
         match shape {
             Type::Parameter {
                 definition: of,
@@ -819,6 +840,30 @@ impl Types {
                 ConstArgument::Value(_) => unreachable!("a type parameter is given a type"),
             },
             Type::Parameter { .. } | Type::Undecided => ty,
+            _ => {
+                let mut parts: Vec<TypeId> = self.parts(&shape).collect();
+                for part in &mut parts {
+                    *part = self.substitute(*part, definition, arguments);
+                }
+                self.with_parts(shape, parts)
+            }
+        }
+    }
+
+    /// The type of the kind `shape` with `parts` in place of its own, in
+    /// the order `parts` gives them.
+    #[deny(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants
+    )]
+    fn with_parts(&mut self, shape: Type, parts: Vec<TypeId>) -> TypeId {
+        let mut parts = parts.into_iter();
+        let mut next = || {
+            parts
+                .next()
+                .expect("a part for each of the shape's (`parts`)")
+        };
+        match shape {
             Type::Function {
                 parameters,
                 origins,
@@ -850,6 +895,10 @@ impl Types {
                     arguments,
                 })
             }
+            Type::Alias { definition, .. } => {
+                let real = next();
+                self.intern(Type::Alias { definition, real })
+            }
             Type::Array { length, .. } => {
                 let element = next();
                 self.intern(Type::Array { element, length })
@@ -870,6 +919,10 @@ impl Types {
                 let target = Some(next());
                 self.intern(Type::RawPointer { target })
             }
+            Type::InterfaceReference { mutable, .. } => {
+                let interface = next();
+                self.intern(Type::InterfaceReference { mutable, interface })
+            }
             Type::Optional { .. } => {
                 let value = next();
                 self.intern(Type::Optional { value })
@@ -879,6 +932,8 @@ impl Types {
                 self.intern(Type::Tuple { parts })
             }
             Type::Invalid
+            | Type::Parameter { .. }
+            | Type::Undecided
             | Type::Void
             | Type::Never
             | Type::Bool
@@ -886,13 +941,11 @@ impl Types {
             | Type::Float(_)
             | Type::CString
             | Type::Str
-            | Type::Alias { .. }
-            | Type::Struct { .. }
-            | Type::Enum { .. }
-            | Type::Interface { .. }
-            | Type::InterfaceReference { .. }
             | Type::RawPointer { target: None } => {
-                unreachable!("an open type holds a type parameter: these do not, or are copies")
+                unreachable!("a type without parts is never made again from them")
+            }
+            Type::Struct { .. } | Type::Enum { .. } | Type::Interface { .. } => {
+                unreachable!("a declared type is defined in place, not made from its parts")
             }
         }
     }

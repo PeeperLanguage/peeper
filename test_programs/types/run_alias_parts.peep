@@ -1,0 +1,42 @@
+//@ run
+
+// An alias is the type it names wherever it stands: alone, or as a part of
+// an optional, a tuple, a reference, a slice or a method's signature, in
+// either direction.
+type Meters = i32;
+type Pair = (Meters, bool);
+type Pairs = Pair;
+
+iface Measure { fn Size(&self, by: Meters) -> ?Meters }
+iface Count { fn Size(&self, by: i32) -> ?i32 }
+
+struct Rod { n: i32 }
+
+fn Rod::Size(&self, by: i32) -> ?i32 {
+    return self.n + by;
+}
+
+struct Ruler { n: Meters }
+
+fn Ruler::Size(&self, by: Meters) -> ?Meters {
+    return self.n * by;
+}
+
+fn Plain(x: ?Meters) -> ?i32 { return x; }
+fn Named(x: ?i32) -> ?Meters { return x; }
+fn Parts(x: (Meters, bool)) -> (i32, bool) { return x; }
+fn Back(x: (i32, bool)) -> Pairs { return x; }
+fn Held(x: ?(Meters, bool)) -> ?(i32, bool) { return x; }
+fn Through(x: &?Meters) -> &?i32 { return x; }
+
+fn main() {
+    let rod = Rod::{ n = 2 };
+    let ruler = Ruler::{ n = 3 };
+    let measured: &Measure = &rod;
+    let counted: &Count = &ruler;
+    let kept: ?Meters = 4;
+    let pair = Back(Parts((5, true)));
+    let held = Held(pair);
+    println(Plain(1) orelse 0, Named(kept) orelse 0, pair.0, (held orelse (0, false)).1);
+    println(Through(&kept).* orelse 0, measured.Size(1) orelse 0, counted.Size(2) orelse 0);
+}

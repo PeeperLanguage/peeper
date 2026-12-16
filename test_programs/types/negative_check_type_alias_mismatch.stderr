@@ -16,36 +16,50 @@
 6 |     return; //~ error[T0016]: `return` needs a value of type `Meters (aka i64)`
   |     ^^^^^^
 
-[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
-   --> src/main.peep:10:27
+[T0001]: mismatched types: expected `?i32`, found `?i64`
+   --> src/main.peep:15:12
    |
- 9 | fn main() {
-10 |     let mut ready: Flag = 1; //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
+14 | fn Other(x: ?Meters) -> ?i32 {
+15 |     return x; //~ error[T0001]: mismatched types: expected `?i32`, found `?i64`
+   |            ^
+
+[T0001]: mismatched types: expected `(Right, bool)`, found `(Left, bool)`
+   --> src/main.peep:19:12
+   |
+18 | fn Sides(x: (Left, Flag)) -> (Right, bool) {
+19 |     return x; //~ error[T0001]: mismatched types: expected `(Right, bool)`, found `(Left, bool)`
+   |            ^
+
+[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
+   --> src/main.peep:23:27
+   |
+22 | fn main() {
+23 |     let mut ready: Flag = 1; //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
    |                           ^
 
 [T0001]: mismatched types: expected `bool`, found `i32`
-   --> src/main.peep:11:23
+   --> src/main.peep:24:23
    |
-10 |     let mut ready: Flag = 1; //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
-11 |     let plain: bool = 2; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+23 |     let mut ready: Flag = 1; //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
+24 |     let plain: bool = 2; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
    |                       ^
 
 [T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
-   --> src/main.peep:12:13
+   --> src/main.peep:25:13
    |
-11 |     let plain: bool = 2; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
-12 |     measure(true); //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
+24 |     let plain: bool = 2; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+25 |     measure(true); //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
    |             ^^^^
    |
    = help: add `as i64` to convert, which can change the value
    |
-12 |     measure(true as i64); //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
+25 |     measure(true as i64); //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
 
 [T0001]: mismatched types: expected `Flag (aka bool)`, found `i64`
-   --> src/main.peep:13:13
+   --> src/main.peep:26:13
    |
-12 |     measure(true); //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
-13 |     ready = 5i64; //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i64`
+25 |     measure(true); //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
+26 |     ready = 5i64; //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i64`
    |             ^^^^
 
-Compilation failed with 6 error(s)
+Compilation failed with 8 error(s)

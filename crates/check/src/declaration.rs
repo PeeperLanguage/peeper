@@ -287,14 +287,11 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The real type of `element`, for an array, slice, reference or raw
-    /// pointer that holds or reaches it, so `[2]Meters` is `[2]f64` under an
-    /// alias; `None` when it is invalid.
+    /// `element`, for an array, slice, reference or raw pointer that holds
+    /// or reaches it; `None` when it is invalid. An alias is looked through
+    /// where the type is made (`Types::intern`).
     pub(crate) fn element_type(&self, element: TypeId) -> Option<TypeId> {
-        if self.tables.types[element] == Type::Invalid {
-            return None;
-        }
-        Some(self.tables.types.real(element))
+        (self.tables.types[element] != Type::Invalid).then_some(element)
     }
 
     /// The target of a raw pointer type `*target` written at `span`: none
@@ -468,7 +465,7 @@ impl Checker<'_, '_> {
                     let resolved = self.resolve_type(argument);
                     let span = self.module().ast.types.span(argument);
                     let resolved = self.type_argument(resolved, span);
-                    given.push(ConstArgument::Type(self.tables.types.real(resolved)));
+                    given.push(ConstArgument::Type(resolved));
                 }
                 if given.contains(&ConstArgument::Type(TypeId::INVALID)) {
                     return TypeId::INVALID; // reported

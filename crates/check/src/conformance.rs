@@ -88,7 +88,7 @@ impl Checker<'_, '_> {
                 }
                 Some(function) => {
                     let (copy, actual) = self.function_copy(function, ty, span, defer_copies)?;
-                    if actual == expected {
+                    if self.tables.types.same(actual, expected) {
                         if matches!(
                             model::program::entry(modules, function).function().runs,
                             entries::Runs::C { .. }
