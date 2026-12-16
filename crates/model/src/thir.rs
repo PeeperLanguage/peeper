@@ -106,6 +106,15 @@ impl Symbol {
             | EntryKind::Alias => Symbol::Type(definition),
         }
     }
+
+    /// Whether it stands for a type: a declared one, a built-in or a type
+    /// parameter. No value or type parameter takes the name of one.
+    pub fn is_type(self) -> bool {
+        matches!(
+            self,
+            Symbol::Type(_) | Symbol::Builtin(_) | Symbol::TypeArgument { .. }
+        )
+    }
 }
 
 /// A name declared in a body, by its kind: checked in place with the

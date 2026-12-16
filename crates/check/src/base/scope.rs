@@ -142,10 +142,12 @@ impl<'p> Checker<'_, 'p> {
         symbol: Option<Symbol>,
         what: &str,
     ) -> bool {
+        let Some(symbol) = symbol.filter(|symbol| symbol.is_type()) else {
+            return false;
+        };
         let declared = match symbol {
-            Some(Symbol::Builtin(_) | Symbol::TypeArgument { .. }) => None,
-            Some(Symbol::Type(definition)) => Some(definition),
-            _ => return false,
+            Symbol::Type(definition) => Some(definition),
+            _ => None,
         };
         let text = self.module().ast.file.slice(span);
         let mut diagnostic =

@@ -1,0 +1,21 @@
+== main.peep:9:13 rename i32
+refused: `i32` is a name already where this one is written
+== main.peep:9:13 rename Point
+refused: `Point` is a name already where this one is written
+== main.peep:9:13 rename T
+refused: `T` is a name already where this one is written
+== main.peep:9:13 rename twice
+src/main.peep:9:13
+src/main.peep:15:18
+== main.peep:9:13 rename multiplier
+src/main.peep:9:13
+src/main.peep:15:18
+== main.peep:15:9 rename u8
+refused: `u8` is a name already where this one is written
+== main.peep:15:9 rename u24
+refused: `u24` is a name already where this one is written
+== main.peep:15:9 rename Point
+refused: `Point` is a name already where this one is written
+== main.peep:15:9 rename result
+src/main.peep:15:9
+src/main.peep:20:12

@@ -1,0 +1,25 @@
+// A local takes no type's name, as the checker requires: not a built-in,
+// a declared type or a type parameter. A function's name it may hide.
+struct Point { x: i32 }
+
+fn twice(value: i32) -> i32 {
+    return value * 2;
+}
+
+fn Scale<T>(factor: i32, item: T) -> i32 {
+//          ^ rename i32
+//          ^ rename Point
+//          ^ rename T
+//          ^ rename twice
+//          ^ rename multiplier
+    let scaled = factor * 3;
+    //  ^ rename u8
+    //  ^ rename u24
+    //  ^ rename Point
+    //  ^ rename result
+    return scaled;
+}
+
+fn main() {
+    println(Scale(2, true), twice(1));
+}

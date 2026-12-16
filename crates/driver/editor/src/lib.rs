@@ -158,6 +158,7 @@ pub fn rename<'p>(
     package: &str,
     (file, line, column): (&Path, usize, usize),
     new_name: &str,
+    machine: &'static Machine,
 ) -> Result<Vec<(&'p Arc<SourceFile>, Span)>, String> {
     let written = Arc::new(SourceFile::new("", new_name));
     let (tokens, errors) = lexer::scan(&written);
@@ -240,7 +241,23 @@ pub fn rename<'p>(
                 || module.names.declarations.contains_key(new_name)
                 || (module.imports.iter()).any(|import| import.name() == Some(new_name))
         }
-        (None, Named::Member { .. } | Named::Local { .. }) => false,
+        // A local may hide a function, but not a type (`Symbol::is_type`):
+        // what the name stands for there, its nearest meaning. Any integer
+        // width is a built-in, more than `global_names` lists.
+        (None, Named::Local { owner, .. }) => {
+            semantic_types::builtin::names_a_builtin_type(new_name) || {
+                let types = semantic_types::Types::new(machine);
+                let mut tables = Tables::new(modules, types, false);
+                let mut session = Session::new(modules, false);
+                let mut checker = Checker::new(modules, &mut tables, &mut session);
+                let definition = owner.definition();
+                checker.begin_module(definition.module);
+                (checker.global_names(definition).into_iter())
+                    .find(|&(name, _)| name == new_name)
+                    .is_some_and(|(_, symbol)| symbol.is_type())
+            }
+        }
+        (None, Named::Member { .. }) => false,
     };
     if written_there || declared_there {
         return Err(format!(
