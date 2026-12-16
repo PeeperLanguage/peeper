@@ -174,7 +174,21 @@ impl builder::ThirBuilder<'_, '_, '_> {
         conversion: Conversion,
     ) -> Option<Expr> {
         let kind = match conversion {
-            Conversion::Same => expr.kind,
+            Conversion::Same => {
+                let keeps_cast = {
+                    let types = &self.checker.tables.types;
+                    matches!(types[to], Type::RawPointer { target: None })
+                        && matches!(types[expr.ty], Type::RawPointer { target: Some(_) })
+                        && matches!(&expr.kind, ExprKind::Convert(_))
+                };
+                if keeps_cast {
+                    // Keep the typed pointer cast inside the `rawptr` node so
+                    // lowering and compile-time evaluation still see it.
+                    ExprKind::Convert(self.body.add(expr, span))
+                } else {
+                    expr.kind
+                }
+            }
             Conversion::Implicit(cast) | Conversion::NeedsCast(cast) => match expr.kind {
                 ExprKind::Constant(constant) => {
                     let types = &self.checker.tables.types;

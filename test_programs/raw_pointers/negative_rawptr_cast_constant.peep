@@ -1,0 +1,25 @@
+// A compile-time call cannot run a pointer cast, also when its result is
+// assigned to `rawptr` or passed where `rawptr` is expected.
+const Direct = DirectCast(); //~ error[T0044]: this call cannot be evaluated at compile time
+
+fn DirectCast() -> bool {
+    let mut n = 1;
+    let q: rawptr = @n as *u8; //~ label: a pointer cast cannot run at compile time, as it could read an address
+    return q != none;
+}
+
+const Intermediate = IntermediateCast(); //~ error[T0044]: this call cannot be evaluated at compile time
+
+fn IntermediateCast() -> bool {
+    let mut n = 1;
+    let q: *u8 = @n as *u8; //~ label: a pointer cast cannot run at compile time, as it could read an address
+    return q != none;
+}
+
+fn main() {
+    let mut n = 1;
+    let q: rawptr = @n as *u8;
+    if q == none {
+        return;
+    }
+}

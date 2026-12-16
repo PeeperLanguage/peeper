@@ -1,0 +1,22 @@
+[T0044]: this call cannot be evaluated at compile time
+  --> src/main.peep:3:16
+  |
+2 | // assigned to `rawptr` or passed where `rawptr` is expected.
+3 | const Direct = DirectCast(); //~ error[T0044]: this call cannot be evaluated at compile time
+  |                ^^^^^^^^^^^^
+...
+6 |     let mut n = 1;
+7 |     let q: rawptr = @n as *u8; //~ label: a pointer cast cannot run at compile time, as it could read an address
+  |                     --------- a pointer cast cannot run at compile time, as it could read an address
+
+[T0044]: this call cannot be evaluated at compile time
+   --> src/main.peep:11:22
+   |
+11 | const Intermediate = IntermediateCast(); //~ error[T0044]: this call cannot be evaluated at compile time
+   |                      ^^^^^^^^^^^^^^^^^^
+...
+14 |     let mut n = 1;
+15 |     let q: *u8 = @n as *u8; //~ label: a pointer cast cannot run at compile time, as it could read an address
+   |                  --------- a pointer cast cannot run at compile time, as it could read an address
+
+Compilation failed with 2 error(s)
