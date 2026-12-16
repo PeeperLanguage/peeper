@@ -49,6 +49,10 @@ fn Second<T, U>(first: T, second: U) -> U {
     return second;
 }
 
+fn Fallback<T, U>(value: T, maybe: ?T, tag: U) -> T {
+    return maybe orelse value;
+}
+
 fn Sum<T>(values: range[T]) -> T {
     let mut sum: T = 0;
     for v in values {
@@ -140,6 +144,9 @@ fn main() {
     let small: u8 = 3;
     // A literal after it takes the type found, as in a plain call.
     println(Max(small, 1), Max(small, 200));
+    // Once `T` is found, an argument naming only `T` takes it, though `U`
+    // is still to be found from a later one.
+    println(Fallback(1, none, true), Fallback(small, 9, false));
     // Types written at the call, after `::`, decide; each argument converts.
     println(Max::<f64>(1, 2.5), Zero::<u8>(), Zero::<f64>(), Second::<i8, f32>(1, 2));
     // Without `::`, `<` and `>` compare.

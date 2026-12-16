@@ -27,6 +27,13 @@ fn Make<T>() -> i32 {
     return 1;
 }
 
+// `U` is named by no parameter's type; `T` by two.
+fn Tagged<T, U>(value: T, maybe: ?T) {}
+
+fn Three<T, U>(x: T, y: T, z: U) {}
+
+fn HoldsOne<T, U>(x: T, const y: [1]T, z: U) {}
+
 // Checked for each copy: this one is of a type that cannot be added.
 fn Add<T>(a: T, b: T) -> T {
     return a + b; //~ error[T0004]: operator `+` cannot be applied to `bool`
@@ -114,6 +121,14 @@ fn main() {
     Id::<bool>(1); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     Read(5); //~ error[T0004]: the arguments of `Read` do not say what its `T` is
     Both(1, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    // Once `T` is found, only the call can say what `U` is.
+    // A call with no copy still checks each argument for its own errors.
+    Three(1, print(1), unknown); //~ error[T0004]: this expression has no value to pass
+    //~ error[T0002]: unknown name `unknown`
+    // Nothing to pass gives `T` no type, so no copy of `[1]T` is laid out.
+    HoldsOne(print(1), [print(2)], true); //~ error[T0004]: this expression has no value to pass
+    //~ error[T0004]: this expression has no value to hold
+    Tagged(1, 2); //~ error[T0004]: the arguments of `Tagged` do not say what its `U` is: write it at the call, `Tagged::<...>(...)`
     Id(missing); //~ error[T0002]: unknown name `missing`
     Id(); //~ error[T0006]: `Id` takes 1 argument, but 0 were given
     Id(1, 2); //~ error[T0006]: `Id` takes 1 argument, but 2 were given
