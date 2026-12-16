@@ -90,6 +90,13 @@ where
     T: Missing //~ error[T0002]: unknown name `Missing`
 {}
 
+// An unknown bound's arguments may be types or values: neither is
+// reported, a tuple's parts too.
+fn UnknownTaking<T>(value: T)
+where
+    T: Missing((?T, u8)) //~ error[T0002]: unknown name `Missing`
+{}
+
 fn NotBool<T>(value: T)
 where
     T: Count //~ error[T0001]: `Count` gives `i32`, but a constraint needs `bool`

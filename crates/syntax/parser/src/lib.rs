@@ -73,6 +73,8 @@ pub(crate) struct Rules {
     /// token; a declaration of one by its keyword (`struct Name { ... }`)
     /// reads it after the name (`type_decl`).
     type_starts: [Option<TypeStartRule>; 256],
+    /// Whether a token begins a type and no value (`type_only`).
+    only_types: [bool; 256],
 }
 
 impl Rules {
@@ -86,6 +88,7 @@ impl Rules {
             statements: [None; 256],
             declarations: [None; 256],
             type_starts: [None; 256],
+            only_types: [false; 256],
         }
     }
 
@@ -116,6 +119,15 @@ impl Rules {
             "two rules begin a type with one token"
         );
         self.type_starts[kind as usize] = Some(read);
+    }
+
+    /// Reads the type the token `kind` begins with `read`, a token that
+    /// begins no value: where a value could go it is a type too
+    /// (`types::type_value`).
+    pub(crate) const fn type_only(&mut self, kind: TokenKind, read: TypeStartRule) {
+        self.type_start(kind, read);
+        self.prefix(kind, types::type_value);
+        self.only_types[kind as usize] = true;
     }
 
     /// Reads with `read` what a path continues with when the token after it

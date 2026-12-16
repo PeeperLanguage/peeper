@@ -202,6 +202,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
             ast::Expr::Type(ty) => {
                 self.checker.resolve_type(ty);
             }
+            ast::Expr::Tuple(parts) => {
+                for part in tree.children.lists.items(parts) {
+                    // Tuples written in tuples are a deep recursion.
+                    source::grow_stack(|| self.resolve_constraint_argument(part));
+                }
+            }
             // A value named `range` can itself be indexed.
             ast::Expr::Index { value, .. }
                 if let name = tree.file.slice(tree.exprs.span(value))

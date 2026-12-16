@@ -107,4 +107,25 @@
    |
    = help: write `p.*` to use the value `p` points to
 
-Compilation failed with 15 error(s)
+[P0011]: a range's values must be integers, found `(i32, bool)`
+   --> src/main.peep:30:13
+   |
+29 |     // a declaration.
+30 |     size_of(range[(i32, bool)]); //~ error[P0011]: a range's values must be integers, found `(i32, bool)`
+   |             ^^^^^^^^^^^^^^^^^^
+
+[T0021]: `1` is a value, not a type
+   --> src/main.peep:31:19
+   |
+30 |     size_of(range[(i32, bool)]); //~ error[P0011]: a range's values must be integers, found `(i32, bool)`
+31 |     size_of((i32, 1)); //~ error[T0021]: `1` is a value, not a type
+   |                   ^
+
+[T0021]: `[2]&i32` is a value, not a type
+   --> src/main.peep:32:13
+   |
+31 |     size_of((i32, 1)); //~ error[T0021]: `1` is a value, not a type
+32 |     size_of([2]&i32); //~ error[T0021]: `[2]&i32` is a value, not a type
+   |             ^^^^^^^
+
+Compilation failed with 18 error(s)

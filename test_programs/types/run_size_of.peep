@@ -13,6 +13,11 @@ iface Shape {
 }
 
 const NODE_BYTES = size_of(Node);
+const MASK: i32 = 3;
+
+fn Size(const T: type) -> usize {
+    return size_of(T);
+}
 
 fn main() {
     // A struct, with padding before `next`, and a pointer to one.
@@ -25,6 +30,15 @@ fn main() {
     println(size_of(&str), size_of(&[]i32), size_of(&mut []u8), size_of(&Shape));
     // A plain reference, a range, a C string, and a type in parentheses.
     println(size_of(&Node), size_of(range[i32]), size_of(&cstr), size_of((Node)));
+    // Types that read as types in a declaration read the same here:
+    // optionals, tuples, and arrays of references and pointers.
+    println(size_of(?i32), size_of(&?i32), size_of((i32, bool)), Size((u8, (i32, u8))));
+    println(size_of(&&i32), size_of((u8, &(str))), size_of([2]&mut i32), size_of([2]*?i32));
+    // After lengths, `&` and `*` are operators unless only a type can follow.
+    println(size_of([2](&i32)), [7][0] & MASK, 1 + [7][0] & MASK, [7][0] * [2][0]);
+    // `&&` begins two references, of a value as of a type.
+    let twice = &&MASK;
+    println(twice.*.*);
     // The block a node needs is worked out, not guessed.
     let count: usize = 3;
     println(count * size_of(Node));

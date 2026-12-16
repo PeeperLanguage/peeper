@@ -612,10 +612,24 @@ impl Checker<'_, '_> {
                 ast::Expr::Type(ty) | ast::Expr::Path(ty) => self.resolve_type(ty),
                 ast::Expr::Name => self.named_type_at(span),
                 ast::Expr::Parentheses(inner) => self.expression_type(inner),
+                ast::Expr::Tuple(parts) => {
+                    let parts = (tree.children.lists.items(parts))
+                        .map(|part| {
+                            let resolved = self.expression_type(part);
+                            self.value_type_at(resolved, tree.exprs.span(part))
+                        })
+                        .collect();
+                    crate::concepts::tuples::tuple_type(self, parts, span)
+                }
                 ast::Expr::Reference { mutable, value } => {
                     let target = tree.exprs.span(value);
-                    if let ast::Expr::Name = tree.exprs[value]
-                        && let Some(view) = self.text_view(mutable, target, span)
+                    // A type's parentheses leave no node: `&(str)` is `&str`.
+                    let mut named = value;
+                    while let ast::Expr::Parentheses(inner) = tree.exprs[named] {
+                        named = inner;
+                    }
+                    if let ast::Expr::Name = tree.exprs[named]
+                        && let Some(view) = self.text_view(mutable, tree.exprs.span(named), span)
                     {
                         return view;
                     }
@@ -679,7 +693,10 @@ impl Checker<'_, '_> {
                     return crate::concepts::structs::resolve_struct_type(self, span);
                 }
                 ast::Type::Tuple(parts) => {
-                    return crate::concepts::tuples::resolve_tuple_type(self, parts, span);
+                    let parts = (tree.children.lists.items(parts))
+                        .map(|part| self.resolve_value_type(part))
+                        .collect();
+                    return crate::concepts::tuples::tuple_type(self, parts, span);
                 }
                 // `self`'s type: the owner of the function being checked, which
                 // has one (`check_function`). An owner that is not a struct

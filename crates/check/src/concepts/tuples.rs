@@ -17,22 +17,10 @@ use model::thir;
 use source::Span;
 use tree::ast;
 
-/// `(A, B, ...)`, written at `span`.
-pub(crate) fn resolve_tuple_type(
-    checker: &mut Checker<'_, '_>,
-    parts: List<ast::Type>,
-    span: Span,
-) -> semantic_types::TypeId {
-    let tree = &checker.module().ast;
-    let parts = (tree.children.lists.items(parts))
-        .map(|part| checker.resolve_value_type(part))
-        .collect();
-    tuple_type(checker, parts, span)
-}
-
-/// The tuple of `parts`, made at `span`: invalid when a part is, or after an
-/// error there when it goes over a limit (`Checker::within_limits`).
-fn tuple_type(
+/// The tuple `(A, B, ...)` of `parts`, written at `span` as a type or as
+/// a literal: invalid when a part is, or after an error there when it goes
+/// over a limit (`Checker::within_limits`).
+pub(crate) fn tuple_type(
     checker: &mut Checker<'_, '_>,
     parts: Box<[semantic_types::TypeId]>,
     span: Span,

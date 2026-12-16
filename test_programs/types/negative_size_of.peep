@@ -25,4 +25,9 @@ fn main() {
     let r = rawptr + 1; //~ error[T0004]: `rawptr` is a type, not a value
     let s = [4]i32; //~ error[T0004]: `[4]i32` is a type, not a value
     *p = 5; //~ error[T0004]: `*p` is a type, not a value
+    // A type written where a value could go follows the rules it follows in
+    // a declaration.
+    size_of(range[(i32, bool)]); //~ error[P0011]: a range's values must be integers, found `(i32, bool)`
+    size_of((i32, 1)); //~ error[T0021]: `1` is a value, not a type
+    size_of([2]&i32); //~ error[T0021]: `[2]&i32` is a value, not a type
 }

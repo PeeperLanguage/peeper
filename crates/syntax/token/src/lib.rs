@@ -189,6 +189,15 @@ tokens! {
         GreaterEqual = ">=",
         ShiftRight = ">>",
         Greater = ">",
+        /// Refers to a reference: two `&` written as one.
+        ///
+        /// `&&x` is `&(&x)`, and `&&T` is the type `&(&T)`. Between two values, `&&` is the logical and.
+        ///
+        /// ```peeper
+        /// let n = 5;
+        /// let twice: &&i32 = &&n;
+        /// println(twice.*.*); // 5
+        /// ```
         AndAnd = "&&",
         /// Refers to a value without copying it.
         ///

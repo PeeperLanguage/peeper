@@ -7,6 +7,7 @@ use diagnostics::Diagnostic;
 use source::Span;
 use token::Token;
 use token::TokenKind;
+use tree::ast;
 use tree::ast::Param;
 use tree::ast::Type;
 
@@ -16,6 +17,14 @@ use crate::RULES;
 /// Reads the type a token begins, after the token, as one starting at
 /// `start`.
 pub(crate) type TypeStartRule = fn(&mut Parser, u32) -> Id<Type>;
+
+/// Reads a type whose first token begins no value (`Rules::type_only`)
+/// where a value could go.
+pub(crate) fn type_value(p: &mut Parser) -> Id<ast::Expr> {
+    let start = p.tok().span.start;
+    let ty = p.type_expr();
+    p.add(start, ast::Expr::Type(ty))
+}
 
 /// Whether `kind` begins one of the types `Parser::type_expr` has an arm
 /// for, so a new arm there is added here too.

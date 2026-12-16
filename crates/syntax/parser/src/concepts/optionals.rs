@@ -11,8 +11,8 @@ use crate::Rules;
 
 /// Adds the rules that read optional types and `orelse` to `rules`.
 pub(crate) const fn rows(rules: &mut Rules) {
-    rules.type_start(TokenKind::Question, optional_type);
-    rules.type_start(TokenKind::QuestionQuestion, doubled_optional_type);
+    rules.type_only(TokenKind::Question, optional_type);
+    rules.type_only(TokenKind::QuestionQuestion, doubled_optional_type);
     rules.infix(TokenKind::Orelse, operators::Precedence::OrElse, or_else);
 }
 

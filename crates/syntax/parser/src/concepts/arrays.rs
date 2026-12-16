@@ -2,6 +2,7 @@
 //! spread (`values...`), which a call to a `...` parameter takes too.
 
 use crate::Parser;
+use crate::RULES;
 use crate::Rules;
 use crate::expression;
 use crate::types;
@@ -92,7 +93,9 @@ fn array_literal(p: &mut Parser) -> Id<ast::Expr> {
 /// Whether the `[` here begins an array type, not a literal: lengths alone,
 /// `[N]` or `[]`, one after another, then a token that begins a type, as in
 /// `[3]i32`, `[2][3]u8` or `[2]?i32`. `&`, `&&` and `*` also follow a
-/// value, `[7][0] & x`, so after the lengths they are its operators.
+/// value, `[7][0] & x` or `a + [7][0] & x` (where `&` takes the sum), so
+/// after the lengths they are its operators, unless what comes next begins
+/// only a type: `[2]&mut i32`, `[2]*?i32`. `[2](&i32)` writes the others.
 fn names_a_type(p: &Parser) -> bool {
     let mut at = 0;
     while p.ahead(at).kind == TokenKind::LeftBracket {
@@ -103,11 +106,13 @@ fn names_a_type(p: &Parser) -> bool {
         at += 2 + length;
     }
     let after = p.ahead(at).kind;
-    let operator = matches!(
-        after,
-        TokenKind::Ampersand | TokenKind::AndAnd | TokenKind::Asterisk
-    );
-    types::starts_type(after) && !operator
+    match after {
+        TokenKind::Ampersand | TokenKind::AndAnd | TokenKind::Asterisk => {
+            let next = p.ahead(at + 1).kind;
+            next == TokenKind::Mut || RULES.only_types[next as usize]
+        }
+        _ => types::starts_type(after),
+    }
 }
 
 #[cfg(test)]
@@ -132,19 +137,20 @@ mod tests {
     }
 
     /// `[N]T` is a type wherever a type goes, an array's element too, and
-    /// where a value could go: lengths alone, then a type. Anything else
-    /// after `[` is a literal, whose entries may spread, and which an index
-    /// may follow.
+    /// where a value could go: lengths alone, then a type, or `&`, `&&` or
+    /// `*` and what begins only a type. Anything else after `[` is a
+    /// literal, whose entries may spread, and which an index may follow.
     #[test]
     fn parses_types_and_literals() {
         let text = "fn f(a: [4]u8, b: [2][3]i32, c: &[][2]u8) {
-        g([4]i32, [2][3]u8, [2]?i32);
+        g([4]i32, [2][3]u8, [2]?i32, [2]&mut i32, [2][3]&&?u8, [2]*rawptr);
         [1, 2];
         [1, (b)..., a...];
         [[1], [x]];
         [3][0];
         [7][0] & x;
-        [7][0] * x;
+        [7][0] * [2][0];
+        a == [7] && x;
         [];
     }";
         let (tree, errors) = testing::parse_text(text);
@@ -180,11 +186,16 @@ mod tests {
                 "type [4]i32",
                 "type [2][3]u8",
                 "type [2]?i32",
+                "type [2]&mut i32",
+                "type [2][3]&&?u8",
+                "type [2]*rawptr",
                 "[value value]",
                 "[value spread spread]",
                 "[value]",
                 "[value]",
                 "[array array]",
+                "[value]",
+                "[value]",
                 "[value]",
                 "[value]",
                 "[value]",

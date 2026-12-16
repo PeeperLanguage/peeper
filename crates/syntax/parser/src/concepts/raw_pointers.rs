@@ -11,11 +11,8 @@ use crate::Rules;
 
 /// Adds the rules that read raw pointer types and `@place` to `rules`.
 pub(crate) const fn rows(rules: &mut Rules) {
-    rules.type_start(TokenKind::Asterisk, typed_pointer);
-    rules.type_start(TokenKind::Rawptr, raw_pointer);
-    // types that cannot be values
-    rules.prefix(TokenKind::Asterisk, type_value);
-    rules.prefix(TokenKind::Rawptr, type_value);
+    rules.type_only(TokenKind::Asterisk, typed_pointer);
+    rules.type_only(TokenKind::Rawptr, raw_pointer);
     rules.prefix(TokenKind::At, raw_address);
 }
 
@@ -28,14 +25,6 @@ fn typed_pointer(p: &mut Parser, start: u32) -> Id<ast::Type> {
 /// `rawptr`, which starts at `start`.
 fn raw_pointer(p: &mut Parser, start: u32) -> Id<ast::Type> {
     p.add(start, ast::Type::Pointer { target: None })
-}
-
-/// Reads a type that cannot be a value (`*T`, `rawptr`) where a value could
-/// go.
-fn type_value(p: &mut Parser) -> Id<ast::Expr> {
-    let start = p.tok().span.start;
-    let ty = p.type_expr();
-    p.add(start, ast::Expr::Type(ty))
 }
 
 /// Reads `@x`.

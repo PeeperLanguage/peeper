@@ -89,6 +89,7 @@ pub(crate) const fn expression_rows(rules: &mut Rules) {
     rules.prefix(TokenKind::Bang, unary);
     rules.prefix(TokenKind::Tilde, unary);
     rules.prefix(TokenKind::Ampersand, reference);
+    rules.prefix(TokenKind::AndAnd, double_reference);
 
     // logical
     rules.binary_operator(TokenKind::OrOr, BinaryOp::LogicalOr);
@@ -383,6 +384,24 @@ fn unary(p: &mut Parser) -> Id<Expr> {
 /// Reads `&x` or `&mut x`.
 fn reference(p: &mut Parser) -> Id<Expr> {
     let start = p.next().span.start;
+    reference_after(p, start)
+}
+
+/// Reads `&&x`, a reference to `&x`, though the lexer reads one token.
+fn double_reference(p: &mut Parser) -> Id<Expr> {
+    let start = p.next().span.start;
+    let value = reference_after(p, start + 1);
+    p.add(
+        start,
+        Expr::Reference {
+            mutable: false,
+            value,
+        },
+    )
+}
+
+/// Reads the rest of a `&x` or `&mut x` whose `&` starts at `start`.
+fn reference_after(p: &mut Parser, start: u32) -> Id<Expr> {
     // `&[]T` and `&mut []T` are slice types; nothing after `&` reads `[]`.
     let after_mut = usize::from(p.at(TokenKind::Mut));
     let open = p.ahead(after_mut);
