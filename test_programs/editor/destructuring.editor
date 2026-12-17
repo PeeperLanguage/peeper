@@ -1,87 +1,103 @@
-== main.peep:12:12 hover
+== main.peep:13:12 hover
 ```peeper
-width: i32
+struct Size {
+    width: i32,
+    /* ... */
+}
 ```
 
 ---
 
-*in* `destructuring:main` *· line 3*
-== main.peep:12:12 definition
-src/main.peep:3:15
-== main.peep:12:29 hover
-```peeper
-let tall: i32
-```
-
----
-
-*in* `destructuring:main` *· line 12*
-== main.peep:16:23 hover
+*in* `destructuring:main` *· line 4*
+== main.peep:13:12 definition
+src/main.peep:4:15
+== main.peep:13:29 hover
 ```peeper
 let tall: i32
 ```
 
 ---
 
-*in* `destructuring:main` *· line 12*
-== main.peep:16:23 definition
-src/main.peep:12:29
-== main.peep:19:10 hover
+*in* `destructuring:main` *· line 13*
+== main.peep:17:23 hover
+```peeper
+let tall: i32
+```
+
+---
+
+*in* `destructuring:main` *· line 13*
+== main.peep:17:23 definition
+src/main.peep:13:29
+== main.peep:20:10 hover
 ```peeper
 let first: u8
 ```
 
 ---
 
-*in* `destructuring:main` *· line 19*
-== main.peep:21:19 hover
+*in* `destructuring:main` *· line 20*
+== main.peep:22:19 hover
 ```peeper
 let first: u8
 ```
 
 ---
 
-*in* `destructuring:main` *· line 19*
-== main.peep:21:19 definition
-src/main.peep:19:10
-== main.peep:24:9 hover
+*in* `destructuring:main` *· line 20*
+== main.peep:22:19 definition
+src/main.peep:20:10
+== main.peep:25:9 hover
 ```peeper
 let pair: (u8, i64)
 ```
 
 ---
 
-*in* `destructuring:main` *· line 24*
-== main.peep:26:11 hover
+*in* `destructuring:main` *· line 25*
+== main.peep:27:11 hover
 ```peeper
 let left: (u8, i64)
 ```
 
 ---
 
-*in* `destructuring:main` *· line 26*
-== main.peep:26:20 hover
+*in* `destructuring:main` *· line 27*
+== main.peep:27:20 hover
 ```peeper
 let right: i64
 ```
 
 ---
 
-*in* `destructuring:main` *· line 26*
-== main.peep:29:21 hover
+*in* `destructuring:main` *· line 27*
+== main.peep:30:21 hover
 ```peeper
 (_, i64)
 ```
-== main.peep:29:21 completion
+== main.peep:30:21 completion
 0 Field 0: u8
 1 Field 1: i64
-== main.peep:29:25 definition
-src/main.peep:26:20
-== main.peep:34:23 hover
+== main.peep:30:25 definition
+src/main.peep:27:20
+== main.peep:35:23 hover
 ```peeper
-width: i32
+struct Size {
+    width: i32,
+    /* ... */
+}
 ```
 
 ---
 
-*in* `destructuring:main` *· line 3*
+*in* `destructuring:main` *· line 4*
+== main.peep:39:12 hover
+```peeper
+struct Held<u8> {
+    held: u8,
+}
+```
+
+---
+
+*in* `destructuring:main` *· line 43*

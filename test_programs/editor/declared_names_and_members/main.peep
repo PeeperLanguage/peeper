@@ -1,8 +1,10 @@
 // Hover and definition on declared names and members: an import's alias,
 // the type in `fn Box<T>::get`, each kind of type parameter where declared,
 // a name after `in`; a field where declared, read and given in a literal,
-// in this module and another; an interface method where declared and
-// called; a parameter of a function without a body.
+// in this module and another, shown in its struct with the types a use of
+// a generic one gives, or as declared in that generic's own body; an
+// interface method where declared and called; a parameter of a function
+// without a body.
 import "declared_names_and_members:utils" as u;
 //                                           ^ hover
 //                                           ^ definition
@@ -57,9 +59,18 @@ fn read(spot: &u::Spot) -> i32 {
     //          ^ hover
     //          ^ definition
 }
+fn opened<T>(boxed: Box<T>) -> T {
+    return boxed.value;
+    //           ^ hover
+}
 fn main() {
     let square = Square::{ side = 2 };
     //                     ^ hover
     //                     ^ definition
     println(measured(&square));
+    let boxed = Box::<i64>::{ value = 3 };
+    //                        ^ hover
+    let held = &boxed;
+    println(held.value);
+    //           ^ hover
 }

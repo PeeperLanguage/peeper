@@ -1,5 +1,6 @@
-// A pattern's field names lead to the fields, and the names it gives, an
-// array or tuple pattern's too, to what they hold.
+// A pattern's field names lead to the fields, in the struct the value
+// gives, and the names it gives, an array or tuple pattern's too, to what
+// they hold.
 struct Size { width: i32, height: i32 }
 
 enum Shape {
@@ -35,4 +36,8 @@ fn main() {
         //            ^ hover
         Shape::Empty => {}
     }
+    let .{ held } = Held::<u8>::{ held = 5 };
+    //     ^ hover
 }
+
+struct Held<T> { held: T }

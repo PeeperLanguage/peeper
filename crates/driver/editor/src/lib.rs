@@ -909,11 +909,7 @@ impl<'p> Found<'p> {
                 let tree = &declared_in.ast;
                 let path = &declared_in.path;
                 Some(match member(modules, owner, place)? {
-                    Member::Field(field) => {
-                        let declared = tree.children.fields[field].name.span;
-                        let shown = tree.file.slice(tree.children.fields.span(field));
-                        markdown::hover_text(&tree.file, path, declared, shown, None, None)
-                    }
+                    Member::Field(field) => self.field_hover(owner, place, field, span),
                     Member::Method(method) => {
                         let elsewhere = declared_in.path != module.path;
                         markdown::declaration_hover(tree, method, path, None, None, elsewhere)
@@ -955,6 +951,42 @@ impl<'p> Found<'p> {
                 unreachable!("`name_at` gives only names")
             }
         }
+    }
+
+    /// Hover for `field`, at `place` among the fields of the struct `owner`,
+    /// named at `span`: the struct with only that field shown and each other
+    /// as one `HIDDEN`. Its types are those of the struct this use gives, a
+    /// generic one's copy, once its fields are laid out; else as declared.
+    fn field_hover(&self, owner: DefId, place: u32, field: Id<ast::Field>, span: Span) -> String {
+        let modules = self.program.modules.as_slice();
+        let declared_in = &modules[owner.module.index()];
+        let tree = &declared_in.ast;
+        let declared = tree.children.fields[field].name.span;
+        let types = &self.tables.types;
+        let used = self.facts.iter().find_map(|fact| match fact.kind {
+            editor_facts::FactKind::MemberOf(ty) if fact.span == span => {
+                let ty = types.real(types[ty].pointee().unwrap_or(ty));
+                Some((ty, types.members(ty)?.fields[place as usize]))
+            }
+            _ => None,
+        });
+        let (head, field_text) = if let Some((ty, field_type)) = used {
+            let text = |ty| model::program::type_text(modules, types, ty);
+            let name = tree.file.slice(declared);
+            let field_text = format!("{name}: {}", text(field_type));
+            (format!("struct {}", text(ty)), field_text)
+        } else {
+            let declaration = declared_in.declarations.entry(owner.index).declaration;
+            let head = tree.file.slice(head(tree, declaration)).trim();
+            let field_text = tree.file.slice(tree.children.fields.span(field));
+            (head.to_string(), field_text.to_string())
+        };
+        let others = match model::program::field_names(modules, owner).count() {
+            1 => String::new(),
+            _ => format!("    {}\n", markdown::HIDDEN),
+        };
+        let shown = format!("{head} {{\n    {field_text},\n{others}}}");
+        markdown::hover_text(&tree.file, &declared_in.path, declared, &shown, None, None)
     }
 
     /// The resolved import as written, on one line: `import "app:utils" as u`.

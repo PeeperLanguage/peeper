@@ -224,15 +224,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
 
     /// `value`, the value before a `.`, checked, its type recorded at
     /// `field`, the name after the `.`, as what it is a member of
-    /// (`FactKind::MemberOf`). Only a query at a place reads it, so a
-    /// compile keeps none.
+    /// (`record_member_of`).
     pub(crate) fn add_member_owner(&mut self, value: Id<ast::Expr>, field: Ident) -> Id<Expr> {
         let value = self.add_expr(value, None);
-        if self.checker.tables.cursor.is_some() {
-            let ty = self.body.exprs[value].ty;
-            self.checker.record(field.span, FactKind::MemberOf(ty));
-        }
+        self.record_member_of(field.span, self.body.exprs[value].ty);
         value
+    }
+
+    /// Records that the name at `name` is a member of `ty`
+    /// (`FactKind::MemberOf`). Only a query at a place reads it, so a
+    /// compile keeps none.
+    pub(crate) fn record_member_of(&mut self, name: Span, ty: TypeId) {
+        if self.checker.tables.cursor.is_some() {
+            self.checker.record(name, FactKind::MemberOf(ty));
+        }
     }
 
     /// `value`, or what it refers to when it is a reference or a typed raw

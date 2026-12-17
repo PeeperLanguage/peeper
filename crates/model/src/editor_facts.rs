@@ -27,9 +27,11 @@ pub enum FactKind {
     /// A tuple's part where it is read, the `0` of `t.0`: the tuple's type
     /// and the part's place in it. No declaration names it, so it is no name.
     Part { tuple: TypeId, place: u32 },
-    /// The name after a `.`, written or missing: the type it is a member
-    /// of, the value's before the `.` as written, not yet reached through a
-    /// reference. Completion offers its members there; no name.
+    /// The name after a `.`, written or missing, or a field's name in a
+    /// struct literal or pattern: the type it is a member of, the value's
+    /// before the `.` as written, not yet reached through a reference.
+    /// Completion offers its members after a `.`, and hover shows a field
+    /// in that type; no name.
     MemberOf(TypeId),
     /// The name of a function with type or `const` parameters, where it is
     /// called: the copy the call made, and that copy's function type.

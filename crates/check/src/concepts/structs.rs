@@ -128,6 +128,7 @@ pub(crate) fn check_struct_literal(
     let mut checked: Vec<num::NonZeroU32> = Vec::with_capacity(fields.len());
     for field in tree.children.lists.items(fields) {
         let ast::FieldValue { name, value } = tree.children.field_values[field];
+        builder.record_member_of(name.span, ty);
         let Some((index, field_type)) = field_index(builder, ty, name) else {
             builder.add_expr(value, Some(semantic_types::TypeId::INVALID)); // for its own errors
             continue;
@@ -205,6 +206,7 @@ pub(crate) fn struct_parts(
                 continue;
             }
         };
+        builder.record_member_of(field.span, ty);
         let Some((index, field_type)) = field_index(builder, ty, field) else {
             shape.unplaced.push(item);
             shape.complete = false;

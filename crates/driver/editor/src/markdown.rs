@@ -11,7 +11,7 @@ use source::Span;
 use tree::ast;
 
 /// What hover writes in place of what it leaves out, as a function's body.
-const HIDDEN: &str = "/* ... */";
+pub(crate) const HIDDEN: &str = "/* ... */";
 
 /// What hover shows for `declaration` of the module at `module`
 /// (`hover_text`), its attributes first: a constant as its name, type and
