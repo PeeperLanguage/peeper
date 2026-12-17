@@ -512,3 +512,20 @@ let values: &[]i32
 ---
 
 *in* `hover_and_definition:main` *· line 77*
+== main.peep:83:9 hover
+```peeper
+let parts: (
+    i32,
+    bool,
+    f64,
+    &str,
+    (u8, u16, u32),
+    bool,
+    i64,
+    u64,
+)
+```
+
+---
+
+*in* `hover_and_definition:main` *· line 83*

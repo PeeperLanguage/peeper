@@ -2,16 +2,22 @@
 //! keyword or built-in.
 
 use std::fmt::Write;
+use std::sync::Arc;
 
 use arena::Id;
 use ids::DeclarationCopy;
 use model::semantic_types;
 use source::SourceFile;
 use source::Span;
+use token::TokenKind;
 use tree::ast;
 
 /// What hover writes in place of what it leaves out, as a function's body.
 pub(crate) const HIDDEN: &str = "/* ... */";
+
+/// The most columns a line of a hover's Peeper block takes before
+/// `write_line` parts it.
+const WIDTH: usize = 60;
 
 /// What hover shows for `declaration` of the module at `module`
 /// (`hover_text`), its attributes first: a constant as its name, type and
@@ -122,13 +128,11 @@ pub(crate) fn hover_text(
     from: Option<&str>,
     doc_comment: Option<Span>,
 ) -> String {
-    let mut hover = String::from("```peeper\n");
-    hover.push_str(facts);
-    if let Some(from) = from {
-        hover.push_str("\n\n// from\n");
-        hover.push_str(from);
-    }
-    hover.push_str("\n```\n\n---\n\n");
+    let mut hover = match from {
+        Some(from) => peeper_block(&format!("{facts}\n\n// from\n{from}")),
+        None => peeper_block(facts),
+    };
+    hover.push_str("\n---\n\n");
     // Not in the block: a highlighter would read a path's `06_x` as a number.
     let line = file.line(declared.start as usize);
     _ = writeln!(hover, "*in* `{module}` *· line {line}*");
@@ -147,7 +151,118 @@ pub(crate) fn hover_text(
 /// keyword or a built-in type: the word as a Peeper block, then `doc`,
 /// Markdown.
 pub(crate) fn doc_hover(word: &str, doc: &str) -> String {
-    format!("```peeper\n{word}\n```\n\n---\n\n{doc}\n")
+    format!("{}\n---\n\n{doc}\n", peeper_block(word))
+}
+
+/// `text` as a Peeper block, each line as `write_line` writes it.
+pub(crate) fn peeper_block(text: &str) -> String {
+    let mut block = String::from("```peeper\n");
+    for line in text.lines() {
+        write_line(&mut block, line);
+    }
+    block.push_str("```\n");
+    block
+}
+
+/// Writes `line` and a line break to `out`. A line past `WIDTH` columns is
+/// parted at each of its outermost brackets that holds a list, of items
+/// parted by commas; in a line with none, at each `(`, `<` or `{` that holds
+/// one item. The text up to the opening bracket ends a line, each item takes
+/// a line of its own four spaces further in, a list's with a `,`, and the
+/// closing bracket starts the next line. Each line so made is written so
+/// again. A `<` opens a list only right after a name, `Box<i32>`; with a
+/// space before it, and a `>` that closes no `<`, it compares.
+fn write_line(out: &mut String, line: &str) {
+    if line.chars().count() <= WIDTH {
+        out.push_str(line);
+        out.push('\n');
+        return;
+    }
+    let (tokens, _) = lexer::scan(&Arc::new(SourceFile::new("", line)));
+    // `>>` closes two lists: one `>` for each.
+    let tokens = tokens.iter().flat_map(|token| match token.kind {
+        TokenKind::ShiftRight => vec![
+            (TokenKind::Greater, token.span.start, token.span.start + 1),
+            (TokenKind::Greater, token.span.start + 1, token.span.end),
+        ],
+        kind => vec![(kind, token.span.start, token.span.end)],
+    });
+    // Each outermost list: where its opening bracket ends, where each of its
+    // commas starts, and where its closing bracket starts.
+    let mut lists: Vec<(usize, Vec<usize>, usize)> = Vec::new();
+    let mut opened: Vec<TokenKind> = Vec::new();
+    let mut outermost = None;
+    let mut commas = Vec::new();
+    // The tokens after the outermost opening bracket, its closing one included.
+    let mut inside = 0;
+    let mut previous_end = None;
+    for (kind, start, end) in tokens {
+        if !opened.is_empty() {
+            inside += 1;
+        }
+        let opens = match kind {
+            TokenKind::LeftParen | TokenKind::LeftBracket | TokenKind::LeftBrace => true,
+            TokenKind::Less => previous_end == Some(start),
+            _ => false,
+        };
+        let closes = match kind {
+            TokenKind::RightParen => Some(TokenKind::LeftParen),
+            TokenKind::RightBracket => Some(TokenKind::LeftBracket),
+            TokenKind::RightBrace => Some(TokenKind::LeftBrace),
+            TokenKind::Greater => Some(TokenKind::Less),
+            _ => None,
+        };
+        let start = start as usize;
+        if opens {
+            if opened.is_empty() {
+                outermost = Some((kind, start + 1));
+                commas.clear();
+                inside = 0;
+            }
+            opened.push(kind);
+        } else if closes.is_some() && opened.last().copied() == closes {
+            opened.pop();
+            if opened.is_empty()
+                && let Some((opening, open_end)) = outermost.take()
+                && (!commas.is_empty() || (inside > 1 && opening != TokenKind::LeftBracket))
+            {
+                lists.push((open_end, std::mem::take(&mut commas), start));
+            }
+        } else if kind == TokenKind::Comma && opened.len() == 1 {
+            commas.push(start);
+        }
+        previous_end = Some(end);
+    }
+    if lists.iter().any(|(_, commas, _)| !commas.is_empty()) {
+        lists.retain(|(_, commas, _)| !commas.is_empty());
+    }
+    if lists.is_empty() {
+        out.push_str(line);
+        out.push('\n');
+        return;
+    }
+    let indent = &line[..line.len() - line.trim_start().len()];
+    // What comes before the text of each line that starts with a closing
+    // bracket: the line's own indent, which the first line already has.
+    let mut lead = "";
+    let mut start = 0;
+    for (open, commas, close) in lists {
+        write_line(out, &format!("{lead}{}", &line[start..open]));
+        // One item is no list: `(a || b,)` would be a tuple.
+        let comma = if commas.is_empty() { "" } else { "," };
+        let mut item = open;
+        for end in commas.into_iter().chain([close]) {
+            let text = line[item..end].trim();
+            // A last `,` before the closing bracket ends no item.
+            if !text.is_empty() {
+                write_line(out, &format!("{indent}    {text}{comma}"));
+            }
+            item = end + 1;
+        }
+        lead = indent;
+        start = close;
+    }
+    write_line(out, &format!("{lead}{}", &line[start..]));
 }
 
 /// The signature of `copy`, a function of `modules` whose function type is

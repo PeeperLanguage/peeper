@@ -79,3 +79,7 @@ fn many(values: ...i32) -> &[]i32 in values {
     return values;
     //     ^ hover
 }
+fn wide() {
+    let parts = (1, true, 2.5, "a long text value", (1u8, 2u16, 3u32), false, 4i64, 5u64);
+    //  ^ hover
+}

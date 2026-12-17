@@ -773,7 +773,8 @@ impl<'p> Found<'p> {
                 .collect();
             // `(A)` would read as `A` grouped.
             let comma = if parts.len() == 1 { "," } else { "" };
-            return Some(format!("```peeper\n({}{comma})\n```\n", shown.join(", ")));
+            let shown = format!("({}{comma})", shown.join(", "));
+            return Some(markdown::peeper_block(&shown));
         }
         let doc = token.kind.doc()?;
         let fact = self.facts.iter().find(|fact| fact.span == token.span);
@@ -939,7 +940,7 @@ impl<'p> Found<'p> {
             }
             editor_facts::FactKind::Name(thir::Symbol::Module(import)) => {
                 let written = self.written_import(import);
-                Some(format!("```peeper\n{written}\n```\n"))
+                Some(markdown::peeper_block(&written))
             }
             editor_facts::FactKind::Name(thir::Symbol::Builtin(_)) => {
                 unreachable!("`hover` answers a built-in name from its docs")

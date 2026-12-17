@@ -394,3 +394,29 @@ fn main() { let a = Twice(1); let b = Twice(a); }";
     assert_eq!(places(&reused).len(), 3, "the declaration and two calls");
     assert_eq!(places(&reused), places(&fresh));
 }
+
+/// A hover's line past its width parts at its outermost lists, a `>>`
+/// closing two; a spaced `<`, and a `>` that closes nothing, compare; one
+/// item takes no `,`, and parts a line only when the line has no list.
+#[test]
+fn a_long_hover_line_parts_at_its_outermost_lists() {
+    let block = crate::markdown::peeper_block;
+    let nested = "let nested: Pair<Pair<Pair<i64, i64>, Pair<bool, bool>>, Pair<u8, u16>>";
+    assert_eq!(
+        block(nested),
+        "```peeper\nlet nested: Pair<\n    Pair<Pair<i64, i64>, Pair<bool, bool>>,\n    \
+         Pair<u8, u16>,\n>\n```\n"
+    );
+    let compared = "1 > 0 && 2 > 1 && (3 > 2 || 4 < 5) && 6 >= 5 && 7 <= 9 && 10 > 2";
+    assert_eq!(
+        block(compared),
+        "```peeper\n1 > 0 && 2 > 1 && (\n    3 > 2 || 4 < 5\n) && 6 >= 5 && 7 <= 9 && 10 > 2\n```\n"
+    );
+    let kept = "fn Keep<T>(kept: &T, rest: ...i32) -> &T in kept { /* ... */ }";
+    assert_eq!(
+        block(kept),
+        "```peeper\nfn Keep<T>(\n    kept: &T,\n    rest: ...i32,\n) -> &T in kept { /* ... */ }\n```\n"
+    );
+    let short = "let pair: (i32, bool)";
+    assert_eq!(block(short), format!("```peeper\n{short}\n```\n"));
+}

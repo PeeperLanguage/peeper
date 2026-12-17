@@ -64,7 +64,10 @@ fn Pick(const N: usize, value: i32) -> i32 { /* ... */ }
 *in* `const_parameter_names:utils` *· line 4*
 == utils.peep:20:4 hover
 ```peeper
-fn Keep<T>(kept: &T, rest: ...i32) -> &T in kept { /* ... */ }
+fn Keep<T>(
+    kept: &T,
+    rest: ...i32,
+) -> &T in kept { /* ... */ }
 ```
 
 ---
@@ -86,7 +89,10 @@ fn Pick(const N: usize, value: i32) -> i32 { /* ... */ }
 fn Keep(kept: &i32, rest: ...i32) -> &i32 in kept
 
 // from
-fn Keep<T>(kept: &T, rest: ...i32) -> &T in kept { /* ... */ }
+fn Keep<T>(
+    kept: &T,
+    rest: ...i32,
+) -> &T in kept { /* ... */ }
 ```
 
 ---
@@ -102,7 +108,10 @@ Item: type
 *in* `const_parameter_names:utils` *· line 27*
 == utils.peep:29:11 hover
 ```peeper
-fn Sized(const T: type, const N: usize) -> bool { /* ... */ }
+fn Sized(
+    const T: type,
+    const N: usize,
+) -> bool { /* ... */ }
 ```
 
 ---
