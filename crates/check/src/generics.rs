@@ -340,7 +340,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         checked_early.resize(arguments.len(), None);
         let count = types_found.len();
         let types = &self.checker.tables.types;
-        let parameters: Vec<_> = (parameters.filter(|&(place, ..)| place < arguments.len()))
+        // Each place has an argument: too few arguments returned before this.
+        let parameters: Vec<_> = parameters
             .map(|(place, kind, ty)| {
                 (
                     place,
