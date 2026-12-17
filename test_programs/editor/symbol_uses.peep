@@ -1,13 +1,19 @@
-// Hover on `...`, `..` and `..=` shows what each does where it is written,
-// under what the check found there: a variadic parameter's slice, the
-// parameter a spread argument fills, the value a spread entry gives, what a
-// pattern's `...` leaves out of a tuple, an array or a struct, and the type
-// of a range or a slice.
+// Hover on `...`, `..`, `..=` and `_` shows what each does where it is
+// written, under what the check found there: a variadic parameter's slice,
+// the parameter a spread argument fills, the value a spread entry gives,
+// what a pattern's `...` leaves out of a tuple, an array or a struct, the
+// type of a range or a slice, and the value a `_` leaves out or, as a match
+// arm's whole pattern, matches.
 struct Size { width: i32, height: i32, depth: i32 }
 
 fn Sum(values: ...i32) -> i32 {
 //             ^ hover
     return values.len as i32;
+}
+
+fn Count(_: i32, kept: bool) -> i32 {
+//       ^ hover
+    return 0;
 }
 
 fn main() {
@@ -31,4 +37,11 @@ fn main() {
     let mut c = [1u8, 2, 3];
     let tail = &mut c[1..=2];
     //                 ^ hover
+    let (_, flag) = (1, true);
+    //   ^ hover
+    let name = match s {
+        0 => "none",
+        _ => "some",
+      //^ hover
+    };
 }

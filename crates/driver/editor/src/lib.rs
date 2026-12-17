@@ -783,6 +783,7 @@ impl<'p> Found<'p> {
         match token.kind {
             TokenKind::Ellipsis => return self.ellipsis_hover(*token),
             TokenKind::DotDot | TokenKind::DotDotEqual => return self.range_hover(*token),
+            TokenKind::Underscore => return self.underscore_hover(*token),
             _ => {}
         }
         let doc = token.kind.doc()?;

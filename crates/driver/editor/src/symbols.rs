@@ -140,7 +140,62 @@ let a = [1, 4, 9, 16];
 let middle = &a[1..=2]; // 4, 9
 ```";
 
+/// What `_` does as a match arm's whole pattern.
+const FALLBACK: &str = "\
+Matches every value the arms above it leave.
+
+An arm after it never runs, which is an error.
+
+```peeper
+let name = match count {
+    0 => \"none\",
+    1 => \"one\",
+    _ => \"many\",
+};
+```";
+
 impl Found<'_> {
+    /// What hover shows for `_` at `token`: the value it leaves out, with
+    /// its type where the check gives one, and whether, as a match arm's
+    /// whole pattern, it matches all the arms above leave.
+    pub(crate) fn underscore_hover(&self, token: Token) -> Option<String> {
+        let tree = &self.module().ast;
+        let wildcard = (tree.patterns.ids()).find(|&pattern| {
+            matches!(tree.patterns[pattern], ast::Pattern::Wildcard)
+                && tree.patterns.span(pattern) == token.span
+        });
+        let arms = &tree.children.match_arms;
+        let fallback =
+            wildcard.is_some_and(|wildcard| (arms.ids()).any(|arm| arms[arm].pattern == wildcard));
+        let matched = self.facts.iter().find_map(|fact| match fact.kind {
+            editor_facts::FactKind::Matched(ty) if fact.span == token.span => Some(ty),
+            _ => None,
+        });
+        // `_:` names no parameter; its type is as written.
+        let params = &tree.children.params;
+        let parameter = (params.ids()).find(|&parameter| {
+            let span = params.span(parameter);
+            params[parameter].name.is_none()
+                && span.start <= token.span.start
+                && token.span.end <= tree.types.span(params[parameter].ty).start
+        });
+        let ty = match (matched, parameter) {
+            (Some(ty), _) => self.known_type(ty),
+            (None, Some(parameter)) => {
+                let written = tree.types.span(params[parameter].ty);
+                Some(crate::one_line(&tree.file, written))
+            }
+            (None, None) => None,
+        };
+        let shown = ty.map_or_else(|| "_".to_string(), |ty| format!("_: {ty}"));
+        let doc = if fallback {
+            FALLBACK
+        } else {
+            token.kind.doc()?
+        };
+        Some(markdown::doc_hover(&shown, doc))
+    }
+
     /// What hover shows for `..` or `..=` at `token`: the range it makes,
     /// or the slice when that range is an index, with its type, else
     /// after an error just the symbol; then what it does there.

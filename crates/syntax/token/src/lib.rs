@@ -238,9 +238,9 @@ tokens! {
         // In the order of their text, so the lexer finds the keywords starting
         // with each letter together.
         #[keywords]
-        /// Leaves out a value.
+        /// Leaves out a value: no name is bound to it.
         ///
-        /// In a pattern, `_` matches any value and binds no name.
+        /// In a pattern, `_` matches any value. As a parameter's name, `_:` takes the argument without naming it, and `for _, value in items` leaves out the index.
         ///
         /// ```peeper
         /// let [first, _, last] = [1, 4, 9];
