@@ -746,7 +746,7 @@ impl<'p> Found<'p> {
         };
         let mut operators = tree.exprs.ids().filter_map(operator);
         if let Some((shown, doc)) = operators.find(|&(symbol, _)| symbol == token.kind.text()) {
-            return Some(markdown::doc_hover(shown, doc));
+            return doc.map(|doc| markdown::doc_hover(shown, doc));
         }
         // A tuple's part, `t.0`, is written as a number but is none. It is
         // shown in its place, one part around it as `_` and more as `...`.

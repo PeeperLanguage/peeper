@@ -189,28 +189,7 @@ tokens! {
         GreaterEqual = ">=",
         ShiftRight = ">>",
         Greater = ">",
-        /// Refers to a reference: two `&` written as one.
-        ///
-        /// `&&x` is `&(&x)`, and `&&T` is the type `&(&T)`. Between two values, `&&` is the logical and.
-        ///
-        /// ```peeper
-        /// let n = 5;
-        /// let twice: &&i32 = &&n;
-        /// println(twice.*.*); // 5
-        /// ```
         AndAnd = "&&",
-        /// Refers to a value without copying it.
-        ///
-        /// `&x` borrows `x` to read it, and `&mut x` to change it, while the reference is used. `&T` and `&mut T` are the types of these references; `.*` reads or writes the value through one.
-        ///
-        /// ```peeper
-        /// fn double(n: &mut i32) {
-        ///     n.* = n.* * 2;
-        /// }
-        ///
-        /// let mut n = 5;
-        /// double(&mut n); // n is 10
-        /// ```
         Ampersand = "&",
         OrOr = "||",
         /// Passes the value on its left to the call on its right, as its first argument.
@@ -234,19 +213,6 @@ tokens! {
         PlusAssign = "+=",
         Plus = "+",
         AsteriskAssign = "*=",
-        /// Points at a value: `*T` is a pointer type, and `.*` reads through a reference or pointer.
-        ///
-        /// A `*T` points at a `T`, as `@x` and C functions give. After a reference or pointer, `.*` is the value it refers to: `r.*` reads it, and `r.* = v` writes it through a `&mut` reference or a pointer.
-        ///
-        /// ```peeper
-        /// fn set(p: *i32, value: i32) {
-        ///     p.* = value;
-        /// }
-        ///
-        /// let n = 5;
-        /// let r = &n;
-        /// let copy = r.*; // 5
-        /// ```
         Asterisk = "*",
         SlashAssign = "/=",
         Slash = "/",
@@ -296,57 +262,17 @@ tokens! {
         /// }
         /// ```
         DotDot = "..",
-        /// Reaches into the value on its left.
-        ///
-        /// `p.x` is the field `x` of the struct `p`, or of the struct a reference `p` refers to; `t.0` is the first part of the tuple `t`; and `a.len` is the length of the array `a`, a `usize`. `r.*` is the value the reference or pointer `r` refers to. Before `{`, as in `.{x = 1}`, it starts a struct literal whose type its place gives. `p.sum()` calls the function `sum` of `p`'s type, with `p` as its `self`.
-        ///
-        /// ```peeper
-        /// let p: Point = .{x = 3, y = 4};
-        /// let r = &p;
-        /// let a = p.x;              // 3
-        /// let b = r.*.y;            // 4
-        /// let n = [1, 2].len; // 2
-        /// ```
         Dot = ".",
-        /// The address of a variable's value, as a pointer.
-        ///
-        /// `@x` gives a `*T` that points at `x`, which must be a place that can be written. A write through it is a write to `x`.
-        ///
-        /// ```peeper
-        /// let mut x = 1;
-        /// let p = @x;
-        /// p.* = 7; // x is 7
-        /// ```
         At = "@",
         Caret = "^",
         Tilde = "~",
         Comma = ",",
         Hash = "#",
         Semicolon = ";",
-        /// Groups, makes a tuple, takes one apart, or writes a tuple type.
-        ///
-        /// `(a + b) * c` computes `a + b` first. `(1, true)` is a tuple: values, each of its own type, of the tuple type it is given, else of each value's own type. `t.0` is its first part. `let (a, _) = t;` binds each part named, in order, and in a `match` arm each part takes any pattern: `(0, _)`. In a type, `(A, B)` is a tuple of an `A` and a `B`. A `,` after one value or type makes a tuple of one part: `(1,)`, `(A,)`. A tuple copies when every part does.
-        ///
-        /// ```peeper
-        /// let pair = (7, true);  // a (i32, bool)
-        /// let typed: (u8, i64) = (1, 2);
-        /// let first = pair.0;    // 7
-        /// let (n, flag) = pair;
-        /// ```
         LeftParen = "(",
         RightParen = ")",
         LeftBrace = "{",
         RightBrace = "}",
-        /// Makes an array, indexes one, takes one apart, or writes an array type.
-        ///
-        /// `[1, 4, 9]` is an array of the values written: of the element type and length it is given, else of the first value's type, as many as are written. `a[i]` is the value at index `i`, counted from 0. An index outside the array stops the program, or is an error when it is a constant. `let [a, _, c] = values;` binds each element named, in order. In a type, `[N]T` is an array of `N` values of type `T`.
-        ///
-        /// ```peeper
-        /// let squares = [1, 4, 9]; // a [3]i32
-        /// let bytes: [2]u8 = [1, 2];
-        /// let middle = squares[1]; // 4
-        /// let [first, _, last] = squares;
-        /// ```
         LeftBracket = "[",
         RightBracket = "]",
 
