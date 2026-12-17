@@ -59,11 +59,14 @@ pub(crate) fn check_pattern(
         let tree = &builder.checker.module().ast;
         let span = tree.patterns.span(pattern);
         match tree.patterns[pattern] {
-            ast::Pattern::Wildcard => Some(CheckedPattern {
-                test: None,
-                bindings: Vec::new(),
-                matches: Matches::Every,
-            }),
+            ast::Pattern::Wildcard => {
+                destructure::record_matched(builder, span, value);
+                Some(CheckedPattern {
+                    test: None,
+                    bindings: Vec::new(),
+                    matches: Matches::Every,
+                })
+            }
             ast::Pattern::Binding if names_constant(builder, span) => {
                 let symbol = builder.resolve(span);
                 let constant = builder.check_symbol_value(symbol, span);

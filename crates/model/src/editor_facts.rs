@@ -33,6 +33,10 @@ pub enum FactKind {
     /// Completion offers its members after a `.`, and hover shows a field
     /// in that type; no name.
     MemberOf(TypeId),
+    /// A `_`, or a struct, array or tuple pattern, where it is checked: the
+    /// type of the value it matches. Hover shows what a `_` leaves out, and
+    /// a `...` of the pattern holding it.
+    Matched(TypeId),
     /// The name of a function with type or `const` parameters, where it is
     /// called: the copy the call made, and that copy's function type.
     Copy {

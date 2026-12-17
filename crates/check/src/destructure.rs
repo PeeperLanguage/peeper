@@ -10,6 +10,7 @@ use std::num;
 
 use arena::Id;
 use diagnostics::Diagnostic;
+use model::editor_facts;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -50,7 +51,10 @@ pub(crate) fn destructure(
             field,
             pattern: None,
         } => Some(vec![bind(builder, value, binds, field)]),
-        ast::Pattern::Wildcard => Some(Vec::new()),
+        ast::Pattern::Wildcard => {
+            record_matched(builder, span, value);
+            Some(Vec::new())
+        }
         ast::Pattern::Struct(_) | ast::Pattern::Array(_) | ast::Pattern::Tuple(_) => {
             let shape = shape_parts(builder, value, target);
             for &item in &shape.unplaced {
@@ -93,6 +97,17 @@ pub(crate) struct ShapeParts {
     pub(crate) complete: bool,
 }
 
+/// Records that the pattern written at `pattern` matches `value`
+/// (`FactKind::Matched`).
+pub(crate) fn record_matched(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    pattern: Span,
+    value: Id<thir::Expr>,
+) {
+    let ty = builder.body.exprs[value].ty;
+    (builder.checker).record_queried(pattern, editor_facts::FactKind::Matched(ty));
+}
+
 /// What `shape`, a struct, array or tuple pattern, names of `value`, a
 /// place: each concept answers for its own shape.
 pub(crate) fn shape_parts(
@@ -100,6 +115,8 @@ pub(crate) fn shape_parts(
     value: Id<thir::Expr>,
     shape: Id<ast::Pattern>,
 ) -> ShapeParts {
+    let span = builder.checker.module().ast.patterns.span(shape);
+    record_matched(builder, span, value);
     match builder.checker.module().ast.patterns[shape] {
         ast::Pattern::Struct(_) => structs::struct_parts(builder, value, shape),
         ast::Pattern::Array(_) => arrays::array_parts(builder, value, shape),

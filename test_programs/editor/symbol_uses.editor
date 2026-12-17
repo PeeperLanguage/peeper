@@ -1,0 +1,99 @@
+== main.peep:7:16 hover
+```peeper
+let values: &[]i32
+```
+
+---
+
+Takes the call's last arguments, any number of them, as a slice.
+
+`values: ...T` is a `&[]T`, and `values: ...mut T` a `&mut []T`. It is the last parameter, and `f()` gives it an empty slice.
+
+```peeper
+fn sum(values: ...i32) -> i32 {
+    let mut total = 0;
+    for value in values {
+        total = total + value.*;
+    }
+    return total;
+}
+```
+== main.peep:14:15 hover
+```peeper
+a: [2]i32
+```
+
+---
+
+Puts each value of the array, slice or range on its left into the array, in order.
+
+`a...` gives each element of `a`, which must hold the literal's element type, and `(0..3)...` each value of the range, as a `for` loop counts it; the parentheses may be left out. Without a length from the array's type, a spread range's ends and step must be known at compile time; with `[N]T` given, a range known only at run time is counted then, and the program stops unless the entries give exactly `N` values.
+
+```peeper
+let a = [1, 2];
+let b = [a..., (5..=7)..., 0]; // [1, 2, 5, 6, 7, 0]
+```
+== main.peep:16:21 hover
+```peeper
+values: ...i32
+```
+
+---
+
+Passes each value of the array, slice or range on its left as one more argument for the `...` parameter.
+
+`f(1, 2, a...)` passes a slice of a new array of those values, as `f(&[1, 2, a...])` would, so each value moves or copies into it, and a write through `...mut T` reaches that array only. `f(s...)` with a slice passes the slice itself, so writes through it reach what it views, and `f(&mut a...)` lends the array, so writes reach `a`; a slice or a reference spread must then be the only argument for the parameter.
+
+```peeper
+let a = [1, 2];
+sum(5, a...); // 8
+```
+== main.peep:18:13 hover
+```peeper
+(_, bool, f64)
+```
+
+---
+
+Leaves out the fields, elements or parts the pattern does not name.
+
+A struct, array or tuple pattern takes at most one.
+
+```peeper
+let [first, ..., last] = [1, 4, 9, 16];
+let (x, ...) = (1, true, 2.5);
+```
+== main.peep:20:17 hover
+```peeper
+[3]i32
+```
+
+---
+
+Leaves out the fields, elements or parts the pattern does not name.
+
+A struct, array or tuple pattern takes at most one.
+
+```peeper
+let [first, ..., last] = [1, 4, 9, 16];
+let (x, ...) = (1, true, 2.5);
+```
+== main.peep:22:19 hover
+```peeper
+struct Size {
+    height: i32,
+    depth: i32,
+    /* ... */
+}
+```
+
+---
+
+Leaves out the fields, elements or parts the pattern does not name.
+
+A struct, array or tuple pattern takes at most one.
+
+```peeper
+let [first, ..., last] = [1, 4, 9, 16];
+let (x, ...) = (1, true, 2.5);
+```

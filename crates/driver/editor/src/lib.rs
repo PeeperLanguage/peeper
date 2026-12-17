@@ -9,10 +9,12 @@
 
 mod completion;
 mod markdown;
+mod symbols;
 #[cfg(test)]
 mod tests;
 
 use std::borrow::Cow;
+use std::fmt::Write;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -393,7 +395,8 @@ pub fn name_classes(
             editor_facts::FactKind::Literal(_)
             | editor_facts::FactKind::PathType(_)
             | editor_facts::FactKind::Part { .. }
-            | editor_facts::FactKind::MemberOf(_) => {
+            | editor_facts::FactKind::MemberOf(_)
+            | editor_facts::FactKind::Matched(_) => {
                 return None;
             }
         };
@@ -688,6 +691,7 @@ impl<'p> Found<'p> {
                     | editor_facts::FactKind::PathType(_)
                     | editor_facts::FactKind::Part { .. }
                     | editor_facts::FactKind::MemberOf(_)
+                    | editor_facts::FactKind::Matched(_)
             ) && holds(fact.span)
         });
         if let Some(name) = names.next() {
@@ -776,6 +780,9 @@ impl<'p> Found<'p> {
             let shown = format!("({}{comma})", shown.join(", "));
             return Some(markdown::peeper_block(&shown));
         }
+        if token.kind == TokenKind::Ellipsis {
+            return self.ellipsis_hover(*token);
+        }
         let doc = token.kind.doc()?;
         let fact = self.facts.iter().find(|fact| fact.span == token.span);
         // A literal shows the type its check gave it; `self`, which is a
@@ -847,7 +854,8 @@ impl<'p> Found<'p> {
             editor_facts::FactKind::Literal(_)
             | editor_facts::FactKind::PathType(_)
             | editor_facts::FactKind::Part { .. }
-            | editor_facts::FactKind::MemberOf(_) => {
+            | editor_facts::FactKind::MemberOf(_)
+            | editor_facts::FactKind::Matched(_) => {
                 unreachable!("`name_at` gives only names")
             }
         }
@@ -948,46 +956,74 @@ impl<'p> Found<'p> {
             editor_facts::FactKind::Literal(_)
             | editor_facts::FactKind::PathType(_)
             | editor_facts::FactKind::Part { .. }
-            | editor_facts::FactKind::MemberOf(_) => {
+            | editor_facts::FactKind::MemberOf(_)
+            | editor_facts::FactKind::Matched(_) => {
                 unreachable!("`name_at` gives only names")
             }
         }
     }
 
     /// Hover for `field`, at `place` among the fields of the struct `owner`,
-    /// named at `span`: the struct with only that field shown and each other
-    /// as one `HIDDEN`. Its types are those of the struct this use gives, a
-    /// generic one's copy, once its fields are laid out; else as declared.
+    /// named at `span`: the struct with only that field (`struct_text`), as
+    /// the use there gives it (`FactKind::MemberOf`).
     fn field_hover(&self, owner: DefId, place: u32, field: Id<ast::Field>, span: Span) -> String {
+        let declared_in = &self.program.modules[owner.module.index()];
+        let tree = &declared_in.ast;
+        let declared = tree.children.fields[field].name.span;
+        let used = self.facts.iter().find_map(|fact| match fact.kind {
+            editor_facts::FactKind::MemberOf(ty) if fact.span == span => Some(ty),
+            _ => None,
+        });
+        let shown = self.struct_text(owner, used, &[place]);
+        markdown::hover_text(&tree.file, &declared_in.path, declared, &shown, None, None)
+    }
+
+    /// The struct `owner` with only its fields at the places `shown`, and
+    /// one `HIDDEN` for the others. Its types are those of `used`, the
+    /// struct a use gives, a generic one's copy, once its fields are laid
+    /// out; else as declared.
+    fn struct_text(
+        &self,
+        owner: DefId,
+        used: Option<semantic_types::TypeId>,
+        shown: &[u32],
+    ) -> String {
         let modules = self.program.modules.as_slice();
         let declared_in = &modules[owner.module.index()];
         let tree = &declared_in.ast;
-        let declared = tree.children.fields[field].name.span;
         let types = &self.tables.types;
-        let used = self.facts.iter().find_map(|fact| match fact.kind {
-            editor_facts::FactKind::MemberOf(ty) if fact.span == span => {
-                let ty = types.real(types[ty].pointee().unwrap_or(ty));
-                Some((ty, types.members(ty)?.fields[place as usize]))
-            }
-            _ => None,
+        let text = |ty| model::program::type_text(modules, types, ty);
+        let laid_out = used.and_then(|ty| {
+            let ty = types.real(types[ty].pointee().unwrap_or(ty));
+            Some((ty, types.members(ty)?))
         });
-        let (head, field_text) = if let Some((ty, field_type)) = used {
-            let text = |ty| model::program::type_text(modules, types, ty);
-            let name = tree.file.slice(declared);
-            let field_text = format!("{name}: {}", text(field_type));
-            (format!("struct {}", text(ty)), field_text)
+        let mut written = if let Some((ty, _)) = laid_out {
+            format!("struct {}", text(ty))
         } else {
             let declaration = declared_in.declarations.entry(owner.index).declaration;
-            let head = tree.file.slice(head(tree, declaration)).trim();
-            let field_text = tree.file.slice(tree.children.fields.span(field));
-            (head.to_string(), field_text.to_string())
+            tree.file.slice(head(tree, declaration)).trim().to_string()
         };
-        let others = match model::program::field_names(modules, owner).count() {
-            1 => String::new(),
-            _ => format!("    {}\n", markdown::HIDDEN),
-        };
-        let shown = format!("{head} {{\n    {field_text},\n{others}}}");
-        markdown::hover_text(&tree.file, &declared_in.path, declared, &shown, None, None)
+        written.push_str(" {\n");
+        let names: Vec<&str> = model::program::field_names(modules, owner).collect();
+        for &place in shown {
+            let field = if let Some((_, members)) = &laid_out {
+                let ty = text(members.fields[place as usize]);
+                format!("{}: {ty}", names[place as usize])
+            } else {
+                let Some(Member::Field(field)) = member(modules, owner, place) else {
+                    unreachable!("a struct's member is a field")
+                };
+                tree.file
+                    .slice(tree.children.fields.span(field))
+                    .to_string()
+            };
+            _ = writeln!(written, "    {field},");
+        }
+        if shown.len() < names.len() {
+            _ = writeln!(written, "    {}", markdown::HIDDEN);
+        }
+        written.push('}');
+        written
     }
 
     /// The resolved import as written, on one line: `import "app:utils" as u`.

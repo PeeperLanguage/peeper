@@ -1,0 +1,24 @@
+// Hover on `...` shows what it does where it is written, under what the
+// check found there: a variadic parameter's slice, the parameter a spread
+// argument fills, the value a spread entry gives, and what a pattern's
+// `...` leaves out of a tuple, an array or a struct.
+struct Size { width: i32, height: i32, depth: i32 }
+
+fn Sum(values: ...i32) -> i32 {
+//             ^ hover
+    return values.len as i32;
+}
+
+fn main() {
+    let a = [1, 2];
+    let b = [a..., 0];
+    //        ^ hover
+    let s = Sum(5, a...);
+    //              ^ hover
+    let (x, ...) = (1, true, 2.5);
+    //      ^ hover
+    let [first, ..., last] = [1, 4, 9, 16, 25];
+    //          ^ hover
+    let .{ width, ... } = Size::{ width = 1, height = 2, depth = 3 };
+    //            ^ hover
+}

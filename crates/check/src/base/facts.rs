@@ -15,6 +15,14 @@ use crate::Checker;
 use crate::Checking;
 
 impl Checker<'_, '_> {
+    /// Records the fact `kind` at `span` (`record`) for a query at a place
+    /// (`Tables::cursor`), its only reader, so a compile keeps none.
+    pub(crate) fn record_queried(&mut self, span: Span, kind: FactKind) {
+        if self.tables.cursor.is_some() {
+            self.record(span, kind);
+        }
+    }
+
     /// Records the fact `kind` about the text at `span` in the module being
     /// checked, under the result being built, when facts are recorded,
     /// unless its declaration's are not (`Frame::records_facts`)
