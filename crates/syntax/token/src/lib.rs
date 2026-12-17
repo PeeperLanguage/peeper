@@ -219,25 +219,7 @@ tokens! {
         PercentAssign = "%=",
         Percent = "%",
         Ellipsis = "...",
-        /// A range from the left value up to the right one, with it.
-        ///
-        /// A `for` loop counts each value of it, even the type's largest, and counts down when the left value is larger. `a..=b:step` steps by more than one. In an array literal, `(1..=3)...` spreads those values (`...`). A range is a value of the type `range[T]`, `T` the integer type of its values: it can be kept, passed and returned, and it copies.
-        ///
-        /// ```peeper
-        /// for b in 250u8..=255 {
-        ///     print(b); // 250 up to 255
-        /// }
-        /// ```
         DotDotEqual = "..=",
-        /// A range from the left value up to the right one, without it.
-        ///
-        /// A `for` loop counts each value of it, and counts down when the left value is larger. `a..b:step` steps by more than one. In an array literal, `(0..3)...` spreads those values (`...`). A range is a value of the type `range[T]`, `T` the integer type of its values: it can be kept, passed and returned, and it copies.
-        ///
-        /// ```peeper
-        /// for i in 0..3 {
-        ///     print(i); // 0, 1, 2
-        /// }
-        /// ```
         DotDot = "..",
         Dot = ".",
         At = "@",

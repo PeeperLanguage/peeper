@@ -1,7 +1,8 @@
-// Hover on `...` shows what it does where it is written, under what the
-// check found there: a variadic parameter's slice, the parameter a spread
-// argument fills, the value a spread entry gives, and what a pattern's
-// `...` leaves out of a tuple, an array or a struct.
+// Hover on `...`, `..` and `..=` shows what each does where it is written,
+// under what the check found there: a variadic parameter's slice, the
+// parameter a spread argument fills, the value a spread entry gives, what a
+// pattern's `...` leaves out of a tuple, an array or a struct, and the type
+// of a range or a slice.
 struct Size { width: i32, height: i32, depth: i32 }
 
 fn Sum(values: ...i32) -> i32 {
@@ -21,4 +22,13 @@ fn main() {
     //          ^ hover
     let .{ width, ... } = Size::{ width = 1, height = 2, depth = 3 };
     //            ^ hover
+    for i in 0..3 {}
+    //        ^ hover
+    for byte in (250u8..=255) {}
+    //                ^ hover
+    let head = &b[..2];
+    //            ^ hover
+    let mut c = [1u8, 2, 3];
+    let tail = &mut c[1..=2];
+    //                 ^ hover
 }

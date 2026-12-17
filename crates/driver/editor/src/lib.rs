@@ -780,8 +780,10 @@ impl<'p> Found<'p> {
             let shown = format!("({}{comma})", shown.join(", "));
             return Some(markdown::peeper_block(&shown));
         }
-        if token.kind == TokenKind::Ellipsis {
-            return self.ellipsis_hover(*token);
+        match token.kind {
+            TokenKind::Ellipsis => return self.ellipsis_hover(*token),
+            TokenKind::DotDot | TokenKind::DotDotEqual => return self.range_hover(*token),
+            _ => {}
         }
         let doc = token.kind.doc()?;
         let fact = self.facts.iter().find(|fact| fact.span == token.span);

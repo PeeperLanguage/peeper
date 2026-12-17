@@ -9,6 +9,7 @@ use model::semantic_types;
 use model::thir;
 use source::Span;
 use token::Token;
+use token::TokenKind;
 use tree::ast;
 
 use crate::Found;
@@ -76,7 +77,118 @@ let [first, ..., last] = [1, 4, 9, 16];
 let (x, ...) = (1, true, 2.5);
 ```";
 
+/// What `..` does as a range.
+const RANGE: &str = "\
+The integers from the left value up to the right one, without it.
+
+A `for` loop counts each value of it, and counts down when the left value \
+is larger. `a..b:step` steps by more than one. In an array literal, \
+`(0..3)...` spreads those values (`...`). A range is a value of the type \
+`range[T]`, `T` the integer type of its values: it can be kept, passed and \
+returned, and it copies.
+
+```peeper
+for i in 0..3 {
+    print(i); // 0, 1, 2
+}
+```";
+
+/// What `..=` does as a range.
+const RANGE_WITH_END: &str = "\
+The integers from the left value up to the right one, with it.
+
+A `for` loop counts each value of it, even the type's largest, and counts \
+down when the left value is larger. `a..=b:step` steps by more than one. In \
+an array literal, `(1..=3)...` spreads those values (`...`). A range is a \
+value of the type `range[T]`, `T` the integer type of its values: it can be \
+kept, passed and returned, and it copies.
+
+```peeper
+for b in 250u8..=255 {
+    print(b); // 250 up to 255
+}
+```";
+
+/// What `..` does in an index.
+const SLICE: &str = "\
+Views the elements of the array or slice from the left index up to the \
+right one, without it.
+
+`&a[1..3]` lends those elements of `a` as a `&[]T`, and `&mut a[1..3]` as a \
+`&mut []T`. A left-out start is the first element, a left-out end the \
+length, so `&a[..]` views all of `a`. An end outside the elements, or a \
+start after the end, is an error when the ends are known at compile time; \
+else it stops the program when it runs.
+
+```peeper
+let a = [1, 4, 9, 16];
+let middle = &a[1..3]; // 4, 9
+```";
+
+/// What `..=` does in an index.
+const SLICE_WITH_END: &str = "\
+Views the elements of the array or slice from the left index up to the \
+right one, with it.
+
+`&a[1..=2]` lends those elements of `a` as a `&[]T`, and `&mut a[1..=2]` as \
+a `&mut []T`. A left-out start is the first element. An end outside the \
+elements, or a start after the end, is an error when the ends are known at \
+compile time; else it stops the program when it runs.
+
+```peeper
+let a = [1, 4, 9, 16];
+let middle = &a[1..=2]; // 4, 9
+```";
+
 impl Found<'_> {
+    /// What hover shows for `..` or `..=` at `token`: the range it makes,
+    /// or the slice when that range is an index, with its type, else
+    /// after an error just the symbol; then what it does there.
+    pub(crate) fn range_hover(&self, token: Token) -> Option<String> {
+        let tree = &self.module().ast;
+        let holds = |span: Span| span.start <= token.span.start && token.span.end <= span.end;
+        let range = (tree.exprs.ids())
+            .filter(|&expression| {
+                matches!(tree.exprs[expression], ast::Expr::Range(_))
+                    && holds(tree.exprs.span(expression))
+            })
+            .min_by_key(|&expression| tree.exprs.span(expression).range().len())?;
+        let indexed = (tree.exprs.ids()).find(|&expression| {
+            matches!(tree.exprs[expression], ast::Expr::Index { index, .. } if index == range)
+        });
+        let exprs = &self.body.exprs;
+        let checked = if let Some(indexed) = indexed {
+            // Only a written slice checks into one.
+            let written = tree.exprs.span(indexed);
+            let slices = (exprs.ids()).filter(|&expression| {
+                let span = exprs.span(expression);
+                matches!(exprs[expression].kind, thir::ExprKind::Slice { .. })
+                    && span.start <= written.start
+                    && written.end <= span.end
+            });
+            slices.min_by_key(|&expression| exprs.span(expression).range().len())
+        } else {
+            // A range in parentheses is checked where they are written.
+            let written: Vec<Span> = (tree.exprs.ids())
+                .filter(|&expression| tree.unparenthesized(expression) == range)
+                .map(|expression| tree.exprs.span(expression))
+                .collect();
+            (exprs.ids()).find(|&expression| {
+                matches!(exprs[expression].kind, thir::ExprKind::Range { .. })
+                    && written.contains(&exprs.span(expression))
+            })
+        };
+        let shown = checked.and_then(|expression| self.known_type(exprs[expression].ty));
+        let symbol = tree.file.slice(token.span);
+        let doc = match (indexed.is_some(), token.kind == TokenKind::DotDotEqual) {
+            (false, false) => RANGE,
+            (false, true) => RANGE_WITH_END,
+            (true, false) => SLICE,
+            (true, true) => SLICE_WITH_END,
+        };
+        Some(markdown::doc_hover(shown.as_deref().unwrap_or(symbol), doc))
+    }
+
     /// What hover shows for `...` at `token`, by where it is written: a
     /// variadic parameter's binding, the parameter a spread argument fills,
     /// the value a spread entry gives, or what a pattern's `...` leaves
