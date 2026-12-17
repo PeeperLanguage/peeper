@@ -70,8 +70,10 @@ pub(crate) fn return_expression(
     }
 }
 
-/// Follow only the expressions that can supply the returned value.
-/// shortcut: `let p = @x; p` needs flow analysis alongside #93.
+/// Follow only the expressions that can supply the returned value. The
+/// path check `flow::returned_addresses` follows an address through memory
+/// (`let p = @x; p`); this one also refuses a generic no call copies, whose
+/// body is never lowered.
 fn report_returned_addresses(builder: &mut builder::ThirBuilder<'_, '_, '_>, id: Id<thir::Expr>) {
     let body = &*builder.body;
     let expr = &body.exprs[id];

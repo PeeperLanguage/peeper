@@ -1,0 +1,153 @@
+// What a function returns may not hold the address of its own storage,
+// however the address got there: through a variable, a part, a reference
+// or a write through a pointer, on any path.
+
+struct Holder {
+    p: *i32,
+}
+
+fn through_variable() -> *i32 {
+    let mut x = 1; //~ label: declared here
+    let p = @x;
+    return p; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn through_tuple(o: *i32) -> *i32 {
+    let mut x = 1; //~ label: declared here
+    return (@x, o).0; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn through_reference(q: ?*i32) -> *i32 {
+    let mut x = 1; //~ label: declared here
+    q orelse { (&@x).* } //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn stored_before_index(p: *i32) -> *i32 {
+    let mut x = 1; //~ label: declared here
+    let mut a = [p];
+    a[{ a[0] = @x; 0 }] //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn through_mutable_reference() -> *i32 {
+    let mut x = 1; //~ label: declared here
+    let r = &mut x;
+    return @r.*; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn in_struct() -> Holder {
+    let mut x = 1; //~ label: declared here
+    return Holder::{ p = @x }; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn in_array() -> [1]*i32 {
+    let mut x = 1; //~ label: declared here
+    return [@x]; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn on_one_path(flag: bool, o: *i32) -> *i32 {
+    let mut x = 1; //~ label: declared here
+    let mut p = o;
+    if flag {
+        p = @x;
+    }
+    return p; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn written_through_pointer(o: *i32) -> *i32 {
+    let mut x = 1; //~ label: declared here
+    let mut p = o;
+    let q = @p;
+    unsafe { q.* = @x; }
+    return p; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn field_then_copied(o: *i32) -> Holder {
+    let mut x = 1; //~ label: declared here
+    let mut h = Holder::{ p = o };
+    h.p = @x;
+    return h; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn after_a_pass(n: i32, o: *i32) -> *i32 {
+    let mut x = 1; //~ label: declared here
+    let mut p = o;
+    for i in 0..n {
+        if i == 2 {
+            p = @x;
+        }
+    }
+    return p; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn moved_on() -> rawptr {
+    let mut x = 1; //~ label: declared here
+    let q = @x as rawptr + 4;
+    return q; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn first_of_literal(o: *i32) -> *i32 {
+    let mut x = 1; //~ label: declared here
+    return [@x, o][0]; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn moved_in_loop(n: i32) -> rawptr {
+    let mut x = [0, 0, 0, 0]; //~ label: declared here
+    let mut p = @x as rawptr;
+    for i in 0..n {
+        p = p + 4;
+    }
+    return p; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+struct Pair {
+    a: i32,
+    b: i32,
+}
+
+fn walked_in_loop(n: i32) -> rawptr {
+    let mut x = [0, 0, 0, 0]; //~ label: declared here
+    let mut p = @x as rawptr as *Pair;
+    for i in 0..n {
+        unsafe { p = @p.*.b as rawptr as *Pair; }
+    }
+    return p as rawptr; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn through_moved_pointer() -> *i32 {
+    let mut x = [1, 2]; //~ label: declared here
+    let p = (@x as rawptr + 4) as *i32;
+    unsafe { return @p.*; } //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn from_inner_tuple(o: *i32) -> *i32 {
+    let mut x = 1; //~ label: declared here
+    let outer = (1, (@x, o));
+    let inner = outer.1;
+    return inner.0; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+// A returned reference is the loan check's alone, even where `@` is taken.
+fn reference_with_address() -> &i32 {
+    let mut x = 1;
+    let p = @x;
+    return &x; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
+}
+
+fn written_through_reborrow(o: *i32) -> *i32 {
+    let mut x = 1; //~ label: declared here
+    let mut p = o;
+    let r = &mut p;
+    let s = &mut r.*;
+    s.* = @x;
+    return p; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn copied_through_reborrow() -> [1]*i32 {
+    let mut x = 1; //~ label: declared here
+    let a = [@x];
+    let r = &a;
+    let s = &r.*;
+    return s.*; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn main() {}

@@ -1,0 +1,180 @@
+//@ run
+
+// A local's address may pass through what a function returns on its way
+// to something else: each of these returns what the caller gave.
+
+struct Holder {
+    p: *i32,
+}
+
+fn second_of_tuple(o: *i32) -> *i32 {
+    let mut x = 1;
+    return (@x, o).1;
+}
+
+fn second_of_array(p: *i32) -> *i32 {
+    let mut x = 1;
+    return [@x, p][1];
+}
+
+fn replaced_through_reference(o: *i32) -> *i32 {
+    let mut x = 1;
+    let mut p = @x;
+    let r = &mut p;
+    r.* = o;
+    return p;
+}
+
+fn replaced_before_index(p: *i32) -> *i32 {
+    let mut x = 1;
+    let mut a = [@x];
+    a[{ a[0] = p; 0 }]
+}
+
+fn through_parameter(r: &mut i32) -> *i32 {
+    return @r.*;
+}
+
+fn field_replaced(o: *i32) -> *i32 {
+    let mut x = 1;
+    let mut h = Holder::{ p = @x };
+    h.p = o;
+    return h.p;
+}
+
+fn replaced_through_two_levels(o: *i32) -> *i32 {
+    let mut x = 1;
+    let mut p = @x;
+    let pp = @p;
+    unsafe { pp.* = o; }
+    return p;
+}
+
+fn second_of_literal(o: *i32) -> *i32 {
+    let mut x = 1;
+    return [@x, o][1];
+}
+
+fn replaced_after_alias(o: *i32) -> *i32 {
+    let mut x = 1;
+    let mut p = o;
+    let q = @p;
+    unsafe { q.* = @x; }
+    p = o;
+    return p;
+}
+
+fn set(to: **i32, value: *i32) {
+    unsafe { to.* = value; }
+}
+
+fn replaced_by_call(o: *i32) -> *i32 {
+    let mut x = 1;
+    let mut p = @x;
+    set(@p, o);
+    return p;
+}
+
+fn first_kept(o: *i32) -> *i32 {
+    let mut x = 1;
+    let mut pair = [o, o];
+    let second = (@pair as rawptr + 8) as **i32;
+    unsafe { second.* = @x; }
+    return pair[0];
+}
+
+fn replaced_through_unknown_index(o: *i32, i: usize) -> *i32 {
+    let mut x = 1;
+    let mut p = @x;
+    let q = [@p, @p][i];
+    unsafe { q.* = o; }
+    return p;
+}
+
+fn replaced_at_unknown_index(o: *i32, i: usize) -> *i32 {
+    let mut x = 1;
+    let mut a = [@x, o];
+    a[i] = o;
+    return a[0];
+}
+
+fn replaced_through_address_at_index(o: *i32, i: usize) -> *i32 {
+    let mut x = 1;
+    let mut a = [@x, o];
+    let q = @a[i];
+    unsafe { q.* = o; }
+    return a[0];
+}
+
+fn replaced_through_reference_at_index(o: *i32, i: usize) -> *i32 {
+    let mut x = 1;
+    let mut a = [@x, o];
+    let q = &mut a[i];
+    q.* = o;
+    return a[0];
+}
+
+fn replaced_by_wider_store() -> [1]u128 {
+    let mut x = 1;
+    let mut n: [1]u128 = [0];
+    let p = @n as rawptr as *[2]*i32;
+    unsafe { p.*[1] = @x; }
+    n[0] = 7;
+    return n;
+}
+
+fn beside_a_reference(o: *i32, i: usize) -> *i32 {
+    let x = 1;
+    let mut y = 2;
+    let unused = @y;
+    let t = (&x, [o, o]);
+    return t.1[i];
+}
+
+fn other_field_at_index(o: *i32, i: usize) -> *i32 {
+    let mut x = 1;
+    let rows = [(@x, o), (@x, o)];
+    return rows[i].1;
+}
+
+fn read_through_moved_pointer(o: *i32) -> *i32 {
+    let mut x = 1;
+    let mut a = [@x, o];
+    let q = (@a as rawptr + 8) as **i32;
+    unsafe { return q.*; }
+}
+
+fn read_through_reborrow(o: *i32) -> *i32 {
+    let mut x = 1;
+    let t = (@x, o);
+    let r = &t;
+    let s = &r.*.1;
+    return s.*;
+}
+
+// A slice walked one element per pass: the check still settles.
+fn after_a_slice_walk(o: *i32, n: i32) -> *i32 {
+    let mut x = 1;
+    let unused = @x;
+    let a = [1, 2, 3, 4, 5, 6, 7, 8];
+    let mut s: &[]i32 = &a;
+    for i in 0..n {
+        s = &s[1..];
+    }
+    return o;
+}
+
+fn main() {
+    let mut a = 7;
+    println(second_of_tuple(@a) == @a, second_of_array(@a) == @a);
+    println(replaced_through_reference(@a) == @a, replaced_before_index(@a) == @a);
+    let p = through_parameter(&mut a);
+    println(p == @a, field_replaced(@a) == @a, replaced_through_two_levels(@a) == @a);
+    println(second_of_literal(@a) == @a, replaced_after_alias(@a) == @a, replaced_by_call(@a) == @a);
+    println(first_kept(@a) == @a, replaced_through_unknown_index(@a, 1) == @a);
+    println(replaced_at_unknown_index(@a, 0) == @a, replaced_through_address_at_index(@a, 0) == @a);
+    println(replaced_through_reference_at_index(@a, 0) == @a, replaced_by_wider_store()[0] == 7);
+    println(beside_a_reference(@a, 1) == @a, other_field_at_index(@a, 0) == @a);
+    println(read_through_moved_pointer(@a) == @a, read_through_reborrow(@a) == @a);
+    println(after_a_slice_walk(@a, 3) == @a);
+}

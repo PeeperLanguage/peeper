@@ -239,6 +239,8 @@ impl<'p> Session<'p> {
                 };
                 flow::variable_state::report_variable_state_errors(mir, &mut found);
                 flow::unreachable::warn_unreachable_code(mir, &mut found);
+                let pointer_bytes = types.target.pointer_bytes();
+                flow::returned_addresses::report_returned_addresses(mir, pointer_bytes, &mut found);
                 // Last: it points at the closing brace.
                 let result_text = || program::type_text(modules, types, *result);
                 flow::missing_return::report_missing_return(mir, result_text, &mut found);
@@ -246,7 +248,7 @@ impl<'p> Session<'p> {
                 if matches!(self.callee_loans(tables, function), CalleeLoans::Unchecked) {
                     let summary = flow::loans::report_loan_errors(
                         mir,
-                        types.target.pointer_bytes(),
+                        pointer_bytes,
                         &|callee| self.callee_loans(tables, callee),
                         &mut found,
                     );

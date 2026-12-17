@@ -19,7 +19,6 @@ use crate::loans::ParameterStore;
 use crate::loans::holder_ids;
 use crate::loans::holders::Held;
 use crate::loans::holders::HolderOf;
-use crate::loans::holders::Holders;
 use crate::loans::holders::Lent;
 use crate::loans::passes::StoreBehindPointer;
 use crate::loans::two_phase::Reservation;
@@ -92,18 +91,6 @@ pub(super) struct Access<'p> {
     own_storage: bool,     // only its own storage: replaced or ended
     pub(super) ends: bool, // the place's storage ends
     span: Span,
-}
-
-impl<'b> Holders<'b> {
-    /// How a message names `slot`: by its name, or, for a hidden one, only
-    /// as a temporary, "a temporary value": its code may be long or take
-    /// several lines, and the labels show it.
-    fn slot_name(&self, slot: Id<mir::Slot>) -> String {
-        match &self.body.slots[slot].name {
-            Some(name) => format!("`{name}`"),
-            None => "a temporary value".to_string(),
-        }
-    }
 }
 
 impl<'b> Loans<'b> {
@@ -187,7 +174,7 @@ impl<'b> Loans<'b> {
                     if !self.holders.ended.has(slot) {
                         continue;
                     }
-                    let name = self.holders.slot_name(slot);
+                    let name = crate::slot_name(self.holders.body, slot);
                     let message = format!(
                         "returns {returned} {name}, which is gone once the function returns"
                     );
@@ -214,7 +201,7 @@ impl<'b> Loans<'b> {
                             reported.set(loan);
                         }
                     }
-                    let name = self.holders.slot_name(slot);
+                    let name = crate::slot_name(self.holders.body, slot);
                     let message = format!("returns {returned} {name}, which `in` does not name");
                     Diagnostic::new(diagnostics::INVALID_RETURN, message)
                         .label(owner, span, "")
@@ -264,7 +251,7 @@ impl<'b> Loans<'b> {
                                     pointee: false,
                                 }) =>
                         {
-                            let name = holders.slot_name(into.slot());
+                            let name = crate::slot_name(holders.body, into.slot());
                             let message = format!("stores {name} in what {name} points to");
                             Diagnostic::new(diagnostics::INVALID_ASSIGNMENT, message)
                                 .label(owner, span, "")
@@ -278,8 +265,8 @@ impl<'b> Loans<'b> {
                             let Some(slot) = borrow.own_slot() else {
                                 continue;
                             };
-                            let name = holders.slot_name(slot);
-                            let into = holders.slot_name(into.slot());
+                            let name = crate::slot_name(holders.body, slot);
+                            let into = crate::slot_name(holders.body, into.slot());
                             let words = borrow.words;
                             let message = format!(
                                 "stores a {} {} {name} in what {into} points to, which outlives it",
@@ -422,7 +409,7 @@ impl<'b> Loans<'b> {
                 continue;
             }
             reported.set(loan);
-            let name = self.holders.slot_name(slot);
+            let name = crate::slot_name(self.holders.body, slot);
             let (noun, to) = (borrow.words.noun, borrow.words.to);
             let kind = if borrow.mutable {
                 format!("a {} {noun}", borrow.words.writable)

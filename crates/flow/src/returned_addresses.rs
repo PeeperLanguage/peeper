@@ -1,0 +1,340 @@
+//! Returned addresses (T0036): what a function returns may not hold the
+//! address of its own storage, which is gone once it returns, however the
+//! address got there: through a variable, a part of a struct, tuple or
+//! array, a reference, or a write through a pointer, on any path.
+//!
+//! Forward dataflow over one function finds, for each pointer word kept in
+//! its slots and each register giving a pointer, where in its slots it may
+//! point: a slot, and the offset there when known. Each block is then run
+//! again, and a value written to the result kept in memory, or returned,
+//! must point to none.
+//!
+//! When unsure, it forgets: it misses an address rather than refuse a
+//! program that returns none.
+//!
+//! - A write to one known spot replaces what is there; to several, adds to
+//!   each; at an unknown offset, forgets what the slot holds.
+//! - A read at an unknown offset gives nothing known.
+//! - An offset is unknown at an index only the program knows (unless the
+//!   array has one element), after `rawptr + n`, and in an address taken
+//!   further in than what a pointer points to (`&s[1..]`, `@p.*.b`), so the
+//!   facts stay few and loops settle.
+//! - A call, or a write through a pointer to none known, forgets what every
+//!   slot a pointer reaches holds.
+//! - What a call returns holds nothing: `return id(@x)` is not followed.
+//!
+//! Only a result that cannot hold a reference is checked: a returned
+//! reference is the loan check's, and no reference becomes a raw pointer,
+//! so a pointer to a slot found here was taken with `@`. The checker
+//! refuses `return @x` itself, so an uncalled generic, whose body is never
+//! lowered, is refused too.
+
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::ops::Range;
+
+use arena::Id;
+use diagnostics::Diagnostic;
+use mir::InstructionKind;
+use mir::Operand;
+use mir::Place;
+use mir::Root;
+use mir::Step;
+use source::Span;
+
+/// A byte of the function's storage: a slot and an offset into it.
+type Spot = (Id<mir::Slot>, u64);
+
+/// Where a pointer may point: a slot, and the offset into it when known.
+type Target = (Id<mir::Slot>, Option<u64>);
+
+/// Reports each slot of `body` whose address it may return, on a target
+/// whose pointers are `pointer_bytes` wide.
+pub fn report_returned_addresses(
+    body: &mir::Body,
+    pointer_bytes: u64,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let takes_address = |id| matches!(body.instructions[id].kind, InstructionKind::Address { .. });
+    if body.signature.result.is_none()
+        || body.returned.is_some()
+        || !body.instructions.ids().any(takes_address)
+    {
+        return;
+    }
+    let instructions = |block: Id<mir::Block>| body.lists.items(body.blocks[block].instructions);
+    let starts = crate::dataflow(
+        body.blocks.len(),
+        [(Id::from_index(0), Facts::default())],
+        |block| body.blocks[block].terminator.targets(),
+        |block, facts| {
+            for id in instructions(block) {
+                facts.step(body, pointer_bytes, id);
+            }
+        },
+        Facts::join,
+    );
+    // Each slot is reported once, where it is first seen returned.
+    let mut returned: BTreeMap<Id<mir::Slot>, Span> = BTreeMap::new();
+    for (block, start) in body.blocks.ids().zip(starts) {
+        let Some(mut facts) = start else {
+            continue;
+        };
+        for id in instructions(block) {
+            let written = match &body.instructions[id].kind {
+                InstructionKind::Store { place, value, .. } if place.root == Root::Result => {
+                    facts.value(*value)
+                }
+                InstructionKind::Copy { to, from, size, .. } if to.root == Root::Result => facts
+                    .words_in(from, *size)
+                    .into_values()
+                    .flatten()
+                    .collect(),
+                _ => BTreeSet::new(),
+            };
+            for (slot, _) in written {
+                returned.entry(slot).or_insert(body.instructions.span(id));
+            }
+            facts.step(body, pointer_bytes, id);
+        }
+        if let mir::Terminator::Return {
+            value: Some(value),
+            span,
+        } = body.blocks[block].terminator
+        {
+            for (slot, _) in facts.value(value) {
+                returned.entry(slot).or_insert(span);
+            }
+        }
+    }
+    let owner = body.declaration;
+    for (slot, span) in returned {
+        let name = crate::slot_name(body, slot);
+        let message =
+            format!("returns a pointer to {name}, which is gone once the function returns");
+        let error =
+            Diagnostic::new(diagnostics::LOCAL_ADDRESS_RETURNED, message).label(owner, span, "");
+        diagnostics.push(match body.slots[slot].name {
+            Some(_) => error.label(owner, body.slots.span(slot), "declared here"),
+            None => error,
+        });
+    }
+}
+
+/// What may point into the function's own slots at one point: each pointer
+/// word kept in a slot, by its spot, and each register giving a pointer,
+/// with where each may point. One that points to none is left out.
+#[derive(Clone, Default, PartialEq)]
+struct Facts {
+    words: BTreeMap<Spot, BTreeSet<Target>>,
+    values: BTreeMap<Id<mir::Instruction>, BTreeSet<Target>>,
+}
+
+impl Facts {
+    /// Where paths meet: what either gives.
+    fn join(&self, other: &Facts) -> Facts {
+        let mut joined = self.clone();
+        for (spot, pointed) in &other.words {
+            joined.words.entry(*spot).or_default().extend(pointed);
+        }
+        for (id, pointed) in &other.values {
+            joined.values.entry(*id).or_default().extend(pointed);
+        }
+        joined
+    }
+
+    fn value(&self, operand: Operand) -> BTreeSet<Target> {
+        match operand {
+            Operand::Value(id) => self.values.get(&id).cloned().unwrap_or_default(),
+            Operand::Constant { .. } | Operand::Parameter(_) | Operand::Global(_) => {
+                BTreeSet::new()
+            }
+        }
+    }
+
+    fn step(&mut self, body: &mir::Body, pointer_bytes: u64, id: Id<mir::Instruction>) {
+        let given = match &body.instructions[id].kind {
+            // Further in than what a pointer points to, the offset is
+            // unknown: `s = &s[1..]` in a loop would make a new one on every
+            // pass. So exact offsets come only from a slot's own parts.
+            InstructionKind::Address { place, .. } | InstructionKind::Borrow { place, .. } => {
+                let targets = self.targets(place);
+                let further = match place.steps.iter().rposition(Step::is_through) {
+                    Some(last) => last + 1 < place.steps.len(),
+                    None => matches!(place.root, Root::At(_)) && !place.steps.is_empty(),
+                };
+                if further {
+                    targets.into_iter().map(|(slot, _)| (slot, None)).collect()
+                } else {
+                    targets
+                }
+            }
+            InstructionKind::Load {
+                class: mir::Class::Pointer,
+                place,
+            } => self.read(&self.targets(place)),
+            InstructionKind::Convert {
+                cast: mir::Cast::PointerCast,
+                value,
+                ..
+            } => self.value(*value),
+            // `rawptr + n`: somewhere in the same slot.
+            InstructionKind::Integer {
+                class: mir::Class::Pointer,
+                left,
+                right,
+                ..
+            } => (self.value(*left).into_iter().chain(self.value(*right)))
+                .map(|(slot, _)| (slot, None))
+                .collect(),
+            InstructionKind::Store {
+                class,
+                place,
+                value,
+                ..
+            } => {
+                let stored = BTreeMap::from([(0, self.value(*value))]);
+                return self.write(place, class.bytes(pointer_bytes), stored);
+            }
+            InstructionKind::Copy { to, from, size, .. } => {
+                let copied = self.words_in(from, *size);
+                return self.write(to, *size, copied);
+            }
+            InstructionKind::Call { result, .. } => {
+                self.forget_reached();
+                if let Some((place, size)) = result {
+                    self.write(place, *size, BTreeMap::new());
+                }
+                return;
+            }
+            InstructionKind::Dead(slot) => return self.forget(*slot, 0..u64::MAX),
+            InstructionKind::Load { .. }
+            | InstructionKind::Convert { .. }
+            | InstructionKind::Integer { .. }
+            | InstructionKind::Float { .. }
+            | InstructionKind::Compare { .. }
+            | InstructionKind::CompareBytes { .. }
+            | InstructionKind::Check { .. }
+            | InstructionKind::Moved { .. }
+            | InstructionKind::Hold(_) => return,
+        };
+        if given.is_empty() {
+            self.values.remove(&id);
+        } else {
+            self.values.insert(id, given);
+        }
+    }
+
+    /// Where `place` may be, following each pointer it goes through. No
+    /// target for the result kept in memory, nor through a pointer that was
+    /// forgotten or read where it is not followed.
+    fn targets(&self, place: &Place) -> BTreeSet<Target> {
+        let mut targets = match place.root {
+            Root::Slot(slot) => BTreeSet::from([(slot, Some(0))]),
+            Root::At(address) => self.value(address),
+            Root::Result => return BTreeSet::new(),
+        };
+        for step in &place.steps {
+            let shift = match *step {
+                Step::Through { .. } => {
+                    targets = self.read(&targets);
+                    continue;
+                }
+                Step::Offset(offset) => Some(offset),
+                Step::Index {
+                    index: Operand::Constant { bits, .. },
+                    size,
+                    ..
+                } => bits[0].checked_mul(size),
+                // The only index that passes the bounds check.
+                Step::Index { count: Some(1), .. } => Some(0),
+                Step::Index { .. } => None,
+            };
+            targets = (targets.into_iter())
+                .map(|(slot, offset)| {
+                    (
+                        slot,
+                        offset.zip(shift).map(|(offset, shift)| offset + shift),
+                    )
+                })
+                .collect();
+        }
+        targets
+    }
+
+    /// What the pointer words at `targets` may point to; none known at an
+    /// unknown offset.
+    fn read(&self, targets: &BTreeSet<Target>) -> BTreeSet<Target> {
+        (targets.iter())
+            .filter_map(|&(slot, offset)| self.words.get(&(slot, offset?)))
+            .flatten()
+            .copied()
+            .collect()
+    }
+
+    /// The pointer words in the `size` bytes at `place`, by their offset
+    /// there, with what each may point to; none at an unknown offset.
+    fn words_in(&self, place: &Place, size: u64) -> BTreeMap<u64, BTreeSet<Target>> {
+        let mut words: BTreeMap<u64, BTreeSet<Target>> = BTreeMap::new();
+        for (slot, start) in self.targets(place) {
+            let Some(start) = start else {
+                continue;
+            };
+            for (&(_, offset), pointed) in self.words.range((slot, start)..(slot, start + size)) {
+                words.entry(offset - start).or_default().extend(pointed);
+            }
+        }
+        words
+    }
+
+    /// The `size` bytes at `place` written with `words`, by their offset
+    /// there: at one known spot, they replace what is there; at one of
+    /// several, they add to each; at an unknown offset, the slot's words
+    /// are forgotten; through a pointer to none known, every reached slot's.
+    fn write(&mut self, place: &Place, size: u64, words: BTreeMap<u64, BTreeSet<Target>>) {
+        if place.root == Root::Result {
+            return;
+        }
+        let targets = self.targets(place);
+        if targets.is_empty() {
+            return self.forget_reached();
+        }
+        if let Some(&(slot, Some(start))) = targets.first()
+            && targets.len() == 1
+        {
+            self.forget(slot, start..start + size);
+        }
+        for (slot, start) in targets {
+            let Some(start) = start else {
+                self.forget(slot, 0..u64::MAX);
+                continue;
+            };
+            for (offset, pointed) in words.iter().filter(|(_, pointed)| !pointed.is_empty()) {
+                self.words
+                    .entry((slot, start + offset))
+                    .or_default()
+                    .extend(pointed);
+            }
+        }
+    }
+
+    /// Forgets the pointer words of `slot` at offsets in `bytes`.
+    fn forget(&mut self, slot: Id<mir::Slot>, bytes: Range<u64>) {
+        let forgotten: Vec<Spot> = (self.words.range((slot, bytes.start)..(slot, bytes.end)))
+            .map(|(spot, _)| *spot)
+            .collect();
+        for spot in forgotten {
+            self.words.remove(&spot);
+        }
+    }
+
+    /// After a call, or a write through a pointer to none known, what any
+    /// slot a pointer reaches holds may have changed.
+    fn forget_reached(&mut self) {
+        let reached: BTreeSet<Id<mir::Slot>> = (self.words.values().chain(self.values.values()))
+            .flatten()
+            .map(|&(slot, _)| slot)
+            .collect();
+        self.words.retain(|(slot, _), _| !reached.contains(slot));
+    }
+}

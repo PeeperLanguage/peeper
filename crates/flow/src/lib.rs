@@ -20,6 +20,9 @@
 //!   forbids, a variable whose scope ends while a reference to it is still
 //!   in use, a reference returned or stored where it outlives what it
 //!   borrowed, and a store the check cannot follow yet.
+//! - `returned_addresses::report_returned_addresses` (T0036): an address
+//!   of the function's own storage, taken with `@`, in what it returns,
+//!   however it got there.
 //! - `unreachable::warn_unreachable_code` (W0001, a warning): code no path
 //!   reaches, such as code after a `return`.
 //!
@@ -53,6 +56,7 @@ use arena::Id;
 
 pub mod loans;
 pub mod missing_return;
+pub mod returned_addresses;
 pub mod unreachable;
 pub mod variable_state;
 
@@ -107,6 +111,16 @@ fn predecessors(body: &mir::Body) -> Vec<Vec<Id<mir::Block>>> {
         }
     }
     predecessors
+}
+
+/// How a message names `slot`: by its name, or, for a hidden one, only as a
+/// temporary, "a temporary value": its code may be long or take several
+/// lines, and the labels show it.
+fn slot_name(body: &mir::Body, slot: Id<mir::Slot>) -> String {
+    match &body.slots[slot].name {
+        Some(name) => format!("`{name}`"),
+        None => "a temporary value".to_string(),
+    }
 }
 
 /// A set of ids of `T`, one bit per id: only an `Id<T>` goes in, so ids of

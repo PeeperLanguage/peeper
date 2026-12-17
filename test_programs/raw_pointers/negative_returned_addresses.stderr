@@ -1,0 +1,202 @@
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+   --> src/main.peep:12:5
+   |
+ 9 | fn through_variable() -> *i32 {
+10 |     let mut x = 1; //~ label: declared here
+   |             - declared here
+11 |     let p = @x;
+12 |     return p; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+   |     ^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+   --> src/main.peep:17:5
+   |
+15 | fn through_tuple(o: *i32) -> *i32 {
+16 |     let mut x = 1; //~ label: declared here
+   |             - declared here
+17 |     return (@x, o).0; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+   |     ^^^^^^^^^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+   --> src/main.peep:22:5
+   |
+20 | fn through_reference(q: ?*i32) -> *i32 {
+21 |     let mut x = 1; //~ label: declared here
+   |             - declared here
+22 |     q orelse { (&@x).* } //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+   |     ^^^^^^^^^^^^^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+   --> src/main.peep:28:5
+   |
+25 | fn stored_before_index(p: *i32) -> *i32 {
+26 |     let mut x = 1; //~ label: declared here
+   |             - declared here
+27 |     let mut a = [p];
+28 |     a[{ a[0] = @x; 0 }] //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+   |     ^^^^^^^^^^^^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+   --> src/main.peep:34:5
+   |
+31 | fn through_mutable_reference() -> *i32 {
+32 |     let mut x = 1; //~ label: declared here
+   |             - declared here
+33 |     let r = &mut x;
+34 |     return @r.*; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+   |     ^^^^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+   --> src/main.peep:39:26
+   |
+37 | fn in_struct() -> Holder {
+38 |     let mut x = 1; //~ label: declared here
+   |             - declared here
+39 |     return Holder::{ p = @x }; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+   |                          ^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+   --> src/main.peep:44:12
+   |
+42 | fn in_array() -> [1]*i32 {
+43 |     let mut x = 1; //~ label: declared here
+   |             - declared here
+44 |     return [@x]; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+   |            ^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+   --> src/main.peep:53:5
+   |
+47 | fn on_one_path(flag: bool, o: *i32) -> *i32 {
+48 |     let mut x = 1; //~ label: declared here
+   |             - declared here
+...
+52 |     }
+53 |     return p; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+   |     ^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+   --> src/main.peep:61:5
+   |
+56 | fn written_through_pointer(o: *i32) -> *i32 {
+57 |     let mut x = 1; //~ label: declared here
+   |             - declared here
+...
+60 |     unsafe { q.* = @x; }
+61 |     return p; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+   |     ^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+   --> src/main.peep:68:12
+   |
+64 | fn field_then_copied(o: *i32) -> Holder {
+65 |     let mut x = 1; //~ label: declared here
+   |             - declared here
+...
+67 |     h.p = @x;
+68 |     return h; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+   |            ^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+   --> src/main.peep:79:5
+   |
+71 | fn after_a_pass(n: i32, o: *i32) -> *i32 {
+72 |     let mut x = 1; //~ label: declared here
+   |             - declared here
+...
+78 |     }
+79 |     return p; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+   |     ^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+   --> src/main.peep:85:5
+   |
+82 | fn moved_on() -> rawptr {
+83 |     let mut x = 1; //~ label: declared here
+   |             - declared here
+84 |     let q = @x as rawptr + 4;
+85 |     return q; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+   |     ^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+   --> src/main.peep:90:5
+   |
+88 | fn first_of_literal(o: *i32) -> *i32 {
+89 |     let mut x = 1; //~ label: declared here
+   |             - declared here
+90 |     return [@x, o][0]; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+   |     ^^^^^^^^^^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+   --> src/main.peep:99:5
+   |
+93 | fn moved_in_loop(n: i32) -> rawptr {
+94 |     let mut x = [0, 0, 0, 0]; //~ label: declared here
+   |             - declared here
+...
+98 |     }
+99 |     return p; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+   |     ^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+    --> src/main.peep:113:5
+    |
+107 | fn walked_in_loop(n: i32) -> rawptr {
+108 |     let mut x = [0, 0, 0, 0]; //~ label: declared here
+    |             - declared here
+...
+112 |     }
+113 |     return p as rawptr; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+    |     ^^^^^^^^^^^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+    --> src/main.peep:119:14
+    |
+116 | fn through_moved_pointer() -> *i32 {
+117 |     let mut x = [1, 2]; //~ label: declared here
+    |             - declared here
+118 |     let p = (@x as rawptr + 4) as *i32;
+119 |     unsafe { return @p.*; } //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+    |              ^^^^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+    --> src/main.peep:126:5
+    |
+122 | fn from_inner_tuple(o: *i32) -> *i32 {
+123 |     let mut x = 1; //~ label: declared here
+    |             - declared here
+...
+125 |     let inner = outer.1;
+126 |     return inner.0; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+    |     ^^^^^^^^^^^^^^
+
+[T0036]: returns a reference into `x`, which is gone once the function returns
+    --> src/main.peep:133:5
+    |
+132 |     let p = @x;
+133 |     return &x; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
+    |     ^^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+    --> src/main.peep:142:5
+    |
+136 | fn written_through_reborrow(o: *i32) -> *i32 {
+137 |     let mut x = 1; //~ label: declared here
+    |             - declared here
+...
+141 |     s.* = @x;
+142 |     return p; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+    |     ^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+    --> src/main.peep:150:12
+    |
+145 | fn copied_through_reborrow() -> [1]*i32 {
+146 |     let mut x = 1; //~ label: declared here
+    |             - declared here
+...
+149 |     let s = &r.*;
+150 |     return s.*; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+    |            ^^^
+
+Compilation failed with 20 error(s)

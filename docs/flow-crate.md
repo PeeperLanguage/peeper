@@ -5,17 +5,17 @@
 > `crates/model`, `crates/lower`, `crates/flow` and `crates/eval`.
 
 The path checks: errors that depend on which routes execution can take
-through one function. Source: `crates/flow/src/`: `lib.rs` (the
-shared engine), `missing_return.rs`, `unreachable.rs`, `variable_state.rs`,
-and `loans/` (`mod.rs`, `places.rs`, `holders.rs`, `two_phase.rs`,
-`passes.rs`, `errors.rs`). Each check reads one function's
+through one function. Source: `crates/flow/src/`: `lib.rs` (the shared
+engine), `missing_return.rs`, `unreachable.rs`, `variable_state.rs`,
+`returned_addresses.rs`, and `loans/` (`mod.rs`, `places.rs`, `holders.rs`,
+`two_phase.rs`, `passes.rs`, `errors.rs`). Each check reads one function's
 `mir::Body` and pushes `Diagnostic`s; the loan check also reads the
 summaries of the functions it calls and gives the function's own
 (`LoanSummary`).
 
 ## 1. Who calls it, what it gives
 
-The compile's session runs the four checks on each function's MIR
+The compile's session runs the five checks on each function's MIR
 (`Session::build` in `crates/driver/compile/src/session.rs`, the loan
 check there too, and `finish_loan_checks` at a module's end).
 
@@ -28,6 +28,7 @@ flowchart LR
     lower --> LO["loans::report_loan_errors<br/>(body, pointer_bytes, callee_loans, file, diagnostics)<br/>T0037 T0036 T0016 T0007 T0043"]
     lower --> UR["unreachable::warn_unreachable_code<br/>(body, file, diagnostics)<br/>W0001"]
     lower --> MR["missing_return::report_missing_return<br/>(body, file, result_text, diagnostics)<br/>T0017, last: points at the closing brace"]
+    lower --> RA["returned_addresses::report_returned_addresses<br/>(body, pointer_bytes, diagnostics)<br/>T0036 for an address taken with @"]
 
     subgraph shared["lib.rs: shared by the checks"]
         DF["dataflow&lt;B, F, E&gt;<br/>(blocks, seeds, edges, run, join) → Vec&lt;Option&lt;F&gt;&gt;"]
@@ -37,7 +38,8 @@ flowchart LR
     VS --> DF & PR & BI
     LO --> DF & PR & BI
     MR --> PR
-    VS & LO & UR & MR --> D[("Vec&lt;Diagnostic&gt;")]
+    RA --> DF
+    VS & LO & UR & MR & RA --> D[("Vec&lt;Diagnostic&gt;")]
 ```
 
 ## 2. `lib.rs`, `missing_return.rs`, `unreachable.rs`: the engine and the two small checks
@@ -79,6 +81,25 @@ flowchart TD
 
 It repeats until nothing changes, so loops work too. Forward, the edges are
 `Terminator::targets`; backward, they are `predecessors`.
+
+### `returned_addresses.rs`: an address of the function's storage returned
+
+Runs only on a body that takes an address (`@`) and whose result cannot hold
+a reference (`Body::returned` is `None`), so every pointer to a slot it
+finds was made by `@`. Forward `dataflow`; the facts (`Facts`) are, for each
+pointer word kept in a slot and each register giving a pointer, where it may
+point (`Target`: a slot, and the offset there when known). A store or copy
+to one known spot replaces what is there; to several, adds to each; at an
+unknown offset, forgets what the slot holds. A read at an unknown offset
+gives nothing known. An offset is unknown at an index only the program knows
+(unless the array has one element), after `rawptr + n`, and in an address
+taken further in than what a pointer points to (`&s[1..]`, `@p.*.b`); so
+exact offsets come only from `@` of a slot's own parts, the facts stay
+finite, and loops settle. A call, or a write through a pointer to none
+known, forgets what every slot a pointer reaches holds. Each block is then
+run again: a target in a value stored or copied into the result kept in
+memory, or returned, is T0036, once per slot. The checker still refuses
+`return @x` itself, for a generic no call copies.
 
 ## 3. `variable_state.rs`: unset, moved, assigned twice
 
