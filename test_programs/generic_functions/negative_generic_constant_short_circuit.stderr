@@ -68,4 +68,34 @@
 54 |     };
    | ^^^^^
 
-Compilation failed with 6 error(s)
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:55:21
+   |
+32 | // made; one that may not is left to each copy.
+33 | fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
+   |                                ------- `runtime` gets its value only when the program runs
+...
+54 |     };
+55 |     const Forever = { //~ error[T0004]: the value of a constant must be known at compile time
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+61 |         a
+62 |     };
+   | ^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:63:18
+   |
+32 | // made; one that may not is left to each copy.
+33 | fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
+   |                                ------- `runtime` gets its value only when the program runs
+...
+62 |     };
+63 |     const Sure = { //~ error[T0004]: the value of a constant must be known at compile time
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+69 |         a
+70 |     };
+   | ^^^^^
+
+Compilation failed with 8 error(s)

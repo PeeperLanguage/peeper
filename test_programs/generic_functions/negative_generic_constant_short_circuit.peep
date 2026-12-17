@@ -52,4 +52,20 @@ fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its val
         }
         a
     };
+    const Forever = { //~ error[T0004]: the value of a constant must be known at compile time
+        let mut a = n;
+        for {
+            a = runtime;
+            break;
+        }
+        a
+    };
+    const Sure = { //~ error[T0004]: the value of a constant must be known at compile time
+        let mut a = n;
+        for true {
+            a = runtime;
+            break;
+        }
+        a
+    };
 }

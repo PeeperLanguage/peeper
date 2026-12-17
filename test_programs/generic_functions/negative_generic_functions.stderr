@@ -5,8 +5,8 @@
  39 |     return a + b; //~ error[T0004]: operator `+` cannot be applied to `bool`
     |            - ^
 ...
-134 |     Id(1, 2); //~ error[T0006]: `Id` takes 1 argument, but 2 were given
-135 |     Add(true, false);
+136 |     Id(1, 2); //~ error[T0006]: `Id` takes 1 argument, but 2 were given
+137 |     Add(true, false);
     |     ---------------- in `Add<bool>`, the copy made here
 
 [T0004]: operator `-` cannot be applied to `bool`
@@ -16,8 +16,8 @@
  44 |     return -a; //~ error[T0004]: operator `-` cannot be applied to `bool`
     |            ^^
 ...
-135 |     Add(true, false);
-136 |     Negate(true);
+137 |     Add(true, false);
+138 |     Negate(true);
     |     ------------ in `Negate<bool>`, the copy made here
 
 [T0004]: operator `<` cannot be applied to `bool`
@@ -27,8 +27,8 @@
  48 |     return a < b; //~ error[T0004]: operator `<` cannot be applied to `bool`
     |            - ^
 ...
-136 |     Negate(true);
-137 |     Less(true, false);
+138 |     Negate(true);
+139 |     Less(true, false);
     |     ----------------- in `Less<bool>`, the copy made here
 
 [T0004]: operator `<<` cannot be applied to `f64`
@@ -38,8 +38,8 @@
  52 |     return a << 1; //~ error[T0004]: operator `<<` cannot be applied to `f64`
     |            - ^^
 ...
-137 |     Less(true, false);
-138 |     Shift(1.5);
+139 |     Less(true, false);
+140 |     Shift(1.5);
     |     ---------- in `Shift<f64>`, the copy made here
 
 [T0004]: operator `&&` cannot be applied to `i32`
@@ -49,8 +49,8 @@
  56 |     return a && b; //~ error[T0004]: operator `&&` cannot be applied to `i32`
     |            - ^^
 ...
-138 |     Shift(1.5);
-139 |     And(1, 2);
+140 |     Shift(1.5);
+141 |     And(1, 2);
     |     --------- in `And<i32>`, the copy made here
 
 [T0004]: operator `!` cannot be applied to `f64`
@@ -60,8 +60,8 @@
  60 |     return !a; //~ error[T0004]: operator `!` cannot be applied to `f64`
     |            ^^
 ...
-139 |     And(1, 2);
-140 |     Not(2.5);
+141 |     And(1, 2);
+142 |     Not(2.5);
     |     -------- in `Not<f64>`, the copy made here
 
 [T0001]: `[3]i32` needs 3 values, found 2
@@ -71,8 +71,8 @@
  65 |     let three: [3]i32 = [x...]; //~ error[T0001]: `[3]i32` needs 3 values, found 2
     |                         ^^^^^^
 ...
-140 |     Not(2.5);
-141 |     Exactly([1, 2]);
+142 |     Not(2.5);
+143 |     Exactly([1, 2]);
     |     --------------- in `Exactly<[2]i32>`, the copy made here
 
 [T0001]: `[3]i32` needs 3 values, found 4
@@ -82,8 +82,8 @@
  65 |     let three: [3]i32 = [x...]; //~ error[T0001]: `[3]i32` needs 3 values, found 2
     |                         ^^^^^^
 ...
-141 |     Exactly([1, 2]);
-142 |     Exactly([1, 2, 3, 4]);
+143 |     Exactly([1, 2]);
+144 |     Exactly([1, 2, 3, 4]);
     |     --------------------- in `Exactly<[4]i32>`, the copy made here
 
 [T0004]: operator `-` cannot be applied to `[2]T`
@@ -246,155 +246,184 @@
 131 |     Tagged(1, 2); //~ error[T0004]: the arguments of `Tagged` do not say what its `U` is: write it at the call, `Tagged::<...>(...)`
     |     ^^^^^^^^^^^^
 
-[T0002]: unknown name `missing`
-    --> src/main.peep:132:8
+[T0002]: unknown name `nope`
+    --> src/main.peep:133:15
     |
-131 |     Tagged(1, 2); //~ error[T0004]: the arguments of `Tagged` do not say what its `U` is: write it at the call, `Tagged::<...>(...)`
-132 |     Id(missing); //~ error[T0002]: unknown name `missing`
+132 |     // An argument's own error makes no copy, and `U` gets no second error.
+133 |     Tagged(1, nope); //~ error[T0002]: unknown name `nope`
+    |               ^^^^
+
+[T0002]: unknown name `missing`
+    --> src/main.peep:134:8
+    |
+133 |     Tagged(1, nope); //~ error[T0002]: unknown name `nope`
+134 |     Id(missing); //~ error[T0002]: unknown name `missing`
     |        ^^^^^^^
 
 [T0006]: `Id` takes 1 argument, but 0 were given
-    --> src/main.peep:133:5
+    --> src/main.peep:135:5
     |
-132 |     Id(missing); //~ error[T0002]: unknown name `missing`
-133 |     Id(); //~ error[T0006]: `Id` takes 1 argument, but 0 were given
+134 |     Id(missing); //~ error[T0002]: unknown name `missing`
+135 |     Id(); //~ error[T0006]: `Id` takes 1 argument, but 0 were given
     |     ^^^^
 
 [T0006]: `Id` takes 1 argument, but 2 were given
-    --> src/main.peep:134:5
+    --> src/main.peep:136:5
     |
-133 |     Id(); //~ error[T0006]: `Id` takes 1 argument, but 0 were given
-134 |     Id(1, 2); //~ error[T0006]: `Id` takes 1 argument, but 2 were given
+135 |     Id(); //~ error[T0006]: `Id` takes 1 argument, but 0 were given
+136 |     Id(1, 2); //~ error[T0006]: `Id` takes 1 argument, but 2 were given
     |     ^^^^^^^^
 
 [T0001]: mismatched types: expected `f64`, found `i32`
-    --> src/main.peep:143:21
+    --> src/main.peep:145:21
     |
-142 |     Exactly([1, 2, 3, 4]);
-143 |     let wide: f64 = Id(1); //~ error[T0001]: mismatched types: expected `f64`, found `i32`
+144 |     Exactly([1, 2, 3, 4]);
+145 |     let wide: f64 = Id(1); //~ error[T0001]: mismatched types: expected `f64`, found `i32`
     |                     ^^^^^
     |
     = help: add `as f64` to convert, which can change the value
     |
-143 |     let wide: f64 = Id(1) as f64; //~ error[T0001]: mismatched types: expected `f64`, found `i32`
+145 |     let wide: f64 = Id(1) as f64; //~ error[T0001]: mismatched types: expected `f64`, found `i32`
 
 [T0004]: this expression has no value to pass
-    --> src/main.peep:145:8
+    --> src/main.peep:147:8
     |
-144 |     let shape: Shape = Square::{ side = 1 };
-145 |     Id(Nothing()); //~ error[T0004]: this expression has no value to pass
+146 |     let shape: Shape = Square::{ side = 1 };
+147 |     Id(Nothing()); //~ error[T0004]: this expression has no value to pass
     |        ^^^^^^^^^
 
 [T0043]: owned interfaces as type arguments are not supported
-    --> src/main.peep:146:5
+    --> src/main.peep:148:5
     |
-145 |     Id(Nothing()); //~ error[T0004]: this expression has no value to pass
-146 |     Id(shape); //~ error[T0043]: owned interfaces as type arguments are not supported
+147 |     Id(Nothing()); //~ error[T0004]: this expression has no value to pass
+148 |     Id(shape); //~ error[T0043]: owned interfaces as type arguments are not supported
     |     ^^^^^^^^^
 
 [T0003]: `T` is already declared in this function
-    --> src/main.peep:149:13
+    --> src/main.peep:151:13
     |
-149 | fn Twice<T, T>(value: T) -> T { //~ error[T0003]: `T` is already declared in this function
+151 | fn Twice<T, T>(value: T) -> T { //~ error[T0003]: `T` is already declared in this function
     |          -  ^ declared again here
     |          |
     |          first declared here
 
 [T0003]: `T` is already declared in this function
-    --> src/main.peep:154:19
+    --> src/main.peep:156:19
     |
-153 | // A `const T: type` is a type of the function too.
-154 | fn Named<T>(const T: type, value: T) -> T { //~ error[T0003]: `T` is already declared in this function
+155 | // A `const T: type` is a type of the function too.
+156 | fn Named<T>(const T: type, value: T) -> T { //~ error[T0003]: `T` is already declared in this function
     |          -        ^ declared again here
     |          |
     |          first declared here
 
 [T0002]: unknown name `absent`
-    --> src/main.peep:172:5
+    --> src/main.peep:174:5
     |
-171 |     }
-172 |     absent(); //~ error[T0002]: unknown name `absent`
+173 |     }
+174 |     absent(); //~ error[T0002]: unknown name `absent`
     |     ^^^^^^
 
 [T0010]: `Pair` has no field `right`
-    --> src/main.peep:173:18
+    --> src/main.peep:175:18
     |
-172 |     absent(); //~ error[T0002]: unknown name `absent`
-173 |     println(pair.right); //~ error[T0010]: `Pair` has no field `right`
+174 |     absent(); //~ error[T0002]: unknown name `absent`
+175 |     println(pair.right); //~ error[T0010]: `Pair` has no field `right`
     |                  ^^^^^
 
 [T0001]: mismatched types: expected `bool`, found `i32`
-    --> src/main.peep:188:22
+    --> src/main.peep:190:22
     |
-187 | fn WrongForEveryCount(const N: i32) {
-188 |     let flag: bool = N; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+189 | fn WrongForEveryCount(const N: i32) {
+190 |     let flag: bool = N; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     |                      ^
 
 [T0001]: mismatched types: expected `bool`, found `i32`
-    --> src/main.peep:190:23
+    --> src/main.peep:192:23
     |
-189 |     const TWICE: i32 = N * 2;
-190 |     let twice: bool = TWICE; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+191 |     const TWICE: i32 = N * 2;
+192 |     let twice: bool = TWICE; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     |                       ^^^^^
 
 [T0001]: mismatched types: expected `bool`, found `i32`
-    --> src/main.peep:192:21
+    --> src/main.peep:194:21
     |
-191 |     const RUN: i32 = Double(N);
-192 |     let ran: bool = RUN; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+193 |     const RUN: i32 = Double(N);
+194 |     let ran: bool = RUN; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     |                     ^^^
 
 [T0001]: mismatched types: expected `i32`, found `bool`
-    --> src/main.peep:194:22
+    --> src/main.peep:196:22
     |
-193 |     const ABOVE: bool = N > 2;
-194 |     let above: i32 = ABOVE; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+195 |     const ABOVE: bool = N > 2;
+196 |     let above: i32 = ABOVE; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
     |                      ^^^^^
     |
     = help: add `as i32` to convert, which can change the value
     |
-194 |     let above: i32 = ABOVE as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+196 |     let above: i32 = ABOVE as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 
 [T0001]: mismatched types: expected `bool`, found `i32`
-    --> src/main.peep:197:24
+    --> src/main.peep:199:24
     |
-196 |     const PASSED: i32 = Same(N);
-197 |     let passed: bool = PASSED; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+198 |     const PASSED: i32 = Same(N);
+199 |     let passed: bool = PASSED; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     |                        ^^^^^^
 
 [T0001]: mismatched types: expected `bool`, found `i32`
-    --> src/main.peep:198:26
+    --> src/main.peep:200:26
     |
-197 |     let passed: bool = PASSED; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
-198 |     let returned: bool = Same(N * 2); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+199 |     let passed: bool = PASSED; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+200 |     let returned: bool = Same(N * 2); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     |                          ^^^^^^^^^^^
 
 [T0001]: mismatched types: expected `bool`, found `i32`
-    --> src/main.peep:205:23
+    --> src/main.peep:207:23
     |
-204 |     let a = [1, x...];
-205 |     let first: bool = a[0]; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+206 |     let a = [1, x...];
+207 |     let first: bool = a[0]; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     |                       ^^^^
 
 [T0001]: mismatched types: expected `[3]bool`, found `[_]i32`
-    --> src/main.peep:206:26
+    --> src/main.peep:208:26
     |
-205 |     let first: bool = a[0]; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
-206 |     let wrong: [3]bool = a; //~ error[T0001]: mismatched types: expected `[3]bool`, found `[_]i32`
+207 |     let first: bool = a[0]; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+208 |     let wrong: [3]bool = a; //~ error[T0001]: mismatched types: expected `[3]bool`, found `[_]i32`
     |                          ^
 
 [T0001]: mismatched types: expected `bool`, found `i32`
-    --> src/main.peep:208:26
+    --> src/main.peep:210:26
     |
-207 |     for value in a {
-208 |         let flag: bool = value; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+209 |     for value in a {
+210 |         let flag: bool = value; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     |                          ^^^^^
 
 [T0001]: `[2]i32` needs 2 values, found 3
-    --> src/main.peep:223:20
+    --> src/main.peep:225:20
     |
-222 | fn WrongLength() {
-223 |     FirstOr::<i32>([1, 2, 3], 0); //~ error[T0001]: `[2]i32` needs 2 values, found 3
+224 | fn WrongLength() {
+225 |     FirstOr::<i32>([1, 2, 3], 0); //~ error[T0001]: `[2]i32` needs 2 values, found 3
     |                    ^^^^^^^^^
 
-Compilation failed with 50 error(s)
+[T0004]: the `never` type does not produce a value
+    --> src/main.peep:236:12
+    |
+235 |     for {
+236 |         Id({ //~ error[T0004]: the `never` type does not produce a value
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+237 |             break;
+    |             ----- leaves here
+238 |             1
+239 |         });
+    | ^^^^^^^^^ every way through this leaves, so no value comes out
+    |
+    = note: the code that would use this value can never run
+    = help: to leave, write it as a statement of its own
+
+[P0004]: `break` never produces a value
+    --> src/main.peep:243:13
+    |
+242 |         Hold({
+243 |             break; //~ error[P0004]: `break` never produces a value
+    |             ^^^^^ a compile-time value needs one
+
+Compilation failed with 53 error(s)

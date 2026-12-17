@@ -38,6 +38,14 @@ fn WriteUnderShared() -> i32 {
     return read(r); //~ label: reference used later here
 }
 
+// `&&x` holds `x` through the `&x` inside it, which the label marks.
+fn WriteUnderDoubleShared() -> i32 {
+    let mut x = 1;
+    let r = &&x; //~ label: reference made here
+    x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+    return read(r.*); //~ label: reference used later here
+}
+
 fn MoveUnderShared() -> i32 {
     let p = Pair::{ left = 1, right = 2 };
     let r = &p;

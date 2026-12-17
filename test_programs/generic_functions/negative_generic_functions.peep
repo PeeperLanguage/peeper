@@ -129,6 +129,8 @@ fn main() {
     HoldsOne(print(1), [print(2)], true); //~ error[T0004]: this expression has no value to pass
     //~ error[T0004]: this expression has no value to hold
     Tagged(1, 2); //~ error[T0004]: the arguments of `Tagged` do not say what its `U` is: write it at the call, `Tagged::<...>(...)`
+    // An argument's own error makes no copy, and `U` gets no second error.
+    Tagged(1, nope); //~ error[T0002]: unknown name `nope`
     Id(missing); //~ error[T0002]: unknown name `missing`
     Id(); //~ error[T0006]: `Id` takes 1 argument, but 0 were given
     Id(1, 2); //~ error[T0006]: `Id` takes 1 argument, but 2 were given
@@ -221,4 +223,25 @@ fn FirstOr<T>(pair: ?[2]T, fallback: T) -> T {
 
 fn WrongLength() {
     FirstOr::<i32>([1, 2, 3], 0); //~ error[T0001]: `[2]i32` needs 2 values, found 3
+}
+
+// Before its types are found, a `const` argument is checked as a value
+// known while compiling, any other as a value of the run.
+fn Hold<T>(const value: T) -> T {
+    return value;
+}
+
+fn LeaveInArguments() {
+    for {
+        Id({ //~ error[T0004]: the `never` type does not produce a value
+            break;
+            1
+        });
+    }
+    for {
+        Hold({
+            break; //~ error[P0004]: `break` never produces a value
+            1
+        });
+    }
 }
