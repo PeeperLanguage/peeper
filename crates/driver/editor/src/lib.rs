@@ -392,7 +392,7 @@ pub fn name_classes(
             }
             editor_facts::FactKind::Literal(_)
             | editor_facts::FactKind::PathType(_)
-            | editor_facts::FactKind::Part(_)
+            | editor_facts::FactKind::Part { .. }
             | editor_facts::FactKind::MemberOf(_) => {
                 return None;
             }
@@ -686,7 +686,7 @@ impl<'p> Found<'p> {
                 fact.kind,
                 editor_facts::FactKind::Literal(_)
                     | editor_facts::FactKind::PathType(_)
-                    | editor_facts::FactKind::Part(_)
+                    | editor_facts::FactKind::Part { .. }
                     | editor_facts::FactKind::MemberOf(_)
             ) && holds(fact.span)
         });
@@ -748,15 +748,32 @@ impl<'p> Found<'p> {
         if let Some((shown, doc)) = operators.find(|&(symbol, _)| symbol == token.kind.text()) {
             return Some(markdown::doc_hover(shown, doc));
         }
-        // A tuple's part, `t.0`, is written as a number but is none.
+        // A tuple's part, `t.0`, is written as a number but is none. It is
+        // shown in its place, one part around it as `_` and more as `...`.
         let part = self.facts.iter().find_map(|fact| match fact.kind {
-            editor_facts::FactKind::Part(ty) if fact.span == token.span => Some(ty),
+            editor_facts::FactKind::Part { tuple, place } if fact.span == token.span => {
+                Some((tuple, place as usize))
+            }
             _ => None,
         });
-        if let Some(ty) = part {
-            let ty = model::program::type_text(&self.program.modules, &self.tables.types, ty);
-            let written = tree.file.slice(token.span);
-            return Some(format!("```peeper\n{written}: {ty}\n```\n"));
+        if let Some((tuple, place)) = part {
+            let types = &self.tables.types;
+            let semantic_types::Type::Tuple { parts } = &types[tuple] else {
+                unreachable!("a part is a tuple's")
+            };
+            let hidden = |count| match count {
+                0 => None,
+                1 => Some("_"),
+                _ => Some("..."),
+            };
+            let part = model::program::type_text(&self.program.modules, types, parts[place]);
+            let shown: Vec<&str> = (hidden(place).into_iter())
+                .chain([part.as_str()])
+                .chain(hidden(parts.len() - place - 1))
+                .collect();
+            // `(A)` would read as `A` grouped.
+            let comma = if parts.len() == 1 { "," } else { "" };
+            return Some(format!("```peeper\n({}{comma})\n```\n", shown.join(", ")));
         }
         let doc = token.kind.doc()?;
         let fact = self.facts.iter().find(|fact| fact.span == token.span);
@@ -828,7 +845,7 @@ impl<'p> Found<'p> {
             editor_facts::FactKind::Name(thir::Symbol::Builtin(_)) => None,
             editor_facts::FactKind::Literal(_)
             | editor_facts::FactKind::PathType(_)
-            | editor_facts::FactKind::Part(_)
+            | editor_facts::FactKind::Part { .. }
             | editor_facts::FactKind::MemberOf(_) => {
                 unreachable!("`name_at` gives only names")
             }
@@ -933,7 +950,7 @@ impl<'p> Found<'p> {
             }
             editor_facts::FactKind::Literal(_)
             | editor_facts::FactKind::PathType(_)
-            | editor_facts::FactKind::Part(_)
+            | editor_facts::FactKind::Part { .. }
             | editor_facts::FactKind::MemberOf(_) => {
                 unreachable!("`name_at` gives only names")
             }

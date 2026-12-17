@@ -81,11 +81,15 @@ impl<'p> Checker<'_, 'p> {
             return vec![(Cow::Borrowed("len"), None)];
         }
         if let semantic_types::Type::Tuple { parts } = &self.tables.types[viewed] {
-            let part = |(place, &part): (usize, _)| {
+            let part = |place: usize| {
                 let name = Cow::Owned(place.to_string());
-                (name, Some(editor_facts::FactKind::Part(part)))
+                let part = editor_facts::FactKind::Part {
+                    tuple: viewed,
+                    place: place as u32,
+                };
+                (name, Some(part))
             };
-            return parts.iter().enumerate().map(part).collect();
+            return (0..parts.len()).map(part).collect();
         }
         let Some(owner) = self.tables.types[viewed].definition() else {
             return Vec::new();

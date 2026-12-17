@@ -70,7 +70,7 @@ let right: i64
 *in* `destructuring:main` *· line 26*
 == main.peep:29:21 hover
 ```peeper
-1: i64
+(_, i64)
 ```
 == main.peep:29:21 completion
 0 Field 0: u8

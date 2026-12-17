@@ -24,9 +24,9 @@ pub enum FactKind {
     Literal(TypeId),
     /// A qualified path's explicit owner, including its type arguments.
     PathType(TypeId),
-    /// A tuple's part where it is read, the `0` of `t.0`: the part's type.
-    /// No declaration names it, so it is no name.
-    Part(TypeId),
+    /// A tuple's part where it is read, the `0` of `t.0`: the tuple's type
+    /// and the part's place in it. No declaration names it, so it is no name.
+    Part { tuple: TypeId, place: u32 },
     /// The name after a `.`, written or missing: the type it is a member
     /// of, the value's before the `.` as written, not yet reached through a
     /// reference. Completion offers its members there; no name.

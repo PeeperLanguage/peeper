@@ -2,7 +2,8 @@
 // written: with spaces or a line break before the `.`, in parentheses, and
 // in a pipe's target. That value is the whole call, not its variadic
 // arguments, which share its text; a `.` that starts a literal has none.
-// A tuple's part after the `.` shows its type.
+// A tuple's part after the `.` shows its type in its place, one part
+// beside it as `_` and more as `...`.
 struct Counter { total: i32 }
 fn Counter::scaled(&self, factor: i32) -> i32 {
     return self.total * factor;
@@ -31,4 +32,10 @@ fn main() {
     let pair = (1, true);
     let g = pair.1;
     //           ^ hover
+    let five = (1, true, 2.5, 3u8, 4i16);
+    let i = five.2;
+    //           ^ hover
+    let single = (7,);
+    let j = single.0;
+    //             ^ hover
 }

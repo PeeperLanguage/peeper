@@ -295,8 +295,11 @@ impl<'p> Found<'p> {
                 }
                 thir::Symbol::Builtin(_) => (NameKind::Type, None),
             },
-            Some(editor_facts::FactKind::Part(ty)) => {
-                let ty = self.known_type(ty);
+            Some(editor_facts::FactKind::Part { tuple, place }) => {
+                let semantic_types::Type::Tuple { parts } = &self.tables.types[tuple] else {
+                    unreachable!("a part is a tuple's")
+                };
+                let ty = self.known_type(parts[place as usize]);
                 let binding = crate::binding(false, &name, ty.as_deref());
                 (NameKind::Field, Some(binding))
             }

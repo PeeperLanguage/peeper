@@ -109,7 +109,11 @@ pub(crate) fn check_tuple_part(
         return thir::Expr::INVALID;
     };
     let part_type = parts[index];
-    (builder.checker).record(field.span, editor_facts::FactKind::Part(part_type));
+    let part = editor_facts::FactKind::Part {
+        tuple: ty,
+        place: index as u32,
+    };
+    (builder.checker).record(field.span, part);
     thir::Expr {
         ty: part_type,
         kind: thir::ExprKind::Field {
