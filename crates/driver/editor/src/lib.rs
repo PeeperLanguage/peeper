@@ -769,14 +769,14 @@ impl<'p> Found<'p> {
             }
             Some(editor_facts::FactKind::BoundParameter(thir::Local::Variable(variable))) => {
                 let variable = &self.body.variables[variable];
-                binding(
-                    variable.mutable,
-                    text,
-                    self.known_type(variable.ty).as_deref(),
-                )
+                let ty = self.known_type(variable.ty);
+                format!("let {}", binding(variable.mutable, text, ty.as_deref()))
             }
             Some(editor_facts::FactKind::Parameter { ty, mutable }) => {
-                binding(mutable, text, self.known_type(ty).as_deref())
+                format!(
+                    "let {}",
+                    binding(mutable, text, self.known_type(ty).as_deref())
+                )
             }
             _ => text.to_string(),
         };
@@ -919,7 +919,10 @@ impl<'p> Found<'p> {
             }
             editor_facts::FactKind::Name(thir::Symbol::TypeArgument { declared, .. }) => {
                 // Only a copy knows its type.
-                Some(self.binding_hover(false, declared, Some("type")))
+                let file = &module.ast.file;
+                let shown = binding(false, file.slice(declared), Some("type"));
+                let hover = markdown::hover_text(file, &module.path, declared, &shown, None, None);
+                Some(hover)
             }
             editor_facts::FactKind::Name(thir::Symbol::Module(import)) => {
                 let written = self.written_import(import);
@@ -948,11 +951,12 @@ impl<'p> Found<'p> {
         one_line(&tree.file, written.span)
     }
 
-    /// Hover for a binding declared at `declared` in the current module.
+    /// Hover for a variable or parameter declared at `declared` in the
+    /// current module: each is a `let` binding.
     fn binding_hover(&self, mutable: bool, declared: Span, ty: Option<&str>) -> String {
         let module = self.module();
         let file = &module.ast.file;
-        let binding = binding(mutable, file.slice(declared), ty);
+        let binding = format!("let {}", binding(mutable, file.slice(declared), ty));
         markdown::hover_text(file, &module.path, declared, &binding, None, None)
     }
 

@@ -469,7 +469,7 @@ fn hover_reads_text_not_checked_yet() {
     };
     let hover = ask("textDocument/hover");
     let shown = hover["contents"]["value"].as_str().unwrap();
-    assert!(shown.starts_with("```peeper\ncount: i64\n```"), "{shown}");
+    assert!(shown.starts_with("```peeper\nlet count: i64\n```"), "{shown}");
     assert_eq!(ask("textDocument/definition")["range"]["start"]["line"], 1);
     _ = std::fs::remove_dir_all(&folder);
 }

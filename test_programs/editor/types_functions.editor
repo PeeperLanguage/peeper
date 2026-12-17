@@ -12,7 +12,7 @@ fn P::half(&self) -> i32 { /* ... */ }
 *in* `types_functions:main` *· line 5*
 == main.peep:7:12 hover
 ```peeper
-self: &P
+let self: &P
 ```
 
 ---
@@ -28,7 +28,7 @@ self: &P
  ```
 == main.peep:9:12 hover
 ```peeper
-self: &P
+let self: &P
 ```
 
 ---
@@ -44,7 +44,7 @@ self: &P
  ```
 == main.peep:12:16 hover
 ```peeper
-mut self: P
+let mut self: P
 ```
 
 ---
@@ -60,7 +60,7 @@ mut self: P
  ```
 == main.peep:15:12 hover
 ```peeper
-mut self: P
+let mut self: P
 ```
 
 ---

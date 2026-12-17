@@ -10,7 +10,7 @@ width: i32
 src/main.peep:3:15
 == main.peep:12:29 hover
 ```peeper
-tall: i32
+let tall: i32
 ```
 
 ---
@@ -18,7 +18,7 @@ tall: i32
 *in* `destructuring:main` *· line 12*
 == main.peep:16:23 hover
 ```peeper
-tall: i32
+let tall: i32
 ```
 
 ---
@@ -28,7 +28,7 @@ tall: i32
 src/main.peep:12:29
 == main.peep:19:10 hover
 ```peeper
-first: u8
+let first: u8
 ```
 
 ---
@@ -36,7 +36,7 @@ first: u8
 *in* `destructuring:main` *· line 19*
 == main.peep:21:19 hover
 ```peeper
-first: u8
+let first: u8
 ```
 
 ---
@@ -46,7 +46,7 @@ first: u8
 src/main.peep:19:10
 == main.peep:24:9 hover
 ```peeper
-pair: (u8, i64)
+let pair: (u8, i64)
 ```
 
 ---
@@ -54,7 +54,7 @@ pair: (u8, i64)
 *in* `destructuring:main` *· line 24*
 == main.peep:26:11 hover
 ```peeper
-left: (u8, i64)
+let left: (u8, i64)
 ```
 
 ---
@@ -62,7 +62,7 @@ left: (u8, i64)
 *in* `destructuring:main` *· line 26*
 == main.peep:26:20 hover
 ```peeper
-right: i64
+let right: i64
 ```
 
 ---

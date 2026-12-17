@@ -1,6 +1,6 @@
 == main.peep:6:6 hover
 ```peeper
-value: i32
+let value: i32
 ```
 
 ---
@@ -20,7 +20,7 @@ src/main.peep:6:5
 src/main.peep:11:12
 == main.peep:11:12 hover
 ```peeper
-value: i32
+let value: i32
 ```
 
 ---

@@ -42,7 +42,7 @@ nothing
 src/main.peep:7:9
 == main.peep:13:17 hover
 ```peeper
-total: Meters (aka i64)
+let total: Meters (aka i64)
 ```
 
 ---
@@ -78,7 +78,7 @@ type Meters = i64;
  ```
 == main.peep:25:13 hover
 ```peeper
-a: i32
+let a: i32
 ```
 
 ---
@@ -506,7 +506,7 @@ fn many(values: ...i32) -> &[]i32 in values { /* ... */ }
 *in* `hover_and_definition:main` *· line 77*
 == main.peep:79:12 hover
 ```peeper
-values: &[]i32
+let values: &[]i32
 ```
 
 ---

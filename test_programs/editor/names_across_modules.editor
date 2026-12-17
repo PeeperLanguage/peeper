@@ -18,7 +18,7 @@ i64
 A signed 64-bit integer: from `-9223372036854775808` to `9223372036854775807`.
 == main.peep:8:21 hover
 ```peeper
-count: i64
+let count: i64
 ```
 
 ---
@@ -28,7 +28,7 @@ count: i64
 src/main.peep:4:9
 == main.peep:11:5 hover
 ```peeper
-mut total: i64
+let mut total: i64
 ```
 
 ---
@@ -69,7 +69,7 @@ const Limit: u8 = 200
 The cap.
 == main.peep:22:23 hover
 ```peeper
-mut total: i64
+let mut total: i64
 ```
 
 ---

@@ -24,7 +24,7 @@ const Limit: i32 = 3
 *in* `const_parameter_names:utils` *· line 3*
 == utils.peep:6:34 hover
 ```peeper
-kept: i32
+let kept: i32
 ```
 
 ---
@@ -32,7 +32,7 @@ kept: i32
 *in* `const_parameter_names:utils` *· line 5*
 == utils.peep:13:20 hover
 ```peeper
-given: T
+let given: T
 ```
 
 ---
@@ -40,7 +40,7 @@ given: T
 *in* `const_parameter_names:utils` *· line 12*
 == utils.peep:13:13 hover
 ```peeper
-mut held: T
+let mut held: T
 ```
 
 ---

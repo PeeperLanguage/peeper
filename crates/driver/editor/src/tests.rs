@@ -172,7 +172,7 @@ fn a_local_in_a_constants_block_has_a_hover() {
         let hover = super::hover(&[&program], Path::new(MAIN), line, column, target);
         assert_eq!(
             hover.as_deref(),
-            Some("```peeper\nmut width: i32\n```\n\n---\n\n*in* `app:main` *· line 2*\n"),
+            Some("```peeper\nlet mut width: i32\n```\n\n---\n\n*in* `app:main` *· line 2*\n"),
             "at {line}:{column}"
         );
     }

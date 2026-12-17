@@ -48,7 +48,7 @@ T: type
 src/main.peep:19:10
 == main.peep:19:43 hover
 ```peeper
-left: &T
+let left: &T
 ```
 
 ---
@@ -78,7 +78,7 @@ fn area(&self, scale: i32) -> i32
 src/main.peep:32:8
 == main.peep:32:20 hover
 ```peeper
-scale: i32
+let scale: i32
 ```
 
 ---
@@ -88,7 +88,7 @@ scale: i32
 src/main.peep:32:20
 == main.peep:32:14 hover
 ```peeper
-self: &Shape
+let self: &Shape
 ```
 
 ---
@@ -124,7 +124,7 @@ side: i32
 src/main.peep:39:17
 == main.peep:47:25 hover
 ```peeper
-value: i32
+let value: i32
 ```
 
 ---
