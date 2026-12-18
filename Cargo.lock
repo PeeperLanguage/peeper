@@ -48,7 +48,6 @@ name = "browser"
 version = "0.3.1"
 dependencies = [
  "compile",
- "diagnostics",
  "eval",
  "lsp",
  "lsp-server",
@@ -498,7 +497,6 @@ dependencies = [
 name = "lsp"
 version = "0.3.1"
 dependencies = [
- "arena",
  "compile",
  "diagnostics",
  "editor",
@@ -581,7 +579,6 @@ dependencies = [
  "bigint",
  "diagnostics",
  "ids",
- "literal",
  "machine",
  "mir",
  "rustc-hash",
@@ -920,7 +917,6 @@ name = "tree"
 version = "0.3.1"
 dependencies = [
  "arena",
- "literal",
  "source",
 ]
 

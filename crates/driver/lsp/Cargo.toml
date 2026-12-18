@@ -9,9 +9,7 @@ publish.workspace = true
 [dependencies]
 machine.workspace = true
 source.workspace = true
-arena.workspace = true
 model.workspace = true
-tree.workspace = true
 diagnostics.workspace = true
 project.workspace = true
 compile.workspace = true
@@ -25,6 +23,7 @@ serde_json.workspace = true
 [dev-dependencies]
 test_programs.workspace = true
 token.workspace = true
+tree.workspace = true
 
 [lints]
 workspace = true

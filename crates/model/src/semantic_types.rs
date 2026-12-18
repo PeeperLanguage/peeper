@@ -1161,12 +1161,6 @@ impl Types {
         &self.types[id.0 as usize].ty
     }
 
-    /// Whether `id` means the same in every table made for the same target
-    /// (`new`): a fixed type, or `usize`.
-    pub fn is_fixed(&self, id: TypeId) -> bool {
-        (id.0 as usize) < builtin::FIXED.len() || id == self.usize
-    }
-
     /// The type `id` stands for: itself, or the type an alias names.
     pub fn real(&self, id: TypeId) -> TypeId {
         match self.types[id.0 as usize].ty {

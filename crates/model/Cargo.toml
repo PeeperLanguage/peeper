@@ -11,7 +11,6 @@ arena.workspace = true
 bigint.workspace = true
 diagnostics.workspace = true
 ids.workspace = true
-literal.workspace = true
 machine.workspace = true
 mir.workspace = true
 rustc-hash.workspace = true
