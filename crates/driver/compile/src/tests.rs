@@ -3229,3 +3229,260 @@ fn a_field_deleted_from_a_struct_given_by_its_place_checks_its_uses_again() {
     );
     assert_eq!(messages(&program, &second), expected);
 }
+
+// Known bugs found by the architecture review. Each test states the right
+// behavior and is ignored until the step that fixes its cause; run them with
+// `cargo test -p compile -- --ignored`.
+
+/// The messages of a first compile of `text` as the module `app:main`.
+fn messages_of(text: &str) -> Vec<String> {
+    messages_on(&load(&[("app:main", text)]), "x86_64-linux")
+}
+
+/// Asserts that a compile of `after` kept from one of `before`, and of
+/// `before` kept from one of `after`, each loaded as the editor loads an
+/// edit, report what a fresh compile reports. The prelude declares
+/// `size_of`.
+fn assert_edits_match_fresh(before: &str, after: &str) {
+    let prelude = (
+        "core:global",
+        "#[builtin] fn size_of(const T: type) -> usize;",
+    );
+    for (from, to) in [(before, after), (after, before)] {
+        let first = load(&[prelude, ("app:main", from)]);
+        let (kept, _) = checked_modules(&first, Results::reusable());
+        let edited = load_after(&[prelude, ("app:main", to)], project::Load::Reuse(&first));
+        let (second, _) = checked_modules(&edited, kept);
+        let (fresh, _) = checked_modules(&load(&[prelude, ("app:main", to)]), Results::reusable());
+        assert_eq!(
+            messages(&edited, &second),
+            messages(&edited, &fresh),
+            "{from}\n->\n{to}"
+        );
+    }
+}
+
+/// An open struct in an array moves as the closed one does: a loop and a
+/// spread refuse to move an element out, destructuring takes them apart.
+#[test]
+#[ignore = "known bug: an open struct reaches `Types::is_copy` as a bare name"]
+fn an_open_struct_in_an_array_moves_as_a_closed_one() {
+    let boxed = "struct Box<T> { x: T, }\n";
+    let cases = [
+        (
+            "fn Walk<T>(xs: [1]Box<T>) {\n    for x in xs {}\n}",
+            vec!["cannot move an element out of its array"],
+        ),
+        (
+            "fn Take<T>(xs: [2]Box<T>) {\n    let [a, b] = xs;\n}",
+            vec![],
+        ),
+        (
+            "fn Spread<T>(xs: &[]Box<T>) {\n    let ys: [2]Box<T> = [xs...];\n}",
+            vec!["cannot move an element out of a slice"],
+        ),
+    ];
+    for (function, expected) in cases {
+        let text = format!("{boxed}{function}\nfn main() {{}}");
+        assert_eq!(messages_of(&text), expected, "{text}");
+    }
+}
+
+/// A mutable slice spreads the same from a field as from a variable.
+#[test]
+#[ignore = "known bug: spreading a mutable slice field crashes lowering"]
+fn a_mutable_slice_field_spreads_as_a_variable_does() {
+    let text = "struct S {\n    xs: &mut []i32,\n}\nfn f(s: S) {\n    let a: [1]i32 = [s.xs...];\n}\nfn main() {}";
+    assert_eq!(messages_of(text), Vec::<String>::new());
+}
+
+/// A borrowed optional payload and a borrowed tuple part of an interface
+/// are interface references, as `&t.0` is.
+#[test]
+#[ignore = "known bug: some borrows build `Type::Reference` to an interface"]
+fn every_borrow_of_an_interface_is_an_interface_reference() {
+    let interface = "iface I { fn m(&self), }\n";
+    for function in [
+        "fn unwrap(v: &?I, fb: &I) -> &I in (v, fb) {\n    v orelse fb\n}",
+        "fn f(t: &(I, i32)) {\n    let (a, b) = t;\n    let i: &I = a;\n}",
+    ] {
+        let text = format!("{interface}{function}\nfn main() {{}}");
+        assert_eq!(messages_of(&text), Vec::<String>::new(), "{text}");
+    }
+}
+
+/// A type made closed by a generic call is checked as the written type is.
+#[test]
+#[ignore = "known bug: substitution skips the checks of the type it builds"]
+fn a_type_closed_by_a_generic_call_is_checked_as_written() {
+    let text = "fn Pair<A, B>(b: B) -> [4097]A {\n    for {}\n}\nfn f<T>(v: T) {\n    let xs = Pair::<&i32, T>(v);\n}\nfn main() {}";
+    assert_eq!(
+        messages_of(text),
+        ["`[4097]&i32` holds more than 4096 references and slices"]
+    );
+}
+
+/// An array of `T` is no integer and no enum, whatever `T` is.
+#[test]
+#[ignore = "known bug: an open array passes checks its closed form fails"]
+fn an_open_array_is_refused_where_every_array_is() {
+    let cases = [
+        (
+            "fn f<T>(r: range[[2]T]) {}",
+            "a range's values must be integers, found `[2]T`",
+        ),
+        (
+            "enum E { A, B }\nfn f<T>(x: [2]T) { if x is E::A {} }",
+            "`is` takes an enum value, found `[2]T`",
+        ),
+    ];
+    for (declarations, expected) in cases {
+        let text = format!("{declarations}\nfn main() {{}}");
+        assert_eq!(messages_of(&text), [expected], "{text}");
+    }
+}
+
+/// An alias names the same type, so it makes the same copy.
+#[test]
+#[ignore = "known bug: an explicit alias argument makes its own copy"]
+fn an_alias_argument_makes_the_same_copy() {
+    let text = "type Meters = i32;\nfn F<T>(x: T) {\n    let b: bool = x;\n}\nfn main() {\n    F::<Meters>(1);\n    F::<i32>(1);\n}";
+    assert_eq!(messages_of(text).len(), 1);
+}
+
+/// A pointer to a local returned in a tuple is refused whatever the
+/// tuple's other part holds.
+#[test]
+#[ignore = "known bug: a returned loan turns off the raw-address check"]
+fn a_returned_pointer_to_a_local_is_refused_next_to_a_reference() {
+    let text = "fn f(r: &i32) -> (*i32, &i32) in (r) {\n    let mut x = 1;\n    let p = @x;\n    return (p, r);\n}\nfn main() {}";
+    assert_eq!(
+        messages_of(text),
+        ["returns a pointer to `x`, which is gone once the function returns"]
+    );
+}
+
+/// Parentheses group without changing what they hold.
+#[test]
+#[ignore = "known bug: the parser loses an outer group around a tuple"]
+fn a_grouped_tuple_is_the_tuple() {
+    assert_eq!(
+        messages_of("fn f() -> (i32, i32) { ((1, 2)) }\nfn main() {}"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        messages_of("fn main() { let x = (1, 2, 3); let ((a, ..., ...)) = x; }"),
+        ["one `...` stands for all the parts left out"]
+    );
+}
+
+/// `>=` after type arguments is `>` then `=`.
+#[test]
+#[ignore = "known bug: `>=` after type arguments does not close them"]
+fn type_arguments_close_before_an_equals_sign() {
+    let text = "struct S<T> { x: T, }\nfn f(x: S<i32>) { let y: S<i32>=x; }\nfn main() {}";
+    assert_eq!(messages_of(text), Vec::<String>::new());
+}
+
+/// A decimal number takes the same type suffixes as a 0x number.
+#[test]
+#[ignore = "known bug: the lexer reads only a letter and digits as a decimal suffix"]
+fn a_decimal_number_takes_every_suffix_a_hex_number_takes() {
+    assert_eq!(
+        messages_of("fn main() {\n    let a = 0x1usize;\n    let b = 1usize;\n}"),
+        Vec::<String>::new()
+    );
+}
+
+/// A place in parentheses is the place.
+#[test]
+#[ignore = "known bug: an assignment refuses a grouped place"]
+fn a_grouped_place_can_be_assigned() {
+    assert_eq!(
+        messages_of("fn main() {\n    let mut x = 1;\n    (x) = 3;\n}"),
+        Vec::<String>::new()
+    );
+}
+
+/// A declaration with a member declared twice is invalid, as an enum and an
+/// interface are, so its uses report nothing more.
+#[test]
+#[ignore = "known bug: a struct with a duplicate field stays valid"]
+fn a_struct_with_a_field_declared_twice_is_invalid() {
+    let text = "struct Box<T> { x: T, x: T, }\nfn main() { let b = Box::<i32>::{ x = 1 }; }";
+    assert_eq!(
+        messages_of(text),
+        ["`x` is already declared in this struct"]
+    );
+}
+
+/// Every conversion to an interface reads the implementing method.
+#[test]
+#[ignore = "known bug: a cached conformance records no reads"]
+fn an_implementing_method_edit_reaches_every_conversion() {
+    let text = |result: &str| {
+        format!(
+            "iface I {{ fn m(&self) -> i32, }}\nstruct S {{ x: i32, }}\nfn S::m(&self) {result}\nfn a(s: &S) -> i32 {{ let i: &I = s; return i.m(); }}\nfn b(s: &S) -> i32 {{ let i: &I = s; return i.m(); }}\nfn main() {{}}"
+        )
+    };
+    assert_edits_match_fresh(
+        &text("-> i32 { return self.x; }"),
+        &text("-> bool { return true; }"),
+    );
+}
+
+/// A copy no caller uses any more reports nothing.
+#[test]
+#[ignore = "known bug: an abandoned copy keeps its error"]
+fn a_copy_without_callers_reports_nothing() {
+    let calls = "fn first() { bad::<bool>(true); }\nfn second() { bad::<bool>(false); }\n";
+    let text =
+        |calls: &str| format!("fn bad<T>(x: T) -> T {{ return x + x; }}\n{calls}fn main() {{}}");
+    assert_edits_match_fresh(&text(calls), &text(""));
+}
+
+/// A generic function's loan summary is read per copy.
+#[test]
+#[ignore = "known bug: loan reads drop a copy's arguments"]
+fn a_generic_body_edit_reaches_its_callers_loans() {
+    let caller = |name: &str| {
+        format!(
+            "fn {name}() {{\n    let z = 0;\n    let mut y = 2;\n    let mut r = &z;\n    Store::<i32>(&mut r, &y);\n    y = 3;\n    let read = r.*;\n}}\n"
+        )
+    };
+    let text = |body: &str| {
+        format!(
+            "fn Store<T>(r: &mut &i32, v: &i32) {body}\n{}{}fn main() {{}}",
+            caller("first"),
+            caller("second")
+        )
+    };
+    assert_edits_match_fresh(&text("{}"), &text("{ r.* = v; }"));
+}
+
+/// A constant that runs a function reads what that function reads.
+#[test]
+#[ignore = "known bug: a run function's read is its text only"]
+fn a_constant_reads_what_its_function_reads() {
+    let text = |x: &str| {
+        format!(
+            "const X = {x};\nfn val() -> i32 {{\n    return X;\n}}\nconst K = val();\nconst D = 1 / K;\nfn main() {{}}"
+        )
+    };
+    assert_edits_match_fresh(&text("1"), &text("0"));
+}
+
+/// A tuple's size follows a part whose type changes kind.
+#[test]
+#[ignore = "known bug: a kept tuple layout survives a kind change"]
+fn a_tuple_size_follows_a_kind_change() {
+    let text = |declared: &str| {
+        format!(
+            "{declared}\nconst N = size_of((I, i32));\nconst D = 1u64 / (N - 24);\nfn main() {{}}"
+        )
+    };
+    assert_edits_match_fresh(
+        &text("struct I { x: i32, }"),
+        &text("iface I { fn f(&self), }"),
+    );
+}
