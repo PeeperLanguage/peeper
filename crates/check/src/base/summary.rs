@@ -206,8 +206,12 @@ impl Checker<'_, '_> {
     }
 
     /// Records that the result being built looked up `name` of `owner` in
-    /// `module`, found or not.
+    /// `module`, found or not. A compile that keeps no reads makes no copy
+    /// of the name: every lookup comes here.
     pub(crate) fn read_name(&mut self, module: ModuleId, owner: scope::Owner, name: &str) {
+        if !self.tables.records_reads {
+            return;
+        }
         self.tables.read(Read::Name(module, owner, name.into()));
     }
 
