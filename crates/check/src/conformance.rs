@@ -202,7 +202,8 @@ impl Checker<'_, '_> {
             definition: function,
             arguments,
         };
-        let ty = self.function_type_given(copy, span, defer_copies);
+        let own = self.function_type(function, span);
+        let ty = self.function_type_given(copy, own, span, defer_copies);
         (ty != semantic_types::TypeId::INVALID).then_some((copy, ty))
     }
 

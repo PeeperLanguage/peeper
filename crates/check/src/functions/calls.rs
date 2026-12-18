@@ -132,7 +132,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             type_arguments = List::EMPTY;
         }
         let found = match found {
-            Some((Callee::Function(function), _))
+            Some((Callee::Function(function), signature))
                 if let definition = function.definition
                     && !model::program::entry(self.checker.modules, definition)
                         .copy_parameters
@@ -145,6 +145,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     .or(written_owner);
                 let copied = self.copy_called(
                     definition,
+                    signature,
                     type_arguments,
                     arguments,
                     first,

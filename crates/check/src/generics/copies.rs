@@ -57,25 +57,23 @@ const RECURSIVE_COPY_LIMIT: u32 = 64;
 const COPY_NESTING_LIMIT: u32 = 256;
 
 impl Checker<'_, '_> {
-    /// The signature a call or interface method uses for `copy`. Only open
-    /// arguments need a projected signature. For closed runtime uses in a
-    /// generic own check, check the exact signature but not its `where`.
-    /// Other closed uses check the constraints and schedule the body.
+    /// The signature a call or interface method uses for `copy`, whose
+    /// declaration's own is `own` (`function_type`). Only open arguments
+    /// need a projected signature. For closed runtime uses in a generic own
+    /// check, check the exact signature but not its `where`. Other closed
+    /// uses check the constraints and schedule the body.
     pub(crate) fn function_type_given(
         &mut self,
         copy: DeclarationCopy,
+        own: semantic_types::TypeId,
         used_at: Span,
         defer_copies: bool,
     ) -> semantic_types::TypeId {
         if copy.arguments == ConstArguments::NONE {
-            return self.function_type(copy.definition, used_at);
+            return own;
         }
         if self.tables.types.arguments_open(copy.arguments) {
-            let pattern = self.function_type(copy.definition, used_at);
-            return self
-                .tables
-                .types
-                .substitute(pattern, copy.definition, copy.arguments);
+            return (self.tables.types).substitute(own, copy.definition, copy.arguments);
         }
         if !defer_copies {
             return self.copy_type(copy, used_at);
@@ -87,7 +85,6 @@ impl Checker<'_, '_> {
             self.use_copy(copy, used_at);
             return ty;
         }
-        let own = self.function_type(copy.definition, used_at);
         if own == semantic_types::TypeId::INVALID {
             return own;
         }

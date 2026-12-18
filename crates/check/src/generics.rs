@@ -163,6 +163,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn copy_called(
         &mut self,
         definition: DefId,
+        pattern: semantic_types::TypeId,
         type_arguments: List<ast::Type>,
         arguments: &[Id<ast::Expr>],
         first: usize,
@@ -184,7 +185,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
             })
             .collect::<Vec<_>>();
         const_places.extend(const_parameters.iter().map(|&(place, _)| place));
-        let pattern = self.checker.function_type(definition, span);
         if pattern == semantic_types::TypeId::INVALID {
             return None; // reported
         }
@@ -316,9 +316,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             definition,
             arguments: self.checker.tables.types.const_arguments(&given),
         };
-        let ty = self
-            .checker
-            .function_type_given(copy, span, self.defers_function_copies());
+        let ty =
+            self.checker
+                .function_type_given(copy, pattern, span, self.defers_function_copies());
         Some((Callee::Function(copy), ty))
     }
 
