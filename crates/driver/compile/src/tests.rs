@@ -1271,6 +1271,76 @@ fn an_alias_edit_checks_readers_of_a_signature_naming_it() {
     assert_eq!(messages(&program, &second), messages(&program, &fresh));
 }
 
+/// An edit of the alias a `const` value's type names reaches the calls
+/// and the body of its function, as a fresh compile does.
+#[test]
+fn an_alias_edit_reaches_calls_through_a_const_value_type() {
+    let lib =
+        |alias: &str| format!("type M = {alias};\nfn F(const n: M) -> i32 {{\n    return n;\n}}");
+    let main = (
+        "app:main",
+        "import \"app:lib\";\nfn main() {\n    let a = lib::F(true);\n}",
+    );
+    let first = lib("i32");
+    let (results, _) = recompile(&[("app:lib", &first), main], Results::reusable());
+    let edited = lib("bool");
+    let edited = [("app:lib", edited.as_str()), main];
+    let (second, _) = recompile(&edited, results);
+    let (fresh, _) = recompile(&edited, Results::reusable());
+    let program = load(&edited);
+    let wanted = ["mismatched types: expected `i32`, found `M (aka bool)`"];
+    assert_eq!(messages(&program, &fresh), wanted);
+    assert_eq!(messages(&program, &second), wanted);
+}
+
+/// A generic body's calls check each copy's signature; a later call of
+/// another copy still takes the `const` value's own type, `T`, not an
+/// earlier copy's.
+#[test]
+fn each_copy_takes_the_written_const_value_type() {
+    let found = diagnostics(&[(
+        "app:main",
+        "fn F<T>(const n: T) -> T {
+    return n;
+}
+
+fn G<U>() -> bool {
+    let a: i32 = F::<i32>(1);
+    return F::<bool>(true);
+}
+
+fn main() {
+    let b: bool = G::<u8>();
+    let c: i32 = F::<i32>(5);
+}",
+    )]);
+    assert_eq!(found, expected(&[]));
+}
+
+/// A constraint that fails in the function's own check still lets its
+/// body be checked, its `const` value of the type written.
+#[test]
+fn a_failed_constraint_checks_a_body_with_a_const_value() {
+    let found = diagnostics(&[(
+        "app:main",
+        "fn F(const n: i32)
+where
+    n: Absent
+{
+    let y: bool = n;
+}",
+    )]);
+    let wanted = [
+        ("T0002", "unknown name `Absent`", "Absent"),
+        (
+            "T0001",
+            "mismatched types: expected `bool`, found `i32`",
+            "n",
+        ),
+    ];
+    assert_eq!(found, expected(&wanted));
+}
+
 /// A compile for another target reuses nothing of one before: its type
 /// table lays types out for the target it was made for.
 #[test]
