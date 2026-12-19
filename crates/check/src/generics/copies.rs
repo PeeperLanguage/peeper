@@ -76,7 +76,7 @@ impl Checker<'_, '_> {
             return (self.tables.types).substitute(own, copy.definition, copy.arguments);
         }
         if !defer_copies {
-            return self.copy_type(copy, used_at);
+            return self.copy_type_from_own(copy, own, used_at);
         }
         if let Some(&ty) = self.tables.deferred_signatures.get(&copy) {
             return ty;
@@ -130,19 +130,20 @@ impl Checker<'_, '_> {
     /// for known types: one given an open type is not (`open_type`,
     /// `Types::substitute`).
     pub fn copy_type(&mut self, copy: DeclarationCopy, used_at: Span) -> semantic_types::TypeId {
-        let has_body = matches!(
-            model::program::entry(self.modules, copy.definition).kind,
-            entries::EntryKind::Function(_)
-        );
-        let (own, check): (_, fn(&mut Self, DefId) -> semantic_types::TypeId) = if has_body {
-            let own = self.function_type(copy.definition, used_at);
-            (own, |checker, definition| {
-                checker.check_function(definition, true)
-            })
-        } else {
-            let own = self.declared_type(copy.definition, used_at);
-            (own, Checker::check_type_declaration)
+        let own = match model::program::entry(self.modules, copy.definition).kind {
+            entries::EntryKind::Function(_) => self.function_type(copy.definition, used_at),
+            _ => self.declared_type(copy.definition, used_at),
         };
+        self.copy_type_from_own(copy, own, used_at)
+    }
+
+    /// `copy_type` for a caller that has the declaration's own type, `own`.
+    fn copy_type_from_own(
+        &mut self,
+        copy: DeclarationCopy,
+        own: semantic_types::TypeId,
+        used_at: Span,
+    ) -> semantic_types::TypeId {
         if copy.arguments == ConstArguments::NONE || own == semantic_types::TypeId::INVALID {
             return own;
         }
@@ -159,6 +160,15 @@ impl Checker<'_, '_> {
             self.use_copy(copy, used_at);
             return ty;
         }
+        let has_body = matches!(
+            model::program::entry(self.modules, copy.definition).kind,
+            entries::EntryKind::Function(_)
+        );
+        let check: fn(&mut Self, DefId) -> semantic_types::TypeId = if has_body {
+            |checker, definition| checker.check_function(definition, true)
+        } else {
+            Checker::check_type_declaration
+        };
         // Made outside any copy, as when a compile settles a kept one, it
         // starts a chain of its own.
         let made_inside = self.tables.stack.last().map(Frame::copy);
