@@ -553,9 +553,10 @@ impl Body {
 
     /// Visits evaluated expressions and their block-local declarations. An
     /// open check follows only branches the condition guarantees will run,
-    /// and a loop's body only when it is sure to run once: a `for` without a
+    /// a loop's body only when it is sure to run once: a `for` without a
     /// condition, a known `true` one, a `..=` range, or a `..` range of known
-    /// ends that differ.
+    /// ends that differ; and a block only up to a statement that leaves it
+    /// (`never_arrives`).
     fn any_evaluation_part(
         &self,
         kind: &ExprKind,
@@ -616,7 +617,7 @@ impl Body {
                     });
                 }
             }
-            while pending.is_empty()
+            'blocks: while pending.is_empty()
                 && let Some(block) = blocks.pop()
             {
                 let Block {
@@ -630,7 +631,12 @@ impl Body {
                             }
                             pending.extend(value);
                         }
-                        Stmt::Expression(value) => pending.push(value),
+                        Stmt::Expression(value) => {
+                            pending.push(value);
+                            if !include_conditional && self.never_arrives(value) {
+                                continue 'blocks;
+                            }
+                        }
                         Stmt::Loop { condition, body } => {
                             pending.extend(condition);
                             if include_conditional

@@ -1,0 +1,40 @@
+//@ run
+
+// What a constant reads after a statement that leaves (`break`,
+// `continue`, an `if` whose every branch leaves) never runs, so a value
+// known only when the program runs may be named there, in a generic
+// function as in any.
+
+fn Width<T>(seen: bool) -> usize {
+    const AFTER_BREAK: usize = {
+        for {
+            break;
+            seen;
+        }
+        size_of(T)
+    };
+    const AFTER_CONTINUE: usize = {
+        for i in 0..1 {
+            continue;
+            seen;
+        }
+        size_of(T)
+    };
+    const AFTER_BOTH_BRANCHES: usize = {
+        for {
+            if size_of(T) == 2 {
+                break;
+            } else {
+                break;
+            }
+            seen;
+        }
+        size_of(T)
+    };
+    return AFTER_BREAK + AFTER_CONTINUE + AFTER_BOTH_BRANCHES;
+}
+
+fn main() {
+    println(Width::<u16>(true));
+    println(Width::<u64>(false));
+}

@@ -1,0 +1,28 @@
+// A read that runs still needs a value known at compile time: before the
+// `break`, or after a `break` that only one branch takes.
+
+fn Width<T>(seen: bool) -> usize { //~ label: `seen` gets its value only when the program runs
+    //~ label: `seen` gets its value only when the program runs
+    const BEFORE_BREAK: usize = { //~ error[T0004]: the value of a constant must be known at compile time
+        for {
+            seen;
+            break;
+        }
+        size_of(T)
+    };
+    const AFTER_ONE_BRANCH: usize = { //~ error[T0004]: the value of a constant must be known at compile time
+        for {
+            if size_of(T) == 3 {
+                break;
+            }
+            seen;
+            break;
+        }
+        size_of(T)
+    };
+    return BEFORE_BREAK + AFTER_ONE_BRANCH;
+}
+
+fn main() {
+    println(Width::<u16>(true));
+}

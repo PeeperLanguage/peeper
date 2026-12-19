@@ -1,0 +1,28 @@
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:6:33
+   |
+ 4 | fn Width<T>(seen: bool) -> usize { //~ label: `seen` gets its value only when the program runs
+   |             ---- `seen` gets its value only when the program runs
+ 5 |     //~ label: `seen` gets its value only when the program runs
+ 6 |     const BEFORE_BREAK: usize = { //~ error[T0004]: the value of a constant must be known at compile time
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+11 |         size_of(T)
+12 |     };
+   | ^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:13:37
+   |
+ 4 | fn Width<T>(seen: bool) -> usize { //~ label: `seen` gets its value only when the program runs
+   |             ---- `seen` gets its value only when the program runs
+...
+12 |     };
+13 |     const AFTER_ONE_BRANCH: usize = { //~ error[T0004]: the value of a constant must be known at compile time
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+21 |         size_of(T)
+22 |     };
+   | ^^^^^
+
+Compilation failed with 2 error(s)

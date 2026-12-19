@@ -3307,6 +3307,34 @@ fn a_mutable_slice_field_spreads_as_a_variable_does() {
     assert_eq!(messages_of(text), Vec::<String>::new());
 }
 
+/// What a constant reads after a statement that leaves never runs, so it
+/// needs no value known at compile time, in a generic function as in any;
+/// a read that runs still does.
+#[test]
+fn a_constant_does_not_read_what_runs_after_break() {
+    let constant = |block: &str| {
+        format!(
+            "fn Example<T>(seen: bool) -> usize {{\n    const K: usize = {{\n        {block}\n        size_of(T)\n    }};\n    return K;\n}}\nfn main() {{\n    Example::<u16>(true);\n}}"
+        )
+    };
+    let prelude = (
+        "core:global",
+        "#[builtin] fn size_of(const T: type) -> usize;",
+    );
+    let messages = |text: &str| -> Vec<String> {
+        let found = diagnostics(&[prelude, ("app:main", text)]);
+        found.into_iter().map(|(_, message, _)| message).collect()
+    };
+    let after = constant("for {\n            break;\n            seen;\n        }");
+    assert_eq!(messages(&after), Vec::<String>::new(), "{after}");
+    let before = constant("for {\n            seen;\n            break;\n        }");
+    assert_eq!(
+        messages(&before),
+        ["the value of a constant must be known at compile time"],
+        "{before}"
+    );
+}
+
 /// Every borrow of an interface the language makes is an interface
 /// reference, as `&t.0` is: through `orelse` and through each pattern
 /// that binds by reference, so a method is called through it.
