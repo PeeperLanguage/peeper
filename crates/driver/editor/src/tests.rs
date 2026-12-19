@@ -409,15 +409,20 @@ fn a_long_hover_line_parts_at_its_outermost_lists() {
     assert_eq!(block(short), format!("```peeper\n{short}\n```\n"));
 }
 
-/// A hover on the `...` of a pattern that does not fit its value answers,
-/// or answers nothing, without stopping the editor.
+/// A hover on the `...` of a pattern that does not fit its value gives one
+/// answer for the whole token, without stopping the editor.
 #[test]
 #[ignore = "known bug: hover reads a struct pattern's parts from an enum value"]
 fn a_rest_in_a_pattern_that_does_not_fit_has_a_hover() {
     let text = "enum E { A, B }\nfn f(v: E) {\n    let .{ x, ... } = v;\n}\nfn main() {}";
     let program = load(text, &[]);
     let target = Machine::named("x86_64-linux").unwrap();
-    for column in 14..17 {
-        super::hover(&[&program], Path::new(MAIN), 3, column, target);
-    }
+    let answers: Vec<Option<String>> = (15..18)
+        .map(|column| super::hover(&[&program], Path::new(MAIN), 3, column, target))
+        .collect();
+    assert!(answers[0].is_some(), "{answers:?}");
+    assert!(
+        answers.iter().all(|answer| *answer == answers[0]),
+        "{answers:?}"
+    );
 }

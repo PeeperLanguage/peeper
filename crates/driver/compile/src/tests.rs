@@ -3264,10 +3264,11 @@ fn assert_edits_match_fresh(before: &str, after: &str) {
         let (kept, _) = checked_modules(&first, Results::reusable());
         let edited = load_after(&[prelude, ("app:main", to)], project::Load::Reuse(&first));
         let (second, _) = checked_modules(&edited, kept);
-        let (fresh, _) = checked_modules(&load(&[prelude, ("app:main", to)]), Results::reusable());
+        let unedited = load(&[prelude, ("app:main", to)]);
+        let (fresh, _) = checked_modules(&unedited, Results::reusable());
         assert_eq!(
             messages(&edited, &second),
-            messages(&edited, &fresh),
+            messages(&unedited, &fresh),
             "{from}\n->\n{to}"
         );
     }
@@ -3314,7 +3315,7 @@ fn a_mutable_slice_field_spreads_as_a_variable_does() {
 fn every_borrow_of_an_interface_is_an_interface_reference() {
     let interface = "iface I { fn m(&self), }\n";
     for function in [
-        "fn unwrap(v: &?I, fb: &I) -> &I in (v, fb) {\n    v orelse fb\n}",
+        "fn unwrap(v: &?I, fb: &I) -> &I in (v, fb) {\n    return v orelse fb;\n}",
         "fn f(t: &(I, i32)) {\n    let (a, b) = t;\n    let i: &I = a;\n}",
     ] {
         let text = format!("{interface}{function}\nfn main() {{}}");
@@ -3357,8 +3358,37 @@ fn an_open_array_is_refused_where_every_array_is() {
 #[test]
 #[ignore = "known bug: an explicit alias argument makes its own copy"]
 fn an_alias_argument_makes_the_same_copy() {
-    let text = "type Meters = i32;\nfn F<T>(x: T) {\n    let b: bool = x;\n}\nfn main() {\n    F::<Meters>(1);\n    F::<i32>(1);\n}";
-    assert_eq!(messages_of(text).len(), 1);
+    let text = "type Meters = i32;\nfn F<T>(x: T) {}\nfn main() {\n    F::<Meters>(1);\n    F::<i32>(1);\n}";
+    let program = load(&[("app:main", text)]);
+    let mut copies = 0;
+    let results = run(
+        &program,
+        x86_64(),
+        Results::default(),
+        false,
+        Some(&mut |checked| {
+            copies += usize::from(checked.function.arguments != ConstArguments::NONE);
+        }),
+    );
+    assert_eq!(messages(&program, &results), Vec::<String>::new());
+    assert_eq!(copies, 1);
+}
+
+/// An empty array of references holds no reference, inside a tuple or
+/// not, so a result of one cannot borrow (`Types::holders_in`).
+#[test]
+#[ignore = "known bug: `in` asks the whole result, not what it holds"]
+fn an_empty_array_of_references_holds_no_loan() {
+    for text in [
+        "fn f(r: &i32) -> [0]&i32 in (r) {\n    return [];\n}\nfn main() {}",
+        "fn f(r: &i32) -> ([0]&i32,) in (r) {\n    return ([],);\n}\nfn main() {}",
+    ] {
+        assert_eq!(
+            messages_of(text),
+            ["`in` needs a reference or slice result"],
+            "{text}"
+        );
+    }
 }
 
 /// A pointer to a local returned in a tuple is refused whatever the
@@ -3379,7 +3409,7 @@ fn a_returned_pointer_to_a_local_is_refused_next_to_a_reference() {
 fn a_grouped_tuple_is_the_tuple() {
     assert_eq!(
         messages_of("fn f() -> (i32, i32) { ((1, 2)) }\nfn main() {}"),
-        Vec::<String>::new()
+        messages_of("fn f() -> (i32, i32) { (1, 2) }\nfn main() {}")
     );
     assert_eq!(
         messages_of("fn main() { let x = (1, 2, 3); let ((a, ..., ...)) = x; }"),
