@@ -63,7 +63,7 @@ pub fn write_program<'p>(
                 );
             };
             if require_main {
-                compile::run_hosted(program, target, debug_info, &mut write)
+                compile::run_hosted(program, target, debug_info, Some(&mut write))
             } else {
                 (
                     compile::run(
@@ -71,7 +71,7 @@ pub fn write_program<'p>(
                         target,
                         compile::Results::default(),
                         debug_info,
-                        &mut write,
+                        Some(&mut write),
                     ),
                     None,
                 )

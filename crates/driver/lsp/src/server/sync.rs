@@ -226,7 +226,7 @@ impl Server {
             // `usize` constant that fits it but not a `-target i686-linux`
             // build is reported only by that build; check for a project's
             // target when a project can name one.
-            checked.results = compile::run(&program, self.target, previous, false, &mut |_| {});
+            checked.results = compile::run(&program, self.target, previous, false, None);
         }
         let reported = compile::reported(&program, &checked.results);
         let all = reported.iter().collect();

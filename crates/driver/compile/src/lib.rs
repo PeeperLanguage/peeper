@@ -175,11 +175,16 @@ pub fn interpret(
     target: &'static Machine,
 ) -> (Results, Option<Interpreted>) {
     let mut bodies = HashMap::new();
-    let (results, entry) = run_hosted(program, target, false, &mut |checked| {
-        if let Some(body) = checked.mir {
-            bodies.insert(checked.function, body);
-        }
-    });
+    let (results, entry) = run_hosted(
+        program,
+        target,
+        false,
+        Some(&mut |checked| {
+            if let Some(body) = checked.mir {
+                bodies.insert(checked.function, body);
+            }
+        }),
+    );
     let Some((main, _)) = entry else {
         return (results, None);
     };
@@ -284,7 +289,8 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Vec<Dia
 /// bodies are not checked again. Each function with a body goes to
 /// `use_output` in declaration order, module by module, once it is built;
 /// its THIR is dropped then, and its MIR, shared with `use_output`, is kept
-/// to the compile's end for runs at compile time. Integers as wide as a
+/// to the compile's end for runs at compile time. Without `use_output`,
+/// nothing is gathered for it. Integers as wide as a
 /// pointer (`isize`, `usize`) have
 /// `target`'s `pointer_bits` bits. A program with a missing module or an
 /// import cycle (`Program::checkable`) is not checked: its errors would
@@ -296,7 +302,7 @@ pub fn run(
     target: &'static Machine,
     previous: Results,
     debug_info: bool,
-    use_output: &mut dyn FnMut(CheckedFunction),
+    mut use_output: Option<&mut dyn FnMut(CheckedFunction)>,
 ) -> Results {
     if !program.checkable {
         return Results {
@@ -333,11 +339,17 @@ pub fn run(
         let cached = kept.get_mut(id.index()).and_then(Option::take);
         Checker::new(modules, &mut tables, &mut session).begin_module(id);
         if let Some(cached) = cached {
-            settle_kept(&mut tables, &mut session, &cached, &mut thir, use_output);
+            settle_kept(
+                &mut tables,
+                &mut session,
+                &cached,
+                &mut thir,
+                &mut use_output,
+            );
         }
         let mut checker = Checker::new(modules, &mut tables, &mut session);
         checker.declare_types(id);
-        compile_module(&mut tables, &mut session, id, &mut thir, use_output);
+        compile_module(&mut tables, &mut session, id, &mut thir, &mut use_output);
         Checker::new(modules, &mut tables, &mut session).finish_module(id);
     }
     let mut reached = vec![false; modules.len()];
@@ -369,7 +381,7 @@ pub fn run_hosted(
     program: &model::program::Program,
     target: &'static Machine,
     debug_info: bool,
-    use_output: &mut dyn FnMut(CheckedFunction),
+    use_output: Option<&mut dyn FnMut(CheckedFunction)>,
 ) -> (Results, Option<(DefId, bool)>) {
     let mut results = run(program, target, Results::default(), debug_info, use_output);
     let entry = hosted_entry(program, &mut results);
@@ -446,14 +458,14 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
     exit_code.map(|exit_code| (main, exit_code))
 }
 
-/// Checks each function and constant of `module` where it is declared, used
-/// or not, and gives each, with its MIR for a function, to `use_output`.
+/// Checks each declaration of `module` where it is declared, used or not,
+/// and hands each function with a body on (`Session::hand_on`).
 fn compile_module<'p>(
     tables: &mut Tables,
     session: &mut Session<'p>,
     module: ModuleId,
     thir: &mut thir::Body,
-    use_output: &mut dyn FnMut(CheckedFunction),
+    use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
 ) {
     let modules = session.modules();
     for (slot, _) in modules[module.index()].declarations.in_order() {
@@ -479,7 +491,7 @@ fn settle_kept<'p>(
     session: &mut Session<'p>,
     cached: &ModuleResults,
     thir: &mut thir::Body,
-    use_output: &mut dyn FnMut(CheckedFunction),
+    use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
 ) {
     let modules = session.modules();
     for group in cached.checks.kept_groups() {
@@ -523,7 +535,7 @@ fn compile_declaration<'p>(
     session: &mut Session<'p>,
     definition: DefId,
     thir: &mut thir::Body,
-    use_output: &mut dyn FnMut(CheckedFunction),
+    use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
 ) {
     let modules = session.modules();
     let loaded = &modules[definition.module.index()];

@@ -369,23 +369,11 @@ fn references_follow_a_reused_declaration() {
     let text = "fn Twice(n: i32) -> i32 { return n * 2; }
 fn main() { let a = Twice(1); let b = Twice(a); }";
     let first = load(text, &[]);
-    let kept = compile::run(
-        &first,
-        target,
-        compile::Results::reusable(),
-        false,
-        &mut |_| {},
-    );
+    let kept = compile::run(&first, target, compile::Results::reusable(), false, None);
     let moved = format!("// a note\n// another\n{text}");
     let program = load(&moved, &[]);
-    let reused = compile::run(&program, target, kept, false, &mut |_| {});
-    let fresh = compile::run(
-        &program,
-        target,
-        compile::Results::reusable(),
-        false,
-        &mut |_| {},
-    );
+    let reused = compile::run(&program, target, kept, false, None);
+    let fresh = compile::run(&program, target, compile::Results::reusable(), false, None);
     assert!(reused.reused().next().is_some(), "the edit reuses results");
     let places = |results: &compile::Results| {
         let found = super::references(&program, results, Path::new(MAIN), 3, 4);

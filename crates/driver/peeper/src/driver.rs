@@ -273,17 +273,14 @@ fn compile<'p>(
         let dump = |function, thir: &_, mir: &_, types: &_| dumped.add(function, thir, mir, types);
         peeper::write_program(program, target, mode, links, dump)
     } else {
-        let results = compile::run(
-            program,
-            target,
-            compile::Results::default(),
-            false,
-            &mut |checked| {
-                if let (Some(thir), Some(mir)) = (checked.thir, &checked.mir) {
-                    dumped.add(checked.function, thir, mir, checked.types);
-                }
-            },
-        );
+        let mut dump = |checked: compile::CheckedFunction| {
+            if let (Some(thir), Some(mir)) = (checked.thir, &checked.mir) {
+                dumped.add(checked.function, thir, mir, checked.types);
+            }
+        };
+        let output: Option<&mut dyn FnMut(compile::CheckedFunction)> =
+            (!dumps.is_empty()).then_some(&mut dump);
+        let results = compile::run(program, target, compile::Results::default(), false, output);
         (Vec::new(), results)
     };
     (compile::reported(program, &results), ll, dumped)

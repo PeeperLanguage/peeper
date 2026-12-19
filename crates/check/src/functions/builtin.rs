@@ -69,13 +69,12 @@ impl Checker<'_, '_> {
         let (name, file) = model::program::declared_name(self.modules, function.definition);
         let name = name.text(file);
         let fact = type_fact(name).expect("a `#[builtin]` function is one the compiler has");
-        let (size, align) = layout::layout(&self.tables.types, ty);
         let number = |value: u64| {
             constant::Value::Integer(Limbs::new(self.tables.types.target.pointer_bits, &[value]))
         };
         let value = match (fact, &self.tables.types[ty]) {
-            (TypeFact::Size, _) => number(size),
-            (TypeFact::Align, _) => number(align),
+            (TypeFact::Size, _) => number(layout::layout(&self.tables.types, ty).0),
+            (TypeFact::Align, _) => number(layout::layout(&self.tables.types, ty).1),
             (TypeFact::Bits, semantic_types::Type::Integer(integer)) => {
                 number(u64::from(integer.bits))
             }

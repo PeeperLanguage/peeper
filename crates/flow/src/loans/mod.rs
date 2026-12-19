@@ -89,6 +89,7 @@ mod places;
 mod two_phase;
 
 use std::ops::Range;
+use std::sync;
 
 use arena::Id;
 use arena::graphs;
@@ -212,7 +213,7 @@ pub fn report_loan_errors<'b>(
 /// check keeps what the earlier ones found, so the summaries only grow and
 /// the checks end.
 pub fn report_waiting_loan_errors<'b>(
-    bodies: &'b [(DeclarationCopy, mir::Body)],
+    bodies: &'b [(DeclarationCopy, sync::Arc<mir::Body>)],
     pointer_bytes: u64,
     callee_loans: &dyn Fn(DeclarationCopy) -> CalleeLoans<'b>,
 ) -> Vec<(LoanSummary, Vec<Diagnostic>)> {

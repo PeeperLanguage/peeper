@@ -38,7 +38,7 @@ pub struct Session<'p> {
     builds: Vec<Builds>,
     /// Bodies whose loan check waits for a body they call, until the end of
     /// the module being checked (`finish_loan_checks`).
-    waiting_loan_checks: Vec<(DeclarationCopy, mir::Body)>,
+    waiting_loan_checks: Vec<(DeclarationCopy, Arc<mir::Body>)>,
     /// The compile's debug types, in a debug build alone.
     debug_types: Option<TableDebugTypes>,
     /// Each copy given to the output of a module other than the one that
@@ -109,13 +109,14 @@ impl<'p> Session<'p> {
     /// checked, to `use_output` with its MIR: built now into `thir`, or
     /// kept from a run at compile time that built it first; then each copy
     /// it calls that another module built (`hand_on_copies`). Nothing when
-    /// it has no body or no usable signature.
+    /// it has no body or no usable signature; only built without
+    /// `use_output`.
     pub(crate) fn hand_on(
         &mut self,
         tables: &mut Tables,
         function: DeclarationCopy,
         thir: &mut thir::Body,
-        use_output: &mut dyn FnMut(CheckedFunction),
+        use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
     ) {
         let module = builder(tables, function);
         let mir = if let Some(built) = self.builds[module.index()].bodies.get_mut(&function) {
@@ -144,8 +145,11 @@ impl<'p> Session<'p> {
             }
             mir
         };
+        let Some(output) = use_output else {
+            return;
+        };
         let calls = (mir.as_deref()).map(|mir| mir.named_functions().collect::<Vec<_>>());
-        use_output(CheckedFunction {
+        output(CheckedFunction {
             function,
             module,
             thir: Some(thir),
@@ -156,7 +160,7 @@ impl<'p> Session<'p> {
                 .as_ref()
                 .map(|debug_types| &debug_types.table),
         });
-        self.hand_on_copies(tables, module, calls.unwrap_or_default(), use_output);
+        self.hand_on_copies(tables, module, calls.unwrap_or_default(), *output);
     }
 
     /// Gives each copy of `calls`, and each copy those call, that a module
@@ -230,7 +234,8 @@ impl<'p> Session<'p> {
             types,
             modules,
             self.debug_types.as_mut(),
-        );
+        )
+        .map(Arc::new);
         let mut found = Vec::new();
         match &mir {
             Some(mir) => {
@@ -254,7 +259,7 @@ impl<'p> Session<'p> {
                     );
                     match summary {
                         Some(summary) => self.record_loan_summary(tables, function, Some(summary)),
-                        None => self.waiting_loan_checks.push((function, mir.clone())),
+                        None => self.waiting_loan_checks.push((function, Arc::clone(mir))),
                     }
                 }
             }
@@ -266,7 +271,7 @@ impl<'p> Session<'p> {
             tables.read_loans(by, mir.named_functions());
         }
         failed |= Checker::new(modules, tables, self).report_found(function, found);
-        Some(mir.filter(|_| !failed).map(Arc::new))
+        Some(mir.filter(|_| !failed))
     }
 
     /// What a caller's loan check knows of the function `callee`: its loan
