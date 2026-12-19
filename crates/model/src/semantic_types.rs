@@ -656,7 +656,7 @@ impl Types {
     /// `Some(whether one is mutable)` for a type whose values hold loans: a
     /// reference, a slice, an owned interface (on the value it took), or a
     /// struct, array or enum with one in a field, element or payload,
-    /// however deep.
+    /// however deep. An empty array holds none, as `holders_in` counts.
     pub fn holds_loans(&self, id: TypeId) -> Option<bool> {
         match self.representation(id) {
             Some(
@@ -671,6 +671,7 @@ impl Types {
                     ..
                 },
             ) => (holders > 0).then_some(mutable_holder),
+            Some(&layout::Representation::Repeat { count: Some(0), .. }) => None,
             Some(&layout::Representation::Repeat { base, .. }) => self.holds_loans(base),
             Some(
                 layout::Representation::Register(_)

@@ -164,6 +164,15 @@ fn after_a_slice_walk(o: *i32, n: i32) -> *i32 {
     return o;
 }
 
+// A result holding a reference is checked too, and a pointer to a local
+// taken but not returned is no error there.
+fn kept_beside_a_returned_reference(q: &i32, o: *i32) -> (*i32, &i32) in (q) {
+    let mut x = 1;
+    let mut p = @x;
+    p = o;
+    return (p, q);
+}
+
 fn main() {
     let mut a = 7;
     println(second_of_tuple(@a) == @a, second_of_array(@a) == @a);
@@ -177,4 +186,7 @@ fn main() {
     println(beside_a_reference(@a, 1) == @a, other_field_at_index(@a, 0) == @a);
     println(read_through_moved_pointer(@a) == @a, read_through_reborrow(@a) == @a);
     println(after_a_slice_walk(@a, 3) == @a);
+    let b = 9;
+    let kept = kept_beside_a_returned_reference(&b, @a);
+    println(kept.0 == @a, kept.1.* == 9);
 }

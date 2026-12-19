@@ -84,11 +84,13 @@ It repeats until nothing changes, so loops work too. Forward, the edges are
 
 ### `returned_addresses.rs`: an address of the function's storage returned
 
-Runs only on a body that takes an address (`@`) and whose result cannot hold
-a reference (`Body::returned` is `None`), so every pointer to a slot it
-finds was made by `@`. Forward `dataflow`; the facts (`Facts`) are, for each
-pointer word kept in a slot and each register giving a pointer, where it may
-point (`Target`: a slot, and the offset there when known). A store or copy
+Runs only on a body that takes an address (`@`). Forward `dataflow`; the
+facts (`Facts`) are, for each pointer word kept in a slot and each register
+giving a pointer, where it may point (`Target`: a slot, and the offset there
+when known), kept apart by whether `@` or `&` made it (`Pointer`). References
+are followed too, as `@r.*` points where `r` does, but only what `@` made is
+reported: a returned reference is the loan check's, even beside a pointer in
+the result. A store or copy
 to one known spot replaces what is there; to several, adds to each; at an
 unknown offset, forgets what the slot holds. A read at an unknown offset
 gives nothing known. An offset is unknown at an index only the program knows
@@ -97,8 +99,8 @@ taken further in than what a pointer points to (`&s[1..]`, `@p.*.b`); so
 exact offsets come only from `@` of a slot's own parts, the facts stay
 finite, and loops settle. A call, or a write through a pointer to none
 known, forgets what every slot a pointer reaches holds. Each block is then
-run again: a target in a value stored or copied into the result kept in
-memory, or returned, is T0036, once per slot. The checker still refuses
+run again: a target `@` made, in a value stored or copied into the result
+kept in memory, or returned, is T0036, once per slot. The checker still refuses
 `return @x` itself, for a generic no call copies.
 
 ## 3. `variable_state.rs`: unset, moved, assigned twice

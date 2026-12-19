@@ -150,4 +150,42 @@ fn copied_through_reborrow() -> [1]*i32 {
     return s.*; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
 }
 
+// A pointer is checked beside a reference in the same result.
+fn beside_a_returned_reference(q: &i32) -> (*i32, &i32) in (q) {
+    let mut x = 1; //~ label: declared here
+    let p = @x;
+    return (p, q); //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn through_reference_beside_a_returned_reference(q: &i32) -> (*i32, &i32) in (q) {
+    let mut x = 1; //~ label: declared here
+    let r = &mut x;
+    return (@r.*, q); //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+struct Mixed {
+    p: *i32,
+    r: &i32,
+}
+
+fn in_struct_beside_a_reference(q: &i32) -> Mixed in (q) {
+    let mut x = 1; //~ label: declared here
+    return Mixed::{ p = @x, r = q }; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+// A payload word holds a pointer on one path and a reference on the
+// other: each is reported once, by its own check.
+enum Either {
+    Pointer: *i32,
+    Reference: &i32,
+}
+
+fn either_payload(b: bool, q: &i32) -> Either in (q) {
+    let mut x = 1; //~ label: declared here
+    let y = 2;
+    let e = if b { Either::Pointer::(@x) } else { Either::Reference::(&y) };
+    return e; //~ error[T0036]: returns a reference into `y`, which is gone once the function returns
+    //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
 fn main() {}

@@ -3396,7 +3396,6 @@ fn an_alias_argument_makes_the_same_copy() {
 /// An empty array of references holds no reference, inside a tuple or
 /// not, so a result of one cannot borrow (`Types::holders_in`).
 #[test]
-#[ignore = "known bug: `in` asks the whole result, not what it holds"]
 fn an_empty_array_of_references_holds_no_loan() {
     for text in [
         "fn f(r: &i32) -> [0]&i32 in (r) {\n    return [];\n}\nfn main() {}",
@@ -3413,7 +3412,6 @@ fn an_empty_array_of_references_holds_no_loan() {
 /// A pointer to a local returned in a tuple is refused whatever the
 /// tuple's other part holds.
 #[test]
-#[ignore = "known bug: a returned loan turns off the raw-address check"]
 fn a_returned_pointer_to_a_local_is_refused_next_to_a_reference() {
     let text = "fn f(r: &i32) -> (*i32, &i32) in (r) {\n    let mut x = 1;\n    let p = @x;\n    return (p, r);\n}\nfn main() {}";
     assert_eq!(

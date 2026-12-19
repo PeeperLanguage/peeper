@@ -23,11 +23,12 @@
 //!   slot a pointer reaches holds.
 //! - What a call returns holds nothing: `return id(@x)` is not followed.
 //!
-//! Only a result that cannot hold a reference is checked: a returned
-//! reference is the loan check's, and no reference becomes a raw pointer,
-//! so a pointer to a slot found here was taken with `@`. The checker
-//! refuses `return @x` itself, so an uncalled generic, whose body is never
-//! lowered, is refused too.
+//! References are followed too, as `@r.*` points where `r` does, but only
+//! an address made by `@` is reported: a returned reference is the loan
+//! check's, and no reference becomes a raw pointer. So a pointer is checked
+//! beside a reference in the same result. The checker refuses `return @x`
+//! itself, so an uncalled generic, whose body is never lowered, is refused
+//! too.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -48,6 +49,31 @@ type Spot = (Id<mir::Slot>, u64);
 /// Where a pointer may point: a slot, and the offset into it when known.
 type Target = (Id<mir::Slot>, Option<u64>);
 
+/// What a pointer word or value may point to: what `@` made, which this
+/// check reports, and what `&` made, which only the loan check reports. An
+/// enum's payload word may hold either, one on each path.
+#[derive(Clone, Default, PartialEq)]
+struct Pointer {
+    raw: BTreeSet<Target>,
+    borrowed: BTreeSet<Target>,
+}
+
+impl Pointer {
+    fn extend(&mut self, other: &Pointer) {
+        self.raw.extend(&other.raw);
+        self.borrowed.extend(&other.borrowed);
+    }
+
+    /// Every target, which a place through the pointer may be at.
+    fn targets(&self) -> BTreeSet<Target> {
+        self.raw.union(&self.borrowed).copied().collect()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.raw.is_empty() && self.borrowed.is_empty()
+    }
+}
+
 /// Reports each slot of `body` whose address it may return, on a target
 /// whose pointers are `pointer_bytes` wide.
 pub fn report_returned_addresses(
@@ -56,10 +82,7 @@ pub fn report_returned_addresses(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let takes_address = |id| matches!(body.instructions[id].kind, InstructionKind::Address { .. });
-    if body.signature.result.is_none()
-        || body.returned.is_some()
-        || !body.instructions.ids().any(takes_address)
-    {
+    if body.signature.result.is_none() || !body.instructions.ids().any(takes_address) {
         return;
     }
     let instructions = |block: Id<mir::Block>| body.lists.items(body.blocks[block].instructions);
@@ -81,18 +104,16 @@ pub fn report_returned_addresses(
             continue;
         };
         for id in instructions(block) {
-            let written = match &body.instructions[id].kind {
+            let written: Vec<Pointer> = match &body.instructions[id].kind {
                 InstructionKind::Store { place, value, .. } if place.root == Root::Result => {
-                    facts.value(*value)
+                    vec![facts.value(*value)]
                 }
-                InstructionKind::Copy { to, from, size, .. } if to.root == Root::Result => facts
-                    .words_in(from, *size)
-                    .into_values()
-                    .flatten()
-                    .collect(),
-                _ => BTreeSet::new(),
+                InstructionKind::Copy { to, from, size, .. } if to.root == Root::Result => {
+                    facts.words_in(from, *size).into_values().collect()
+                }
+                _ => Vec::new(),
             };
-            for (slot, _) in written {
+            for &(slot, _) in written.iter().flat_map(|pointer| &pointer.raw) {
                 returned.entry(slot).or_insert(body.instructions.span(id));
             }
             facts.step(body, pointer_bytes, id);
@@ -102,7 +123,7 @@ pub fn report_returned_addresses(
             span,
         } = body.blocks[block].terminator
         {
-            for (slot, _) in facts.value(value) {
+            for (slot, _) in facts.value(value).raw {
                 returned.entry(slot).or_insert(span);
             }
         }
@@ -126,28 +147,28 @@ pub fn report_returned_addresses(
 /// with where each may point. One that points to none is left out.
 #[derive(Clone, Default, PartialEq)]
 struct Facts {
-    words: BTreeMap<Spot, BTreeSet<Target>>,
-    values: BTreeMap<Id<mir::Instruction>, BTreeSet<Target>>,
+    words: BTreeMap<Spot, Pointer>,
+    values: BTreeMap<Id<mir::Instruction>, Pointer>,
 }
 
 impl Facts {
     /// Where paths meet: what either gives.
     fn join(&self, other: &Facts) -> Facts {
         let mut joined = self.clone();
-        for (spot, pointed) in &other.words {
-            joined.words.entry(*spot).or_default().extend(pointed);
+        for (spot, pointer) in &other.words {
+            joined.words.entry(*spot).or_default().extend(pointer);
         }
-        for (id, pointed) in &other.values {
-            joined.values.entry(*id).or_default().extend(pointed);
+        for (id, pointer) in &other.values {
+            joined.values.entry(*id).or_default().extend(pointer);
         }
         joined
     }
 
-    fn value(&self, operand: Operand) -> BTreeSet<Target> {
+    fn value(&self, operand: Operand) -> Pointer {
         match operand {
             Operand::Value(id) => self.values.get(&id).cloned().unwrap_or_default(),
             Operand::Constant { .. } | Operand::Parameter(_) | Operand::Global(_) => {
-                BTreeSet::new()
+                Pointer::default()
             }
         }
     }
@@ -163,10 +184,20 @@ impl Facts {
                     Some(last) => last + 1 < place.steps.len(),
                     None => matches!(place.root, Root::At(_)) && !place.steps.is_empty(),
                 };
-                if further {
+                let targets = if further {
                     targets.into_iter().map(|(slot, _)| (slot, None)).collect()
                 } else {
                     targets
+                };
+                match body.instructions[id].kind {
+                    InstructionKind::Address { .. } => Pointer {
+                        raw: targets,
+                        ..Pointer::default()
+                    },
+                    _ => Pointer {
+                        borrowed: targets,
+                        ..Pointer::default()
+                    },
                 }
             }
             InstructionKind::Load {
@@ -184,9 +215,17 @@ impl Facts {
                 left,
                 right,
                 ..
-            } => (self.value(*left).into_iter().chain(self.value(*right)))
-                .map(|(slot, _)| (slot, None))
-                .collect(),
+            } => {
+                let mut pointer = self.value(*left);
+                pointer.extend(&self.value(*right));
+                let somewhere = |targets: BTreeSet<Target>| -> BTreeSet<Target> {
+                    targets.into_iter().map(|(slot, _)| (slot, None)).collect()
+                };
+                Pointer {
+                    raw: somewhere(pointer.raw),
+                    borrowed: somewhere(pointer.borrowed),
+                }
+            }
             InstructionKind::Store {
                 class,
                 place,
@@ -231,13 +270,13 @@ impl Facts {
     fn targets(&self, place: &Place) -> BTreeSet<Target> {
         let mut targets = match place.root {
             Root::Slot(slot) => BTreeSet::from([(slot, Some(0))]),
-            Root::At(address) => self.value(address),
+            Root::At(address) => self.value(address).targets(),
             Root::Result => return BTreeSet::new(),
         };
         for step in &place.steps {
             let shift = match *step {
                 Step::Through { .. } => {
-                    targets = self.read(&targets);
+                    targets = self.read(&targets).targets();
                     continue;
                 }
                 Step::Offset(offset) => Some(offset),
@@ -264,24 +303,26 @@ impl Facts {
 
     /// What the pointer words at `targets` may point to; none known at an
     /// unknown offset.
-    fn read(&self, targets: &BTreeSet<Target>) -> BTreeSet<Target> {
-        (targets.iter())
-            .filter_map(|&(slot, offset)| self.words.get(&(slot, offset?)))
-            .flatten()
-            .copied()
-            .collect()
+    fn read(&self, targets: &BTreeSet<Target>) -> Pointer {
+        let mut read = Pointer::default();
+        for &(slot, offset) in targets {
+            if let Some(pointer) = offset.and_then(|offset| self.words.get(&(slot, offset))) {
+                read.extend(pointer);
+            }
+        }
+        read
     }
 
     /// The pointer words in the `size` bytes at `place`, by their offset
     /// there, with what each may point to; none at an unknown offset.
-    fn words_in(&self, place: &Place, size: u64) -> BTreeMap<u64, BTreeSet<Target>> {
-        let mut words: BTreeMap<u64, BTreeSet<Target>> = BTreeMap::new();
+    fn words_in(&self, place: &Place, size: u64) -> BTreeMap<u64, Pointer> {
+        let mut words: BTreeMap<u64, Pointer> = BTreeMap::new();
         for (slot, start) in self.targets(place) {
             let Some(start) = start else {
                 continue;
             };
-            for (&(_, offset), pointed) in self.words.range((slot, start)..(slot, start + size)) {
-                words.entry(offset - start).or_default().extend(pointed);
+            for (&(_, offset), pointer) in self.words.range((slot, start)..(slot, start + size)) {
+                words.entry(offset - start).or_default().extend(pointer);
             }
         }
         words
@@ -291,7 +332,7 @@ impl Facts {
     /// there: at one known spot, they replace what is there; at one of
     /// several, they add to each; at an unknown offset, the slot's words
     /// are forgotten; through a pointer to none known, every reached slot's.
-    fn write(&mut self, place: &Place, size: u64, words: BTreeMap<u64, BTreeSet<Target>>) {
+    fn write(&mut self, place: &Place, size: u64, words: BTreeMap<u64, Pointer>) {
         if place.root == Root::Result {
             return;
         }
@@ -309,11 +350,11 @@ impl Facts {
                 self.forget(slot, 0..u64::MAX);
                 continue;
             };
-            for (offset, pointed) in words.iter().filter(|(_, pointed)| !pointed.is_empty()) {
+            for (offset, pointer) in words.iter().filter(|(_, pointer)| !pointer.is_empty()) {
                 self.words
                     .entry((slot, start + offset))
                     .or_default()
-                    .extend(pointed);
+                    .extend(pointer);
             }
         }
     }
@@ -332,7 +373,7 @@ impl Facts {
     /// slot a pointer reaches holds may have changed.
     fn forget_reached(&mut self) {
         let reached: BTreeSet<Id<mir::Slot>> = (self.words.values().chain(self.values.values()))
-            .flatten()
+            .flat_map(|pointer| pointer.raw.iter().chain(&pointer.borrowed))
             .map(|&(slot, _)| slot)
             .collect();
         self.words.retain(|(slot, _), _| !reached.contains(slot));

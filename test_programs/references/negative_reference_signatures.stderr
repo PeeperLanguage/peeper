@@ -17,28 +17,41 @@
 12 | fn NotReferenceResult(a: &i32) -> i32 in a { //~ error[T0016]: `in` needs a reference or slice result
    |                                          ^
 
-[T0002]: `c` is not a parameter
-   --> src/main.peep:16:36
+[T0016]: `in` needs a reference or slice result
+   --> src/main.peep:17:44
    |
-16 | fn UnknownName(a: &i32) -> &i32 in c { //~ error[T0002]: `c` is not a parameter
+16 | // An empty array holds no reference, alone or in a tuple.
+17 | fn EmptyArrayResult(a: &i32) -> [0]&i32 in a { //~ error[T0016]: `in` needs a reference or slice result
+   |                                            ^
+
+[T0016]: `in` needs a reference or slice result
+   --> src/main.peep:21:48
+   |
+21 | fn EmptyArrayInTuple(a: &i32) -> ([0]&i32,) in a { //~ error[T0016]: `in` needs a reference or slice result
+   |                                                ^
+
+[T0002]: `c` is not a parameter
+   --> src/main.peep:25:36
+   |
+25 | fn UnknownName(a: &i32) -> &i32 in c { //~ error[T0002]: `c` is not a parameter
    |                                    ^
 
 [T0016]: `n` is not a reference or a slice, so a result cannot borrow from it
-   --> src/main.peep:20:44
+   --> src/main.peep:29:44
    |
-20 | fn ValueSource(a: &i32, n: i32) -> &i32 in n { //~ error[T0016]: `n` is not a reference or a slice, so a result cannot borrow from it
+29 | fn ValueSource(a: &i32, n: i32) -> &i32 in n { //~ error[T0016]: `n` is not a reference or a slice, so a result cannot borrow from it
    |                                            ^
 
 [T0016]: a `&mut` result cannot borrow from shared reference `a`
-   --> src/main.peep:24:60
+   --> src/main.peep:33:60
    |
-24 | fn SharedSourceOfMut(a: &i32, b: &mut i32) -> &mut i32 in (a, b) { //~ error[T0016]: a `&mut` result cannot borrow from shared reference `a`
+33 | fn SharedSourceOfMut(a: &i32, b: &mut i32) -> &mut i32 in (a, b) { //~ error[T0016]: a `&mut` result cannot borrow from shared reference `a`
    |                                                            ^
 
 [T0016]: `a` is named twice in `in`
-   --> src/main.peep:28:39
+   --> src/main.peep:37:39
    |
-28 | fn NamedTwice(a: &i32) -> &i32 in (a, a) { //~ error[T0016]: `a` is named twice in `in`
+37 | fn NamedTwice(a: &i32) -> &i32 in (a, a) { //~ error[T0016]: `a` is named twice in `in`
    |                                       ^
 
-Compilation failed with 7 error(s)
+Compilation failed with 9 error(s)

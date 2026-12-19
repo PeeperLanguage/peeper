@@ -13,6 +13,15 @@ fn NotReferenceResult(a: &i32) -> i32 in a { //~ error[T0016]: `in` needs a refe
     return a.*;
 }
 
+// An empty array holds no reference, alone or in a tuple.
+fn EmptyArrayResult(a: &i32) -> [0]&i32 in a { //~ error[T0016]: `in` needs a reference or slice result
+    return [];
+}
+
+fn EmptyArrayInTuple(a: &i32) -> ([0]&i32,) in a { //~ error[T0016]: `in` needs a reference or slice result
+    return ([],);
+}
+
 fn UnknownName(a: &i32) -> &i32 in c { //~ error[T0002]: `c` is not a parameter
     return a;
 }

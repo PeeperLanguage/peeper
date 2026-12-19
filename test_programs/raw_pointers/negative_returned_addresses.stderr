@@ -199,4 +199,53 @@
 150 |     return s.*; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
     |            ^^^
 
-Compilation failed with 20 error(s)
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+    --> src/main.peep:157:13
+    |
+154 | fn beside_a_returned_reference(q: &i32) -> (*i32, &i32) in (q) {
+155 |     let mut x = 1; //~ label: declared here
+    |             - declared here
+156 |     let p = @x;
+157 |     return (p, q); //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+    |             ^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+    --> src/main.peep:163:13
+    |
+160 | fn through_reference_beside_a_returned_reference(q: &i32) -> (*i32, &i32) in (q) {
+161 |     let mut x = 1; //~ label: declared here
+    |             - declared here
+162 |     let r = &mut x;
+163 |     return (@r.*, q); //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+    |             ^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+    --> src/main.peep:173:25
+    |
+171 | fn in_struct_beside_a_reference(q: &i32) -> Mixed in (q) {
+172 |     let mut x = 1; //~ label: declared here
+    |             - declared here
+173 |     return Mixed::{ p = @x, r = q }; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+    |                         ^^
+
+[T0036]: returns a reference into `y`, which is gone once the function returns
+    --> src/main.peep:187:5
+    |
+185 |     let y = 2;
+186 |     let e = if b { Either::Pointer::(@x) } else { Either::Reference::(&y) };
+    |                                                                       -- reference made here
+187 |     return e; //~ error[T0036]: returns a reference into `y`, which is gone once the function returns
+    |     ^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+    --> src/main.peep:187:12
+    |
+183 | fn either_payload(b: bool, q: &i32) -> Either in (q) {
+184 |     let mut x = 1; //~ label: declared here
+    |             - declared here
+...
+186 |     let e = if b { Either::Pointer::(@x) } else { Either::Reference::(&y) };
+187 |     return e; //~ error[T0036]: returns a reference into `y`, which is gone once the function returns
+    |            ^
+
+Compilation failed with 25 error(s)
