@@ -1,0 +1,46 @@
+[T0007]: cannot mutably borrow `q.*` through shared reference `q`
+  --> src/main.peep:7:14
+  |
+6 | fn through_shared(q: &&mut []i32) {
+  |                   - declared as a shared reference here
+7 |     for x in q.* { //~ error[T0007]: cannot mutably borrow `q.*` through shared reference `q`
+  |              ^^^
+  |
+  = help: make `q` a `&mut` reference
+
+[T0037]: `arr` is changed while a `&mut []` slice of it is still in use
+   --> src/main.peep:14:9
+   |
+12 | fn used_while_lent(arr: [1]&mut []i32) {
+13 |     for x in arr[0] {
+   |              ------ slice made here
+   |                     slice used later here
+14 |         arr[0][0] = 1; //~ error[T0037]: `arr` is changed while a `&mut []` slice of it is still in use
+   |         ^^^^^^^^^^^^^ changed here
+
+[T0035]: cannot move an element out of its array
+   --> src/main.peep:19:13
+   |
+18 | fn moved(arr: [1]&mut []i32) {
+19 |     let m = arr[0]; //~ error[T0035]: cannot move an element out of its array
+   |             ^^^^^^ this value's type moves
+   |
+   = help: lend it again with `&mut`
+   |
+19 |     let m = &mut arr[0][..]; //~ error[T0035]: cannot move an element out of its array
+   |
+   = help: or with `&`, to only read
+   |
+19 |     let m = &arr[0][..]; //~ error[T0035]: cannot move an element out of its array
+
+[T0037]: `v` is read while a `&mut []` slice of it is still in use
+   --> src/main.peep:24:39
+   |
+23 |     let mut v = [5];
+24 |     let a: [2]i32 = [(&mut v[..])..., v[0]]; //~ error[T0037]: `v` is read while a `&mut []` slice of it is still in use
+   |                     ~~----------~~~~~~^^^^~ slice used later here
+   |                       |               |
+   |                       |               read here
+   |                       slice made here
+
+Compilation failed with 4 error(s)

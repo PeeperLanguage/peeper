@@ -444,8 +444,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     return None;
                 }
                 // Read only, as Rust's `<[T; N]>::try_from(&*s)`, so a
-                // `&mut []` in a variable is usable after.
-                if mutable && let ExprKind::Variable(_) = self.body.exprs[spread].kind {
+                // `&mut []` read out of a place is usable after.
+                if mutable && self.reads_a_place(spread) {
                     let shared = self.checker.tables.types.intern(Type::Slice {
                         mutable: false,
                         element: from,

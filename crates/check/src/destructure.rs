@@ -388,13 +388,7 @@ pub(crate) fn subject(
             value_type,
         };
     }
-    let lent = written_through.is_none()
-        && matches!(
-            builder.body.exprs[checked].kind,
-            thir::ExprKind::Field { .. }
-                | thir::ExprKind::Index { .. }
-                | thir::ExprKind::Dereference(_)
-        );
+    let lent = written_through.is_none() && builder.reads_a_place(checked);
     let (value, through) = if lent {
         let reference = builder.checker.reference_type(false, value_type);
         let borrow = thir::Expr {

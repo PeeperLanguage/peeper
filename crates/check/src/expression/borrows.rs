@@ -278,16 +278,24 @@ impl builder::ThirBuilder<'_, '_, '_> {
         self.checker.report(error.help(help, Vec::new()));
     }
 
-    /// Makes `expr`, when it is a `&mut` or `&mut []` in a variable or a
-    /// field, lend it again, so it is not moved: it stays usable after the
-    /// call or loop that takes `expr`.
+    /// Whether `expr` reads its value out of a place, which a use that only
+    /// needs it for a while borrows instead of moving it out.
+    pub(crate) fn reads_a_place(&self, expr: Id<Expr>) -> bool {
+        matches!(
+            self.body.exprs[expr].kind,
+            ExprKind::Variable(_)
+                | ExprKind::Field { .. }
+                | ExprKind::Index { .. }
+                | ExprKind::Dereference(_)
+        )
+    }
+
+    /// Makes `expr`, when it is a `&mut` or `&mut []` read out of a place
+    /// (`reads_a_place`), lend it again, so it is not moved: it stays usable
+    /// after the call or loop that takes `expr`.
     pub(crate) fn reborrow_in_place(&mut self, expr: Id<Expr>) {
-        if let Expr {
-            ty,
-            kind: ExprKind::Variable(_) | ExprKind::Field { .. },
-        } = self.body.exprs[expr]
-            && self.checker.tables.types[ty].borrows() == Some(true)
-        {
+        let ty = self.body.exprs[expr].ty;
+        if self.reads_a_place(expr) && self.checker.tables.types[ty].borrows() == Some(true) {
             let span = self.body.exprs.span(expr);
             let reference = self.body.exprs[expr].clone();
             self.body.exprs[expr] = self.reborrow(reference, span, ty);

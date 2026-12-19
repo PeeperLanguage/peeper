@@ -3302,7 +3302,6 @@ fn an_open_struct_in_an_array_moves_as_a_closed_one() {
 
 /// A mutable slice spreads the same from a field as from a variable.
 #[test]
-#[ignore = "known bug: spreading a mutable slice field crashes lowering"]
 fn a_mutable_slice_field_spreads_as_a_variable_does() {
     let text = "struct S {\n    xs: &mut []i32,\n}\nfn f(s: S) {\n    let a: [1]i32 = [s.xs...];\n}\nfn main() {}";
     assert_eq!(messages_of(text), Vec::<String>::new());

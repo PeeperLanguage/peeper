@@ -1,0 +1,85 @@
+//@ run
+//@ target: i686-linux
+
+// A `&mut []` read out of any place (a variable, a field, an element, a
+// dereference) is lent again by a spread, a `for` loop and a variadic
+// call, so it is still usable after them, and an index is computed once.
+
+struct S {
+    xs: &mut []i32,
+}
+
+fn sum(ns: ...i32) -> i32 {
+    let mut total = 0;
+    for n in ns {
+        total = total + n.*;
+    }
+    return total;
+}
+
+fn from_field(s: S) -> i32 {
+    let a: [2]i32 = [s.xs...];
+    for x in s.xs {
+        x.* = x.* + 1;
+    }
+    s.xs[0] = s.xs[0] + sum(s.xs...);
+    return a[0] + a[1] + s.xs[0];
+}
+
+fn next(i: &mut i32) -> i32 {
+    i.* = i.* + 1;
+    return i.* - 1;
+}
+
+fn from_element(arr: [1]&mut []i32) -> i32 {
+    let mut i = 0;
+    let a: [2]i32 = [arr[next(&mut i)]...];
+    for x in arr[0] {
+        x.* = x.* * 2;
+    }
+    return a[1] + sum(arr[0]...) + i;
+}
+
+fn from_dereference(p: &mut &mut []i32) -> i32 {
+    let a: [4]i32 = [p.*..., p.*...];
+    for x in p.* {
+        x.* = 0;
+    }
+    return a[3] + sum(p.*...);
+}
+
+fn through_shared(q: &&mut []i32) -> i32 {
+    let a: [2]i32 = [q.*...];
+    return a[0] + sum(q.*...);
+}
+
+fn bump(ns: ...mut i32) {
+    for n in ns {
+        n.* = n.* + 1;
+    }
+}
+
+fn bumped(arr: [1]&mut []i32, p: &mut &mut []i32) -> i32 {
+    bump(arr[0]...);
+    bump(p.*...);
+    return arr[0][0] + p.*[0];
+}
+
+fn main() {
+    let mut v = [1, 2];
+    println(from_field(S::{ xs = &mut v[..] }));
+    println(v[0]);
+    println(from_element([&mut v[..]]));
+    println(v[1]);
+    let mut r = &mut v[..];
+    println(from_dereference(&mut r));
+    println(v[0] + v[1]);
+    let mut w = [3, 4];
+    let s = &mut w[..];
+    println(through_shared(&s));
+    let mut b = [1];
+    let mut c = [10];
+    let mut rc = &mut c[..];
+    println(bumped([&mut b[..]], &mut rc));
+    println(b[0] + c[0]);
+}
