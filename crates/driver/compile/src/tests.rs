@@ -3461,13 +3461,30 @@ fn a_decimal_number_takes_every_suffix_a_hex_number_takes() {
     );
 }
 
-/// A place in parentheses is the place.
+/// A place in parentheses is the place, for every kind of place and
+/// assignment; one that cannot be set is refused as without them.
 #[test]
-#[ignore = "known bug: an assignment refuses a grouped place"]
 fn a_grouped_place_can_be_assigned() {
     assert_eq!(
-        messages_of("fn main() {\n    let mut x = 1;\n    (x) = 3;\n}"),
+        messages_of(
+            "struct P { x: i32, }\n\
+             fn main() {\n\
+             let mut x = 1;\n\
+             (x) = 3;\n\
+             ((x)) += 1;\n\
+             let mut p = P::{ x = 1 };\n\
+             (p.x) = 2;\n\
+             let mut a = [1, 2];\n\
+             (a[0]) = 2;\n\
+             }"
+        ),
         Vec::<String>::new()
+    );
+    let refused = messages_of("fn main() {\n    let y = 1;\n    y = 2;\n}");
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(
+        messages_of("fn main() {\n    let y = 1;\n    (y) = 2;\n}"),
+        refused
     );
 }
 

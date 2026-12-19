@@ -1,0 +1,29 @@
+//@ run
+
+// Parentheses only group: a grouped tuple, place or type is what it holds,
+// however deep, and `>=` or `>>` after type arguments closes them.
+
+struct Box<T> {
+    value: T,
+}
+
+fn pair() -> (i32, i32) {
+    ((1, 2))
+}
+
+fn main() {
+    let (a, b) = pair();
+    let mut x = a;
+    (x) = 10;
+    ((x)) += b;
+    let mut point = Box::<i32>::{ value = 1 };
+    (point.value) = x;
+    let inner = Box::<i32>::{ value = 3 };
+    let nested: Box<Box<i32>>=Box::<Box<i32>>::{ value = inner };
+    let copy: Box<i32>=point;
+    let ((first, ...)) = (4, 5, 6);
+    println(x);
+    println(copy.value);
+    println(nested.value.value);
+    println(first);
+}

@@ -57,6 +57,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// be set is still given, so the value is checked against its type.
     pub(super) fn assigned_place(&mut self, target: Id<ast::Expr>) -> Option<Id<Expr>> {
         let tree = &self.checker.module().ast;
+        let target = tree.unparenthesized(target);
         let place = match tree.exprs[target] {
             ast::Expr::Selector { .. } | ast::Expr::Dereference(_) | ast::Expr::Index { .. } => {
                 self.add_expr(target, None)
