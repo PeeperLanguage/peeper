@@ -5,9 +5,7 @@
 //! wherever they are checked.
 
 use crate::functions;
-use diagnostics::Diagnostic;
 use ids::DefId;
-use model::editor_facts;
 use model::semantic_types;
 use source::Span;
 use tree::ast;
@@ -39,40 +37,17 @@ pub(crate) fn declare_interface_type(
     let &ast::Decl::Type(written) = checker.declaration(definition) else {
         unreachable!("an interface is a type declaration")
     };
-    let ast::Type::Interface { methods } = tree.types[written.ty] else {
+    let ast::Type::Interface { methods: declared } = tree.types[written.ty] else {
         unreachable!("`{definition:?}` declares an interface")
     };
-    // The parser puts only functions in one.
-    let declared: Vec<&ast::Function> = (tree.children.lists.items(methods))
-        .map(|method| match &tree.decls[method] {
-            ast::Decl::Function(function) => function,
-            _ => unreachable!("an interface holds functions"),
-        })
-        .collect();
     let mut methods = Vec::with_capacity(declared.len());
-    for (index, method) in declared.iter().enumerate() {
-        let member = editor_facts::FactKind::Member {
-            owner: definition,
-            place: index as u32,
+    let mut repeated = false;
+    for (index, member) in tree.children.lists.items(declared).enumerate() {
+        // The parser puts only functions in one.
+        let ast::Decl::Function(method) = &tree.decls[member] else {
+            unreachable!("an interface holds functions")
         };
-        checker.record(method.name.span, member);
-        let text = method.name.text(&tree.file);
-        // An interface has few methods, so the ones before are searched.
-        if let Some(first) = declared[..index]
-            .iter()
-            .find(|first| first.name.text(&tree.file) == text)
-        {
-            let diagnostic = Diagnostic::redeclared(
-                checker.current_declaration(),
-                text,
-                "interface",
-                method.name.span,
-                first.name.span,
-            );
-            checker.report(diagnostic);
-            methods.push(semantic_types::TypeId::INVALID);
-            continue;
-        }
+        repeated |= !checker.declare_member(definition, index);
         let kind = &functions::FunctionKind::INTERFACE_METHOD;
         methods.push(checker.signature_type(method.name, method.signature, true, kind, true));
     }
@@ -85,7 +60,7 @@ pub(crate) fn declare_interface_type(
         }
         _ => true,
     };
-    if methods.iter().any(|&method| invalid(method)) {
+    if repeated || methods.iter().any(|&method| invalid(method)) {
         return semantic_types::TypeId::INVALID;
     }
     checker.tables.types.define_interface(named, methods.into());

@@ -144,12 +144,7 @@ impl Names {
         owner: u32,
         name: &str,
     ) -> Option<Span> {
-        let members = match &declarations.entry(owner).kind {
-            EntryKind::Struct { fields } => fields,
-            EntryKind::Interface { methods } => methods,
-            EntryKind::Enum { cases } => cases,
-            EntryKind::Alias | EntryKind::Constant | EntryKind::Function(_) => return None,
-        };
+        let members = declarations.entry(owner).members();
         if let Some(member) = members.iter().find(|member| member.text(file) == name) {
             return Some(member.span);
         }
@@ -294,6 +289,17 @@ impl Entry {
             self.kind,
             EntryKind::Struct { .. } | EntryKind::Interface { .. } | EntryKind::Enum { .. }
         )
+    }
+
+    /// The names of a type declaration's members, in order: a struct's
+    /// fields, an interface's methods, an enum's cases. None for the rest.
+    pub fn members(&self) -> &[Ident] {
+        match &self.kind {
+            EntryKind::Struct { fields } => fields,
+            EntryKind::Interface { methods } => methods,
+            EntryKind::Enum { cases } => cases,
+            EntryKind::Alias | EntryKind::Constant | EntryKind::Function(_) => &[],
+        }
     }
 
     /// Whether it is a `#[builtin]` function.

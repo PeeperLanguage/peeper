@@ -3445,16 +3445,35 @@ fn a_grouped_place_can_be_assigned() {
     );
 }
 
-/// A declaration with a member declared twice is invalid, as an enum and an
-/// interface are, so its uses report nothing more.
+/// A declaration with a member declared twice is invalid, whatever its
+/// kind, so its uses report nothing more: each use here reports an error
+/// when its type is valid.
 #[test]
-#[ignore = "known bug: a struct with a duplicate field stays valid"]
-fn a_struct_with_a_field_declared_twice_is_invalid() {
-    let text = "struct Box<T> { x: T, x: T, }\nfn main() { let b = Box::<i32>::{ x = 1 }; }";
-    assert_eq!(
-        messages_of(text),
-        ["`x` is already declared in this struct"]
-    );
+fn a_member_declared_twice_makes_its_type_invalid() {
+    for (declaration, used, name) in [
+        (
+            "struct Box<T> { x: T, x: T, }",
+            "fn f() { let b = Box::<i32>::{ x = 1 }; }",
+            "x",
+        ),
+        (
+            "enum Box { X, X }",
+            "fn f(b: Box) { match b { Box::X => {} } }",
+            "X",
+        ),
+        (
+            "iface Box { fn x(&self), fn x(&self) }",
+            "fn f(b: &Box) { b.y(); }",
+            "x",
+        ),
+    ] {
+        let text = format!("{declaration}\n{used}\nfn main() {{}}");
+        assert_eq!(
+            messages_of(&text),
+            [format!("`{name}` is already declared in this type")],
+            "{text}"
+        );
+    }
 }
 
 /// Every conversion to an interface reads the implementing method.

@@ -5,19 +5,19 @@
 9 |     fn plain() -> i32, //~ error[P0005]: an interface method takes `self` first: `fn plain(&self)`
   |        ^^^^^
 
-[T0003]: `twice` is already declared in this interface
+[T0003]: `twice` is already declared in this type
    --> src/main.peep:11:8
    |
  9 |     fn plain() -> i32, //~ error[P0005]: an interface method takes `self` first: `fn plain(&self)`
 10 |     fn twice(&self),
    |        ----- first declared here
-11 |     fn twice(&self), //~ error[T0003]: `twice` is already declared in this interface
+11 |     fn twice(&self), //~ error[T0003]: `twice` is already declared in this type
    |        ^^^^^ declared again here
 
 [P0005]: an interface method takes no type or `const` parameter: each type that implements it gives one function for every call
    --> src/main.peep:12:16
    |
-11 |     fn twice(&self), //~ error[T0003]: `twice` is already declared in this interface
+11 |     fn twice(&self), //~ error[T0003]: `twice` is already declared in this type
 12 |     fn generic<T>(&self, value: T) //~ error[P0005]: an interface method takes no type or `const` parameter: each type that implements it gives one function for every call
    |                ^
 
@@ -108,13 +108,13 @@
 52 |     let x: &Shape = &5; //~ error[T0001]: mismatched types: expected `&Shape`, found `&i32`
    |                     ^^
 
-[T0003]: `area` is already declared in this interface
+[T0003]: `area` is already declared in this type
    --> src/main.peep:58:8
    |
 56 | iface Again {
 57 |     fn area(&self) -> f64,
    |        ---- first declared here
-58 |     fn area(&self, by: i32) -> f64 //~ error[T0003]: `area` is already declared in this interface
+58 |     fn area(&self, by: i32) -> f64 //~ error[T0003]: `area` is already declared in this type
    |        ^^^^ declared again here
 
 [T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`

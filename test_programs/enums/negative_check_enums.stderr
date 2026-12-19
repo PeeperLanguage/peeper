@@ -1,10 +1,10 @@
-[T0003]: `A` is already declared in this enum
+[T0003]: `A` is already declared in this type
    --> src/main.peep:11:5
    |
  9 | enum Twice {
 10 |     A,
    |     - first declared here
-11 |     A, //~ error[T0003]: `A` is already declared in this enum
+11 |     A, //~ error[T0003]: `A` is already declared in this type
    |     ^ declared again here
 
 [T0043]: `Shape` parameters and results of `extern` functions are not supported

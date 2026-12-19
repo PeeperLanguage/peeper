@@ -64,15 +64,16 @@ pub fn module_names(
             continue;
         };
         let text = entry.name.text(file);
+        if text.is_empty() {
+            continue; // a name missing after a syntax error
+        }
         if let Some(first) = names.member_span(declarations, file, owner_type, text) {
             let diagnostic = Diagnostic::redeclared(file, text, "type", entry.name.span, first);
             diagnostics.push(diagnostic);
             continue;
         }
-        if !text.is_empty() {
-            let functions = names.functions.entry(owner_type).or_default();
-            functions.insert(text.into(), slot);
-        }
+        let functions = names.functions.entry(owner_type).or_default();
+        functions.insert(text.into(), slot);
     }
     (names, diagnostics)
 }
@@ -143,6 +144,20 @@ mod tests {
             messages,
             [("T0003", "`A` is already declared in this module", 2)]
         );
+    }
+
+    /// A function whose name is missing after a syntax error clashes with
+    /// no member, though one is missing its name too.
+    #[test]
+    fn a_missing_name_clashes_with_nothing() {
+        let text = "iface I {\n    fn (&self),\n}\nfn I::() {}\n";
+        let (tree, errors) = parser::parse(&Arc::new(SourceFile::new("main.peep", text)));
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        let entries = crate::entries::module_entries(&tree);
+        let declarations = model::entries::Declarations::new(entries, &tree.file, None);
+        let (names, errors) = module_names(&tree, &declarations);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(names.functions.is_empty(), "a function without a name");
     }
 
     #[test]

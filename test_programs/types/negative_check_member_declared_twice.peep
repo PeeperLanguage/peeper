@@ -1,0 +1,42 @@
+// A member declared twice makes its type invalid, whatever its kind: each
+// repeat is reported against the first, the other members are still
+// checked, and the type's uses report nothing more.
+struct Point<T> {
+    x: T, //~ label: first declared here
+    y: Missing, //~ error[T0002]: unknown type `Missing`
+    x: T, //~ error[T0003]: `x` is already declared in this type
+}
+
+struct Pair {
+    a: i32, //~ label: first declared here
+    a: i32, //~ error[T0003]: `a` is already declared in this type
+}
+
+enum Light {
+    Red, //~ label: first declared here
+    //~ label: first declared here
+    Red, //~ error[T0003]: `Red` is already declared in this type
+    Green,
+    Red: i32, //~ error[T0003]: `Red` is already declared in this type
+}
+
+iface Shape {
+    fn area(&self) -> f64, //~ label: first declared here
+    fn area(&self, scale: Unknown) -> f64, //~ error[T0002]: unknown type `Unknown`
+    //~ error[T0003]: `area` is already declared in this type
+}
+
+fn Point<T>::Origin() -> i32 {
+    return 0;
+}
+
+fn main() {
+    let p = Point::<i32>::{ x = 1 };
+    let q = Pair::{ a = 1 };
+    let o: i32 = Point::<i32>::Origin();
+    let l = Light::Green;
+    match l {
+        Light::Red => {}
+    }
+    let s: ?&Shape = none;
+}

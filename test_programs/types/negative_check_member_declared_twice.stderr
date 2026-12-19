@@ -1,0 +1,64 @@
+[T0002]: unknown type `Missing`
+  --> src/main.peep:6:8
+  |
+5 |     x: T, //~ label: first declared here
+6 |     y: Missing, //~ error[T0002]: unknown type `Missing`
+  |        ^^^^^^^
+
+[T0003]: `x` is already declared in this type
+  --> src/main.peep:7:5
+  |
+4 | struct Point<T> {
+5 |     x: T, //~ label: first declared here
+  |     - first declared here
+6 |     y: Missing, //~ error[T0002]: unknown type `Missing`
+7 |     x: T, //~ error[T0003]: `x` is already declared in this type
+  |     ^ declared again here
+
+[T0003]: `a` is already declared in this type
+   --> src/main.peep:12:5
+   |
+10 | struct Pair {
+11 |     a: i32, //~ label: first declared here
+   |     - first declared here
+12 |     a: i32, //~ error[T0003]: `a` is already declared in this type
+   |     ^ declared again here
+
+[T0003]: `Red` is already declared in this type
+   --> src/main.peep:18:5
+   |
+15 | enum Light {
+16 |     Red, //~ label: first declared here
+   |     --- first declared here
+17 |     //~ label: first declared here
+18 |     Red, //~ error[T0003]: `Red` is already declared in this type
+   |     ^^^ declared again here
+
+[T0003]: `Red` is already declared in this type
+   --> src/main.peep:20:5
+   |
+15 | enum Light {
+16 |     Red, //~ label: first declared here
+   |     --- first declared here
+...
+19 |     Green,
+20 |     Red: i32, //~ error[T0003]: `Red` is already declared in this type
+   |     ^^^ declared again here
+
+[T0003]: `area` is already declared in this type
+   --> src/main.peep:25:8
+   |
+23 | iface Shape {
+24 |     fn area(&self) -> f64, //~ label: first declared here
+   |        ---- first declared here
+25 |     fn area(&self, scale: Unknown) -> f64, //~ error[T0002]: unknown type `Unknown`
+   |        ^^^^ declared again here
+
+[T0002]: unknown type `Unknown`
+   --> src/main.peep:25:27
+   |
+24 |     fn area(&self) -> f64, //~ label: first declared here
+25 |     fn area(&self, scale: Unknown) -> f64, //~ error[T0002]: unknown type `Unknown`
+   |                           ^^^^^^^
+
+Compilation failed with 7 error(s)

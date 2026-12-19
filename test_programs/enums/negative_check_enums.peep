@@ -8,7 +8,7 @@ enum Shape {
 // No path names the second `A`, so the enum is not used further.
 enum Twice {
     A,
-    A, //~ error[T0003]: `A` is already declared in this enum
+    A, //~ error[T0003]: `A` is already declared in this type
 }
 
 enum Other { Leaf }

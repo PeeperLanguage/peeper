@@ -8,10 +8,8 @@
 use crate::base::builder;
 use arena::Id;
 use arena::List;
-use diagnostics::Diagnostic;
 use ids::ConstArguments;
 use ids::DefId;
-use model::editor_facts;
 use model::layout;
 use model::semantic_types;
 use model::thir;
@@ -44,32 +42,11 @@ pub(crate) fn declare_enum_type(
     let named = checker.declared_name(definition);
     checker.tables.types.undefine(named);
     let tree = &checker.module().ast;
-    let name_of = |variant: Id<ast::Variant>| tree.children.variants[variant].name;
     let mut payloads = Vec::with_capacity(variants.len());
     let mut invalid = false;
     for (index, variant) in tree.children.lists.items(variants).enumerate() {
-        let ast::Variant { name, payload } = tree.children.variants[variant];
-        let member = editor_facts::FactKind::Member {
-            owner: definition,
-            place: index as u32,
-        };
-        checker.record(name.span, member);
-        let text = name.text(&tree.file);
-        // An enum has few cases, so the ones before are searched.
-        let mut before = tree.children.lists.items(variants).take(index).map(name_of);
-        if let Some(first) = before.find(|first| first.text(&tree.file) == text) {
-            let diagnostic = Diagnostic::redeclared(
-                checker.current_declaration(),
-                text,
-                "enum",
-                name.span,
-                first.span,
-            );
-            checker.report(diagnostic);
-            // No path names the second, so no `match` could cover it.
-            invalid = true;
-        }
-        let Some(payload) = payload else {
+        invalid |= !checker.declare_member(definition, index);
+        let Some(payload) = tree.children.variants[variant].payload else {
             payloads.push(None);
             continue;
         };
@@ -434,7 +411,7 @@ mod tests {
         let enum_text = "enum E { A, B: i32, A }\nfn f(e: E) { match e { E::A => {} } }";
         assert_eq!(
             messages(enum_text),
-            ["`A` is already declared in this enum"]
+            ["`A` is already declared in this type"]
         );
         let text = "enum E { A, B: i32 }
         enum F { X }

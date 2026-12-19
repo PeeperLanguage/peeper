@@ -48,27 +48,10 @@ pub(crate) fn declare_struct_type(
     checker.tables.types.undefine(named);
     let tree = &checker.module().ast;
     let mut field_types = Vec::with_capacity(fields.len());
-    let name_of = |field: Id<ast::Field>| tree.children.fields[field].name;
+    let mut invalid = false;
     for (index, field) in tree.children.lists.items(fields).enumerate() {
-        let ast::Field { name, ty } = tree.children.fields[field];
-        let member = editor_facts::FactKind::Member {
-            owner: definition,
-            place: index as u32,
-        };
-        checker.record(name.span, member);
-        let text = name.text(&tree.file);
-        // A struct has few fields, so the ones before are searched.
-        let mut before = tree.children.lists.items(fields).take(index).map(name_of);
-        if let Some(first) = before.find(|first| first.text(&tree.file) == text) {
-            let diagnostic = Diagnostic::redeclared(
-                checker.current_declaration(),
-                text,
-                "struct",
-                name.span,
-                first.span,
-            );
-            checker.report(diagnostic);
-        }
+        invalid |= !checker.declare_member(definition, index);
+        let ty = tree.children.fields[field].ty;
         // A struct held by value is checked here: one that holds
         // itself, however deep, is a cycle, as is one a reference
         // field reaches: a reference's target is a complete type.
@@ -77,7 +60,7 @@ pub(crate) fn declare_struct_type(
     }
     // Invalid when a field is, as an array is when its element
     // is, so no later phase lays out a field it cannot.
-    if field_types.contains(&semantic_types::TypeId::INVALID) {
+    if invalid || field_types.contains(&semantic_types::TypeId::INVALID) {
         return semantic_types::TypeId::INVALID;
     }
     if checker.tables.types.is_open(named) {

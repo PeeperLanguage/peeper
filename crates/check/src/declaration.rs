@@ -116,6 +116,38 @@ impl Checker<'_, '_> {
         })
     }
 
+    /// Records the member at `place` of the type declaration `definition`
+    /// for the editor, and reports it when a member before it has its name.
+    /// `false` for a repeated name: no path, literal or `match` could tell
+    /// the two apart, so the declaration is invalid. Its members are still
+    /// checked, for their own errors.
+    pub(crate) fn declare_member(&mut self, definition: DefId, place: usize) -> bool {
+        let modules = self.modules;
+        let members = model::program::entry(modules, definition).members();
+        let name = members[place];
+        let member = FactKind::Member {
+            owner: definition,
+            place: place as u32,
+        };
+        self.record(name.span, member);
+        let file = &modules[definition.module.index()].ast.file;
+        let text = name.text(file);
+        // A name missing after a syntax error repeats nothing.
+        let mut before = members[..place].iter();
+        let Some(first) = before.find(|first| !text.is_empty() && first.text(file) == text) else {
+            return true;
+        };
+        let diagnostic = Diagnostic::redeclared(
+            self.current_declaration(),
+            text,
+            "type",
+            name.span,
+            first.span,
+        );
+        self.report(diagnostic);
+        false
+    }
+
     /// The type the module's type declaration `definition`, written
     /// `written`, declares, by the concept its written type belongs to.
     #[deny(
