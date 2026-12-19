@@ -205,21 +205,23 @@ impl Parser {
         arguments
     }
 
-    /// Reads the `>` closing type arguments. The lexer reads `>>` as one token;
-    /// in `Box<Box<T>>` it closes two lists, so its first `>` is read here and
-    /// the token, owned by the parser, is cut down to the second.
+    /// Reads the `>` closing type arguments. The lexer reads `>>` and `>=`
+    /// as one token each; in `Box<Box<T>>` or `S<i32>=x` the first `>` closes
+    /// the list, so it is read here and the token, owned by the parser, is
+    /// cut down to what follows it.
     pub(crate) fn close_angle(&mut self, open: Token) {
         let t = self.tok();
-        if t.kind == TokenKind::ShiftRight {
-            self.last_end = t.span.start + 1;
-            let current = self.current();
-            self.tokens[current] = Token {
-                kind: TokenKind::Greater,
-                span: Span::new(t.span.start as usize + 1, t.span.end as usize),
-            };
-            return;
-        }
-        self.close(TokenKind::Greater, open);
+        let rest = match t.kind {
+            TokenKind::ShiftRight => TokenKind::Greater,
+            TokenKind::GreaterEqual => TokenKind::Assign,
+            _ => return self.close(TokenKind::Greater, open),
+        };
+        self.last_end = t.span.start + 1;
+        let current = self.current();
+        self.tokens[current] = Token {
+            kind: rest,
+            span: Span::new(t.span.start as usize + 1, t.span.end as usize),
+        };
     }
 
     /// Reads `fn(name: T, U) -> R in name`; parameter names are optional.

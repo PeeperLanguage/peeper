@@ -3432,11 +3432,16 @@ fn a_grouped_tuple_is_the_tuple() {
     }
 }
 
-/// `>=` after type arguments is `>` then `=`.
+/// `>=` or `>>` after type arguments closes them, however deep.
 #[test]
-#[ignore = "known bug: `>=` after type arguments does not close them"]
 fn type_arguments_close_before_an_equals_sign() {
-    let text = "struct S<T> { x: T, }\nfn f(x: S<i32>) { let y: S<i32>=x; }\nfn main() {}";
+    let text = "struct S<T> { x: T, }\n\
+                fn f(a: S<i32>, b: S<S<i32>>, c: S<S<S<i32>>>) {\n\
+                let x: S<i32>=a;\n\
+                let y: S<S<i32>>=b;\n\
+                let z: S<S<S<i32>>>=c;\n\
+                }\n\
+                fn main() {}";
     assert_eq!(messages_of(text), Vec::<String>::new());
 }
 
