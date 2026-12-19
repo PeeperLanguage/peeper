@@ -32,6 +32,7 @@ clean.md
 test_local
 .*/
 !.gitignore
+!.cargo/
 !.github/
 !.github/workflows/
 !.github/workflows/*.yml

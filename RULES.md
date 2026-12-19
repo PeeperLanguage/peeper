@@ -246,7 +246,7 @@ Minimum validation before reporting a change:
 - the focused tests of the crates and test programs it touches;
 - a source fixture for language/runtime changes, under each affected target (`target = "i686-linux"`).
 
-`bash scripts/check.sh` is what CI runs on every pull request: format, clippy, all tests, the bundle, the browser build, and `git diff --check`. Run it locally when the owner asks.
+`cargo dev ci` is what CI runs on every pull request: format, clippy, all tests, the bundle, the browser build, and `git diff --check`. Run it locally when the owner asks. `cargo dev changed` runs only the checks the uncommitted files need.
 
 Do not claim validation passed unless command ran and passed. Do not make tests pass by deleting meaningful checks.
 

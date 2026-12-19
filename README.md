@@ -206,7 +206,8 @@ installed (Fedora: `glibc-devel.i686`).
 ## Development
 
 ```bash
-bash scripts/check.sh
+cargo dev changed  # the checks a change needs
+cargo dev ci       # every check, as CI runs them
 ```
 
 Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before proposing a change. Mandatory engineering requirements live in [`RULES.md`](RULES.md); Rust and compiler design guidance live in [`rust-style.md`](rust-style.md) and [`COMPILER_GUIDELINES.md`](COMPILER_GUIDELINES.md).

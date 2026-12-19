@@ -169,6 +169,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dev"
+version = "0.3.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "diagnostics"
 version = "0.3.1"
 dependencies = [

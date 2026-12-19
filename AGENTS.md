@@ -216,7 +216,7 @@ Immediately after edits and before any stop, pause, or final response:
 8. Confirm diagnostics, validation, mutation, caching, logging, and invariant checks were preserved, moved, or intentionally removed.
 9. Try to break the change: for each new branch, check, or message, run an input that mixes a good case with a bad one, not only the simple case.
 10. Prove each new test can fail: put the bug back, watch the test fail, restore the fix. Read a test as production code: no `?`, early return, or skip condition may let it pass without checking.
-11. Run the focused tests the change touches and read every failure they print. Do not filter a test run's output. Run `bash scripts/check.sh` only when the owner asks; CI runs it on every pull request.
+11. Run the focused tests the change touches and read every failure they print. Do not filter a test run's output. Run `cargo dev ci` only when the owner asks; CI runs it on every pull request.
 12. Report rule-audit result explicitly, and say which of steps 9 and 10 were not done.
 
 Do not stop at "step done" until this audit passes for touched files. Review fixes are new code: run this gate again after them.

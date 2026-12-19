@@ -1,0 +1,3 @@
+[alias]
+# `cargo dev <command>`: crates/tools/dev, built when it changed.
+dev = "run --quiet --package dev --"

@@ -18,7 +18,7 @@ and inside a phase one list, one dispatch and one file per concept.
    `#[deny(clippy::wildcard_enum_match_arm,
    clippy::match_wildcard_for_single_variants)]`, so a `_ =>` added to it
    later fails clippy. A concept file must be named by a `mod` line;
-   `scripts/check.sh` fails on a source file no `mod` names, which Rust
+   `cargo dev lint` fails on a source file no `mod` names, which Rust
    would skip without a word.
 3. **One file per concept, same name in every phase.** Pipes are
    `parser/src/concepts/pipes.rs` and `check/src/concepts/pipes.rs`; to

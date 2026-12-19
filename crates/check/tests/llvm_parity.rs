@@ -14,7 +14,7 @@
 //! `saturating_cast`).
 //!
 //! Runs the `lli` of build/toolchains/native, which scripts/setup.sh puts
-//! there: `cargo test -p check --test llvm_parity -- --ignored`; scripts/check.sh runs it. The CI pack has it; an installed
+//! there: `cargo test -p check --test llvm_parity -- --ignored`; `cargo dev ci` runs it. The CI pack has it; an installed
 //! LLVM that setup.sh links in must have it too.
 
 use std::fmt::Write;

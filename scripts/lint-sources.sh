@@ -1,33 +1,9 @@
 #!/usr/bin/env bash
-# All CI checks, here and in CI, which runs this. It goes on past a failure, so
-# one run shows all of them. A step prints one line; a failed step also prints
-# all it wrote. Exits with 1 when any step failed.
+# Source checks the compiler cannot make; `cargo dev lint` runs this. Prints
+# each problem and exits with 1 when there is one.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-failed=0
-
-check() {
-    local name=$1
-    shift
-    local output
-    if output=$("$@" 2>&1); then
-        echo "ok      $name"
-    else
-        echo "FAILED  $name"
-        printf '%s\n' "$output"
-        failed=1
-    fi
-}
-
-check "format" cargo fmt --check
-check "clippy" cargo clippy --workspace --all-targets -- -D warnings
-# The runtime is no workspace crate, so the two above do not see it. Its
-# root file, edition and panic flag copy `source` and `flags` in
-# runtime/runtime.toml; change them together.
-check "runtime format" rustfmt --edition 2024 --check runtime/peeper_rt.rs
-check "runtime clippy" clippy-driver --edition=2024 -Cpanic=abort --crate-type=staticlib \
-    --emit=metadata --out-dir target/runtime-clippy -D warnings runtime/peeper_rt.rs
 # The checker reads a module's tree only in that module's context, which
 # `Checker::declaration` asserts; it reads another module by its entries.
 # Outside tests it neither reads a declaration around that assert nor takes
@@ -47,7 +23,6 @@ foreign_tree_reads() {
     done
     return $found
 }
-check "the checker reads trees in their own module" foreign_tree_reads
 # Rust skips a source file no `mod` line names, so a concept file left out
 # of its crate's list builds clean and does nothing.
 unlisted_files() {
@@ -66,24 +41,7 @@ unlisted_files() {
     done
     return $found
 }
-check "every source file in a module" unlisted_files
-check "tests" cargo test --workspace --no-fail-fast
-check "bundle" bash scripts/build.sh
-check "test programs on the bundle" env PEEPER="$PWD/build/bin/peeper" \
-    cargo test -p peeper --test test_programs
-# Nothing else reads the examples, so a language change would leave them stale.
-check "examples" bash -c '
-    for example in examples/*.peep examples/modules; do
-        build/bin/peeper check "$example" || exit 1
-    done'
-if [ "$(uname -s)" = Linux ]; then
-    # shortcut: run on Linux only, where its `lli` (calling printf from the
-    # JIT) was tried; move it out of this block once CI shows it on the others.
-    check "llvm parity" cargo test -p check --test llvm_parity -- --ignored
-    check "browser build" cargo build -p browser --profile wasm --target wasm32-wasip1
-    check "browser smoke" node crates/driver/browser/smoke.mjs \
-        target/wasm32-wasip1/wasm/browser.wasm
-fi
-check "whitespace" git diff --check
-
+failed=0
+foreign_tree_reads || failed=1
+unlisted_files || failed=1
 exit $failed

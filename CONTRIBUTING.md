@@ -69,12 +69,21 @@ For a change that touches compiler flow or semantic model, inspect current imple
 
 ## Tests and fixtures
 
-Run focused package tests while developing. Before requesting merge, run what
-CI runs:
+While developing, run the checks your change needs, or a part of them:
 
 ```bash
-bash scripts/check.sh
+cargo dev changed            # the checks the files not yet committed need
+cargo dev test lower         # the tests of a crate and of every crate using it
+cargo dev programs constants # some test programs; --bless rewrites their expected files
 ```
+
+Before requesting merge, run what CI runs:
+
+```bash
+cargo dev ci
+```
+
+`cargo dev` lists every command.
 
 On Linux it also builds the browser checker and runs it in Node, which needs
 `rustup target add wasm32-wasip1` once.

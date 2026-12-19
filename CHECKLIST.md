@@ -82,7 +82,7 @@ mistake agents keep making. The full rules are in [RULES.md](./RULES.md)
       `bash scripts/build.sh` and run with `build/bin/peeper`.
 - [ ] I ran the focused tests for what changed, and `peeper lsp` over the
       touched fixtures when editor paths changed. The full
-      `scripts/check.sh` runs only when the owner asks.
+      `cargo dev ci` runs only when the owner asks.
 - [ ] I went through this section again after every review fix.
 - [ ] My report says what I did not check.
 

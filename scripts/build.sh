@@ -18,7 +18,7 @@ if [ ! -x "build/toolchains/native/bin/clang$exe" ]; then
     exit 1
 fi
 
-cargo build --release
+cargo build --release --package peeper
 # The runtimes first: a failed build keeps the one there (`runtime::build`),
 # and stops this script before the compiler and libraries are replaced.
 cargo run --release --quiet -p llvm --bin build-runtime -- build

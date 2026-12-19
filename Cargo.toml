@@ -76,6 +76,12 @@ semicolon_if_nothing_returned = "warn"
 single_match_else = "warn"
 uninlined_format_args = "warn"
 
+# Tests push deep and large programs through the compiler: optimized, the
+# slowest three ran 270 s down to 44 s. Debug assertions and overflow checks
+# stay on, as in `dev`, which stays unoptimized for debuggers.
+[profile.test]
+opt-level = 1
+
 [profile.release]
 # The phases are separate crates that call each other often;
 # this lets those calls be inlined (one compile ran 3% fewer instructions).

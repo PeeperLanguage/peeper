@@ -1,0 +1,13 @@
+[package]
+name = "dev"
+description = "`cargo dev`: runs this repository's checks, all of them as CI does or only those a change needs"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

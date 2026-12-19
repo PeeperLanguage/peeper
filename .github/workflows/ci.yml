@@ -60,4 +60,4 @@ jobs:
         run: bash scripts/setup.sh
       - if: runner.os == 'Windows'
         run: pwsh scripts/setup.ps1
-      - run: bash scripts/check.sh
+      - run: cargo dev ci

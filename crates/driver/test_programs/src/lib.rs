@@ -137,11 +137,12 @@ pub fn all() -> Vec<TestProgram> {
         }
     }
     programs.sort_by(|a, b| a.path.cmp(&b.path));
-    // A name is a package's, which imports name and a project is made under.
+    // A name is a package's, which imports name and a project is made under:
+    // in a folder, which on some systems ignores case.
     let mut names = HashSet::new();
     for program in &programs {
         assert!(
-            names.insert(&program.name),
+            names.insert(program.name.to_lowercase()),
             "two test programs are named {}",
             program.name
         );
