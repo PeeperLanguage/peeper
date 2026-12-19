@@ -196,13 +196,19 @@ impl Tables {
 }
 
 impl Checker<'_, '_> {
-    /// Records that the result being built read the declaration `definition`.
-    pub(crate) fn read_declaration(&mut self, definition: DefId) {
-        let own = DeclarationCopy {
-            definition,
-            arguments: ConstArguments::NONE,
-        };
-        self.tables.read(Read::Declaration(own));
+    /// Records that the result being built read `copy`, made or not; one
+    /// given open arguments, which no copy is made for, reads its
+    /// declaration.
+    pub(crate) fn read_declaration(&mut self, copy: DeclarationCopy) {
+        if self.tables.types.arguments_open(copy.arguments) {
+            let own = DeclarationCopy {
+                arguments: ConstArguments::NONE,
+                ..copy
+            };
+            self.tables.read_copy(own);
+        } else {
+            self.tables.read_copy(copy);
+        }
     }
 
     /// Records that the result being built looked up `name` of `owner` in
@@ -307,15 +313,20 @@ impl Checker<'_, '_> {
                 {
                     continue;
                 }
-                if let Read::Declaration(copy) = *read
-                    && !self.tables.is_settled(Checking::Declaration(copy))
-                {
-                    // Settling makes no copy: a reader of one not made yet
-                    // is checked again, and makes it if it still uses it.
-                    if copy.arguments != ConstArguments::NONE {
+                if let Read::Declaration(copy) = *read {
+                    // A use of a copy with an error reports what it finds
+                    // anew, as the copy is made again (`use_copy`).
+                    if self.tables.checked_copy_type(copy) == Some(TypeId::INVALID) {
                         return false;
                     }
-                    self.check_declaration(copy.definition);
+                    // Settling makes no copy: one not made yet has a face
+                    // without its type, which holds only for a reader that
+                    // read it unmade, and so used nothing of it.
+                    if copy.arguments == ConstArguments::NONE
+                        && !self.tables.is_settled(Checking::Declaration(copy))
+                    {
+                        self.check_declaration(copy.definition);
+                    }
                 }
                 if self.fingerprint(read) != fingerprint {
                     return false;
@@ -335,8 +346,7 @@ impl Checker<'_, '_> {
             && copy.arguments != ConstArguments::NONE
         {
             let compiling = self.tables.compiling;
-            self.tables
-                .reuse_copy(copy, previous.copies[&copy], compiling);
+            self.tables.reuse_copy(copy, compiling);
         }
         let kept = &previous.results[&result];
         let shifts: Vec<(DefId, i64)> = (kept.places.iter())
@@ -473,15 +483,7 @@ impl Checker<'_, '_> {
     /// A hash of what `read` reads now.
     fn fingerprint(&self, read: &Read) -> u64 {
         match read {
-            Read::Declaration(copy) => {
-                let mut hasher = DefaultHasher::new();
-                self.face(copy.definition).hash(&mut hasher);
-                // A copy's own face is its type, in the table results are kept with.
-                (self.tables.copies.get(copy))
-                    .map(|copied| copied.ty)
-                    .hash(&mut hasher);
-                hasher.finish()
-            }
+            Read::Declaration(copy) => self.face(*copy),
             Read::Loans(copy) => self.demands.loans_fingerprint(copy.definition),
             Read::Body(definition) => self.text_fingerprint(*definition),
             Read::Found(module, owner, definition) => {
@@ -548,14 +550,15 @@ impl Checker<'_, '_> {
         hasher.finish()
     }
 
-    /// A hash of what a reader of the declaration `definition` sees of it:
+    /// A hash of what a reader of the declaration or copy `copy` sees of it:
     /// its slot, its entry, its checked type, value or members, or that it
     /// is gone. A reader keeps declarations by their slots (a `DefId` in a
     /// type). A type is fed by its id: results are reused only with the type
     /// table they were made in, where an id is one type. A declared type's
     /// id is its declaration, not what it holds, which its own face covers.
     /// A function's loans are its body's (`Read::Loans`).
-    fn face(&self, definition: DefId) -> u64 {
+    fn face(&self, copy: DeclarationCopy) -> u64 {
+        let definition = copy.definition;
         let module = &self.modules[definition.module.index()];
         let mut hasher = DefaultHasher::new();
         let Some(entry) = module.declarations.get(definition.index) else {
@@ -564,7 +567,12 @@ impl Checker<'_, '_> {
         let file = &module.ast.file;
         definition.index.hash(&mut hasher);
         entry.hash_text(file, &mut hasher);
-        if let Some(ty) = self.checked_type(definition) {
+        let checked = if copy.arguments == ConstArguments::NONE {
+            self.checked_type(definition)
+        } else {
+            self.tables.checked_copy_type(copy)
+        };
+        if let Some(ty) = checked {
             ty.hash(&mut hasher);
             // A struct's fields and an enum's payloads, with where each is
             // laid out, which a type holding it is laid out from.

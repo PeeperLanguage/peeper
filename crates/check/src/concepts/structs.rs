@@ -11,6 +11,7 @@ use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;
 use diagnostics::suggest::nearest_name;
+use ids::DeclarationCopy;
 use ids::DefId;
 use model::editor_facts;
 
@@ -235,7 +236,11 @@ fn struct_definition(
         let definition = types[ty]
             .definition()
             .expect("a type with fields is declared");
-        builder.checker.read_declaration(definition);
+        let arguments = types[ty].arguments();
+        builder.checker.read_declaration(DeclarationCopy {
+            definition,
+            arguments,
+        });
         return Some(definition);
     }
     if ty != semantic_types::TypeId::INVALID && !types[ty].is_decided_per_copy() {
@@ -337,14 +342,23 @@ fn field_index(
     ty: semantic_types::TypeId,
     name: Ident,
 ) -> Option<(usize, semantic_types::TypeId)> {
-    let (semantic_types::Type::Struct { definition, .. }
-    | semantic_types::Type::Named { definition, .. }) = builder.checker.tables.types[ty]
+    let (semantic_types::Type::Struct {
+        definition,
+        arguments,
+    }
+    | semantic_types::Type::Named {
+        definition,
+        arguments,
+    }) = builder.checker.tables.types[ty]
     else {
         unreachable!("only a struct has fields")
     };
     // A field named on a value whose type was given, not written, as a
     // payload's binding is, reads the struct only here.
-    builder.checker.read_declaration(definition);
+    builder.checker.read_declaration(DeclarationCopy {
+        definition,
+        arguments,
+    });
     let file = &builder.checker.module().ast.file;
     let text = name.text(file);
     let modules = builder.checker.modules;
@@ -364,12 +378,11 @@ fn field_index(
         place: index as u32,
     };
     builder.checker.record(name.span, member);
-    let parts =
-        if let semantic_types::Type::Named { arguments, .. } = builder.checker.tables.types[ty] {
-            (builder.checker).part_types_given(definition, arguments, name.span)
-        } else {
-            let types = &builder.checker.tables.types;
-            types.declared_part_types(&types[ty])
-        };
+    let parts = if let semantic_types::Type::Named { .. } = builder.checker.tables.types[ty] {
+        (builder.checker).part_types_given(definition, arguments, name.span)
+    } else {
+        let types = &builder.checker.tables.types;
+        types.declared_part_types(&types[ty])
+    };
     Some((index, parts[index].expect("a field has a type")))
 }

@@ -1544,10 +1544,83 @@ fn a_struct_restored_after_a_failure_lays_out_what_holds_it() {
     ]);
 }
 
+/// Each program of `steps`, compiled in turn with what the one before
+/// kept, reports what a fresh compile of it does; their messages.
+fn messages_kept_as_fresh(steps: &[&[(&str, &str)]]) -> Vec<Vec<String>> {
+    let mut results = Results::reusable();
+    let mut all = Vec::new();
+    for files in steps {
+        (results, _) = recompile(files, results);
+        let (fresh, _) = recompile(files, Results::reusable());
+        let program = load(files);
+        let expected = messages(&program, &fresh);
+        assert_eq!(messages(&program, &results), expected, "{files:?}");
+        all.push(expected);
+    }
+    all
+}
+
+/// A copy's layout reaches what holds it, through a struct and an array:
+/// `B`'s field made a reference gives `W<i32>` a loan, which a raw pointer
+/// to `C` may not hold and 4097 of which no array may.
+#[test]
+fn a_copy_layout_edit_reaches_what_holds_it() {
+    let lib = |x: &str| {
+        format!(
+            "struct B<T> {{ x: {x}, y: T }}\ntype BI = B<i32>;\nstruct W<T> {{ b: BI, y: T }}\ntype WI = W<i32>;"
+        )
+    };
+    let (plain, loan) = (lib("i64"), lib("&i32"));
+    let main = "import \"app:lib\";\nstruct C { w: lib::W<i32> }\nstruct Many { w: [4097]lib::W<i32> }\nfn Closed(mut c: C) {\n    let p = @c;\n}\nfn main() {}";
+    let steps: [&[(&str, &str)]; 3] = [
+        &[("app:lib", &plain), ("app:main", main)],
+        &[("app:lib", &loan), ("app:main", main)],
+        &[("app:lib", &plain), ("app:main", main)],
+    ];
+    let found = messages_kept_as_fresh(&steps);
+    assert!(found[0].is_empty(), "{:?}", found[0]);
+    assert_eq!(found[1].len(), 2, "{:?}", found[1]);
+    assert!(found[2].is_empty(), "{:?}", found[2]);
+}
+
+/// The layout of what a function copy returns reaches each caller: the
+/// enum `E<i32>` gains a loan when `X` becomes a reference.
+#[test]
+fn a_returned_copy_layout_edit_reaches_each_caller() {
+    let program = |x: &str| {
+        format!(
+            "type X = {x};\nenum E<T> {{ One: T, Other: X }}\nfn Make<T>(v: T) -> E<T> {{\n    return E::<T>::One::(v);\n}}\nfn A() {{\n    let mut e = Make::<i32>(1);\n    let p = @e;\n}}\nfn B() {{\n    let mut e = Make::<i32>(2);\n    let p = @e;\n}}\nfn main() {{}}"
+        )
+    };
+    let (plain, loan) = (program("i64"), program("&i32"));
+    let steps: [&[(&str, &str)]; 3] = [
+        &[("app:main", &plain)],
+        &[("app:main", &loan)],
+        &[("app:main", &plain)],
+    ];
+    let found = messages_kept_as_fresh(&steps);
+    assert!(found[0].is_empty(), "{:?}", found[0]);
+    assert_eq!(found[1].len(), 2, "{:?}", found[1]);
+    assert!(found[2].is_empty(), "{:?}", found[2]);
+}
+
+/// An open use's field type read from a cache still reads the alias in it.
+#[test]
+#[ignore = "known bug: an open use's cached parts record no reads (step 16.4)"]
+fn an_alias_edit_reaches_an_open_field_read() {
+    let program = |x: &str| {
+        format!(
+            "type X = {x};\nstruct B<T> {{ x: [1]X, y: T }}\nfn Read<U>(b: B<U>) -> i32 {{\n    return b.x[0];\n}}\nfn main() {{}}"
+        )
+    };
+    let (first, edited) = (program("i32"), program("u32"));
+    let found = messages_kept_as_fresh(&[&[("app:main", &first)], &[("app:main", &edited)]]);
+    assert_eq!(found[1], ["mismatched types: expected `i32`, found `u32`"]);
+}
+
 /// An edit of a generic struct's field reaches a reader of one of its
 /// copies, as an edit of a struct's field does.
 #[test]
-#[ignore = "known bug: a copy's parts are not in what its readers read"]
 fn a_generic_struct_field_edit_reaches_readers_of_its_copy() {
     let main = (
         "app:main",
@@ -1555,13 +1628,95 @@ fn a_generic_struct_field_edit_reaches_readers_of_its_copy() {
     );
     let start = ("app:utils", "struct B<T> { x: i32, y: T }");
     let edited = ("app:utils", "struct B<T> { x: u32, y: T }");
-    let (first, _) = recompile(&[start, main], Results::reusable());
-    let (second, _) = recompile(&[edited, main], first);
-    let program = load(&[edited, main]);
-    assert_eq!(
-        messages(&program, &second),
-        ["mismatched types: expected `i32`, found `u32`"]
-    );
+    let found = messages_kept_as_fresh(&[&[start, main], &[edited, main], &[start, main]]);
+    assert!(found[0].is_empty(), "{:?}", found[0]);
+    assert_eq!(found[1], ["mismatched types: expected `i32`, found `u32`"]);
+    assert!(found[2].is_empty(), "{:?}", found[2]);
+}
+
+/// A copy named only behind a pointer before it is made is read again once
+/// a call's result is laid out from it.
+#[test]
+fn a_copy_named_before_it_is_made_is_read_when_used() {
+    let lib = |x: &str, prime: &str| {
+        format!(
+            "type X = {x};\nenum E<T> {{ One: T, Other: X }}\nfn Make<T>(v: T) -> E<T> {{\n    return E::<T>::One::(v);\n}}\nfn Prime() {{\n{prime}}}"
+        )
+    };
+    let main = "import \"app:lib\";\nfn A(p: *lib::E<i32>) {\n    let mut e = lib::Make::<i32>(1);\n    let q = @e;\n}\nfn main() {}";
+    let (plain, loan) = (lib("i64", ""), lib("&i32", "    let m = Make::<i32>(2);\n"));
+    let found = messages_kept_as_fresh(&[
+        &[("app:lib", &plain), ("app:main", main)],
+        &[("app:lib", &loan), ("app:main", main)],
+        &[("app:lib", &plain), ("app:main", main)],
+    ]);
+    assert!(found[0].is_empty(), "{:?}", found[0]);
+    assert_eq!(found[1].len(), 1, "{:?}", found[1]);
+    assert!(found[2].is_empty(), "{:?}", found[2]);
+}
+
+/// A payload a pattern binds reads its type: swapping what two payload
+/// structs hold keeps the enum's layout but not theirs.
+#[test]
+fn a_payload_type_edit_reaches_its_binding() {
+    let lib = |a: &str, b: &str| {
+        format!(
+            "struct A {{ x: {a} }}\nstruct B {{ x: {b} }}\nenum E<T> {{ One: A, Two: B, Other: T }}\ntype EI = E<i32>;"
+        )
+    };
+    let main = "import \"app:lib\";\nfn f() {\n    let e = lib::E::<i32>::Other::(0);\n    match e {\n        lib::E::<i32>::One::(v) => {\n            let mut w = v;\n            let p = @w;\n        }\n        _ => {}\n    }\n}\nfn main() {}";
+    let (plain, loan) = (lib("i64", "&i32"), lib("&i32", "i64"));
+    let found = messages_kept_as_fresh(&[
+        &[("app:lib", &plain), ("app:main", main)],
+        &[("app:lib", &loan), ("app:main", main)],
+        &[("app:lib", &plain), ("app:main", main)],
+    ]);
+    assert!(found[0].is_empty(), "{:?}", found[0]);
+    assert_eq!(found[1].len(), 1, "{:?}", found[1]);
+    assert!(found[2].is_empty(), "{:?}", found[2]);
+}
+
+/// A signature worked out for a generic caller, kept for the next call,
+/// reads on that call what it read on the first.
+#[test]
+fn a_cached_signature_reads_its_types() {
+    let program = |x: &str| {
+        format!(
+            "type X = {x};\nenum E<T> {{ One: T, Other: X }}\nfn Make<T>(v: T) -> E<T> {{\n    return E::<T>::One::(v);\n}}\nfn A<U>() {{\n    let mut e = Make::<i32>(1);\n    let p = @e;\n}}\nfn B<U>() {{\n    let mut e = Make::<i32>(2);\n    let p = @e;\n}}\nfn main() {{}}"
+        )
+    };
+    let (plain, loan) = (program("i64"), program("&i32"));
+    let found = messages_kept_as_fresh(&[
+        &[("app:main", &plain)],
+        &[("app:main", &loan)],
+        &[("app:main", &plain)],
+    ]);
+    assert!(found[0].is_empty(), "{:?}", found[0]);
+    assert_eq!(found[1].len(), 2, "{:?}", found[1]);
+    assert!(found[2].is_empty(), "{:?}", found[2]);
+}
+
+/// A signature kept for a generic caller adds no read a recompile without
+/// an edit would find changed: the `where` error stays one, at its call.
+#[test]
+fn a_cached_signature_keeps_an_unchanged_compile_unchanged() {
+    let program = "fn No(const T: type) -> bool {\n    return false;\n}\nfn F<T>(x: T)\nwhere\n    T: No\n{}\nfn A<U>() {\n    F::<bool>(true);\n}\nfn Z() {\n    F::<bool>(true);\n}\nfn B<U>() {\n    F::<bool>(false);\n}\nfn main() {}";
+    let found = messages_kept_as_fresh(&[&[("app:main", program)], &[("app:main", program)]]);
+    assert_eq!(found[1], ["`T: No` is false for `F<bool>`"]);
+}
+
+/// Each use of a copy with a false `where` reports it with the
+/// constraint's current text.
+#[test]
+fn a_false_constraint_edit_reaches_each_use() {
+    let program = |bound: &str| {
+        format!(
+            "fn NoA(const T: type) -> bool {{\n    return false;\n}}\nfn NoB(const T: type) -> bool {{\n    return false;\n}}\nfn F<T>(x: T)\nwhere\n    T: {bound}\n{{}}\nfn A() {{\n    F::<bool>(true);\n}}\nfn B() {{\n    F::<bool>(false);\n}}\nfn main() {{}}"
+        )
+    };
+    let (first, edited) = (program("NoA"), program("NoB"));
+    let found = messages_kept_as_fresh(&[&[("app:main", &first)], &[("app:main", &edited)]]);
+    assert_eq!(found[1], ["`T: NoB` is false for `F<bool>`"; 2]);
 }
 
 /// A `match` over an imported enum is checked again when a case is added,

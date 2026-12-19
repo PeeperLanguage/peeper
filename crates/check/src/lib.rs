@@ -114,8 +114,7 @@ pub trait Demands<'p> {
 }
 
 /// What one module's check works out on its way, by type and by copy, not
-/// kept for the next compile. Each module makes the copies it uses, so it
-/// records what they read and reports what they find.
+/// kept for the next compile.
 #[derive(Default)]
 struct TableWork {
     interface_conformance: FxHashMap<(TypeId, TypeId), conformance::Conformance>,
@@ -186,8 +185,9 @@ pub struct ModuleChecks {
     /// Each use of a copy by a result of the module: gathering labels a
     /// copy's findings at its first use in program order.
     pub uses: Vec<Use>,
-    /// Each copy whose results the module keeps, with its type: the module
-    /// that made it first (`Copied::kept_in`).
+    /// Each copy whose results the module keeps, with the type its check
+    /// found, once that check ends: the module that made it first
+    /// (`Copied::kept_in`).
     copies: FxHashMap<DeclarationCopy, TypeId>,
 }
 
@@ -320,6 +320,14 @@ impl Tables {
         (self.copies.get(&copy))
             .expect("a copy's result is asked for once the copy is made")
             .kept_in
+    }
+
+    /// The type `copy`'s check found: a function copy's function type, a
+    /// type copy's type, invalid for one with an error; `None` for a copy
+    /// not made or still being checked.
+    pub(crate) fn checked_copy_type(&self, copy: DeclarationCopy) -> Option<TypeId> {
+        let copied = self.copies.get(&copy)?;
+        (self.module_checks[copied.kept_in.index()].copies.get(&copy)).copied()
     }
 
     /// What the module of the result being built works out on its way, to

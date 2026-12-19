@@ -163,6 +163,9 @@ fn case_of(
     }
     let enum_type = checker.value_type_at(owner, span);
     let payload = payloads_of(checker, enum_type, span)?[place as usize];
+    // Payloads share their place, so the enum's layout does not show what
+    // each one holds: a case named reads its payload's type.
+    checker.read_types(payload);
     Some(Case {
         enum_type,
         place,

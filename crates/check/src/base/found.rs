@@ -161,7 +161,11 @@ impl Checker<'_, '_> {
         on_cycle: T,
         check: fn(&mut Self, DefId) -> T,
     ) -> T {
-        self.read_declaration(definition);
+        let own = DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        };
+        self.read_declaration(own);
         let (module, index) = (definition.module.index(), definition.index as usize);
         if let State::Done(result) = &results(&mut self.tables.module_checks[module].found)[index] {
             let result = result.clone();
@@ -173,10 +177,6 @@ impl Checker<'_, '_> {
             self.report_cycle(start, used_at);
             return on_cycle;
         }
-        let own = DeclarationCopy {
-            definition,
-            arguments: ConstArguments::NONE,
-        };
         self.tables.begin_result(Checking::Declaration(own));
         let arguments = self.own_arguments(definition);
         let frame = Frame {
@@ -225,6 +225,9 @@ impl Checker<'_, '_> {
         let Some(by) = self.tables.building() else {
             return;
         };
+        if !self.tables.records_reads {
+            return;
+        }
         let mut pending: Vec<semantic_types::TypeId> = ty.into_iter().collect();
         while let Some(ty) = pending.pop() {
             let module = self.tables.result_module(by).index();
@@ -232,12 +235,17 @@ impl Checker<'_, '_> {
             if !work.read_types.insert((by, ty)) {
                 continue;
             }
-            let definition = match self.tables.types.written(ty) {
+            let written = self.tables.types.written(ty);
+            let arguments = written.arguments();
+            let definition = match written {
                 &semantic_types::Type::Alias { definition, .. } => Some(definition),
                 written => written.definition(),
             };
             if let Some(definition) = definition {
-                self.read_declaration(definition);
+                self.read_declaration(DeclarationCopy {
+                    definition,
+                    arguments,
+                });
             }
             pending.extend(self.tables.types.reached(ty));
         }

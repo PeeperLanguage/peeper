@@ -304,7 +304,10 @@ impl Checker<'_, '_> {
             };
             return self.copy_type(copy, span);
         }
-        self.read_declaration(definition);
+        self.read_declaration(DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        });
         resolved
     }
 

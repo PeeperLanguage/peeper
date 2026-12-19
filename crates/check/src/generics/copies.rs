@@ -30,9 +30,6 @@ use crate::Use;
 /// How it was reached, its nesting, holds only for a copy made in this
 /// compile: a copy reused from a compile before is not made again.
 pub(crate) struct Copied {
-    /// A function copy's function type, or a type copy's type; `None`
-    /// while it is checked; invalid for one with an error (`copy_type`).
-    pub(crate) ty: Option<semantic_types::TypeId>,
     /// The copies it is made inside, each in the one before, counting
     /// itself: 1 for one a declaration given nothing makes.
     depth: u32,
@@ -79,10 +76,13 @@ impl Checker<'_, '_> {
             return self.copy_type_from_own(copy, own, used_at);
         }
         if let Some(&ty) = self.tables.deferred_signatures.get(&copy) {
+            // What its types reach, which working it out read, for this
+            // caller too.
+            self.read_types(Some(ty));
             return ty;
         }
-        if let Some(&Copied { ty: Some(ty), .. }) = self.tables.copies.get(&copy) {
-            self.use_copy(copy, used_at);
+        if let Some(ty) = self.tables.checked_copy_type(copy) {
+            self.use_copy(copy, ty, used_at);
             return ty;
         }
         if own == semantic_types::TypeId::INVALID {
@@ -147,17 +147,17 @@ impl Checker<'_, '_> {
         if copy.arguments == ConstArguments::NONE || own == semantic_types::TypeId::INVALID {
             return own;
         }
-        if let Some(&Copied { ty, .. }) = self.tables.copies.get(&copy) {
+        if self.tables.copies.contains_key(&copy) {
             // No type yet: asked for again inside its own check, as a
             // `where` or a field can.
-            let Some(ty) = ty else {
+            let Some(ty) = self.tables.checked_copy_type(copy) else {
                 let mut frames = self.tables.stack.iter();
                 let start = (frames.position(|frame| frame.copy() == copy))
                     .expect("a copy without a type is being checked");
                 self.report_cycle(start, used_at);
                 return semantic_types::TypeId::INVALID;
             };
-            self.use_copy(copy, used_at);
+            self.use_copy(copy, ty, used_at);
             return ty;
         }
         let has_body = matches!(
@@ -201,7 +201,6 @@ impl Checker<'_, '_> {
         self.tables.copies.insert(
             copy,
             Copied {
-                ty: None,
                 depth,
                 parent,
                 root,
@@ -240,12 +239,10 @@ impl Checker<'_, '_> {
         let ty =
             source::grow_stack(|| self.in_frame(frame, |checker| check(checker, copy.definition)));
         self.tables.end_result();
-        self.use_copy(copy, used_at);
         // One with an error is kept too: its findings are shown once, at its
         // first use, and another use is not checked again.
-        let copied = (self.tables.copies.get_mut(&copy)).expect("the copy was just made");
-        copied.ty = Some(ty);
         (self.tables.module_checks[kept_in.index()].copies).insert(copy, ty);
+        self.use_copy(copy, ty, used_at);
         if ty == semantic_types::TypeId::INVALID {
             return ty;
         }
@@ -461,12 +458,22 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Records that the result being built uses `copy`, at `used_at` in the
-    /// text of the declaration being checked: it reads the copy's face, and
-    /// the use may be the one gathering labels the copy's findings at. A
-    /// `where` constraint false for the copy is this use's error, at the use.
-    fn use_copy(&mut self, copy: DeclarationCopy, used_at: Span) {
+    /// Records that the result being built uses `copy`, whose checked type
+    /// is `ty`, at `used_at` in the text of the declaration being checked: it
+    /// reads the copy's face, and the use may be the one gathering labels
+    /// the copy's findings at. A `where` constraint false for the copy is
+    /// this use's error, at the use.
+    fn use_copy(&mut self, copy: DeclarationCopy, ty: semantic_types::TypeId, used_at: Span) {
         self.tables.read_copy(copy);
+        // A struct's or enum's face holds its parts and layout; a function's
+        // or interface's holds only the types its signatures name, as a
+        // returned enum the caller lays out, so it reads what they reach.
+        if !matches!(
+            self.tables.types[ty],
+            semantic_types::Type::Struct { .. } | semantic_types::Type::Enum { .. }
+        ) {
+            self.read_types(Some(ty));
+        }
         let Some(by) = self.tables.building() else {
             return; // a copy a compile settles is used by no result
         };
@@ -537,17 +544,11 @@ impl crate::Tables {
         None
     }
 
-    /// Puts `copy`, kept by `module` from a compile before with the type
-    /// `ty`, in this compile's copy table. It is not made again, so it
-    /// starts a chain of its own; its body is reused with its results.
-    pub(crate) fn reuse_copy(
-        &mut self,
-        copy: DeclarationCopy,
-        ty: semantic_types::TypeId,
-        module: ModuleId,
-    ) {
+    /// Puts `copy`, kept by `module` from a compile before, in this
+    /// compile's copy table. It is not made again, so it starts a chain of
+    /// its own; its body is reused with its results.
+    pub(crate) fn reuse_copy(&mut self, copy: DeclarationCopy, module: ModuleId) {
         let copied = Copied {
-            ty: Some(ty),
             depth: 1,
             parent: None,
             root: copy,
