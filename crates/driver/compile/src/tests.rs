@@ -3403,18 +3403,33 @@ fn a_returned_pointer_to_a_local_is_refused_next_to_a_reference() {
     );
 }
 
-/// Parentheses group without changing what they hold.
+/// Parentheses group without changing what they hold, however deep.
 #[test]
-#[ignore = "known bug: the parser loses an outer group around a tuple"]
 fn a_grouped_tuple_is_the_tuple() {
-    assert_eq!(
-        messages_of("fn f() -> (i32, i32) { ((1, 2)) }\nfn main() {}"),
-        messages_of("fn f() -> (i32, i32) { (1, 2) }\nfn main() {}")
-    );
-    assert_eq!(
-        messages_of("fn main() { let x = (1, 2, 3); let ((a, ..., ...)) = x; }"),
-        ["one `...` stands for all the parts left out"]
-    );
+    let hint = "write `return` to make the function result explicit";
+    let no_result = "this function has no result, so its body cannot end in a `(i32, i32)`";
+    for (written, message) in [
+        ("fn f() -> (i32, i32) { (1, 2) }", hint),
+        ("fn f() -> (i32, i32) { ((1, 2)) }", hint),
+        ("fn f() -> (i32, i32) { (((1, 2))) }", hint),
+        ("fn f() { (1, 2) }", no_result),
+        ("fn f() { ((1, 2)) }", no_result),
+    ] {
+        assert_eq!(
+            messages_of(&format!("{written}\nfn main() {{}}")),
+            [message],
+            "{written}"
+        );
+    }
+    for pattern in ["((a, ..., ...))", "(((a, ..., ...)))"] {
+        assert_eq!(
+            messages_of(&format!(
+                "fn main() {{ let x = (1, 2, 3); let {pattern} = x; }}"
+            )),
+            ["one `...` stands for all the parts left out"],
+            "{pattern}"
+        );
+    }
 }
 
 /// `>=` after type arguments is `>` then `=`.

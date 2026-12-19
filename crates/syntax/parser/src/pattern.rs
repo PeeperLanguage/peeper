@@ -78,9 +78,10 @@ impl Parser {
         item: fn(&mut Self) -> Id<Pattern>,
     ) -> Id<Pattern> {
         let start = self.tok().span.start;
-        let pattern = self.parenthesized(starts_part, |p| p.part_pattern(item), Pattern::Tuple);
+        let (pattern, made_tuple) =
+            self.parenthesized(starts_part, |p| p.part_pattern(item), Pattern::Tuple);
         match self.tree.patterns[pattern] {
-            Pattern::Tuple(parts) => self.report_extra_rest(parts),
+            Pattern::Tuple(parts) if made_tuple => self.report_extra_rest(parts),
             Pattern::Rest => {
                 let parts = self.tree.children.lists.add(&[pattern.into()]);
                 return self.add(start, Pattern::Tuple(parts));

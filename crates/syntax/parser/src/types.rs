@@ -73,6 +73,7 @@ impl Parser {
                 TokenKind::Fn => self.function_type(),
                 TokenKind::LeftParen => {
                     self.parenthesized(starts_type, |p| p.type_expr(), Type::Tuple)
+                        .0
                 }
                 // Read wherever a type is written: the checker says where
                 // `type` belongs, once, for every place.

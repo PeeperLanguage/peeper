@@ -260,13 +260,12 @@ fn assignment(p: &mut Parser, target: Id<Expr>) -> Id<Expr> {
 /// Reads `( expression )`.
 fn parentheses(p: &mut Parser) -> Id<Expr> {
     let start = p.tok().span.start;
-    let inner = p.parenthesized(
+    let (inner, made_tuple) = p.parenthesized(
         starts_expression,
         |p| p.expr(Precedence::Lowest),
         Expr::Tuple,
     );
-    // A tuple's parentheses are its own, not a group's.
-    if let Expr::Tuple(_) = p.tree.exprs[inner] {
+    if made_tuple {
         return inner;
     }
     p.add(start, Expr::Parentheses(inner))

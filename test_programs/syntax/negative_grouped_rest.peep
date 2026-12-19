@@ -1,0 +1,8 @@
+// One `...` stands for all the parts left out; an extra one is reported
+// once, however deep the parentheses around its tuple.
+fn main() {
+    let x = (1, 2, 3);
+    let ((a, ..., ...)) = x; //~ error[P0002]: one `...` stands for all the parts left out
+    //~ fix: remove this `...`
+    //~ fixed: let ((a, ..., )) = x;
+}

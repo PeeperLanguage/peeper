@@ -48,7 +48,7 @@ fn enum_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
 /// path names, an enum case, the checker finds.
 fn path_value(p: &mut Parser, path: Id<ast::Type>) -> Id<ast::Expr> {
     p.next(); // `::`
-    let value = p.parenthesized(
+    let (value, _) = p.parenthesized(
         expression::starts_expression,
         |p| p.expr(operators::Precedence::Lowest),
         ast::Expr::Tuple,

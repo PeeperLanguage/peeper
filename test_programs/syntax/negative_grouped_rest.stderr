@@ -1,0 +1,12 @@
+[P0002]: one `...` stands for all the parts left out
+  --> src/main.peep:5:19
+  |
+4 |     let x = (1, 2, 3);
+5 |     let ((a, ..., ...)) = x; //~ error[P0002]: one `...` stands for all the parts left out
+  |                   ^^^
+  |
+  = fix: remove this `...`
+  |
+5 |     let ((a, ..., )) = x; //~ error[P0002]: one `...` stands for all the parts left out
+
+Compilation failed with 1 error(s)

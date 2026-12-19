@@ -514,26 +514,28 @@ impl Parser {
     /// Reads `( item )`, which gives the item, or `( item, ... )`, the items
     /// of a tuple, which `tuple` makes one node of: a `,` after a lone item
     /// makes it a tuple of one part. `( )` reads one item, which reports it
-    /// missing.
+    /// missing. With it, whether the parentheses made the tuple: a group's
+    /// item may be a tuple of its own (`((1, 2))`).
     pub(crate) fn parenthesized<T: Node<Container = Tree>>(
         &mut self,
         starts_item: fn(TokenKind) -> bool,
         mut item: impl FnMut(&mut Self) -> Id<T>,
         tuple: fn(List<T>) -> T,
-    ) -> Id<T> {
+    ) -> (Id<T>, bool) {
         let open = self.next();
         if !starts_item(self.tok().kind) {
             let missing = item(self);
             self.close(TokenKind::RightParen, open);
-            return missing;
+            return (missing, false);
         }
         let items = self.items(TokenKind::RightParen, false, starts_item, &mut item);
         let last = self.tokens[self.pos - 1].kind;
         self.close(TokenKind::RightParen, open);
         if items.len() > 1 || last == TokenKind::Comma {
-            return self.add(open.span.start, tuple(items));
+            return (self.add(open.span.start, tuple(items)), true);
         }
-        (self.tree.children.lists.items(items).next()).expect("an item starts here")
+        let only = self.tree.children.lists.items(items).next();
+        (only.expect("an item starts here"), false)
     }
 
     /// Moves the ids that `list_items` holds from `mark` on into a list.
