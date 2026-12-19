@@ -21,13 +21,12 @@ pub enum Representation {
     /// An address, then a second word: a slice, `&str`, an interface
     /// reference or an owned interface.
     TwoWords { second: SecondWord },
-    /// Fields in order, in memory, at `offsets` (`record`): a struct, whose
-    /// fields' types these are, and a range. `holders` is what
+    /// Fields in order, in memory, at `offsets` (`record`): a struct's, a
+    /// tuple's or a range's (`Types::part_types`). `holders` is what
     /// `Types::holders_in` gives for it, and `mutable_holder` whether one of
     /// them is mutable. All of it is worked out once, as fields nest as deep
     /// as declarations do and can repeat.
     Record {
-        fields: Box<[TypeId]>,
         offsets: Box<[u64]>,
         size: u64,
         align: u64,
@@ -40,13 +39,13 @@ pub enum Representation {
     /// does. `count` is `None` while a length is each copy's.
     Repeat { base: TypeId, count: Option<u64> },
     /// A tag of the class `tag` at the start, the place of the value's case
-    /// among its enum's, then one slot at `payload_offset` that every case's
-    /// payload shares, `None` for a case without one (`variants`): an enum.
+    /// among its type's, then one slot at `payload_offset` that every case's
+    /// payload shares (`variants`): an enum's or an optional's
+    /// (`Types::part_types`).
     /// `holders` and `mutable_holder` are as a record's, over every case's
     /// payload, worked out once for the same reason.
     Variants {
         tag: Class,
-        payloads: Box<[Option<TypeId>]>,
         payload_offset: u64,
         size: u64,
         align: u64,
@@ -95,9 +94,7 @@ pub(crate) fn represent(types: &Types, ty: &Type) -> Option<Representation> {
         Type::InterfaceReference { .. } | Type::Interface { .. } => Representation::TwoWords {
             second: SecondWord::Table,
         },
-        Type::Range { element } if matches!(types[*element], Type::Integer(_)) => {
-            record(types, types.range_fields(*element).map(|(_, ty)| ty).into())
-        }
+        Type::Range { element } => record(types, &types.range_fields(*element)?.map(|(_, ty)| ty)),
         Type::Array { element, length } => {
             let (base, inner) = match types.representation(*element) {
                 Some(&Representation::Repeat { base, count }) => (base, count),
@@ -114,22 +111,21 @@ pub(crate) fn represent(types: &Types, ty: &Type) -> Option<Representation> {
             if !parts.iter().all(|&part| placeable(types, part)) {
                 return None;
             }
-            record(types, parts.clone())
+            record(types, parts)
         }
-        // Cases at `OPTIONAL_NONE`, then `OPTIONAL_HOLDS`.
         Type::Optional { value } => {
             if !placeable(types, *value) {
                 return None;
             }
-            variants(types, [None, Some(types.real(*value))].into())
+            let payloads: Vec<Option<TypeId>> =
+                (0..).map_while(|index| types.part(ty, index)).collect();
+            variants(types, &payloads)
         }
         Type::Invalid | Type::Void | Type::Never | Type::Function { .. } => Representation::Nothing,
         // An alias is read through to its type (`Types::representation`).
-        Type::Range { .. }
-        | Type::Named { .. }
-        | Type::Parameter { .. }
-        | Type::Undecided
-        | Type::Alias { .. } => return None,
+        Type::Named { .. } | Type::Parameter { .. } | Type::Undecided | Type::Alias { .. } => {
+            return None;
+        }
         Type::Struct { .. } | Type::Enum { .. } => {
             unreachable!("a declared type's is given when it is defined (`define_struct`)")
         }
@@ -146,10 +142,10 @@ fn placeable(types: &Types, part: TypeId) -> bool {
 
 /// The record of `fields`, complete types in order: each field at the next
 /// multiple of its alignment, the size rounded up to the largest.
-pub fn record(types: &Types, fields: Box<[TypeId]>) -> Representation {
+pub fn record(types: &Types, fields: &[TypeId]) -> Representation {
     let (holders, mutable_holder) = held_loans(types, fields.iter().copied());
     let (mut offsets, mut end, mut align) = (Vec::with_capacity(fields.len()), 0u64, 1);
-    for &field in &fields {
+    for &field in fields {
         let (size, field_align) = layout(types, field);
         let offset = end
             .checked_next_multiple_of(field_align)
@@ -164,7 +160,6 @@ pub fn record(types: &Types, fields: Box<[TypeId]>) -> Representation {
         align,
         holders,
         mutable_holder,
-        fields,
     }
 }
 
@@ -184,7 +179,7 @@ fn held_loans(types: &Types, parts: impl Iterator<Item = TypeId>) -> (usize, boo
 /// case order: a tag in the narrowest of `u8`, `u16` and `u32` that numbers
 /// every case, then the payload slot, as big as the biggest payload and
 /// aligned as the most aligned one; the size rounded up to the alignment.
-pub fn variants(types: &Types, payloads: Box<[Option<TypeId>]>) -> Representation {
+pub fn variants(types: &Types, payloads: &[Option<TypeId>]) -> Representation {
     let tag = match payloads.len() {
         0..=256 => Class::I8,
         257..=65_536 => Class::I16,
@@ -202,7 +197,6 @@ pub fn variants(types: &Types, payloads: Box<[Option<TypeId>]>) -> Representatio
     let end = payload_offset.saturating_add(slot_size);
     Representation::Variants {
         tag,
-        payloads,
         payload_offset,
         size: end.checked_next_multiple_of(align).unwrap_or(u64::MAX),
         align,
@@ -274,18 +268,11 @@ pub fn layout(types: &Types, ty: TypeId) -> (u64, u64) {
 /// where it is from the value's start, in bytes, and its type. The second of
 /// two words is a `usize` length or a table's address.
 pub fn part_placed(types: &Types, ty: TypeId, index: u64) -> (u64, TypeId) {
+    let part =
+        || (types.part(&types[ty], index as usize).flatten()).expect("a part read has a type");
     match types.representation(ty) {
-        Some(Representation::Record {
-            fields, offsets, ..
-        }) => (offsets[index as usize], fields[index as usize]),
-        Some(Representation::Variants {
-            payloads,
-            payload_offset,
-            ..
-        }) => (
-            *payload_offset,
-            payloads[index as usize].expect("a case read for its payload has one"),
-        ),
+        Some(Representation::Record { offsets, .. }) => (offsets[index as usize], part()),
+        Some(&Representation::Variants { payload_offset, .. }) => (payload_offset, part()),
         Some(&Representation::TwoWords { second }) => {
             let second = match second {
                 SecondWord::Length => types.usize,
@@ -328,7 +315,7 @@ mod tests {
             assert_eq!(i686_types.builtin(name).unwrap(), id);
             id
         });
-        let laid_out = |types: &Types, fields: &[TypeId]| match record(types, fields.into()) {
+        let laid_out = |types: &Types, fields: &[TypeId]| match record(types, fields) {
             Representation::Record { offsets, size, .. } => (offsets.into_vec(), size),
             _ => unreachable!("`record` makes a record"),
         };

@@ -568,9 +568,13 @@ impl Checker<'_, '_> {
             ty.hash(&mut hasher);
             // A struct's fields and an enum's payloads, with where each is
             // laid out, which a type holding it is laid out from.
-            match &self.tables.types[ty] {
-                Type::Interface { methods, .. } => methods.hash(&mut hasher),
-                _ => self.tables.types.representation(ty).hash(&mut hasher),
+            if let Type::Interface { methods, .. } = &self.tables.types[ty] {
+                methods.hash(&mut hasher);
+            } else {
+                for part in self.tables.types.part_types(ty) {
+                    part.hash(&mut hasher);
+                }
+                self.tables.types.representation(ty).hash(&mut hasher);
             }
         }
         if let Some(constant) = self.checked_constant(definition) {

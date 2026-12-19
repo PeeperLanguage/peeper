@@ -487,21 +487,17 @@ fn constant_shape(
                 element: Box::new(nested(*element)?),
             }
         }
-        _ if let Some(layout::Representation::Record {
-            fields, offsets, ..
-        }) = types.representation(ty) =>
+        _ if let Some(layout::Representation::Record { offsets, .. }) =
+            types.representation(ty) =>
         {
             ConstantShape::Record(
-                (offsets.iter().copied().zip(fields))
-                    .map(|(offset, &ty)| Ok((offset, nested(ty)?)))
+                (offsets.iter().copied().zip(types.field_types(ty)))
+                    .map(|(offset, ty)| Ok((offset, nested(ty)?)))
                     .collect::<Result<_, _>>()?,
             )
         }
-        _ if let Some(layout::Representation::Variants {
-            payloads,
-            payload_offset,
-            ..
-        }) = types.representation(ty) =>
+        _ if let Some(layout::Representation::Variants { payload_offset, .. }) =
+            types.representation(ty) =>
         {
             let (tag, _) = layout::enum_placed(types, ty);
             let semantic_types::Type::Integer(tag) = types[tag] else {
@@ -510,7 +506,7 @@ fn constant_shape(
             ConstantShape::Variants {
                 tag: tag.bits,
                 payload_offset: *payload_offset,
-                payloads: (payloads.iter())
+                payloads: (types.part_types(ty))
                     .map(|payload| payload.map(&mut nested).transpose())
                     .collect::<Result<_, _>>()?,
             }

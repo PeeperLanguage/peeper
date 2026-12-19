@@ -1440,6 +1440,130 @@ fn a_struct_field_edit_checks_its_importers() {
     assert_eq!(checked, ["app:main"], "a field's name");
 }
 
+/// A field's or a payload's type edited to one of the same size and
+/// alignment keeps its type's layout, but a reader of it is checked again.
+#[test]
+fn a_part_edit_keeping_the_layout_checks_its_readers() {
+    let cases = [
+        (
+            "struct Point { x: TYPE }",
+            "fn Read(point: utils::Point) -> i32 {\n    return point.x;\n}",
+        ),
+        (
+            "enum Shape { Circle: TYPE }",
+            "fn Read(shape: utils::Shape) -> i32 {
+    match shape {
+        utils::Shape::Circle::(radius) => {
+            return radius;
+        }
+    }
+}",
+        ),
+    ];
+    for (utils, read) in cases {
+        let main_text = format!("import \"app:utils\";\n{read}");
+        let main = ("app:main", main_text.as_str());
+        let start = utils.replace("TYPE", "i32");
+        let retyped = utils.replace("TYPE", "u32");
+        let (first, _) = recompile(&[("app:utils", &start), main], Results::reusable());
+        let edited = [("app:utils", retyped.as_str()), main];
+        let (second, checked) = recompile(&edited, first);
+        assert_eq!(checked, ["app:main"], "{utils}");
+        let program = load(&edited);
+        assert_eq!(
+            messages(&program, &second),
+            ["mismatched types: expected `i32`, found `u32`"],
+            "{utils}"
+        );
+    }
+}
+
+/// Each compile of `declarations`, kept from one to the next, reports what
+/// a fresh compile does. Given a size, `C` has it: `1 / (N - size)` divides
+/// by zero only then. Given none, `C` is invalid: an unknown type in it.
+fn assert_sizes_of_c(compiles: &[(&str, Option<u64>)]) {
+    let core = (
+        "core:global",
+        "#[builtin]\nfn size_of(const T: type) -> usize;",
+    );
+    let mut results = Results::reusable();
+    for &(declarations, size) in compiles {
+        let check = size.map_or(String::new(), |size| {
+            format!("const N: usize = size_of(C);\nconst Z: usize = 1 / (N - {size});\n")
+        });
+        let text = format!("{declarations}\n{check}fn main(c: C) {{}}");
+        let files = [core, ("app:main", text.as_str())];
+        (results, _) = recompile(&files, results);
+        let (fresh, _) = recompile(&files, Results::reusable());
+        let program = load(&files);
+        let expected = messages(&program, &fresh);
+        let divides_by_zero = (expected.iter()).any(|message| message.contains("division by zero"));
+        assert_eq!(divides_by_zero, size.is_some(), "{text}: {expected:?}");
+        let unknown = (expected.iter()).any(|message| message.starts_with("unknown type"));
+        assert_eq!(unknown, size.is_none(), "{text}: {expected:?}");
+        assert_eq!(messages(&program, &results), expected, "{text}");
+    }
+}
+
+/// A struct whose field changes type but keeps its placement still lays
+/// out again what was made from it while it was being checked: the tuple
+/// `(A, B<i32>)` loses its layout when `B<i32>` shrinks inside `A`'s check.
+#[test]
+fn a_field_edit_keeping_the_placement_lays_out_what_holds_it() {
+    assert_sizes_of_c(&[
+        (
+            "struct A { x: i32 }\nstruct B<T> { y: A, z: T }\nstruct C { pair: (A, B<i32>) }",
+            Some(12),
+        ),
+        (
+            "struct A { x: B<i32> }\nstruct B<T> { z: T }\nstruct C { pair: (A, B<i32>) }",
+            Some(8),
+        ),
+    ]);
+}
+
+/// A struct that fails in one compile and is restored with its earlier
+/// fields in the next lays out again what was made from it meanwhile.
+#[test]
+#[ignore = "known bug: a layout cleared while a struct is undefined is never repaired"]
+fn a_struct_restored_after_a_failure_lays_out_what_holds_it() {
+    let holds = "struct C { pair: (A, B) }";
+    assert_sizes_of_c(&[
+        (
+            &format!("struct A {{ x: i32 }}\nstruct B {{ y: i32 }}\n{holds}"),
+            Some(8),
+        ),
+        (
+            &format!("struct A {{ x: Missing }}\nstruct B {{ y: i64 }}\n{holds}"),
+            None,
+        ),
+        (
+            &format!("struct A {{ x: i32 }}\nstruct B {{ y: i64 }}\n{holds}"),
+            Some(16),
+        ),
+    ]);
+}
+
+/// An edit of a generic struct's field reaches a reader of one of its
+/// copies, as an edit of a struct's field does.
+#[test]
+#[ignore = "known bug: a copy's parts are not in what its readers read"]
+fn a_generic_struct_field_edit_reaches_readers_of_its_copy() {
+    let main = (
+        "app:main",
+        "import \"app:utils\";\nfn Read(b: utils::B<i32>) -> i32 {\n    return b.x;\n}",
+    );
+    let start = ("app:utils", "struct B<T> { x: i32, y: T }");
+    let edited = ("app:utils", "struct B<T> { x: u32, y: T }");
+    let (first, _) = recompile(&[start, main], Results::reusable());
+    let (second, _) = recompile(&[edited, main], first);
+    let program = load(&[edited, main]);
+    assert_eq!(
+        messages(&program, &second),
+        ["mismatched types: expected `i32`, found `u32`"]
+    );
+}
+
 /// A `match` over an imported enum is checked again when a case is added,
 /// as it no longer handles every case, and when cases change order, as
 /// each case's number does.

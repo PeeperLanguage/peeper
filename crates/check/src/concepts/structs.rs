@@ -66,13 +66,16 @@ pub(crate) fn declare_struct_type(
     if checker.tables.types.is_open(named) {
         return named;
     }
-    let record = layout::record(&checker.tables.types, field_types.into());
+    let record = layout::record(&checker.tables.types, &field_types);
     let layout::Representation::Record { size, holders, .. } = record else {
         unreachable!("`record` makes a record")
     };
     let ty = checker.within_limits(named, size, holders, written.name.span);
     if ty != semantic_types::TypeId::INVALID {
-        checker.tables.types.define_struct(named, record);
+        checker
+            .tables
+            .types
+            .define_struct(named, &field_types, record);
     }
     ty
 }
@@ -361,13 +364,12 @@ fn field_index(
         place: index as u32,
     };
     builder.checker.record(name.span, member);
-    let field_type =
+    let parts =
         if let semantic_types::Type::Named { arguments, .. } = builder.checker.tables.types[ty] {
-            let parts = (builder.checker).part_types_given(definition, arguments, name.span);
-            parts[index].expect("a field has a type")
+            (builder.checker).part_types_given(definition, arguments, name.span)
         } else {
-            let members = builder.checker.tables.types.members(ty);
-            members.expect("a struct has members").fields[index]
+            let types = &builder.checker.tables.types;
+            types.declared_part_types(&types[ty])
         };
-    Some((index, field_type))
+    Some((index, parts[index].expect("a field has a type")))
 }

@@ -261,14 +261,10 @@ impl Lowering<'_> {
             semantic_types::Type::Float(_) => false,
             held if held.compares_held() => true,
             _ => match self.types.representation(ty) {
-                Some(layout::Representation::Record {
-                    fields,
-                    offsets,
-                    size,
-                    ..
-                }) => {
+                Some(layout::Representation::Record { offsets, size, .. }) => {
                     let mut end = 0;
-                    let packed = (fields.iter().zip(offsets)).all(|(&field, &offset)| {
+                    let fields = self.types.field_types(ty);
+                    let packed = (fields.zip(offsets)).all(|(field, &offset)| {
                         let (field_size, _) = layout::layout(self.types, field);
                         let after = end;
                         end = offset + field_size;

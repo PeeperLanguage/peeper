@@ -750,10 +750,8 @@ impl<'t> Lowering<'t> {
         // A value with holders that is one register or two words is one
         // holder: a reference, or a slice or interface.
         let words = match self.types.representation(ty) {
-            Some(layout::Representation::Record {
-                fields, offsets, ..
-            }) => {
-                for (&field, &offset) in fields.iter().zip(offsets) {
+            Some(layout::Representation::Record { offsets, .. }) => {
+                for (field, &offset) in self.types.field_types(ty).zip(offsets) {
                     self.add_holders(field, at + offset, holders);
                 }
                 return;
@@ -775,13 +773,9 @@ impl<'t> Lowering<'t> {
                     second: layout::SecondWord::Table,
                 },
             ) => &mir::REFERENCE_WORDS,
-            Some(layout::Representation::Variants {
-                payloads,
-                payload_offset,
-                ..
-            }) => {
+            Some(&layout::Representation::Variants { payload_offset, .. }) => {
                 let first = holders.len();
-                for &payload in payloads.iter().flatten() {
+                for payload in self.types.part_types(ty).flatten() {
                     self.add_holders(payload, at + payload_offset, holders);
                 }
                 holders[first..].sort_by_key(|holder| holder.offset);
@@ -913,8 +907,8 @@ impl<'t> Lowering<'t> {
                 let name = model::program::type_text(self.modules, self.types, ty);
                 let names = model::program::field_names(self.modules, members.definition);
                 let fields: Vec<(String, u64, semantic_types::TypeId)> = (names
-                    .zip(members.offsets.iter().zip(members.fields)))
-                .map(|(name, (&offset, &field))| (name.to_string(), offset, field))
+                    .zip(members.offsets.iter().zip(self.types.field_types(ty))))
+                .map(|(name, (&offset, field))| (name.to_string(), offset, field))
                 .collect();
                 return self.debug_struct(ty, &name, &fields, depth);
             }
@@ -923,15 +917,16 @@ impl<'t> Lowering<'t> {
             semantic_types::Type::Enum { definition, .. } => {
                 let name = model::program::type_text(self.modules, self.types, ty);
                 let (tag, payload_offset) = layout::enum_placed(self.types, ty);
-                let payloads = self.types.payloads(ty).expect("an enum has payloads");
                 let entry = model::program::entry(self.modules, *definition);
                 let file = &self.modules[definition.module.index()].ast.file;
                 let cases = entry.cases().expect("an enum has cases");
                 let fields: Vec<(String, u64, semantic_types::TypeId)> =
                     std::iter::once(("case".to_string(), 0, tag))
-                        .chain((cases.iter().zip(payloads)).filter_map(|(case, payload)| {
-                            Some((case.text(file).to_string(), payload_offset, (*payload)?))
-                        }))
+                        .chain((cases.iter().zip(self.types.part_types(ty))).filter_map(
+                            |(case, payload)| {
+                                Some((case.text(file).to_string(), payload_offset, payload?))
+                            },
+                        ))
                         .collect();
                 return self.debug_struct(ty, &name, &fields, depth);
             }
@@ -961,13 +956,18 @@ impl<'t> Lowering<'t> {
                     unreachable!("a range is of integers")
                 };
                 let name = format!("{}[{integer}]", semantic_types::builtin::RANGE);
-                let fields: Vec<(String, u64, semantic_types::TypeId)> =
-                    (self.types.range_fields(*element).into_iter().enumerate())
-                        .map(|(index, (field, field_type))| {
-                            let (offset, _) = layout::part_placed(self.types, ty, index as u64);
-                            (field.to_string(), offset, field_type)
-                        })
-                        .collect();
+                let Some(layout::Representation::Record { offsets, .. }) =
+                    self.types.representation(ty)
+                else {
+                    unreachable!("a range is a record")
+                };
+                let range_fields = self.types.range_fields(*element);
+                let fields: Vec<(String, u64, semantic_types::TypeId)> = (range_fields
+                    .expect("a range laid out is of integers")
+                    .into_iter())
+                .zip(offsets)
+                .map(|((field, field_type), &offset)| (field.to_string(), offset, field_type))
+                .collect();
                 return self.debug_struct(ty, &name, &fields, depth);
             }
             semantic_types::Type::Invalid

@@ -124,7 +124,7 @@ pub enum Type {
     },
     /// The type a struct declaration makes, or a copy of a generic one for
     /// its `arguments` (`Type::Named`). Its fields' types, in order, are its
-    /// record's (`Types::members`). The declaration and the arguments are its
+    /// `Types::part_types`. The declaration and the arguments are its
     /// identity, so two structs with the same fields differ; the field names
     /// stay in the declaration. A field held by value has its own struct's
     /// type, so the type is complete. A raw pointer in a field can reach the
@@ -137,7 +137,7 @@ pub enum Type {
     /// The type an enum declaration makes, or a copy of a generic one for
     /// its `arguments` (`Type::Named`): a value is one of its cases, with
     /// that case's payload, if it has one. The payloads' types are its
-    /// representation's (`Types::payloads`); the case names stay in the
+    /// `Types::part_types`; the case names stay in the
     /// declaration. Its identity is a struct's.
     Enum {
         definition: DefId,
@@ -145,7 +145,7 @@ pub enum Type {
     },
     /// `?value`: `none`, or a `value`. Laid out as an enum of two cases,
     /// `none` without a payload and then one whose payload is the `value`
-    /// (`Types::payloads`), so it is tested, read and moved as one.
+    /// (`Types::part_types`), so it is tested, read and moved as one.
     Optional {
         value: TypeId,
     },
@@ -324,12 +324,12 @@ impl Type {
     }
 }
 
-/// A type's fields (`Type::members`): the declaration that names them, and
-/// each field's type and offset from the value's start, in field order.
+/// A type's fields (`Types::members`): the declaration that names them, and
+/// each field's offset from the value's start, in field order; their types
+/// are its `part_types`.
 #[derive(Clone, Copy, Debug)]
 pub struct Members<'t> {
     pub definition: DefId,
-    pub fields: &'t [TypeId],
     pub offsets: &'t [u64],
 }
 
@@ -398,8 +398,15 @@ pub struct Types {
     ids: FxHashMap<Type, TypeId>,
     /// The layout each struct or enum made a name again (`undefine`) was
     /// defined with, until it is defined again: what was made from it holds
-    /// that layout (`lay_out_declared`). A check that fails keeps it here.
+    /// that layout (`define_declared`). A check that fails keeps it here.
     undefined_layouts: FxHashMap<TypeId, layout::Representation>,
+    /// The type of each part of each defined struct or enum, by its
+    /// declaration and arguments: a struct's fields, an enum's cases'
+    /// payloads, `None` for a case without one (`part_types`). Written when
+    /// it is defined; one made a name again (`undefine`) keeps its parts
+    /// until it is defined again, as its layout is kept, to tell whether
+    /// they changed (`define_declared`).
+    declared_parts: FxHashMap<DeclarationCopy, Box<[Option<TypeId>]>>,
     /// Each implementation's functions, in its interface's order, by
     /// `ImplementationId`; the checker adds one at the first conversion of
     /// a reference to its struct to a reference to its interface.
@@ -421,6 +428,7 @@ impl Types {
             types: Vec::new(),
             ids: FxHashMap::default(),
             undefined_layouts: FxHashMap::default(),
+            declared_parts: FxHashMap::default(),
             implementations: Vec::new(),
             implementation_ids: FxHashMap::default(),
             argument_lists: Vec::new(),
@@ -544,8 +552,9 @@ impl Types {
     /// Makes the declared struct, enum or interface `named`, defined by an
     /// earlier compile whose table this one keeps, a declared name again, so
     /// its check defines it afresh (`define_struct`, `define_enum` and
-    /// `define_interface` take a declared name), and one that fails leaves
-    /// nothing of before.
+    /// `define_interface` take a declared name). A struct or enum that fails
+    /// keeps its layout and parts of before only to tell, once defined
+    /// again, whether they changed (`define_declared`).
     pub fn undefine(&mut self, named: TypeId) {
         let entry = &mut self.types[named.0 as usize];
         if let Some(representation) = entry.representation.take()
@@ -583,11 +592,60 @@ impl Types {
     /// A walk over them that remembers what it met meets each type it can
     /// reach once.
     pub fn reached(&self, id: TypeId) -> impl Iterator<Item = TypeId> + '_ {
-        let fields = self.members(id).map_or(&[][..], |members| members.fields);
-        let payloads = self.payloads(id).unwrap_or_default();
-        (self.parts(self.written(id)))
-            .chain(fields.iter().copied())
-            .chain(payloads.iter().flatten().copied())
+        (self.parts(self.written(id))).chain(
+            self.declared_part_types(&self[id])
+                .iter()
+                .flatten()
+                .copied(),
+        )
+    }
+
+    /// The type of each part of a value of `id`, in order (`part`).
+    pub fn part_types(&self, id: TypeId) -> impl Iterator<Item = Option<TypeId>> + '_ {
+        (0..).map_while(move |index| self.part(&self[id], index))
+    }
+
+    /// The type of each field of a value of `id`, laid out as a record: a
+    /// struct's, a tuple's or a range's, in order.
+    pub fn field_types(&self, id: TypeId) -> impl Iterator<Item = TypeId> + '_ {
+        (self.part_types(id)).map(|field| field.expect("a field has a type"))
+    }
+
+    /// Part `index` of a value of the type `ty`: `None` past its last part;
+    /// else the type of a struct's, a tuple's or a range's field, or the
+    /// payload of an enum's or an optional's case, `None` for a case without
+    /// one.
+    pub(crate) fn part(&self, ty: &Type, index: usize) -> Option<Option<TypeId>> {
+        match ty {
+            Type::Tuple { parts } => parts.get(index).copied().map(Some),
+            &Type::Range { element } => {
+                (self.range_fields(element)?.get(index)).map(|&(_, ty)| Some(ty))
+            }
+            // Cases at `layout::OPTIONAL_NONE`, then `layout::OPTIONAL_HOLDS`.
+            &Type::Optional { value } => [None, Some(self.real(value))].get(index).copied(),
+            _ => self.declared_part_types(ty).get(index).copied(),
+        }
+    }
+
+    /// The parts of the defined struct or enum `ty`, as `part` gives them,
+    /// kept with its declaration; nothing for another type.
+    pub fn declared_part_types(&self, ty: &Type) -> &[Option<TypeId>] {
+        match *ty {
+            Type::Struct {
+                definition,
+                arguments,
+            }
+            | Type::Enum {
+                definition,
+                arguments,
+            } => {
+                &self.declared_parts[&DeclarationCopy {
+                    definition,
+                    arguments,
+                }]
+            }
+            _ => &[],
+        }
     }
 
     /// How a value of the type `id` is laid out (`layout::represent`),
@@ -596,17 +654,30 @@ impl Types {
         self.types[self.real(id).0 as usize].representation.as_ref()
     }
 
-    /// Gives the declared struct or enum `named` the layout `representation`.
-    /// One defined before with another, by an earlier compile whose table
-    /// this one keeps, lays out again each type made from it, however deep:
+    /// Gives the declared struct or enum `named` the part types `parts` and
+    /// the layout `representation`. One defined before with other parts or another
+    /// layout, by an earlier compile whose table this one keeps, lays out
+    /// again each type made from it, however deep:
     /// a part is added before what holds it, so one pass over the later
     /// entries meets each after its parts. Each one met counts as changed,
     /// as an array's or alias's layout names its parts and reads their size
     /// from them. A declared type is passed over, as its own check defines
     /// it again.
-    fn lay_out_declared(&mut self, named: TypeId, representation: layout::Representation) {
+    fn define_declared(
+        &mut self,
+        named: TypeId,
+        parts: Box<[Option<TypeId>]>,
+        representation: layout::Representation,
+    ) {
+        let ty = &self.types[named.0 as usize].ty;
+        let copy = DeclarationCopy {
+            definition: ty.definition().expect("a declared type has a declaration"),
+            arguments: ty.arguments(),
+        };
         let before = self.undefined_layouts.remove(&named);
-        let same = before.is_none_or(|before| before == representation);
+        let parts_before = self.declared_parts.insert(copy, parts);
+        let same = before.is_none_or(|before| before == representation)
+            && parts_before.is_none_or(|before| before == self.declared_parts[&copy]);
         self.types[named.0 as usize].representation = Some(representation);
         if same {
             return;

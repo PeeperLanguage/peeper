@@ -998,7 +998,8 @@ impl<'p> Found<'p> {
         let text = |ty| model::program::type_text(modules, types, ty);
         let laid_out = used.and_then(|ty| {
             let ty = types.real(types[ty].pointee().unwrap_or(ty));
-            Some((ty, types.members(ty)?))
+            types.members(ty)?;
+            Some((ty, types.declared_part_types(&types[ty])))
         });
         let mut written = if let Some((ty, _)) = laid_out {
             format!("struct {}", text(ty))
@@ -1009,9 +1010,9 @@ impl<'p> Found<'p> {
         written.push_str(" {\n");
         let names: Vec<&str> = model::program::field_names(modules, owner).collect();
         for &place in shown {
-            let field = if let Some((_, members)) = &laid_out {
-                let ty = text(members.fields[place as usize]);
-                format!("{}: {ty}", names[place as usize])
+            let field = if let Some((_, parts)) = laid_out {
+                let field_type = text(parts[place as usize].expect("a field has a type"));
+                format!("{}: {field_type}", names[place as usize])
             } else {
                 let Some(Member::Field(field)) = member(modules, owner, place) else {
                     unreachable!("a struct's member is a field")

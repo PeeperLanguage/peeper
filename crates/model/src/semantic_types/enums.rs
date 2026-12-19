@@ -8,10 +8,15 @@ use super::Types;
 use crate::layout;
 
 impl Types {
-    /// Makes the declared name `named` the enum laid out as `variants`
-    /// (`layout::variants` of its payloads), under its id, as
-    /// `define_struct` does for a struct.
-    pub fn define_enum(&mut self, named: TypeId, variants: layout::Representation) {
+    /// Makes the declared name `named` the enum whose cases' payloads have
+    /// the types `payloads`, laid out as `variants` (`layout::variants` of
+    /// them), under its id, as `define_struct` does for a struct.
+    pub fn define_enum(
+        &mut self,
+        named: TypeId,
+        payloads: Box<[Option<TypeId>]>,
+        variants: layout::Representation,
+    ) {
         let entry = &mut self.types[named.0 as usize];
         let Type::Named {
             definition,
@@ -24,16 +29,7 @@ impl Types {
             definition,
             arguments,
         };
-        self.lay_out_declared(named, variants);
-    }
-
-    /// The payload type of each case of the enum `id`, in case order, `None`
-    /// for a case without one; `None` for any other type.
-    pub fn payloads(&self, id: TypeId) -> Option<&[Option<TypeId>]> {
-        match self.representation(id) {
-            Some(layout::Representation::Variants { payloads, .. }) => Some(payloads),
-            _ => None,
-        }
+        self.define_declared(named, payloads, variants);
     }
 
     /// The parts of `constant`, a value of the type `id` with cases: its tag,
@@ -60,8 +56,8 @@ impl Types {
         let case = (bigint::to_u64(64, false, limbs).and_then(|case| u32::try_from(case).ok()))
             .expect("a case fits 32 bits");
         let payload = payload.first().map(|payload| {
-            let payloads = self.payloads(id).expect("a type with cases has payloads");
-            let payload_type = payloads[case as usize].expect("its case has a payload");
+            let payload_type =
+                (self.part(&self[id], case as usize).flatten()).expect("its case has a payload");
             (payload, payload_type)
         });
         (tag, case, payload)

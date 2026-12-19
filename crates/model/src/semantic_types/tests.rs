@@ -385,8 +385,9 @@ fn interface_references() {
         definition: declaration(1),
         arguments: ConstArguments::NONE,
     });
-    let record = layout::record(&types, [TypeId::F64].into());
-    types.define_struct(square, record);
+    let fields = [TypeId::F64];
+    let record = layout::record(&types, &fields);
+    types.define_struct(square, &fields, record);
     let reference =
         |types: &mut Types, mutable, target| types.intern(Type::Reference { mutable, target });
     let to_square = reference(&mut types, false, square);
@@ -511,8 +512,9 @@ fn type_text() {
         definition: declaration(1),
         real: point,
     });
-    let record = layout::record(&types, [TypeId::I32, TypeId::I32].into());
-    types.define_struct(point, record);
+    let fields = [TypeId::I32, TypeId::I32];
+    let record = layout::record(&types, &fields);
+    types.define_struct(point, &fields, record);
     let complete = point;
     let raw = TypeId::RAWPTR;
     let typed = types.intern(Type::RawPointer { target: Some(raw) });
@@ -656,8 +658,9 @@ fn arrays_hold_each_elements_holders() {
         },
         arguments: ConstArguments::NONE,
     });
-    let record = layout::record(&types, [shared, shared].into());
-    types.define_struct(pair, record);
+    let fields = [shared, shared];
+    let record = layout::record(&types, &fields);
+    types.define_struct(pair, &fields, record);
     let refs = types.intern(Type::Array {
         element: shared,
         length: types.array_length(3),
@@ -724,25 +727,29 @@ fn enums_hold_each_cases_holders() {
         })
     };
     let pair = named(&mut types, 0);
-    let record = layout::record(&types, [TypeId::I64, shared].into());
-    types.define_struct(pair, record);
+    let fields = [TypeId::I64, shared];
+    let record = layout::record(&types, &fields);
+    types.define_struct(pair, &fields, record);
     let mixed = named(&mut types, 1);
-    let variants = layout::variants(&types, [Some(shared), Some(pair), None].into());
-    types.define_enum(mixed, variants);
+    let mixed_payloads = [Some(shared), Some(pair), None];
+    let variants = layout::variants(&types, &mixed_payloads);
+    types.define_enum(mixed, mixed_payloads.into(), variants);
     assert_eq!(
         (types.holders_in(mixed), types.holds_loans(mixed)),
         (2, Some(false))
     );
     let edit = named(&mut types, 2);
-    let variants = layout::variants(&types, [Some(mutable), Some(mixed)].into());
-    types.define_enum(edit, variants);
+    let edit_payloads = [Some(mutable), Some(mixed)];
+    let variants = layout::variants(&types, &edit_payloads);
+    types.define_enum(edit, edit_payloads.into(), variants);
     assert_eq!(
         (types.holders_in(edit), types.holds_loans(edit)),
         (3, Some(true))
     );
     let numbers = named(&mut types, 3);
-    let variants = layout::variants(&types, [Some(TypeId::I32), None].into());
-    types.define_enum(numbers, variants);
+    let number_payloads = [Some(TypeId::I32), None];
+    let variants = layout::variants(&types, &number_payloads);
+    types.define_enum(numbers, number_payloads.into(), variants);
     assert_eq!(
         (types.holders_in(numbers), types.holds_loans(numbers)),
         (0, None)
@@ -787,8 +794,9 @@ fn a_struct_defined_again_lays_out_again_what_holds_it() {
         definition: definition(0),
         arguments: ConstArguments::NONE,
     });
-    let record = layout::record(&types, [TypeId::I32].into());
-    types.define_struct(point, record);
+    let point_fields = [TypeId::I32];
+    let record = layout::record(&types, &point_fields);
+    types.define_struct(point, &point_fields, record);
     let alias = types.intern(Type::Alias {
         definition: definition(1),
         real: point,
@@ -823,8 +831,8 @@ fn a_struct_defined_again_lays_out_again_what_holds_it() {
         types.undefine(point);
         assert!(types.representation(point).is_none());
         types.undefine(point);
-        let record = layout::record(&types, fields.into());
-        types.define_struct(point, record);
+        let record = layout::record(&types, fields);
+        types.define_struct(point, fields, record);
         assert_eq!(sizes(&types), expected);
     }
 }
@@ -832,6 +840,16 @@ fn a_struct_defined_again_lays_out_again_what_holds_it() {
 /// A type's parts are never aliases, so a type is one id however its parts
 /// were written; a signature keeps each written type, for messages, and is
 /// the same as one written with the real types.
+/// A range of a type that is no integer, as a copy decides, has no layout
+/// and no parts to ask for.
+#[test]
+fn an_open_range_has_no_parts() {
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
+    let open = types.range(TypeId::UNDECIDED).unwrap();
+    assert!(types.representation(open).is_none());
+    assert_eq!(types.part_types(open).next(), None);
+}
+
 #[test]
 fn alias_parts_are_their_real_types() {
     let mut types = Types::new(Machine::named("x86_64-linux").unwrap());

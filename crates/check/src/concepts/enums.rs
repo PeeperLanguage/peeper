@@ -62,13 +62,13 @@ pub(crate) fn declare_enum_type(
     if checker.tables.types.is_open(named) {
         return named;
     }
-    let variants = layout::variants(&checker.tables.types, payloads.into());
-    let layout::Representation::Variants { size, holders, .. } = variants else {
+    let representation = layout::variants(&checker.tables.types, &payloads);
+    let layout::Representation::Variants { size, holders, .. } = representation else {
         unreachable!("`variants` makes variants")
     };
     let ty = checker.within_limits(named, size, holders, written.name.span);
     if ty != semantic_types::TypeId::INVALID {
-        checker.tables.types.define_enum(named, variants);
+        (checker.tables.types).define_enum(named, payloads.into(), representation);
     }
     ty
 }
@@ -81,7 +81,10 @@ fn payloads_of<'c>(
     span: Span,
 ) -> Option<&'c [Option<semantic_types::TypeId>]> {
     match checker.tables.types[ty] {
-        semantic_types::Type::Enum { .. } => checker.tables.types.payloads(ty),
+        semantic_types::Type::Enum { .. } => {
+            let types = &checker.tables.types;
+            Some(types.declared_part_types(&types[ty]))
+        }
         semantic_types::Type::Named {
             definition,
             arguments,

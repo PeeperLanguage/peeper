@@ -170,9 +170,11 @@ Shape: [tag: u8][payload: max(size of f64, size of Size)]
   tested to be.
 
 This is a new shape in `model::layout::Representation`, beside `Record` and
-`Repeat`: the tag's class, the slot's offset, the size and alignment, and
-each case's payload type. Like every shape there, it is worked out once when
-the type is made, and the walks over values read the shape, not the kind.
+`Repeat`: the tag's class, the slot's offset, the size and alignment. Each
+case's payload type is the enum's part (`Types::part_types`), kept once with
+its declaration, not in the layout. Like every shape there, it is worked out
+once when the type is made, and the walks over values read the shape, not
+the kind.
 
 ### What each phase does
 

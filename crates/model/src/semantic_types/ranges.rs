@@ -59,15 +59,20 @@ impl Types {
     /// range is made (`lower::Lowering::walk_range`). Its values are
     /// `start`, then each `delta` more than the one before, wrapping, while
     /// `left`, how far its end is, lasts by `step`, the end counted when
-    /// `inclusive`. `field` gives where each one is.
-    pub fn range_fields(&self, element: TypeId) -> [(&'static str, TypeId); 5] {
+    /// `inclusive`. `field` gives where each one is. None for a range of a
+    /// type that is no integer, which a copy decides or is an error: no
+    /// value of it is laid out.
+    pub fn range_fields(&self, element: TypeId) -> Option<[(&'static str, TypeId); 5]> {
+        if !matches!(self[element], Type::Integer(_)) {
+            return None;
+        }
         let step = self.range_step(element);
-        [
+        Some([
             ("start", element),
             ("left", step),
             ("step", step),
             ("delta", element),
             ("inclusive", TypeId::BOOL),
-        ]
+        ])
     }
 }
