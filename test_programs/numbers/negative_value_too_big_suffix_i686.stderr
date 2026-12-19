@@ -1,0 +1,8 @@
+[L0003]: literal `4294967296usize` does not fit `u32`
+  --> src/main.peep:5:15
+  |
+4 | fn main() {
+5 |     let big = 4294967296usize; //~ error[L0003]: literal `4294967296usize` does not fit `u32`
+  |               ^^^^^^^^^^^^^^^
+
+Compilation failed with 1 error(s)

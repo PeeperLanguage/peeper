@@ -1,0 +1,10 @@
+// A number's suffix names its type in every base; one that names none, or
+// an integer type on a float, is reported once, by the checker.
+fn main() {
+    let a = 5u8x; //~ error[S0007]: unsupported numeric literal suffix `u8x`
+    let b = 1f; //~ error[S0007]: unsupported numeric literal suffix `f`
+    let c = 1i_32; //~ error[S0007]: unsupported numeric literal suffix `i_32`
+    let d = 0x5u8x; //~ error[S0007]: unsupported numeric literal suffix `u8x`
+    let e = 2.4i32; //~ error[S0007]: integer suffix i32 cannot be used on a float literal
+    let f = 1e3u8; //~ error[S0007]: integer suffix u8 cannot be used on a float literal
+}

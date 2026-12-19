@@ -44,6 +44,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 _ => TypeId::I32,
             }
         } else if let Some(ty) = types.builtin(literal.suffix) {
+            if literal.is_float() && matches!(types[ty], Type::Integer(_)) {
+                let message = format!(
+                    "integer suffix {} cannot be used on a float literal",
+                    literal.suffix
+                );
+                self.checker
+                    .error(diagnostics::INVALID_NUMBER_SUFFIX, message, number);
+                return Expr::INVALID;
+            }
             ty
         } else {
             let message = format!("unsupported numeric literal suffix `{}`", literal.suffix);
@@ -538,9 +547,45 @@ fn uncompared_part(types: &Types, ty: TypeId) -> Option<(String, TypeId)> {
 
 #[cfg(test)]
 mod tests {
-    //! `==` on values made of parts.
+    //! Number suffixes, and `==` on values made of parts.
 
     use crate::testing;
+
+    /// A number's suffix names its type, whatever base the number is
+    /// written in; one `_` may come before it.
+    #[test]
+    fn number_suffixes() {
+        let unsupported = |suffix: &str| format!("unsupported numeric literal suffix `{suffix}`");
+        for (literal, message) in [
+            ("1i", unsupported("i")),
+            ("1i_32", unsupported("i_32")),
+            ("1i8_", unsupported("i8_")),
+            ("1u", unsupported("u")),
+            ("1f", unsupported("f")),
+            ("0b1i", unsupported("i")),
+            ("0o7u", unsupported("u")),
+            ("5u8x", unsupported("u8x")),
+            (
+                "2.4i32",
+                "integer suffix i32 cannot be used on a float literal".to_string(),
+            ),
+            (
+                "1e3u8",
+                "integer suffix u8 cannot be used on a float literal".to_string(),
+            ),
+        ] {
+            let (_, reported) = testing::bodies(&format!("fn f() {{ let x = {literal}; }}"));
+            let expected = testing::reported(&[("S0007", &message, literal)]);
+            assert_eq!(reported, expected, "{literal}");
+        }
+        for literal in [
+            "0", "0.5", "007", "01i32", "01f32", "1.5f32", "0x1f_u8", "0xffu24", "1_000i64",
+            "1e3f64", "1usize", "1_usize", "0x1usize", "1_isize",
+        ] {
+            let (_, reported) = testing::bodies(&format!("fn f() {{ let x = {literal}; }}"));
+            assert_eq!(reported, [], "{literal}");
+        }
+    }
 
     /// A tuple, an array and an optional compare when every part does, at
     /// any depth, beside `none` too.

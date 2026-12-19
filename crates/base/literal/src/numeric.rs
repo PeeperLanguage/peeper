@@ -1,5 +1,5 @@
-//! The rules of number literals that the lexer, the parser and the type checker
-//! share. Each phase asks its question here and reports in its own words.
+//! The rules of number literals that the lexer and the type checker share.
+//! Each phase asks its question here and reports in its own words.
 
 use std::str::FromStr;
 
@@ -34,10 +34,9 @@ pub fn is_exponent_mark(c: u8) -> bool {
     matches!(c, b'e' | b'E')
 }
 
-/// Splits a number token's text into its parts. The suffix of a 0x, 0o or 0b
-/// number starts at its first `i` or `u` (`f` is a hex digit); that of a decimal
-/// number at its first `i`, `u` or `f`, letters a decimal number holds nowhere
-/// else.
+/// Splits a number token's text into its parts. The suffix starts at the
+/// first `i`, `u` or `f` that is not a digit of the number's base (`f` is one
+/// in hexadecimal), letters a decimal number holds nowhere else.
 pub fn split(text: &str) -> Literal<'_> {
     let bytes = text.as_bytes();
     let base = match bytes {
@@ -81,18 +80,6 @@ impl Literal<'_> {
     /// fraction or an exponent.
     pub fn is_float(&self) -> bool {
         self.base == 10 && (self.digits.bytes()).any(|c| c == b'.' || is_exponent_mark(c))
-    }
-
-    /// Whether the suffix, if there is one, is its letter followed by a size
-    /// (i32, not i) and holds no `_`.
-    pub fn is_suffix_well_formed(&self) -> bool {
-        self.suffix.is_empty() || self.suffix.len() > 1 && !self.suffix.contains('_')
-    }
-
-    /// Whether the suffix names an integer type: its letter is `i` (signed) or
-    /// `u` (unsigned); `f` names a float type.
-    pub fn has_integer_suffix(&self) -> bool {
-        !self.suffix.is_empty() && !self.suffix.starts_with('f')
     }
 
     /// The integer's exact value in 64-bit limbs, lowest first, as wide as it
@@ -160,29 +147,24 @@ mod tests {
 
     #[test]
     fn questions() {
-        for (text, in_base, float, well_formed, integer) in [
-            ("0x42", true, false, true, false),
-            ("0xFG", false, false, true, false),
-            ("0o8", false, false, true, false),
-            ("0b102u8", false, false, true, true),
-            ("0xu8", false, false, true, true),
-            ("0x1f_u8", true, false, true, true),
-            ("1.5", false, true, true, false),
-            ("1e3u8", false, true, true, true),
-            ("1.5f32", false, true, true, false),
-            ("1i", true, false, false, true),
-            ("1i_32", true, false, false, true),
-            ("1f", true, false, false, false),
+        for (text, in_base, float, suffix) in [
+            ("0x42", true, false, ""),
+            ("0xFG", false, false, ""),
+            ("0o8", false, false, ""),
+            ("0b102u8", false, false, "u8"),
+            ("0xu8", false, false, "u8"),
+            ("0x1f_u8", true, false, "u8"),
+            ("1.5", false, true, ""),
+            ("1e3u8", false, true, "u8"),
+            ("1.5f32", false, true, "f32"),
+            ("1i", true, false, "i"),
+            ("1_usize", true, false, "usize"),
+            ("1f", true, false, "f"),
         ] {
             let l = split(text);
             assert_eq!(
-                (
-                    l.has_digits_in_base(),
-                    l.is_float(),
-                    l.is_suffix_well_formed(),
-                    l.has_integer_suffix()
-                ),
-                (in_base, float, well_formed, integer),
+                (l.has_digits_in_base(), l.is_float(), l.suffix),
+                (in_base, float, suffix),
                 "{text}"
             );
         }

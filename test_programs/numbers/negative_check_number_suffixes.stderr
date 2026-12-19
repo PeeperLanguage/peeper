@@ -1,0 +1,43 @@
+[S0007]: unsupported numeric literal suffix `u8x`
+  --> src/main.peep:4:13
+  |
+3 | fn main() {
+4 |     let a = 5u8x; //~ error[S0007]: unsupported numeric literal suffix `u8x`
+  |             ^^^^
+
+[S0007]: unsupported numeric literal suffix `f`
+  --> src/main.peep:5:13
+  |
+4 |     let a = 5u8x; //~ error[S0007]: unsupported numeric literal suffix `u8x`
+5 |     let b = 1f; //~ error[S0007]: unsupported numeric literal suffix `f`
+  |             ^^
+
+[S0007]: unsupported numeric literal suffix `i_32`
+  --> src/main.peep:6:13
+  |
+5 |     let b = 1f; //~ error[S0007]: unsupported numeric literal suffix `f`
+6 |     let c = 1i_32; //~ error[S0007]: unsupported numeric literal suffix `i_32`
+  |             ^^^^^
+
+[S0007]: unsupported numeric literal suffix `u8x`
+  --> src/main.peep:7:13
+  |
+6 |     let c = 1i_32; //~ error[S0007]: unsupported numeric literal suffix `i_32`
+7 |     let d = 0x5u8x; //~ error[S0007]: unsupported numeric literal suffix `u8x`
+  |             ^^^^^^
+
+[S0007]: integer suffix i32 cannot be used on a float literal
+  --> src/main.peep:8:13
+  |
+7 |     let d = 0x5u8x; //~ error[S0007]: unsupported numeric literal suffix `u8x`
+8 |     let e = 2.4i32; //~ error[S0007]: integer suffix i32 cannot be used on a float literal
+  |             ^^^^^^
+
+[S0007]: integer suffix u8 cannot be used on a float literal
+  --> src/main.peep:9:13
+  |
+8 |     let e = 2.4i32; //~ error[S0007]: integer suffix i32 cannot be used on a float literal
+9 |     let f = 1e3u8; //~ error[S0007]: integer suffix u8 cannot be used on a float literal
+  |             ^^^^^
+
+Compilation failed with 6 error(s)

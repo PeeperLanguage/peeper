@@ -1,0 +1,12 @@
+//@ run
+//@ target: i686-linux
+
+// `usize` is 32 bits here: its largest value takes the suffix as on any
+// target.
+
+fn main() {
+    let most = 4294967295usize;
+    let one = 0x1_usize;
+    println(most);
+    println(most - one);
+}

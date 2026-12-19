@@ -1,0 +1,14 @@
+//@ run
+
+// A number takes the same type suffixes in every base, after one `_` or
+// none: `1usize` as `0x1usize`.
+
+fn main() {
+    let a = 1usize;
+    let b = 0x10_usize;
+    let c = 7_isize;
+    let d = 255_u8;
+    println(a + b);
+    println(c);
+    println(d);
+}

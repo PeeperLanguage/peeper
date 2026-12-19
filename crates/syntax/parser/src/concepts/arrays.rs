@@ -63,7 +63,6 @@ fn array_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
         return p.add(start, ast::Type::Invalid);
     }
     p.next();
-    p.check_number(t);
     p.close(TokenKind::RightBracket, open);
     let element = p.type_expr();
     let length = t.span;

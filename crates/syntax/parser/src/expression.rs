@@ -724,54 +724,6 @@ mod tests {
         }
     }
 
-    /// Number literal suffixes, with the old compiler's messages. Digits outside
-    /// the base are the lexer's to report; a leading zero (007) is left to a
-    /// later lint pass.
-    #[test]
-    fn number_checks() {
-        for (literal, message) in [
-            ("1i", "invalid numeric literal suffix i"),
-            ("1i_32", "invalid numeric literal suffix i_32"),
-            ("1i8_", "invalid numeric literal suffix i8_"),
-            ("1u", "invalid numeric literal suffix u"),
-            ("1f", "invalid numeric literal suffix f"),
-            ("0b1i", "invalid numeric literal suffix i"),
-            ("0o7u", "invalid numeric literal suffix u"),
-            (
-                "2.4i32",
-                "integer suffix i32 cannot be used on a float literal",
-            ),
-            (
-                "1e3u8",
-                "integer suffix u8 cannot be used on a float literal",
-            ),
-            ("0", ""),
-            ("0.5", ""),
-            ("007", ""),
-            ("01i32", ""),
-            ("01f32", ""),
-            ("1.5f32", ""),
-            ("0x1f_u8", ""),
-            ("0xffu24", ""),
-            ("1_000i64", ""),
-            ("1e3f64", ""),
-        ] {
-            let text = format!("fn f() {{ {literal}; }}");
-            let (_, errors) = testing::parse_text(&text);
-            if message.is_empty() {
-                assert!(errors.is_empty(), "{literal}: {errors:?}");
-                continue;
-            }
-            let start = text.find(literal).unwrap();
-            assert!(
-                errors.len() == 1
-                    && errors[0].message == message
-                    && errors[0].labels[0].at.span.range() == (start..start + literal.len()),
-                "{literal}: {errors:?}"
-            );
-        }
-    }
-
     /// `true` and `false` are bool literals, each spanning its word, and an
     /// operand like any value.
     #[test]

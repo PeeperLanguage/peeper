@@ -214,7 +214,11 @@ fn number_digits() {
         ("2.5e-3f64", ""),
         ("1abc", "invalid number literal 1abc"),
         ("06_raw", "invalid number literal 06_raw"),
-        ("5u8x", "invalid number literal 5u8x"),
+        ("5u8x", ""),
+        ("1usize", ""),
+        ("1_u8", ""),
+        ("1__u8", "invalid number literal 1__u8"),
+        ("1_", "invalid number literal 1_"),
         ("1e", "invalid number literal 1e"),
     ] {
         let file = Arc::new(SourceFile::new("t.peep", text));

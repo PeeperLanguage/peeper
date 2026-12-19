@@ -1,0 +1,6 @@
+//@ target: i686-linux
+
+// A suffix's type is the target's: `usize` holds 32 bits here.
+fn main() {
+    let big = 4294967296usize; //~ error[L0003]: literal `4294967296usize` does not fit `u32`
+}

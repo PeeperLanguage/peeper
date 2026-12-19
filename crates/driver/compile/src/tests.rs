@@ -3445,13 +3445,19 @@ fn type_arguments_close_before_an_equals_sign() {
     assert_eq!(messages_of(text), Vec::<String>::new());
 }
 
-/// A decimal number takes the same type suffixes as a 0x number.
+/// A number takes the same type suffixes in every base, after one `_` or
+/// none, and a wrong one is reported once.
 #[test]
-#[ignore = "known bug: the lexer reads only a letter and digits as a decimal suffix"]
 fn a_decimal_number_takes_every_suffix_a_hex_number_takes() {
     assert_eq!(
-        messages_of("fn main() {\n    let a = 0x1usize;\n    let b = 1usize;\n}"),
+        messages_of(
+            "fn main() {\n    let a = 0x1usize;\n    let b = 1usize;\n    let c = 1_isize;\n    let d = 0x1_usize;\n}"
+        ),
         Vec::<String>::new()
+    );
+    assert_eq!(
+        messages_of("fn main() {\n    let a = 1f;\n}"),
+        ["unsupported numeric literal suffix `f`"]
     );
 }
 

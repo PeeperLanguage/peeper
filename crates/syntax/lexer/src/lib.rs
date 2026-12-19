@@ -219,10 +219,11 @@ impl Scanner<'_> {
 
     /// Reads a number literal: 0x, 0o and 0b numbers take letters and digits as
     /// digits (checked here against the base); a decimal number may have a
-    /// fraction (`1.5`, or `1.` alone), an exponent and a type suffix such as
-    /// i32 or f64, and letters or digits after those make it invalid (`1abc`,
-    /// `06_x`). A single `_` may sit between digits. The suffix is the
-    /// parser's to check.
+    /// fraction (`1.5`, or `1.` alone) and an exponent. A single `_` may sit
+    /// between digits. A name after the digits is the number's type suffix,
+    /// as in `0x1u8`, when it starts with `i`, `u` or `f` after at most one
+    /// `_` (`1usize`, `1_u8`); any other makes the number invalid (`1abc`,
+    /// `06_x`). The checker judges the suffix.
     fn number(&mut self) {
         let start = self.pos;
         if self.bytes[start] == b'0'
@@ -266,19 +267,16 @@ impl Scanner<'_> {
                 self.digits(u8::is_ascii_digit);
             }
         }
-        if numeric::starts_suffix(self.at(0), 10) {
-            self.pos += 1;
-            while self.at(0).is_ascii_digit() || self.at(0) == b'_' {
-                self.pos += 1;
-            }
-        }
-        // One bad number, not a number then a name, as after 0x.
+        // One number, with a bad suffix or not, never a number then a name.
         let end = self.pos;
         while self.at(0).is_ascii_alphanumeric() || self.at(0) == b'_' {
             self.pos += 1;
         }
         self.emit(TokenKind::Number, start);
-        if self.pos > end {
+        let tail = &self.file.text[end..self.pos];
+        let suffix = tail.strip_prefix('_').unwrap_or(tail);
+        let is_suffix = (suffix.bytes().next()).is_some_and(|c| numeric::starts_suffix(c, 10));
+        if !tail.is_empty() && !is_suffix {
             let message = format!(
                 "invalid number literal {}",
                 &self.file.text[start..self.pos]
