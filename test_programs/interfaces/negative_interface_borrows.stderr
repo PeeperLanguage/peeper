@@ -1,0 +1,28 @@
+[T0007]: cannot mutably borrow `shape` through shared reference `shape`
+   --> src/main.peep:17:5
+   |
+15 | fn shared(holder: &Holder) {
+16 |     let .{ shape } = holder;
+   |            ----- declared as a shared reference here
+17 |     shape.grow(1); //~ error[T0007]: cannot mutably borrow `shape` through shared reference `shape`
+   |     ^^^^^
+   |
+   = help: make `shape` a `&mut` reference
+
+[T0004]: `take` takes `self` whole, so it cannot be called through `&Shape`
+   --> src/main.peep:22:18
+   |
+21 |     let (shape, _) = pair;
+22 |     return shape.take(); //~ error[T0004]: `take` takes `self` whole, so it cannot be called through `&Shape`
+   |                  ^^^^
+
+[T0036]: returns a reference into `maybe`, which is gone once the function returns
+   --> src/main.peep:28:5
+   |
+26 |     let maybe: ?Shape = none;
+27 |     let r = &maybe;
+   |             ------ reference made here
+28 |     return r orelse fallback; //~ error[T0036]: returns a reference into `maybe`, which is gone once the function returns
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 3 error(s)

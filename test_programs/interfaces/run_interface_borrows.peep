@@ -1,0 +1,91 @@
+//@ run
+
+// Every borrow of an interface the language makes is an interface
+// reference, as `&t.0` is: through `orelse` and through each pattern that
+// binds by reference. A method is called through it, and reaches the
+// value's own implementation.
+
+iface Shape {
+    fn area(&self) -> i32,
+    fn grow(&mut self, by: i32),
+}
+
+struct Square {
+    side: i32,
+}
+
+fn Square::area(&self) -> i32 {
+    return self.side * self.side;
+}
+
+fn Square::grow(&mut self, by: i32) {
+    self.side = self.side + by;
+}
+
+struct Wide {
+    width: i32,
+    height: i32,
+}
+
+fn Wide::area(&self) -> i32 {
+    return self.width * self.height;
+}
+
+fn Wide::grow(&mut self, by: i32) {
+    self.width = self.width + by;
+}
+
+struct Holder {
+    shape: Shape,
+}
+
+enum Slot {
+    Full: Shape,
+    Empty,
+}
+
+fn either(maybe: &?Shape, fallback: &Shape) -> &Shape in (maybe, fallback) {
+    return maybe orelse fallback;
+}
+
+fn first(pair: &(Shape, i32)) -> i32 {
+    let (shape, count) = pair;
+    return shape.area() + count.*;
+}
+
+fn held(holder: &Holder) -> i32 {
+    let .{ shape } = holder;
+    return shape.*.area();
+}
+
+fn slot(s: &Slot) -> i32 {
+    match s {
+        Slot::Full::(shape) => {
+            return shape.area();
+        }
+        Slot::Empty => {
+            return 0;
+        }
+    }
+}
+
+fn grow_held(holder: &mut Holder) {
+    let .{ shape } = holder;
+    shape.grow(1);
+}
+
+fn main() {
+    let fallback: Shape = Wide::{ width = 2, height = 5 };
+    let present: ?Shape = Square::{ side = 3 };
+    let missing: ?Shape = none;
+    println(either(&present, &fallback).area());
+    println(either(&missing, &fallback).area());
+    let pair: (Shape, i32) = (Square::{ side = 4 }, 1);
+    println(first(&pair));
+    let mut holder = Holder::{ shape = Wide::{ width = 3, height = 3 } };
+    println(held(&holder));
+    grow_held(&mut holder);
+    println(held(&holder));
+    println(slot(&Slot::Full::(Square::{ side = 5 })));
+    println(slot(&Slot::Empty));
+}

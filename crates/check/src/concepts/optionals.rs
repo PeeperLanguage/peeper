@@ -64,11 +64,7 @@ pub(crate) fn check_or_else(
         }
     };
     let result = match through {
-        Some(mutable) if held != semantic_types::TypeId::INVALID => (builder.checker.tables.types)
-            .intern(semantic_types::Type::Reference {
-                mutable,
-                target: held,
-            }),
+        Some(mutable) => builder.checker.reference_type(mutable, held),
         _ => held,
     };
     // A way of a choice, as an `if`'s: one that leaves gives no value.

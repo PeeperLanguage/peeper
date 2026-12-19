@@ -210,8 +210,7 @@ pub(crate) fn bind(
         None => value,
         Some(mutable) => {
             let target = builder.body.exprs[value].ty;
-            let ty = (builder.checker.tables.types)
-                .intern(semantic_types::Type::Reference { mutable, target });
+            let ty = builder.checker.reference_type(mutable, target);
             let borrow = thir::Expr {
                 ty,
                 kind: thir::ExprKind::Borrow(value),
@@ -397,14 +396,7 @@ pub(crate) fn subject(
                 | thir::ExprKind::Dereference(_)
         );
     let (value, through) = if lent {
-        let reference = builder
-            .checker
-            .tables
-            .types
-            .intern(semantic_types::Type::Reference {
-                mutable: false,
-                target: value_type,
-            });
+        let reference = builder.checker.reference_type(false, value_type);
         let borrow = thir::Expr {
             ty: reference,
             kind: thir::ExprKind::Borrow(checked),

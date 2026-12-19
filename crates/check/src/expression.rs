@@ -240,10 +240,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.owned_interface_reference(expr, span)
         } else if share_mutable {
             // A `&mut T` made a `&I` is lent as `&T`, so it can be lent twice.
-            let shared = self.checker.tables.types.intern(Type::Reference {
-                mutable: false,
-                target,
-            });
+            let shared = self.checker.reference_type(false, target);
             let expr = self.reborrow(expr, span, shared);
             self.body.add(expr, span)
         } else {
@@ -268,10 +265,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let value = self.body.add(expr, span);
         let kind = ExprKind::Temporary { variable, value };
         let stored = self.body.add(Expr { ty: target, kind }, span);
-        let ty = (self.checker.tables.types).intern(Type::Reference {
-            mutable: true,
-            target,
-        });
+        let ty = self.checker.reference_type(true, target);
         let reference = Expr {
             ty,
             kind: ExprKind::Borrow(stored),

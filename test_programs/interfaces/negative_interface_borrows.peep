@@ -1,0 +1,31 @@
+// An interface reference made by a pattern or by `orelse` is held to the
+// same rules as `&t.0`: a shared one cannot change the value, a method
+// taking `self` whole cannot be called through it, and it cannot outlive
+// what it borrows.
+
+iface Shape {
+    fn grow(&mut self, by: i32),
+    fn take(self) -> i32,
+}
+
+struct Holder {
+    shape: Shape,
+}
+
+fn shared(holder: &Holder) {
+    let .{ shape } = holder;
+    shape.grow(1); //~ error[T0007]: cannot mutably borrow `shape` through shared reference `shape`
+}
+
+fn whole(pair: &(Shape, i32)) -> i32 {
+    let (shape, _) = pair;
+    return shape.take(); //~ error[T0004]: `take` takes `self` whole, so it cannot be called through `&Shape`
+}
+
+fn escape(fallback: &Shape) -> &Shape in fallback {
+    let maybe: ?Shape = none;
+    let r = &maybe;
+    return r orelse fallback; //~ error[T0036]: returns a reference into `maybe`, which is gone once the function returns
+}
+
+fn main() {}

@@ -3308,15 +3308,35 @@ fn a_mutable_slice_field_spreads_as_a_variable_does() {
     assert_eq!(messages_of(text), Vec::<String>::new());
 }
 
-/// A borrowed optional payload and a borrowed tuple part of an interface
-/// are interface references, as `&t.0` is.
+/// Every borrow of an interface the language makes is an interface
+/// reference, as `&t.0` is: through `orelse` and through each pattern
+/// that binds by reference, so a method is called through it.
 #[test]
-#[ignore = "known bug: some borrows build `Type::Reference` to an interface"]
 fn every_borrow_of_an_interface_is_an_interface_reference() {
-    let interface = "iface I { fn m(&self), }\n";
+    let interface = "iface I { fn m(&self), }\nstruct H { i: I, }\nenum E { A: I, B }\n";
     for function in [
-        "fn unwrap(v: &?I, fb: &I) -> &I in (v, fb) {\n    return v orelse fb;\n}",
-        "fn f(t: &(I, i32)) {\n    let (a, b) = t;\n    let i: &I = a;\n}",
+        "fn f(v: &?I, fb: &I) -> &I in (v, fb) {\n    return v orelse fb;\n}",
+        "fn f(t: &(I, i32)) {\n    let (a, b) = t;\n    let i: &I = a;\n    a.m();\n}",
+        "fn f(h: &H) {\n    let .{ i } = h;\n    i.m();\n}",
+        "fn f(e: &E) {\n    match e {\n        E::A::(i) => i.m(),\n        E::B => {}\n    }\n}",
+        "fn f(o: &?I) {\n    match o {\n        ?i => i.m(),\n        none => {}\n    }\n}",
+    ] {
+        let text = format!("{interface}{function}\nfn main() {{}}");
+        assert_eq!(messages_of(&text), Vec::<String>::new(), "{text}");
+    }
+}
+
+/// A method of a generic interface with an open argument is called
+/// through a reference to it, borrowed or bound.
+#[test]
+#[ignore = "known bug: an open generic interface is never made a checked interface (step 14)"]
+fn a_method_of_an_open_generic_interface_is_called() {
+    let interface = "iface I<T> { fn m(&self), }\nstruct S {}\nfn S::m(&self) {}\n";
+    for function in [
+        "fn f<T>(p: &(I<T>, i32)) {\n    let x = &p.0;\n    x.m();\n}",
+        "fn f<T>(p: &(I<T>, i32)) {\n    let (x, _) = p;\n    x.m();\n}",
+        "fn f<T>(s: &S) {\n    let x: &I<T> = s;\n}",
+        "fn f<T>(p: &?I<T>) {\n    let x = p orelse return;\n    x.m();\n}",
     ] {
         let text = format!("{interface}{function}\nfn main() {{}}");
         assert_eq!(messages_of(&text), Vec::<String>::new(), "{text}");

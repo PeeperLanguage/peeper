@@ -225,10 +225,7 @@ impl Checker<'_, '_> {
         };
         parameters[0] = match self.tables.types[parameters[0]] {
             semantic_types::Type::InterfaceReference { mutable, .. } => {
-                self.tables.types.intern(semantic_types::Type::Reference {
-                    mutable,
-                    target: ty,
-                })
+                self.reference_type(mutable, ty)
             }
             _ => ty, // `self` taken whole
         };

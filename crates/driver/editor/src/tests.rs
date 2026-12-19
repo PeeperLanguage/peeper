@@ -426,3 +426,28 @@ fn a_rest_in_a_pattern_that_does_not_fit_has_a_hover() {
         "{answers:?}"
     );
 }
+
+/// A binding a pattern borrows out of an interface is an interface
+/// reference, so its methods are found from it.
+#[test]
+fn a_borrowed_interface_binding_hovers_its_methods() {
+    let text = "iface I {
+    fn m(&self),
+}
+
+fn f(t: &(I, i32)) {
+    let (a, _) = t;
+    a.m();
+}";
+    let program = load(text, &[]);
+    let target = Machine::named("x86_64-linux").unwrap();
+    for (line, column, shown) in [(6, 10, "let a: &I"), (7, 7, "fn m(&self)")] {
+        let hover = super::hover(&[&program], Path::new(MAIN), line, column, target);
+        assert!(
+            hover
+                .as_deref()
+                .is_some_and(|hover| hover.starts_with(&format!("```peeper\n{shown}\n```"))),
+            "at {line}:{column}: {hover:?}"
+        );
+    }
+}
