@@ -1161,7 +1161,7 @@ fn a_run_of_a_reused_body_checks_nothing_again() {
     let utils = ("app:utils", "fn Twice(n: i32) -> i32 { return n * 2; }");
     let main = |given: i32| {
         format!(
-            "import \"app:utils\";\nconst Width: i32 = utils::Twice({given});\nfn main() {{ let w: [6]u8 = [Width]u8{{}}; }}"
+            "import \"app:utils\";\nconst Width: i32 = utils::Twice({given});\nfn main() {{ let w: [6]i32 = [(0..Width)...]; }}"
         )
     };
     let first = main(3);
@@ -1174,7 +1174,7 @@ fn a_run_of_a_reused_body_checks_nothing_again() {
     let program = load(&[utils, ("app:main", &edited)]);
     let shown = messages(&program, &reused);
     assert_eq!(shown, messages(&program, &fresh));
-    assert!(!shown.is_empty(), "`[8]u8` is not `[6]u8`");
+    assert_eq!(shown, ["`[6]i32` needs 6 values, found 8"]);
 }
 
 /// The modules of the slot tests: `user` reads `lib::Two` alone.
