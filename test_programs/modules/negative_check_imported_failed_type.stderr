@@ -1,0 +1,22 @@
+[T0001]: mismatched types: expected `bool`, found `i32`
+  --> src/main.peep:6:23
+  |
+5 |     let ok: i32 = shapes::Shape::Sides();
+6 |     let wrong: bool = shapes::Shape::Sides(); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+  |                       ^^^^^^^^^^^^^^^^^^^^^^
+
+[T0002]: unknown name `Corners` in type `Shape`
+  --> src/main.peep:7:34
+  |
+6 |     let wrong: bool = shapes::Shape::Sides(); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+7 |     let corners = shapes::Shape::Corners(); //~ error[T0002]: unknown name `Corners` in type `Shape`
+  |                                  ^^^^^^^
+
+[T0002]: unknown type `Missing`
+  --> src/shapes.peep:2:11
+  |
+1 | struct Shape {
+2 |     side: Missing, //~ error[T0002]: unknown type `Missing`
+  |           ^^^^^^^
+
+Compilation failed with 3 error(s)

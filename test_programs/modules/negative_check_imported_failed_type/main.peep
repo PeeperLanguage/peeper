@@ -1,0 +1,8 @@
+// A type whose check failed still has its functions, as in its own module.
+import "negative_check_imported_failed_type:shapes";
+
+fn main() {
+    let ok: i32 = shapes::Shape::Sides();
+    let wrong: bool = shapes::Shape::Sides(); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+    let corners = shapes::Shape::Corners(); //~ error[T0002]: unknown name `Corners` in type `Shape`
+}

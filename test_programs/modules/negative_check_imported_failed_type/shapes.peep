@@ -1,0 +1,7 @@
+struct Shape {
+    side: Missing, //~ error[T0002]: unknown type `Missing`
+}
+
+fn Shape::Sides() -> i32 {
+    return 4;
+}

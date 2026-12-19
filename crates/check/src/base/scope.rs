@@ -296,7 +296,15 @@ impl<'p> Checker<'_, 'p> {
         }
         let ty = match (symbol, given) {
             (_, Some(ty)) => ty,
-            (Some(Symbol::Type(definition)), None) => self.named_type(definition, head_span),
+            (Some(Symbol::Type(definition)), None) => {
+                let ty = self.named_type(definition, head_span);
+                // A type declaration holds its functions even when its check
+                // failed: only an alias needs its type to find them.
+                if model::program::entry(self.modules, definition).is_type() {
+                    return Some((definition.module, Owner::Type(definition), Some(ty)));
+                }
+                ty
+            }
             _ => return None,
         };
         let owner = self.functions_of(self.tables.types.real(ty))?;
@@ -304,8 +312,9 @@ impl<'p> Checker<'_, 'p> {
     }
 
     /// The declaration whose functions (`fn Point::name`) a value of the type
-    /// `ty` has; `None` for a type with none. Calls with a dot, paths and
-    /// interfaces all find a type's functions through it.
+    /// `ty` has; `None` for a type with none. Calls with a dot, paths
+    /// through an alias or a type given arguments, and interfaces find a
+    /// type's functions through it.
     pub(crate) fn functions_of(&self, ty: semantic_types::TypeId) -> Option<DefId> {
         (self.tables.types[ty].definition())
             .filter(|&owner| model::program::entry(self.modules, owner).is_type())
