@@ -145,9 +145,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     semantic_types::CheckedConstant::PerCopy(_) => None,
                 };
             }
-            Some((thir::Symbol::Type(definition), _)) => {
-                Some(self.checker.declared_type(definition, bound_span))
-            }
+            // A bound gives no type arguments, which a generic one needs;
+            // without them, the rest is still resolved below.
+            Some((thir::Symbol::Type(definition), _)) => Some(
+                match (self.checker).written_type_arguments(
+                    definition,
+                    bound_text,
+                    List::EMPTY,
+                    bound_span,
+                ) {
+                    Some(_) => self.checker.declared_type(definition, bound_span),
+                    None => semantic_types::TypeId::INVALID,
+                },
+            ),
             _ => None,
         };
         if let Some(interface) = bound_type.filter(|&ty| self.checker.is_interface(ty)) {

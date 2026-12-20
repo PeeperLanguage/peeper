@@ -51,16 +51,8 @@ pub(crate) fn declare_interface_type(
         let kind = &functions::FunctionKind::INTERFACE_METHOD;
         methods.push(checker.signature_type(method.name, method.signature, true, kind, true));
     }
-    let invalid = |ty: semantic_types::TypeId| match &checker.tables.types[ty] {
-        semantic_types::Type::Function {
-            parameters, result, ..
-        } => {
-            parameters.contains(&semantic_types::TypeId::INVALID)
-                || *result == semantic_types::TypeId::INVALID
-        }
-        _ => true,
-    };
-    if repeated || methods.iter().any(|&method| invalid(method)) {
+    let types = &checker.tables.types;
+    if repeated || methods.iter().any(|&method| types.signature_failed(method)) {
         return semantic_types::TypeId::INVALID;
     }
     checker.tables.types.define_interface(named, methods.into());

@@ -182,3 +182,26 @@ fn main() {
 fn Twice<T>(value: T) -> T {
     return Max(value, value); //~ error[T0004]: `T: Number` is false for `Max<bool>`
 }
+
+// A generic interface needs type arguments, which a bound cannot give.
+iface Holder<T> {
+    fn held(&self) -> T,
+}
+
+fn Holds<T>(value: T)
+where
+    T: Holder //~ error[T0006]: `Holder` takes 1 type argument, but 0 were given
+{}
+
+fn Fixed()
+where
+    Point: Holder //~ error[T0006]: `Holder` takes 1 type argument, but 0 were given
+{}
+
+// The rest of a bound is still checked.
+fn Lost()
+where
+    Nowhere: Holder(Other) //~ error[T0002]: unknown name `Nowhere`
+    //~ error[T0006]: `Holder` takes 1 type argument, but 0 were given
+    //~ error[T0002]: unknown name `Other`
+{}

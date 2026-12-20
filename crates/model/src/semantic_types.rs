@@ -506,6 +506,17 @@ impl Types {
         })
     }
 
+    /// Whether `signature` failed: it is no function's type, or a parameter
+    /// or its result is invalid.
+    pub fn signature_failed(&self, signature: TypeId) -> bool {
+        match &self[signature] {
+            Type::Function {
+                parameters, result, ..
+            } => parameters.contains(&TypeId::INVALID) || *result == TypeId::INVALID,
+            _ => true,
+        }
+    }
+
     /// The parameters a reference returned by a function of type `signature`
     /// may point into.
     pub fn origins(&self, signature: TypeId) -> &[u32] {

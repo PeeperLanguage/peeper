@@ -26,6 +26,7 @@ use rustc_hash::FxHashSet;
 use source::Origin;
 use source::Owner;
 use source::Span;
+use tree::ast;
 
 use crate::Checker;
 use crate::Checking;
@@ -567,6 +568,22 @@ impl Checker<'_, '_> {
         let file = &module.ast.file;
         definition.index.hash(&mut hasher);
         entry.hash_text(file, &mut hasher);
+        // A generic function's copies are worked out from its written
+        // signature, which its own checked type does not all show: an `in`
+        // naming a parameter of open type.
+        if !entry.copy_parameters.is_empty()
+            && let ast::Decl::Function(function) = &module.ast.decls[entry.declaration]
+        {
+            let end = function.body.map_or_else(
+                || module.ast.decls.span(entry.declaration).end,
+                |body| module.ast.blocks.span(body).start,
+            );
+            let written = Span {
+                start: module.ast.decls.span(entry.declaration).start,
+                end,
+            };
+            file.slice(written).hash(&mut hasher);
+        }
         let checked = if copy.arguments == ConstArguments::NONE {
             self.checked_type(definition)
         } else {

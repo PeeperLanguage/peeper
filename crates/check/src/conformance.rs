@@ -14,8 +14,8 @@ use source::Span;
 use crate::Checker;
 use crate::base::scope;
 
-/// A cached conformance either proves the signatures match or also supplies
-/// the method table used by lowering. Only the latter has checked `where`.
+/// A conformance either proves the signatures match or also supplies the
+/// method table used by lowering. Only the latter has checked `where`.
 #[derive(Clone, Copy)]
 pub(crate) enum Conformance {
     SignatureOnly,
@@ -26,9 +26,9 @@ impl Checker<'_, '_> {
     /// The functions of the type `ty` that are the methods of the interface
     /// `interface`, for a value of `ty` used as one of the interface at
     /// `span`: for each method, `ty`'s function of its name and type, `self`
-    /// being `ty`. A runtime use in a generic body's own check can reuse
-    /// conformance without making method copies. Other uses need a method
-    /// table. `None` after reporting a failed check.
+    /// being `ty`. A runtime use in a generic body's own check needs only
+    /// the signatures to match, with no method copies made. Other uses need
+    /// a method table. `None` after reporting a failed check.
     pub(crate) fn interface_conformance(
         &mut self,
         ty: semantic_types::TypeId,
@@ -36,16 +36,6 @@ impl Checker<'_, '_> {
         span: Span,
         defer_copies: bool,
     ) -> Option<Conformance> {
-        let pair = (ty, interface);
-        if let Some(&found) = self
-            .tables
-            .current_work_mut()
-            .interface_conformance
-            .get(&pair)
-            && (defer_copies || matches!(found, Conformance::Implemented(_)))
-        {
-            return Some(found);
-        }
         let modules = self.modules;
         let Some(owner) = self.functions_of(ty) else {
             unreachable!(
@@ -113,22 +103,10 @@ impl Checker<'_, '_> {
             return None;
         }
         let Some(methods) = found else {
-            return Some(
-                *self
-                    .tables
-                    .current_work_mut()
-                    .interface_conformance
-                    .entry(pair)
-                    .or_insert(Conformance::SignatureOnly),
-            );
+            return Some(Conformance::SignatureOnly);
         };
-        let implementation =
-            Conformance::Implemented(self.tables.types.add_implementation(methods.into()));
-        self.tables
-            .current_work_mut()
-            .interface_conformance
-            .insert(pair, implementation);
-        Some(implementation)
+        let implementation = self.tables.types.add_implementation(methods.into());
+        Some(Conformance::Implemented(implementation))
     }
 
     /// Explain mismatches using the signatures themselves, not their text.
@@ -245,7 +223,6 @@ mod tests {
     use model::thir::Body;
     use model::thir::ExprKind;
 
-    use super::Conformance;
     use crate::testing::with_functions;
 
     #[test]
@@ -274,13 +251,6 @@ mod tests {
                     let signature = checker.function_type(definition, span);
                     assert!(checker.check_body(copy, signature, span, &mut body));
                     assert!(!body.has_errors);
-                    let cache = &checker.tables.current_work_mut().interface_conformance;
-                    assert_eq!(cache.len(), 2);
-                    let ready = cache
-                        .values()
-                        .filter(|entry| matches!(entry, Conformance::Implemented(_)))
-                        .count();
-                    assert_eq!(ready, if materialized { 2 } else { 1 });
                     let tables: Vec<_> = body
                         .exprs
                         .ids()

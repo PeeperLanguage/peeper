@@ -81,10 +81,8 @@ impl Checker<'_, '_> {
             self.read_types(Some(ty));
             return ty;
         }
-        if let Some(ty) = self.tables.checked_copy_type(copy) {
-            self.use_copy(copy, ty, used_at);
-            return ty;
-        }
+        // A copy made already is not this use's: its `where` and its
+        // labels belong to the calls that make it, whatever the order.
         if own == semantic_types::TypeId::INVALID {
             return own;
         }
@@ -114,7 +112,10 @@ impl Checker<'_, '_> {
             })
         });
         self.label_since(mark, copy, (user, used_at));
-        if ty != semantic_types::TypeId::INVALID {
+        // Only a signature worked out whole is kept: one with an invalid
+        // part reads no copy that failed, so the next caller checks again
+        // and reads it.
+        if !self.tables.types.signature_failed(ty) {
             self.tables.deferred_signatures.insert(copy, ty);
         }
         ty

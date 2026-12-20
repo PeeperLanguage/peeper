@@ -14,7 +14,7 @@ where
 fn show_ref(value: &Shown) -> i32 { return value.show(); }
 fn show_owned(value: Shown) -> i32 { return value.show(); }
 
-// A signature-only cache hit must not stand in for checked conformance.
+// A signature-only conformance must not stand in for checked conformance.
 fn through_interface<U>() {
     let good = Box::<i32>::{ value = 1 };
     show_ref(&good);

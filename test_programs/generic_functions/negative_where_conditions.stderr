@@ -208,4 +208,39 @@
 183 |     return Max(value, value); //~ error[T0004]: `T: Number` is false for `Max<bool>`
     |            ^^^^^^^^^^^^^^^^^
 
-Compilation failed with 22 error(s)
+[T0006]: `Holder` takes 1 type argument, but 0 were given
+    --> src/main.peep:193:8
+    |
+192 | where
+193 |     T: Holder //~ error[T0006]: `Holder` takes 1 type argument, but 0 were given
+    |        ^^^^^^
+
+[T0006]: `Holder` takes 1 type argument, but 0 were given
+    --> src/main.peep:198:12
+    |
+197 | where
+198 |     Point: Holder //~ error[T0006]: `Holder` takes 1 type argument, but 0 were given
+    |            ^^^^^^
+
+[T0002]: unknown name `Nowhere`
+    --> src/main.peep:204:5
+    |
+203 | where
+204 |     Nowhere: Holder(Other) //~ error[T0002]: unknown name `Nowhere`
+    |     ^^^^^^^
+
+[T0006]: `Holder` takes 1 type argument, but 0 were given
+    --> src/main.peep:204:14
+    |
+203 | where
+204 |     Nowhere: Holder(Other) //~ error[T0002]: unknown name `Nowhere`
+    |              ^^^^^^
+
+[T0002]: unknown name `Other`
+    --> src/main.peep:204:21
+    |
+203 | where
+204 |     Nowhere: Holder(Other) //~ error[T0002]: unknown name `Nowhere`
+    |                     ^^^^^
+
+Compilation failed with 27 error(s)

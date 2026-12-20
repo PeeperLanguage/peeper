@@ -117,7 +117,6 @@ pub trait Demands<'p> {
 /// kept for the next compile.
 #[derive(Default)]
 struct TableWork {
-    interface_conformance: FxHashMap<(TypeId, TypeId), conformance::Conformance>,
     /// Each type whose declarations a result has read (`read_types`), so
     /// each is walked once for it.
     read_types: FxHashSet<(Checking, TypeId)>,

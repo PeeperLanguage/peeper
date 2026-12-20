@@ -8,7 +8,6 @@
 use crate::base::builder;
 use arena::Id;
 use arena::List;
-use ids::ConstArguments;
 use ids::DefId;
 use model::layout;
 use model::semantic_types;
@@ -145,22 +144,13 @@ fn case_resolved(
 }
 
 /// The case at `place` of the enum `owner`, named at `span`; `None` when the
-/// enum has an error, or after reporting a generic enum named without its
-/// type arguments (`Maybe::None`), as a type is.
+/// enum has an error.
 fn case_of(
     checker: &mut Checker<'_, '_>,
     owner: semantic_types::TypeId,
     place: u32,
     span: Span,
 ) -> Option<Case> {
-    if let semantic_types::Type::Named {
-        definition,
-        arguments: ConstArguments::NONE,
-    } = checker.tables.types[owner]
-    {
-        let name = checker.type_text(owner);
-        checker.written_type_arguments(definition, &name, List::EMPTY, span)?;
-    }
     let enum_type = checker.value_type_at(owner, span);
     let payload = payloads_of(checker, enum_type, span)?[place as usize];
     // Payloads share their place, so the enum's layout does not show what

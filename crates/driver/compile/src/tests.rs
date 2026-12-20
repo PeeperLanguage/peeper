@@ -1544,18 +1544,51 @@ fn a_struct_restored_after_a_failure_lays_out_what_holds_it() {
     ]);
 }
 
+/// Each diagnostic `results` reports for `program`, as a line: its message,
+/// then each label's text, where that text starts and the label's message.
+fn described(program: &model::program::Program, results: &Results) -> Vec<String> {
+    let map = program.source_map();
+    let label = |label: &diagnostics::Label| {
+        let (file, span) = map.locate(&label.at);
+        format!(
+            "`{}` at {}: {}",
+            file.slice(span),
+            span.start,
+            label.message
+        )
+    };
+    (reported(program, results).iter())
+        .map(|diagnostic| {
+            let labels = diagnostic.labels.iter().map(label);
+            std::iter::once(diagnostic.message.clone())
+                .chain(labels)
+                .collect::<Vec<_>>()
+                .join(" | ")
+        })
+        .collect()
+}
+
 /// Each program of `steps`, compiled in turn with what the one before
-/// kept, reports what a fresh compile of it does; their messages.
+/// kept, reports what a fresh compile of it does, labels too; their
+/// messages.
 fn messages_kept_as_fresh(steps: &[&[(&str, &str)]]) -> Vec<Vec<String>> {
     let mut results = Results::reusable();
+    let mut previous: Option<model::program::Program> = None;
     let mut all = Vec::new();
     for files in steps {
-        (results, _) = recompile(files, results);
-        let (fresh, _) = recompile(files, Results::reusable());
-        let program = load(files);
-        let expected = messages(&program, &fresh);
-        assert_eq!(messages(&program, &results), expected, "{files:?}");
-        all.push(expected);
+        // As an editor loads it: after the program before, keeping its
+        // declarations' slots.
+        let program = match &previous {
+            Some(before) => load_after(files, project::Load::Reuse(before)),
+            None => load(files),
+        };
+        (results, _) = checked_modules(&program, results);
+        let fresh_program = load(files);
+        let (fresh, _) = checked_modules(&fresh_program, Results::reusable());
+        let expected = described(&fresh_program, &fresh);
+        assert_eq!(described(&program, &results), expected, "{files:?}");
+        all.push(messages(&fresh_program, &fresh));
+        previous = Some(program);
     }
     all
 }
@@ -1674,6 +1707,222 @@ fn a_payload_type_edit_reaches_its_binding() {
     assert!(found[0].is_empty(), "{:?}", found[0]);
     assert_eq!(found[1].len(), 1, "{:?}", found[1]);
     assert!(found[2].is_empty(), "{:?}", found[2]);
+}
+
+/// A field taken reads its own type: a struct's layout counts what its
+/// fields hold, so swapping what two of them hold keeps it.
+#[test]
+fn a_field_type_edit_reaches_its_reader() {
+    let lib = |a: &str, b: &str| {
+        format!(
+            "struct A {{ x: {a} }}\nstruct B {{ x: {b} }}\nstruct W<T> {{ a: ?A, b: ?B, z: T }}\ntype WI = W<i32>;"
+        )
+    };
+    let main = "import \"app:lib\";\nfn f() {\n    let mut w: lib::W<i32> = .{ a = none, b = none, z = 0 };\n    let p = @w.a;\n}\nfn main() {}";
+    let (plain, loan) = (lib("i64", "&i32"), lib("&i32", "i64"));
+    let found = messages_kept_as_fresh(&[
+        &[("app:lib", &plain), ("app:main", main)],
+        &[("app:lib", &loan), ("app:main", main)],
+        &[("app:lib", &plain), ("app:main", main)],
+    ]);
+    assert!(found[0].is_empty(), "{:?}", found[0]);
+    assert_eq!(found[1].len(), 1, "{:?}", found[1]);
+    assert!(found[2].is_empty(), "{:?}", found[2]);
+}
+
+/// A case of an enum made generic needs the enum's type arguments, in a
+/// compile that keeps the enum's old type too.
+#[test]
+fn a_case_of_an_enum_made_generic_needs_its_arguments() {
+    let plain =
+        "enum Maybe { Some: i32, None }\nfn f() {\n    let n = Maybe::None;\n}\nfn main() {}";
+    let generic =
+        "enum Maybe<T> { Some: T, None }\nfn f() {\n    let n = Maybe::None;\n}\nfn main() {}";
+    let found = messages_kept_as_fresh(&[
+        &[("app:main", plain)],
+        &[("app:main", generic)],
+        &[("app:main", plain)],
+    ]);
+    assert!(found[0].is_empty(), "{:?}", found[0]);
+    assert_eq!(
+        found[1],
+        ["`Maybe` takes 1 type argument, but 0 were given"]
+    );
+    assert!(found[2].is_empty(), "{:?}", found[2]);
+}
+
+/// A case of an imported generic enum with an error still needs the
+/// enum's type arguments.
+#[test]
+fn a_case_of_a_broken_generic_enum_needs_its_arguments() {
+    let lib = ("app:lib", "enum E<T> { A, Bad: Missing }");
+    let main = (
+        "app:main",
+        "import \"app:lib\";\nfn f() {\n    let e = lib::E::A;\n}\nfn main() {}",
+    );
+    let found = messages_kept_as_fresh(&[&[lib, main]]);
+    assert_eq!(
+        found[0],
+        [
+            "unknown type `Missing`",
+            "`E` takes 1 type argument, but 0 were given"
+        ]
+    );
+}
+
+/// A generic interface named as a bound needs type arguments, which a
+/// bound cannot give.
+#[test]
+fn a_generic_interface_bound_needs_its_arguments() {
+    let text = "iface I<T> { fn m(&self) -> i32, }\nstruct S {}\nfn f()\nwhere\n    S: I\n{}\nfn main() {}";
+    let found = messages_kept_as_fresh(&[&[("app:main", text)]]);
+    assert_eq!(found[0], ["`I` takes 1 type argument, but 0 were given"]);
+}
+
+/// A copy a concrete conversion makes is labeled there, whatever order a
+/// generic function's conversion of the same type comes in.
+#[test]
+fn a_conversion_copy_is_labeled_at_its_concrete_use() {
+    let text = |first: &str, second: &str| {
+        format!(
+            "struct B<T> {{ x: T }}\niface I {{ fn m(&self) -> i32, }}\nfn B<T>::m(&self) -> i32 {{\n    return self.x;\n}}\n{first}{second}fn main() {{}}"
+        )
+    };
+    let concrete = "fn c(x: &B<bool>) {\n    let i: &I = x;\n}\n";
+    let generic = "fn g<U>(y: &B<bool>) {\n    let i: &I = y;\n}\n";
+    let (before, after) = (text(concrete, generic), text(generic, concrete));
+    messages_kept_as_fresh(&[
+        &[("app:main", &before)],
+        &[("app:main", &after)],
+        &[("app:main", &before)],
+    ]);
+    let program = load(&[("app:main", &after)]);
+    let (fresh, _) = checked_modules(&program, Results::reusable());
+    let [error] = described(&program, &fresh).try_into().expect("one error");
+    assert!(error.contains("| `x` at"), "{error}");
+}
+
+/// A `where` false for a method copy is reported once, at the conversion
+/// that makes the copy, whatever order a generic function's conversion
+/// comes in.
+#[test]
+fn a_false_where_of_a_conversion_is_reported_once() {
+    let program = |first: &str, second: &str| {
+        format!(
+            "fn No(const T: type) -> bool {{\n    return false;\n}}\nstruct B<T> {{ x: T }}\niface I {{ fn m(&self) -> i32, }}\nfn B<T>::m(&self) -> i32\nwhere\n    T: No\n{{\n    return 1;\n}}\n{first}{second}fn main() {{}}"
+        )
+    };
+    let concrete = "fn c(x: &B<bool>) {\n    let i: &I = x;\n}\n";
+    let generic = "fn g<U>(y: &B<bool>) {\n    let i: &I = y;\n}\n";
+    for text in [program(concrete, generic), program(generic, concrete)] {
+        let found = messages_kept_as_fresh(&[&[("app:main", &text)], &[("app:main", &text)]]);
+        assert_eq!(found[0], ["`T: No` is false for `B::m<bool>`"]);
+    }
+}
+
+/// Which parameters a generic function's result borrows from reaches a
+/// signature-only use in a generic function, whichever caller comes
+/// first: its own signature does not show an `in` naming a parameter of
+/// open type, or leaving one out, so readers read what is written.
+#[test]
+fn an_in_edit_of_a_generic_function_reaches_its_generic_callers() {
+    let method = |result: &str, first: &str, second: &str| {
+        format!(
+            "struct B<T> {{ n: i32, v: T }}\niface I {{ fn m(&self, x: &i32) -> &i32, }}\nfn B<T>::m(&self, x: T) -> {result} {{\n    return &self.n;\n}}\n{first}{second}fn main() {{}}"
+        )
+    };
+    let concrete = "fn c(b: &B<&i32>, x: &i32) {\n    let p = b.m(x);\n}\n";
+    let generic = "fn g<U>(b: &B<&i32>) {\n    let i: &I = b;\n}\n";
+    let function = |result: &str, first: &str, second: &str| {
+        format!(
+            "fn F<T>(a: &i32, x: T) -> {result} {{\n    return a;\n}}\n{first}{second}fn main() {{}}"
+        )
+    };
+    let call = "fn c(a: &i32) {\n    let p = F::<&i32>(a, a);\n}\n";
+    let deferred = "fn G<U>(a: &i32) {\n    let p = F::<i32>(a, 1);\n}\n";
+    reaches(method, "&i32 in self", concrete, generic);
+    reaches(function, "&i32 in (a, x)", call, deferred);
+}
+
+/// Editing the result `&i32` of `program` to `edited` and back is seen in
+/// both orders of its two callers.
+fn reaches(program: impl Fn(&str, &str, &str) -> String, edited: &str, one: &str, other: &str) {
+    for (first, second) in [(one, other), (other, one)] {
+        let (plain, changed) = (
+            program("&i32", first, second),
+            program(edited, first, second),
+        );
+        let found = messages_kept_as_fresh(&[
+            &[("app:main", &plain)],
+            &[("app:main", &changed)],
+            &[("app:main", &plain)],
+        ]);
+        assert!(found[0].is_empty(), "{:?}", found[0]);
+        assert_eq!(found[1].len(), 1, "{:?}", found[1]);
+        assert!(found[2].is_empty(), "{:?}", found[2]);
+    }
+}
+
+/// Where a generic function's signature error sits reaches its generic
+/// callers' labels, an edit before its name too.
+#[test]
+fn a_moved_generic_signature_error_moves_its_callers_labels() {
+    let text = |space: &str| {
+        format!(
+            "fn{space}F<T>(a: &i32, x: T) -> &i32 in (a, x) {{\n    return a;\n}}\nfn G<U>(a: &i32) {{\n    let p = F::<i32>(a, 1);\n}}\nfn main() {{}}"
+        )
+    };
+    let (one, two) = (text(" "), text("  "));
+    let found = messages_kept_as_fresh(&[&[("app:main", &one)], &[("app:main", &two)]]);
+    assert_eq!(found[1].len(), 1, "{:?}", found[1]);
+}
+
+/// A signature with an invalid part, worked out for a call in a generic
+/// function, is not kept for the next one: that one reads what failed
+/// itself, so removing the first leaves its error, whatever the order.
+#[test]
+fn a_failed_signature_is_worked_out_by_each_generic_caller() {
+    let call = "    F::<bool>(true);\n";
+    let concrete = "fn c() {\n    F::<bool>(true);\n}\n";
+    for parameter in [
+        "range[T]",
+        "Bad<T>",
+        "&Bad<T>",
+        "?Bad<T>",
+        "[2]Bad<T>",
+        "(Bad<T>, i32)",
+    ] {
+        let text = |before: &str, a: &str, after: &str| {
+            format!(
+                "struct Bad<T> {{ r: range[T] }}\nfn F<T>(x: {parameter}) {{}}\n{before}fn A<U>() {{\n{a}}}\nfn B<U>() {{\n{call}}}\n{after}fn main() {{}}"
+            )
+        };
+        for (before, after) in [(concrete, ""), ("", concrete), ("", "")] {
+            let (both, one) = (text(before, call, after), text(before, "", after));
+            messages_kept_as_fresh(&[&[("app:main", &both)], &[("app:main", &one)]]);
+        }
+    }
+}
+
+/// A copy's error is labeled at the use that made it, which an editor
+/// keeps from before while a fresh compile picks the first use it checks;
+/// and only that first use loses the whole signature, so only the others
+/// check the remaining arguments.
+#[test]
+#[ignore = "known bug: a failed copy made in a signature is handled by check order"]
+fn a_failed_copy_is_labeled_at_the_same_use_in_any_order() {
+    let b = "struct Bad<T> { r: range[T] }\nfn F<T>(x: Bad<T>, y: i32) {}\nfn B<U>() {\n    F::<bool>(true, 1);\n}\nfn main() {}";
+    let ab = "struct Bad<T> { r: range[T] }\nfn F<T>(x: Bad<T>, y: i32) {}\nfn A<U>() {\n    F::<bool>(true, true);\n}\nfn B<U>() {\n    F::<bool>(true, 1);\n}\nfn main() {}";
+    messages_kept_as_fresh(&[&[("app:main", b)], &[("app:main", ab)]]);
+}
+
+/// A case named through an alias of a generic enum's copy has its type
+/// arguments.
+#[test]
+fn a_case_through_an_alias_has_its_arguments() {
+    let text = "enum Maybe<T> { Some: T, None }\ntype MI = Maybe<i32>;\nfn f() {\n    let n = MI::None;\n}\nfn main() {}";
+    let found = messages_kept_as_fresh(&[&[("app:main", text)]]);
+    assert!(found[0].is_empty(), "{:?}", found[0]);
 }
 
 /// A signature worked out for a generic caller, kept for the next call,
@@ -3915,7 +4164,6 @@ fn a_member_declared_twice_makes_its_type_invalid() {
 
 /// Every conversion to an interface reads the implementing method.
 #[test]
-#[ignore = "known bug: a cached conformance records no reads"]
 fn an_implementing_method_edit_reaches_every_conversion() {
     let text = |result: &str| {
         format!(

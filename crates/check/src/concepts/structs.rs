@@ -384,5 +384,9 @@ fn field_index(
         let types = &builder.checker.tables.types;
         types.declared_part_types(&types[ty])
     };
-    Some((index, parts[index].expect("a field has a type")))
+    let field = parts[index].expect("a field has a type");
+    // A struct's layout counts what its fields hold, not which holds it,
+    // so a field taken reads its own type.
+    builder.checker.read_types(Some(field));
+    Some((index, field))
 }

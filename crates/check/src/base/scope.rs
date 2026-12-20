@@ -265,16 +265,27 @@ impl<'p> Checker<'_, 'p> {
     }
 
     /// What `resolve_path` found the path `path` to stand for, written as a
-    /// value: one given type arguments after its name is reported.
+    /// value: one given type arguments after its name is reported, and so
+    /// is a case of a generic enum named without its type arguments
+    /// (`Maybe::None`), as the type is, whether or not the enum's check
+    /// passed.
     pub(crate) fn as_value_path(
         &mut self,
         path: Id<ast::Type>,
         (symbol, owner_type, arguments): (Symbol, Option<semantic_types::TypeId>, List<ast::Type>),
     ) -> Option<(Symbol, Option<semantic_types::TypeId>)> {
+        let span = self.module().ast.types.span(path);
         if !arguments.is_empty() {
-            let span = self.module().ast.types.span(path);
             self.not_supported(span, "paths with type arguments");
             return None;
+        }
+        if let Symbol::Case { owner, .. } = symbol {
+            let given =
+                owner_type.map_or(ConstArguments::NONE, |ty| self.tables.types[ty].arguments());
+            if given == ConstArguments::NONE {
+                let name = model::program::declared_text(self.modules, owner);
+                self.written_type_arguments(owner, name, List::EMPTY, span)?;
+            }
         }
         Some((symbol, owner_type))
     }

@@ -54,7 +54,7 @@ arguments substituted (`Types::substitute`). A generic body's own check
 also defers method copies for closed runtime calls, including methods found
 by converting to an interface. Their exact signatures, including loan
 origins, are checked with those arguments. An interface conversion can
-cache that its signatures match without creating a method table. A concrete
+check that its signatures match without creating a method table. A concrete
 use checks `where` and builds method bodies; closed compile-time demands
 and interface bounds still need a fully checked implementation immediately.
 
