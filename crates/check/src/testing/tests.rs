@@ -159,6 +159,29 @@ fn body_reports(text: &str) -> Vec<Reported> {
 }
 
 #[test]
+fn an_interface_write_still_checks_the_value_against_the_target() {
+    let found = body_reports(
+        "iface I { fn m(&self) }
+            fn f(x: &mut I) {
+                x.* = false;
+            }",
+    );
+    let expected = reported(&[
+        (
+            "T0007",
+            "cannot replace the whole value through an interface reference",
+            "x.*",
+        ),
+        (
+            "T0001",
+            "mismatched types: expected `I`, found `bool`",
+            "false",
+        ),
+    ]);
+    assert_eq!(found, expected);
+}
+
+#[test]
 fn temporaries_cannot_be_written_or_addressed() {
     let found = body_reports(
         "fn make() -> [2]i32 { return [1, 2]; }

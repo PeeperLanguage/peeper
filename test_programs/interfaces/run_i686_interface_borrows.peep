@@ -89,4 +89,11 @@ fn main() {
     println(held(&holder));
     println(slot(&Slot::Full::(Square::{ side = 5 })));
     println(slot(&Slot::Empty));
+
+    let next: Shape = Square::{ side = 5 };
+    let borrowed = &mut holder;
+    borrowed.shape = next;
+    let view = &mut borrowed.shape;
+    (&mut view.*).grow(1);
+    println(holder.shape.area());
 }

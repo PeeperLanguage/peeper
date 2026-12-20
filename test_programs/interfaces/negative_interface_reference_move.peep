@@ -25,6 +25,25 @@ fn lent(h: &mut Holder) -> i32 {
     return area_of(s);
 }
 
+type View = &mut Shape;
+
+fn first(pair: &mut (Shape, i32)) -> View in pair {
+    let (shape, _) = pair;
+    return shape;
+}
+
+fn replace(pair: &mut (Shape, i32), square: &mut Square, a: Shape, b: Shape) {
+    first(pair).* = a; //~ error[T0007]: cannot replace the whole value through an interface reference
+    let view: View = square;
+    let again = &mut view.*;
+    again.* = b; //~ error[T0007]: cannot replace the whole value through an interface reference
+}
+
+fn shared(view: &Shape, next: Shape) {
+    view.* = next; //~ error[T0007]: cannot assign to `view.*` through shared reference `view`
+    //~ help: assign directly to the variable, field or element that owns the interface
+}
+
 fn main() {
     let mut square = Square::{ side = 3 };
     let mut h = Holder::{ shape = &mut square };

@@ -13,4 +13,28 @@
    |
 17 |     let s: &mut Shape = &h.shape.*; //~ error[T0035]: cannot move out of a reference or pointer
 
-Compilation failed with 1 error(s)
+[T0007]: cannot replace the whole value through an interface reference
+   --> src/main.peep:36:5
+   |
+35 | fn replace(pair: &mut (Shape, i32), square: &mut Square, a: Shape, b: Shape) {
+36 |     first(pair).* = a; //~ error[T0007]: cannot replace the whole value through an interface reference
+   |     ^^^^^^^^^^^^^
+
+[T0007]: cannot replace the whole value through an interface reference
+   --> src/main.peep:39:5
+   |
+38 |     let again = &mut view.*;
+39 |     again.* = b; //~ error[T0007]: cannot replace the whole value through an interface reference
+   |     ^^^^^^^
+
+[T0007]: cannot assign to `view.*` through shared reference `view`
+   --> src/main.peep:43:5
+   |
+42 | fn shared(view: &Shape, next: Shape) {
+   |           ---- declared as a shared reference here
+43 |     view.* = next; //~ error[T0007]: cannot assign to `view.*` through shared reference `view`
+   |     ^^^^^^
+   |
+   = help: assign directly to the variable, field or element that owns the interface
+
+Compilation failed with 4 error(s)

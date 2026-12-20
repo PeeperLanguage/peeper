@@ -14,6 +14,14 @@ use tree::ast;
 
 use crate::base::builder;
 
+/// Assignment needs storage for the whole value. A mutable borrow only
+/// needs permission to change the value it reaches.
+pub(crate) enum PlaceUse {
+    Assign,
+    BorrowMutably,
+    TakeAddress,
+}
+
 impl builder::ThirBuilder<'_, '_, '_> {
     /// A `&place` or `&mut place` reference to the checked place `place`.
     /// `&mut` needs a place that can be written.
@@ -63,7 +71,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             decider
         };
         if mutable {
-            self.report_unwritable(place, variable, decider, "mutably borrow");
+            self.report_unwritable(place, variable, decider, PlaceUse::BorrowMutably);
         }
     }
 
@@ -93,7 +101,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 return Expr::INVALID;
             }
         };
-        self.report_unwritable(place, variable, decider, "take the address of");
+        self.report_unwritable(place, variable, decider, PlaceUse::TakeAddress);
         Expr {
             ty,
             kind: ExprKind::Address { place, span },
@@ -211,27 +219,40 @@ impl builder::ThirBuilder<'_, '_, '_> {
         types[ty].borrows() == Some(true) || matches!(types[ty], Type::RawPointer { .. })
     }
 
-    /// Reports `action` (`"assign to"`, `"mutably borrow"`) on the place
-    /// `place`, which starts from `variable`, where it cannot write the
-    /// place: through `decider` (`place_root`) only when that is a `&mut`,
-    /// a `&mut []` or a raw pointer, else in the variable's own storage only
-    /// when it is `mut`.
+    /// Reports a use that the place or its controlling borrow (`place_root`)
+    /// does not allow.
     pub(crate) fn report_unwritable(
         &mut self,
         place: Id<Expr>,
         variable: Id<Variable>,
         decider: Option<Id<Expr>>,
-        action: &str,
+        action: PlaceUse,
     ) {
         let file = &self.checker.module().ast.file;
         let place_span = self.body.exprs.span(place);
         let place_text = file.slice(place_span);
         let (written, declared, help) = if let Some(decider) = decider {
+            // An interface reference points at the concrete value. Writing
+            // the owner's two words there could overwrite that value.
+            let types = &self.checker.tables.types;
+            let replaces_interface = match (&action, &self.body.exprs[place].kind) {
+                (PlaceUse::Assign, ExprKind::Dereference(reference)) => matches!(
+                    types[self.body.exprs[*reference].ty],
+                    Type::InterfaceReference { .. }
+                ),
+                _ => false,
+            };
             if self.writes_through(decider) {
+                if replaces_interface {
+                    self.checker.error(
+                        diagnostics::INVALID_ASSIGNMENT,
+                        "cannot replace the whole value through an interface reference",
+                        place_span,
+                    );
+                }
                 return;
             }
             let ty = self.body.exprs[decider].ty;
-            let types = &self.checker.tables.types;
             let holder = file.slice(self.body.exprs.span(decider));
             let (kind, writable) = match types[ty] {
                 Type::Slice { .. } => ("slice", "`&mut []` slice"),
@@ -243,7 +264,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
             } else {
                 format!("`{place_text}` through shared {kind} `{holder}`")
             };
-            let help = format!("make `{holder}` a {writable}");
+            let help = if replaces_interface {
+                "assign directly to the variable, field or element that owns the interface"
+                    .to_string()
+            } else {
+                format!("make `{holder}` a {writable}")
+            };
             // Only a variable is declared; another holder (a temporary, a
             // pointer's target) is named in the message, inside the place.
             let declared = match self.body.exprs[decider].kind {
@@ -268,7 +294,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let label = "declared without `mut` here".to_string();
             (written, Some((declared, label)), help)
         };
-        let message = format!("cannot {action} {written}");
+        let verb = match action {
+            PlaceUse::Assign => "assign to",
+            PlaceUse::BorrowMutably => "mutably borrow",
+            PlaceUse::TakeAddress => "take the address of",
+        };
+        let message = format!("cannot {verb} {written}");
         let owner = self.checker.current_declaration();
         let mut error =
             Diagnostic::new(diagnostics::INVALID_ASSIGNMENT, message).label(owner, place_span, "");

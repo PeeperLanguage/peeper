@@ -644,7 +644,14 @@ field, an array or slice element holds a `Shape` as it holds any loan
 holder (`Types::holders_in`, `layout`): `h.shape = Circle::{ radius = 1 };`
 and `all[1] = Circle::{ radius = 1 };` keep the new struct as long as `h`
 and `all`. A `Shape` is not yet a type argument or reached through a raw
-pointer, and is set through a reference as any loan holder is.
+pointer.
+
+For `x: &mut Shape`, the address points at the concrete value. A mutable
+method or a reborrow such as `&mut x.*` can use that value. The checker
+rejects `x.* = next` because replacing the interface needs storage for
+both the address and the method table. An owned variable, field or element
+has that storage. For example, `h.shape = next` works through `h: &mut Holder`
+when the field has type `Shape`.
 
 `&a[i..j]` (or `&mut`, or `..=`) is THIR's `Slice` of the array place `a`,
 each end left out or an integer of any type, as an index is; ends known at

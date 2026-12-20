@@ -1,7 +1,7 @@
 //! Checking expressions into THIR. Each expression gets its type, and an
 //! operation on values known at compile time is folded to its value.
 
-mod borrows;
+pub(crate) mod borrows;
 mod literals;
 mod names;
 pub(crate) mod operators;

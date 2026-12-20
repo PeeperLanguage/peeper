@@ -13,6 +13,7 @@ use tree::ast;
 use tree::operators::BinaryOp;
 
 use crate::base::builder;
+use crate::expression::borrows::PlaceUse;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `target = value` or `target op= value`, with `=` or `op=` written at
@@ -98,7 +99,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 return None;
             }
         };
-        self.report_unwritable(place, variable, decider, "assign to");
+        self.report_unwritable(place, variable, decider, PlaceUse::Assign);
         Some(place)
     }
 
