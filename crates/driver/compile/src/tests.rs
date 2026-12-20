@@ -1637,6 +1637,83 @@ fn a_returned_copy_layout_edit_reaches_each_caller() {
     assert!(found[2].is_empty(), "{:?}", found[2]);
 }
 
+/// A call can be open while its result needs a new copy of a type whose
+/// name survived an edit. The old field list must not serve the new reader.
+#[test]
+fn a_generic_call_reads_the_current_copy_of_its_result() {
+    let program = |fields: &str, user: &str| {
+        format!(
+            "struct Box<T> {{ {fields} }}\nfn Get<T, V>(v: V, x: T) -> Box<T> {{ panic \"stop\"; }}\n{user}\nfn main() {{}}"
+        )
+    };
+    let prime = program("value: T", "fn Prime(b: Box<i32>) {}");
+    let reader = "fn Reader<U>(u: U) -> i32 { return Get::<i32, U>(u, 1).value; }";
+    let moved = program("first: i32, value: T", reader);
+    let changed = program("value: bool, extra: T", reader);
+    let found = messages_kept_as_fresh(&[
+        &[("app:main", &prime)],
+        &[("app:main", &moved)],
+        &[("app:main", &prime)],
+        &[("app:main", &changed)],
+        &[("app:main", &moved)],
+    ]);
+    assert_eq!(found[3], ["mismatched types: expected `i32`, found `bool`"]);
+    for step in [0, 1, 2, 4] {
+        assert!(found[step].is_empty(), "{:?}", found[step]);
+    }
+}
+
+/// A call can make a field or payload invalid without ever selecting it.
+#[test]
+fn an_open_result_tracks_edits_to_its_parts() {
+    let caller = (
+        "app:main",
+        "import \"app:lib\";\nfn F<U>() { lib::Make::<&i32, U>(); }\nfn main() {}",
+    );
+    for declaration in [
+        "struct Box<A,B> { x: [4096]A, y: B }",
+        "enum Box<A,B> { Empty, X: [4096]A, Y: B }",
+    ] {
+        let good = format!("{declaration}\nfn Make<A,B>() -> Box<A,B> {{ panic \"unused\"; }}");
+        let bad = good.replace("4096", "4097");
+        let valid = [("app:lib", good.as_str()), caller];
+        let invalid = [("app:lib", bad.as_str()), caller];
+        let found = messages_kept_as_fresh(&[&valid, &invalid, &valid]);
+        assert!(found[0].is_empty(), "{found:?}");
+        assert_eq!(
+            found[1],
+            ["`[4097]&i32` holds more than 4096 references and slices"]
+        );
+        assert!(found[2].is_empty(), "{found:?}");
+    }
+}
+
+/// Indexing either unknown type gives the same undecided argument. Both calls
+/// therefore use one invalid Box, whose error follows the first surviving call.
+#[test]
+fn an_open_result_reports_at_its_first_remaining_call() {
+    let both = "struct Box<A,B> { x: [4097]A, y: B }
+fn Make<A,B>(a: A, b: B) -> Box<A,B> { panic \"unused\"; }
+fn F<U>(x: U, n: &i32) { Make(n, x[0]); }
+fn G<V>(y: V, n: &i32) { Make(n, y[0]); }
+fn main() {}";
+    let second = both.replace("Make(n, x[0]);", "");
+    let neither = second.replace("Make(n, y[0]);", "");
+    let found = messages_kept_as_fresh(&[
+        &[("app:main", both)],
+        &[("app:main", &second)],
+        &[("app:main", both)],
+        &[("app:main", &neither)],
+    ]);
+    for errors in &found[..3] {
+        assert_eq!(
+            errors,
+            &["`[4097]&i32` holds more than 4096 references and slices"]
+        );
+    }
+    assert!(found[3].is_empty(), "{found:?}");
+}
+
 #[test]
 fn an_edited_generic_interface_is_still_its_own_declaration() {
     let before = [(
@@ -1654,7 +1731,6 @@ fn an_edited_generic_interface_is_still_its_own_declaration() {
 
 /// An open use's field type read from a cache still reads the alias in it.
 #[test]
-#[ignore = "known bug: an open use's cached parts record no reads (step 16.4)"]
 fn an_alias_edit_reaches_an_open_field_read() {
     let program = |x: &str| {
         format!(
@@ -3983,9 +4059,29 @@ fn a_method_of_an_open_generic_interface_is_called() {
     }
 }
 
+/// The optional needs its array element's layout before the call can use it.
+#[test]
+fn a_generic_call_checks_its_closed_parameter_before_layout() {
+    let text = "enum Choice<T> { Value: T, Empty }
+fn Take<A, B>(x: ?[1]Choice<A>) {}
+fn F<U>() { Take::<i32, U>(none); }
+fn main() {}";
+    assert_eq!(messages_of(text), Vec::<String>::new());
+}
+
+#[test]
+fn a_generic_call_checks_the_expected_type_of_a_const_argument() {
+    let text = "struct Box<T> { value: T }
+fn Take<A>(const x: ?[1]Box<A>) {}
+fn main() { Take::<i32>(none); }";
+    assert_eq!(
+        messages_of(text),
+        ["aggregate values as `const` arguments are not supported"]
+    );
+}
+
 /// A type made closed by a generic call is checked as the written type is.
 #[test]
-#[ignore = "known bug: substitution skips the checks of the type it builds"]
 fn a_type_closed_by_a_generic_call_is_checked_as_written() {
     let text = "fn Pair<A, B>(b: B) -> [4097]A {\n    for {}\n}\nfn f<T>(v: T) {\n    let xs = Pair::<&i32, T>(v);\n}\nfn main() {}";
     assert_eq!(

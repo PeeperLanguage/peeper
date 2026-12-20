@@ -1,0 +1,54 @@
+struct Batch<T> {
+    items: [4097]T, //~ error[P0011]: `[4097]&i32` holds more than 4096 references and slices
+}
+
+fn Make<A, B>() -> Batch<A> {
+    panic "unused";
+}
+
+fn Numbers<A, B>() -> range[A] { //~ error[P0011]: a range's values must be integers, found `bool`
+    panic "unused";
+}
+
+fn Address<A, B>() -> *A { //~ error[T0043]: raw pointers to references are not supported
+    return none;
+}
+
+// No copy of this body is needed to reject the concrete types.
+fn Unused<U>() {
+    let good = Make::<i32, U>();
+    let bad = Make::<&i32, U>(); //~ label: in `Batch<&i32>`, the copy made here
+    let again = Make::<&i32, U>();
+    let integers = Numbers::<i32, U>();
+    let flags = Numbers::<bool, U>(); //~ label: in this call to `Numbers`
+    let pointer = Address::<i32, U>();
+    let borrowed = Address::<&i32, U>(); //~ label: in this call to `Address`
+}
+
+struct Pair<A, B> {
+    items: [4097]A, //~ error[P0011]: `[4097]&i32` holds more than 4096 references and slices
+    rest: B,
+}
+
+// Both wrappers require the same invalid Pair. Call order decides its label.
+struct Other<A, B> { pair: Pair<A, B> }
+struct Outer<A, B> { pair: Pair<A, B> }
+
+fn PairOf<A, B>(a: A, b: B) -> Outer<A, B> { panic "unused"; }
+fn OtherPair<A, B>(a: A, b: B) -> Other<A, B> { panic "unused"; }
+
+fn First<U>(x: U, n: &i32) {
+    PairOf(1, x[0]);
+    PairOf(n, x[0]); //~ label: in this call to `PairOf`
+}
+
+fn Second<V>(y: V, n: &i32) { OtherPair(n, y[0]); }
+
+fn Take<A>(const ptr: *A) {} //~ error[T0043]: raw pointers to references are not supported
+
+fn CheckPrefix() {
+    Take::<i32>(none);
+    Take::<&i32>(none); //~ label: in this call to `Take`
+}
+
+fn main() {}

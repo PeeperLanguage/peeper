@@ -35,7 +35,6 @@ use model::semantic_types::TypeId;
 use model::semantic_types::Types;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
-use source::Origin;
 use source::SourceFile;
 use source::Span;
 
@@ -65,9 +64,9 @@ pub struct Tables {
     copies: FxHashMap<DeclarationCopy, generics::copies::Copied>,
     /// Exact types without a checked `where` or a scheduled body.
     deferred_signatures: FxHashMap<DeclarationCopy, TypeId>,
-    /// A type declaration given an open type has no copy to hold the types
-    /// of its parts (`part_types_given`).
-    open_part_types: FxHashMap<DeclarationCopy, Box<[Option<TypeId>]>>,
+    /// Open arguments need checked parts only for this compile. Each user
+    /// inherits their reads instead of keeping a result for every nesting.
+    open_part_types: FxHashMap<DeclarationCopy, OpenParts>,
     /// No copy grown from these is built any more: each nesting level
     /// could double the copies.
     roots_too_deep: FxHashSet<DeclarationCopy>,
@@ -128,6 +127,11 @@ struct TableWork {
     copies_to_build: Vec<DeclarationCopy>,
 }
 
+struct OpenParts {
+    parts: Box<[Option<TypeId>]>,
+    reads: FxHashSet<Read>,
+}
+
 /// A declaration being checked.
 struct Frame {
     definition: DefId,
@@ -135,9 +139,15 @@ struct Frame {
     /// parameters themselves; else `ConstArguments::NONE`.
     arguments: ConstArguments,
     used_at: Span,
-    /// False for a body built only to run at compile time, and for a
-    /// `const` parameter's type read again for a call.
-    records_facts: bool,
+    context: Context,
+}
+
+/// Only the declaration's own pass produces editor facts. A call reads
+/// the callee's text, but its use site belongs to the caller.
+enum Context {
+    Declaration,
+    Reread,
+    Call { caller: DefId },
 }
 
 /// What a check builds: the type, signature or value of a declaration or
@@ -178,31 +188,23 @@ pub struct ModuleChecks {
     found: base::found::Found,
     /// Each result checked or reused in the module.
     results: FxHashMap<Checking, Kept>,
+    /// Checked fields or payloads without a layout, in declaration order.
+    open_parts: FxHashMap<u32, Arc<[Option<TypeId>]>>,
     /// What the module's checks found, each with the result it is filed
     /// under, in the order found.
     pub findings: Vec<Finding>,
-    /// Each use of a copy by a result of the module: gathering labels a
-    /// copy's findings at its first use in program order.
-    pub uses: Vec<Use>,
+    /// Gathering labels a shared check's findings at its first use.
+    uses: Vec<generics::uses::Use>,
     /// Each copy whose results the module keeps, with the type its check
     /// found, once that check ends: the module that made it first
     /// (`Copied::kept_in`).
     copies: FxHashMap<DeclarationCopy, TypeId>,
 }
 
-/// That a result used a copy, at a place in the declaration whose text
-/// holds the use.
-#[derive(Clone, Debug)]
-pub struct Use {
-    pub by: Checking,
-    pub copy: DeclarationCopy,
-    pub at: Origin,
-}
-
 /// A diagnostic, and the result whose check found it.
 #[derive(Clone, Debug)]
 pub struct Finding {
-    pub by: Checking,
+    by: Checking,
     pub diagnostic: Diagnostic,
 }
 
@@ -270,6 +272,7 @@ impl Tables {
                     resolution: None,
                     found: base::found::Found::new(declarations),
                     results: FxHashMap::default(),
+                    open_parts: FxHashMap::default(),
                     findings: Vec::new(),
                     uses: Vec::new(),
                     copies: FxHashMap::default(),
@@ -316,9 +319,15 @@ impl Tables {
         if copy.arguments == ConstArguments::NONE {
             return copy.definition.module;
         }
-        (self.copies.get(&copy))
-            .expect("a copy's result is asked for once the copy is made")
-            .kept_in
+        if let Some(copied) = self.copies.get(&copy) {
+            return copied.kept_in;
+        }
+        // An open check lasts only for the compile that asked for its parts.
+        assert!(
+            self.types.arguments_open(copy.arguments),
+            "a concrete copy has a checking module"
+        );
+        self.compiling
     }
 
     /// The type `copy`'s check found: a function copy's function type, a

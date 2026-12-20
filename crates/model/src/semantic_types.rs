@@ -899,40 +899,6 @@ impl Types {
         }
     }
 
-    /// `ty` with each type parameter of `definition` (`Type::Parameter`)
-    /// replaced by the type `arguments` give in its place: the type of the
-    /// declaration's copy for open `arguments`, which no copy is made for.
-    /// A part the copy would reject, as a range of `bool`, is undecided:
-    /// the copy, once one is made, reports it.
-    pub fn substitute(
-        &mut self,
-        ty: TypeId,
-        definition: DefId,
-        arguments: ConstArguments,
-    ) -> TypeId {
-        if !self.is_open(ty) {
-            return ty;
-        }
-        let shape = self[ty].clone();
-        match shape {
-            Type::Parameter {
-                definition: of,
-                place,
-            } if of == definition => match self.arguments(arguments)[place as usize] {
-                ConstArgument::Type(given) => given,
-                ConstArgument::Value(_) => unreachable!("a type parameter is given a type"),
-            },
-            Type::Parameter { .. } | Type::Undecided => ty,
-            _ => {
-                let mut parts: Vec<TypeId> = self.parts(&shape).collect();
-                for part in &mut parts {
-                    *part = self.substitute(*part, definition, arguments);
-                }
-                self.with_parts(shape, parts)
-            }
-        }
-    }
-
     /// The type of the kind `shape` with `parts` in place of its own, in
     /// the order `parts` gives them.
     #[deny(
@@ -947,21 +913,7 @@ impl Types {
                 .expect("a part for each of the shape's (`parts`)")
         };
         match shape {
-            Type::Function {
-                parameters,
-                origins,
-                variadic,
-                ..
-            } => {
-                let result = next();
-                let parameters = parameters.iter().map(|_| next()).collect();
-                self.intern(Type::Function {
-                    parameters,
-                    result,
-                    origins,
-                    variadic,
-                })
-            }
+            Type::Function { .. } => unreachable!("function signatures keep their written types"),
             Type::Named {
                 definition: named,
                 arguments: given,

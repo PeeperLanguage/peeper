@@ -27,7 +27,6 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
-use crate::Frame;
 use crate::base::builder;
 use crate::base::scope;
 
@@ -210,33 +209,6 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The type of the `const` value parameter at `place` of the function
-    /// `definition`, for its call at `used_at`, read in its module. The
-    /// function's own signature read it with no error and no type parameter
-    /// (`signature_type`), so reading it again reports nothing, and records
-    /// nothing: its facts are the signature's.
-    pub(crate) fn const_value_type(
-        &mut self,
-        definition: DefId,
-        place: usize,
-        used_at: Span,
-    ) -> TypeId {
-        let arguments = self.own_arguments(definition);
-        let frame = Frame {
-            definition,
-            arguments,
-            used_at,
-            records_facts: false,
-        };
-        self.in_frame(frame, |checker| {
-            let tree = &checker.module().ast;
-            let signature = checker.function_declaration(definition).signature;
-            let parameter = tree.children.lists.items(signature.parameters).nth(place);
-            let parameter = parameter.expect("the function has a parameter at `place`");
-            checker.resolve_value_type(tree.children.params[parameter].ty)
-        })
-    }
-
     /// The type and value of the module's constant `definition`; `None` when
     /// it had an error. Its value is checked as a body's `const` is, with no
     /// variables in scope.
@@ -292,22 +264,18 @@ impl Checker<'_, '_> {
         let Some(definition) = ty.definition() else {
             return resolved;
         };
-        let arguments = ty.arguments();
+        let copy = DeclarationCopy {
+            definition,
+            arguments: ty.arguments(),
+        };
         let named = matches!(ty, Type::Named { .. });
         if named && self.tables.types.is_open(resolved) {
-            return self.open_type(resolved, definition, arguments, span);
+            return self.open_type(resolved, copy, span);
         }
-        if named || arguments != ConstArguments::NONE {
-            let copy = DeclarationCopy {
-                definition,
-                arguments,
-            };
+        if named || copy.arguments != ConstArguments::NONE {
             return self.copy_type(copy, span);
         }
-        self.read_declaration(DeclarationCopy {
-            definition,
-            arguments: ConstArguments::NONE,
-        });
+        self.read_declaration(copy);
         resolved
     }
 

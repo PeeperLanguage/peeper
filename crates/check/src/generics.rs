@@ -5,6 +5,7 @@
 mod constraints;
 pub(crate) mod copies;
 mod editor;
+pub(crate) mod uses;
 
 use arena::Id;
 use arena::List;
@@ -21,6 +22,7 @@ use tree::ast;
 
 use crate::Checker;
 use crate::base::builder;
+use copies::SignatureCheck;
 
 impl Checker<'_, '_> {
     /// The value type the argument `argument` is read as where a parameter
@@ -72,7 +74,11 @@ impl Checker<'_, '_> {
                 entries::ParameterKind::Value | entries::ParameterKind::Variadic => patterns.next(),
                 entries::ParameterKind::Type => None,
                 entries::ParameterKind::Constant => {
-                    Some(self.const_value_type(definition, first + place, span))
+                    let own = DeclarationCopy {
+                        definition,
+                        arguments: self.own_arguments(definition),
+                    };
+                    Some(self.in_call_signature(own, span, SignatureCheck::Constant(first + place)))
                 }
             })
             .collect()
@@ -206,40 +212,39 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // which take no argument of their own. The receiver gives its
         // type's; the types written at the call, or else those found from
         // the arguments, give the rest.
-        let file = &modules[definition.module.index()].ast.file;
         let owner_count = function_entry.owner_parameters;
         let type_parameters = owner_count + function_entry.type_parameters;
-        let names: Vec<&str> = (entry.copy_parameters[..type_parameters].iter())
-            .map(|parameter| file.slice(parameter.expect("a type parameter is named")))
-            .collect();
-        let calling = &self.checker.module().ast;
-        let written_types: Vec<Id<ast::Type>> =
-            calling.children.lists.items(type_arguments).collect();
-        let function = model::program::declared_path(modules, definition);
         let mut failed = false;
-        let mut types_found = vec![None; names.len()];
+        let mut types_found = vec![None; type_parameters];
         self.checker
             .find_owner_arguments(owner_type, &mut types_found[..owner_count]);
-        if !written_types.is_empty() {
+        if !type_arguments.is_empty() {
             let own = &mut types_found[owner_count..];
-            if written_types.len() == own.len() {
-                for (found, &written) in own.iter_mut().zip(&written_types) {
+            if type_arguments.len() == own.len() {
+                let written_types = self
+                    .checker
+                    .module()
+                    .ast
+                    .children
+                    .lists
+                    .items(type_arguments);
+                for (found, written) in own.iter_mut().zip(written_types) {
                     *found = Some(self.checker.resolve_value_type(written));
                 }
             } else {
-                let (count, given) = (own.len(), written_types.len());
+                let function = model::program::declared_path(modules, definition);
                 let message = crate::base::reporting::argument_count_message(
                     &function,
                     "type argument",
-                    count,
+                    own.len(),
                     false,
-                    given,
+                    type_arguments.len(),
                 );
                 self.checker
                     .error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
                 failed = true;
             }
-        } else if !names.is_empty() {
+        } else if !types_found.is_empty() {
             failed |= self.infer_type_arguments(
                 definition,
                 arguments,
@@ -252,61 +257,68 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // nothing, after an error, the parameter itself (`own_arguments`),
         // so a `const` value's type below still reads each place it names.
         let own = self.checker.own_arguments(definition);
-        let own = self.checker.tables.types.arguments(own).to_vec();
-        let mut given = Vec::with_capacity(own.len());
-        for (index, (name, found)) in names.iter().zip(types_found).enumerate() {
+        let mut given = self.checker.tables.types.arguments(own).to_vec();
+        for (index, found) in types_found.into_iter().enumerate() {
             if let Some(ty) = found {
                 let ty = self.checker.type_argument(ty, span);
                 failed |= ty == semantic_types::TypeId::INVALID;
-                given.push(semantic_types::ConstArgument::Type(ty));
-            } else {
-                if !failed {
-                    // One no parameter's type names, only the call can give.
-                    let types = &self.checker.tables.types;
-                    let named = (parameter_types.iter().flatten())
-                        .any(|&ty| types.parameters_named(ty, definition, names.len())[index]);
-                    // The owner's parameters are written after its name.
-                    let hint = match function.rsplit_once("::") {
-                        _ if named => String::new(),
-                        Some((owner, name)) if given.len() < owner_count => {
-                            format!(": write it at the call, `{owner}::<...>::{name}(...)`")
-                        }
-                        _ => format!(": write it at the call, `{function}::<...>(...)`"),
-                    };
-                    let message = format!(
-                        "the arguments of `{function}` do not say what its `{name}` is{hint}"
-                    );
-                    self.checker
-                        .error(diagnostics::INVALID_OPERATION, message, span);
-                    failed = true;
-                }
-                given.push(own[given.len()].clone());
+                given[index] = semantic_types::ConstArgument::Type(ty);
+            } else if !failed {
+                // One no parameter's type names, only the call can give.
+                let function = model::program::declared_path(modules, definition);
+                let file = &modules[definition.module.index()].ast.file;
+                let name =
+                    file.slice(entry.copy_parameters[index].expect("a type parameter is named"));
+                let types = &self.checker.tables.types;
+                let named = (parameter_types.iter().flatten())
+                    .any(|&ty| types.parameters_named(ty, definition, type_parameters)[index]);
+                // The owner's parameters are written after its name.
+                let hint = match function.rsplit_once("::") {
+                    _ if named => String::new(),
+                    Some((owner, name)) if index < owner_count => {
+                        format!(": write it at the call, `{owner}::<...>::{name}(...)`")
+                    }
+                    _ => format!(": write it at the call, `{function}::<...>(...)`"),
+                };
+                let message =
+                    format!("the arguments of `{function}` do not say what its `{name}` is{hint}");
+                self.checker
+                    .error(diagnostics::INVALID_OPERATION, message, span);
+                failed = true;
             }
         }
-        for (place, kind) in const_parameters {
+        for (index, (place, kind)) in (type_parameters..).zip(const_parameters) {
             let argument = arguments[place];
             if kind == entries::ParameterKind::Type {
                 let ty = self.written_type_argument(argument);
                 failed |= ty == semantic_types::TypeId::INVALID;
-                given.push(semantic_types::ConstArgument::Type(
-                    self.checker.tables.types.real(ty),
-                ));
+                given[index] =
+                    semantic_types::ConstArgument::Type(self.checker.tables.types.real(ty));
                 continue;
             }
+            let mut ty = parameter_types[place].expect("a `const` value has a type");
+            if self.checker.tables.types.is_open(ty) {
+                // Its type can name only parameters before it (`signature_type`).
+                let prefix = DeclarationCopy {
+                    definition,
+                    arguments: self.checker.tables.types.const_arguments(&given),
+                };
+                ty = self.checker.in_call_signature(
+                    prefix,
+                    span,
+                    SignatureCheck::Constant(first + place),
+                );
+            }
             let value = self.const_call_argument(
-                definition,
                 argument,
-                parameter_types[place].expect("a `const` value has a type"),
-                &given,
-                &own,
+                ty,
                 checked_early.get_mut(place).and_then(Option::take),
             );
             // One each copy gives makes the arguments open: no copy is made.
             if let Some(constant) = value {
-                given.push(semantic_types::ConstArgument::Value(constant));
+                given[index] = semantic_types::ConstArgument::Value(constant);
             } else {
                 failed = true; // reported
-                given.push(own[given.len()].clone());
             }
         }
         if failed {
@@ -416,27 +428,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         checked
     }
 
-    /// Check and evaluate a value argument needed while compiling. The
-    /// parameter's type can name only arguments already found.
+    /// Check and evaluate a value argument needed while compiling.
     fn const_call_argument(
         &mut self,
-        definition: DefId,
         argument: Id<ast::Expr>,
-        value_type: semantic_types::TypeId,
-        given: &[semantic_types::ConstArgument],
-        own: &[semantic_types::ConstArgument],
+        ty: semantic_types::TypeId,
         checked_early: Option<thir::Expr>,
     ) -> Option<semantic_types::CheckedConstant> {
-        // Its type for this call: what the call gives the parameters
-        // before it, each one it may name (`signature_type`).
-        let mut before = given.to_vec();
-        before.extend_from_slice(&own[given.len()..]);
-        let before = self.checker.tables.types.const_arguments(&before);
-        let ty = self
-            .checker
-            .tables
-            .types
-            .substitute(value_type, definition, before);
         let checked = self.check_in_constant(|builder| match checked_early {
             Some(checked) => builder.require(checked, argument, ty),
             None => builder.check_required(argument, ty),

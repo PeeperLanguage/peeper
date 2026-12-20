@@ -1,0 +1,21 @@
+//@ run
+
+struct Box<T> { value: T }
+
+fn Box<T>::plus(&self, const by: T) -> T {
+    return self.value + by;
+}
+
+fn Pack<T, U>(x: T) -> ?[1]Box<T> {
+    return [Box::<T>::{ value = x }];
+}
+
+// Even before U is known, the optional needs the layout of Box<i32>.
+fn Run<U>() -> i32 {
+    let items = Pack::<i32, U>(40) orelse return 0;
+    return items[0].plus(2);
+}
+
+fn main() {
+    println(Run::<bool>());
+}

@@ -20,11 +20,11 @@ use source::Owner;
 use source::Span;
 use tree::ast;
 
+use super::uses::Use;
 use crate::Checker;
 use crate::Checking;
-use crate::Finding;
+use crate::Context;
 use crate::Frame;
-use crate::Use;
 
 /// A copy of a declaration with type or `const` parameters (`Tables::copies`).
 /// How it was reached, its nesting, holds only for a copy made in this
@@ -53,6 +53,13 @@ const RECURSIVE_COPY_LIMIT: u32 = 64;
 /// recursive limit. Hitting this bound does not imply recursion.
 const COPY_NESTING_LIMIT: u32 = 256;
 
+/// What the caller needs before a function copy can be made.
+pub(super) enum SignatureCheck {
+    Project(semantic_types::TypeId),
+    Constant(usize),
+    Deferred,
+}
+
 impl Checker<'_, '_> {
     /// The signature a call or interface method uses for `copy`, whose
     /// declaration's own is `own` (`function_type`). Only open arguments
@@ -66,11 +73,14 @@ impl Checker<'_, '_> {
         used_at: Span,
         defer_copies: bool,
     ) -> semantic_types::TypeId {
-        if copy.arguments == ConstArguments::NONE {
+        if copy.arguments == ConstArguments::NONE || own == semantic_types::TypeId::INVALID {
             return own;
         }
         if self.tables.types.arguments_open(copy.arguments) {
-            return (self.tables.types).substitute(own, copy.definition, copy.arguments);
+            if !self.tables.types.is_open(own) {
+                return own;
+            }
+            return self.in_call_signature(copy, used_at, SignatureCheck::Project(own));
         }
         if !defer_copies {
             return self.copy_type_from_own(copy, own, used_at);
@@ -83,9 +93,6 @@ impl Checker<'_, '_> {
         }
         // A copy made already is not this use's: its `where` and its
         // labels belong to the calls that make it, whatever the order.
-        if own == semantic_types::TypeId::INVALID {
-            return own;
-        }
         if let Some(start) = self
             .tables
             .stack
@@ -95,23 +102,8 @@ impl Checker<'_, '_> {
             self.report_cycle(start, used_at);
             return semantic_types::TypeId::INVALID;
         }
-        // No copy is made: what the check finds is the user's, at the use.
-        let user = self.current_declaration();
-        let by = (self.tables.building()).expect("a check is in a result");
-        let module = self.tables.result_module(by).index();
-        let mark = self.tables.module_checks[module].findings.len();
-        let frame = Frame {
-            definition: copy.definition,
-            arguments: copy.arguments,
-            used_at,
-            records_facts: false,
-        };
-        let ty = source::grow_stack(|| {
-            self.in_frame(frame, |checker| {
-                checker.check_function(copy.definition, false)
-            })
-        });
-        self.label_since(mark, copy, (user, used_at));
+        let ty =
+            source::grow_stack(|| self.in_call_signature(copy, used_at, SignatureCheck::Deferred));
         // Only a signature worked out whole is kept: one with an invalid
         // part reads no copy that failed, so the next caller checks again
         // and reads it.
@@ -121,15 +113,56 @@ impl Checker<'_, '_> {
         ty
     }
 
+    /// Only dependent slots need another check. The call can still be open
+    /// when a slot or one of its parts already needs a checked, current layout.
+    /// Keep the own signature's origins until a closed call checks them.
+    fn project_signature(
+        &mut self,
+        copy: DeclarationCopy,
+        own: semantic_types::TypeId,
+    ) -> semantic_types::TypeId {
+        let mut signature = self.tables.types[own].clone();
+        let semantic_types::Type::Function {
+            parameters, result, ..
+        } = &mut signature
+        else {
+            unreachable!("a function's type is a function type")
+        };
+        let tree = &self.module().ast;
+        let written = self.function_declaration(copy.definition).signature;
+        let slots = (tree.children.lists.items(written.parameters))
+            .map(|parameter| tree.children.params[parameter])
+            .filter(|parameter| !parameter.constant)
+            .map(|parameter| parameter.ty)
+            .chain(written.result);
+        for (ty, slot) in parameters.iter_mut().chain([result]).zip(slots) {
+            if !self.tables.types.is_open(*ty) {
+                continue;
+            }
+            *ty = if let semantic_types::Type::Parameter { definition, place } =
+                self.tables.types[*ty]
+                && definition == copy.definition
+            {
+                let semantic_types::ConstArgument::Type(given) =
+                    self.tables.types.arguments(copy.arguments)[place as usize]
+                else {
+                    unreachable!("a type parameter is given a type")
+                };
+                self.value_type_at(given, tree.types.span(slot))
+            } else {
+                self.resolve_value_type(slot)
+            };
+        }
+        self.tables.types.intern(signature)
+    }
+
     /// The type of `copy`, asked for at `used_at`: given nothing, its
     /// declaration's own (`function_type`, `declared_type`); else the type
     /// of its copy for what it is given, made the first time it is asked
     /// for, and for a function kept for the compile to build its body
     /// (`next_copy`). Invalid when the declaration's own check, or the
     /// copy's, has an error, or when a copy limit is reached, reported at
-    /// `used_at`. A copy is made only
-    /// for known types: one given an open type is not (`open_type`,
-    /// `Types::substitute`).
+    /// `used_at`. Open arguments need no copy (`open_type`, `function_type_given`).
     pub fn copy_type(&mut self, copy: DeclarationCopy, used_at: Span) -> semantic_types::TypeId {
         let own = match model::program::entry(self.modules, copy.definition).kind {
             entries::EntryKind::Function(_) => self.function_type(copy.definition, used_at),
@@ -234,7 +267,7 @@ impl Checker<'_, '_> {
             definition: copy.definition,
             arguments: copy.arguments,
             used_at,
-            records_facts: true,
+            context: Context::Declaration,
         };
         // A type's copies are checked inside each other's fields.
         let ty =
@@ -285,57 +318,58 @@ impl Checker<'_, '_> {
         false
     }
 
-    /// `named`, the type declaration `definition` given the open `arguments`
+    /// `named`, the type declaration with the open arguments `given`
     /// (`Types::is_open`), held by value at `span`. No copy is made: its
     /// size and checks need what each copy gives. Its own check is, and
-    /// what its parts hold given `arguments` (`part_types_given`), so a
+    /// what its parts hold (`part_types_given`), so a
     /// type that holds itself through them, as `Two` holds `Box<Two<[2]T>>`,
     /// is found once, in its own check, whatever `T` is. Invalid when either
     /// has an error, reported.
     pub(crate) fn open_type(
         &mut self,
         named: semantic_types::TypeId,
-        definition: DefId,
-        arguments: ConstArguments,
+        given: DeclarationCopy,
         span: Span,
     ) -> semantic_types::TypeId {
-        let own = DeclarationCopy {
-            definition,
-            arguments: ConstArguments::NONE,
-        };
-        if self.copy_type(own, span) == semantic_types::TypeId::INVALID {
-            return semantic_types::TypeId::INVALID;
+        let own = self.declared_type(given.definition, span);
+        if own == semantic_types::TypeId::INVALID {
+            return own;
         }
-        let parts = self.part_types_given(definition, arguments, span);
+        let parts = self.part_types_given(given, span);
         if parts.contains(&Some(semantic_types::TypeId::INVALID)) {
+            self.tables.read_copy(given);
+            self.record_use(given, span);
             return semantic_types::TypeId::INVALID;
         }
         named
     }
 
-    /// The types of the parts of the type declaration `definition`, in
-    /// order, given `arguments`, asked for at `span` (`Tree::part_types`):
-    /// each as the declaration writes it, read again with them
-    /// (`resolve_value_type`), recording nothing, once for each `arguments`.
-    /// For a type given an open type, which has no copy to hold them.
+    /// Check the parts of an open type once with its arguments. Each reader
+    /// depends on that result, including a reader that finds it already checked.
     pub(crate) fn part_types_given(
         &mut self,
-        definition: DefId,
-        arguments: ConstArguments,
+        given: DeclarationCopy,
         span: Span,
     ) -> &[Option<semantic_types::TypeId>] {
-        let given = DeclarationCopy {
+        if !self.tables.open_part_types.contains_key(&given) {
+            self.check_open_parts(given, span);
+        }
+        self.tables.read_open_parts(given)
+    }
+
+    /// Give findings their own identity until gathering. Only callers
+    /// keep the dependencies between compiles, including on cache hits.
+    fn check_open_parts(&mut self, given: DeclarationCopy, span: Span) {
+        self.tables.begin_result(Checking::Declaration(given));
+        let DeclarationCopy {
             definition,
             arguments,
-        };
-        if self.tables.open_part_types.contains_key(&given) {
-            return &self.tables.open_part_types[&given];
-        }
+        } = given;
         let frame = Frame {
             definition,
             arguments,
             used_at: span,
-            records_facts: false,
+            context: Context::Reread,
         };
         let parts = self.in_frame(frame, |checker| {
             let tree = &checker.module().ast;
@@ -346,14 +380,14 @@ impl Checker<'_, '_> {
                 .map(|part| part.map(|part| checker.resolve_value_type(part)))
                 .collect()
         });
-        self.tables.open_part_types.entry(given).or_insert(parts)
+        self.tables.finish_open_parts(given, parts);
     }
 
     /// What the declaration `definition` is checked with outside any copy
     /// (`Entry::copy_parameters`): each parameter that stands for a
     /// type, `<T>` or `const T: type`, is itself (`Type::Parameter`), so
     /// what depends on it each copy decides; a `const` value's place holds
-    /// no value: `declare_parameters` gives it its type (`const_value_type`).
+    /// no value: `declare_parameters` gives it its type.
     /// Not the type here: this runs before the signature is checked, and only
     /// that check (`signature_type`) may report the type; it is read again
     /// only once that check passed, silently. Nothing when it has none.
@@ -420,43 +454,65 @@ impl Checker<'_, '_> {
         self.error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
     }
 
-    /// Labels each finding the result being built found since `mark`, in
-    /// checking `copy` with no copy made, at the use `used_at` in the text
-    /// of `used_by`, which holds the use; one the result found before is
-    /// dropped. A copy made is a result of its own, which gathering labels
-    /// at its first use instead.
-    fn label_since(
+    /// Read the callee's text with the call's arguments, but keep reads and
+    /// findings in the caller's result. The signature already owns its facts.
+    pub(super) fn in_call_signature(
         &mut self,
-        mark: usize,
         copy: DeclarationCopy,
-        (used_by, used_at): (DefId, Span),
-    ) {
-        let by = (self.tables.building()).expect("a use is in a result");
-        let module = self.tables.result_module(by).index();
-        let name = model::program::copy_name(self.modules, &self.tables.types, copy);
-        let found = &mut self.tables.module_checks[module].findings;
-        let new: Vec<Finding> = found.drain(mark..).collect();
-        for Finding { by, diagnostic } in new {
-            let before = found.iter().filter(|earlier| earlier.by == by);
-            if before
-                .into_iter()
-                .any(|earlier| earlier.diagnostic.reports_same(&diagnostic))
-            {
-                continue;
+        used_at: Span,
+        check: SignatureCheck,
+    ) -> semantic_types::TypeId {
+        // Completion reads the function's own patterns without a caller.
+        let caller = self.tables.building().map(|by| {
+            let module = self.tables.result_module(by).index();
+            (by, module, self.tables.module_checks[module].findings.len())
+        });
+        let frame = Frame {
+            definition: copy.definition,
+            arguments: copy.arguments,
+            used_at,
+            context: match caller {
+                Some(_) => Context::Call {
+                    caller: self.current_declaration(),
+                },
+                None => Context::Reread,
+            },
+        };
+        let ty = self.in_frame(frame, |checker| match check {
+            SignatureCheck::Project(own) => checker.project_signature(copy, own),
+            SignatureCheck::Deferred => checker.check_function(copy.definition, false),
+            SignatureCheck::Constant(place) => {
+                let tree = &checker.module().ast;
+                let signature = checker.function_declaration(copy.definition).signature;
+                let parameter = tree
+                    .children
+                    .lists
+                    .items(signature.parameters)
+                    .nth(place)
+                    .expect("the function has a parameter at `place`");
+                checker.resolve_value_type(tree.children.params[parameter].ty)
             }
-            // One that marks the use already, as a cycle through the copy
-            // does, says where.
-            let use_owner = Owner::Declaration(used_by);
-            let at_use = (diagnostic.labels.iter())
-                .any(|label| label.at.owner == use_owner && label.at.span == used_at);
-            let diagnostic = if at_use {
-                diagnostic
-            } else {
-                let message = format!("in `{name}`, the copy made here");
-                diagnostic.label(used_by, used_at, message)
+        });
+        if let Some((by, module, mark)) = caller
+            && self.tables.module_checks[module].findings.len() != mark
+        {
+            let usage = Use {
+                by,
+                copy,
+                at: Origin {
+                    owner: Owner::Declaration(self.current_declaration()),
+                    span: used_at,
+                },
+                call: match check {
+                    SignatureCheck::Deferred => None,
+                    SignatureCheck::Project(_) | SignatureCheck::Constant(_) => {
+                        Some(copy.definition)
+                    }
+                },
             };
-            found.push(Finding { by, diagnostic });
+            self.label_since(mark, usage);
         }
+        ty
     }
 
     /// Records that the result being built uses `copy`, whose checked type
@@ -475,17 +531,12 @@ impl Checker<'_, '_> {
         ) {
             self.read_types(Some(ty));
         }
-        let Some(by) = self.tables.building() else {
-            return; // a copy a compile settles is used by no result
-        };
-        let user = self.current_declaration();
-        let at = Origin {
-            owner: Owner::Declaration(user),
-            span: used_at,
-        };
-        let module = self.tables.result_module(by).index();
-        (self.tables.module_checks[module].uses).push(Use { by, copy, at });
+        self.record_use(copy, used_at);
         let false_constraints = self.tables.copies[&copy].false_constraints.clone();
+        if false_constraints.is_empty() || self.tables.building().is_none() {
+            return;
+        }
+        let user = self.current_declaration();
         let file = &self.modules[copy.definition.module.index()].ast.file;
         let name = model::program::copy_name(self.modules, &self.tables.types, copy);
         for span in false_constraints {
@@ -496,9 +547,7 @@ impl Checker<'_, '_> {
             self.report(diagnostic);
         }
     }
-}
 
-impl Checker<'_, '_> {
     /// Makes the fact that the name ending at `name_end` is a function
     /// (`record`) the fact that its call there made `copy`, of the type
     /// `ty`. Only a body checked once has it: a copy has no facts, and a

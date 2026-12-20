@@ -34,9 +34,9 @@ use crate::Finding;
 use crate::Kept;
 use crate::ModuleChecks;
 use crate::ModuleResolution;
+use crate::OpenParts;
 use crate::Read;
 use crate::Tables;
-use crate::Use;
 use crate::base::scope;
 
 fn resolved_imports(modules: &[Module], module: ModuleId) -> impl Iterator<Item = &str> {
@@ -129,6 +129,56 @@ impl Read {
 }
 
 impl Tables {
+    /// The declaration already resolved these types. Keep them for readers
+    /// of its face without giving the bare name a layout or type arguments.
+    pub(crate) fn keep_open_parts(&mut self, parts: impl Iterator<Item = Option<TypeId>>) {
+        if !self.records_reads {
+            return;
+        }
+        let by = self.building().expect("checking a type declaration");
+        let module = self.result_module(by).index();
+        self.module_checks[module]
+            .open_parts
+            .insert(by.definition().index, parts.collect());
+    }
+
+    /// A projection is shared only in this compile. Take its reads out
+    /// of the results that would otherwise survive to the next one.
+    pub(crate) fn finish_open_parts(
+        &mut self,
+        given: DeclarationCopy,
+        parts: Box<[Option<TypeId>]>,
+    ) {
+        self.end_result();
+        let reads = if self.records_reads {
+            let work = &mut self.work[self.compiling.index()];
+            work.reads
+                .remove(&Checking::Declaration(given))
+                .expect("an open check records its reads")
+        } else {
+            FxHashSet::default()
+        };
+        self.open_part_types
+            .insert(given, OpenParts { parts, reads });
+    }
+
+    /// Each user already reads the declaration. Inherit what resolving the
+    /// parts with these arguments read, even when another user checked them.
+    pub(crate) fn read_open_parts(&mut self, given: DeclarationCopy) -> &[Option<TypeId>] {
+        let checked = &self.open_part_types[&given];
+        if !checked.reads.is_empty()
+            && let Some(by) = self.building()
+        {
+            let module = self.result_module(by).index();
+            let reads = self.work[module]
+                .reads
+                .get_mut(&by)
+                .expect("a result records its reads");
+            reads.extend(checked.reads.iter().cloned());
+        }
+        &checked.parts
+    }
+
     /// Starts building `result`: what is read is filed under it from now on,
     /// afresh, until `end_result`.
     pub(crate) fn begin_result(&mut self, result: Checking) {
@@ -164,6 +214,9 @@ impl Tables {
     /// Records that the result being built read `read`. Only a result
     /// reads: a check settling kept results is not kept itself.
     fn read(&mut self, read: Read) {
+        if !self.records_reads {
+            return;
+        }
         let Some(by) = self.building() else {
             return;
         };
@@ -295,8 +348,7 @@ impl Checker<'_, '_> {
             });
             // A copy with an error is made again: what its use reports, as a
             // false `where`, is worked out anew (`use_copy`).
-            let failed_copy =
-                (previous.copies.get(&member.copy())).is_some_and(|&ty| ty == TypeId::INVALID);
+            let failed_copy = previous.copies.get(&member.copy()) == Some(&TypeId::INVALID);
             if self.tables.is_settled(member)
                 || kept.text != self.text_fingerprint(member.definition())
                 || cycle
@@ -366,7 +418,7 @@ impl Checker<'_, '_> {
                 finding
             })
             .collect();
-        let uses: Vec<Use> = (previous.uses.iter())
+        let uses: Vec<_> = (previous.uses.iter())
             .filter(|used| used.by == result)
             .cloned()
             .map(|mut used| {
@@ -404,6 +456,11 @@ impl Checker<'_, '_> {
                 checks
                     .found
                     .reuse_slot(&previous.found, copy.definition.index);
+                if let Some(parts) = previous.open_parts.get(&copy.definition.index) {
+                    checks
+                        .open_parts
+                        .insert(copy.definition.index, Arc::clone(parts));
+                }
             }
             Checking::Declaration(copy) => {
                 checks.copies.insert(copy, previous.copies[&copy]);
@@ -585,7 +642,18 @@ impl Checker<'_, '_> {
             file.slice(written).hash(&mut hasher);
         }
         let checked = if copy.arguments == ConstArguments::NONE {
+            if let Some(parts) = self.tables.module_checks[definition.module.index()]
+                .open_parts
+                .get(&definition.index)
+            {
+                parts.hash(&mut hasher);
+            }
             self.checked_type(definition)
+        } else if let Some(open) = self.tables.open_part_types.get(&copy) {
+            // A failed projection must be requested again before a user
+            // can reuse its error. Its findings live only for this compile.
+            open.parts.hash(&mut hasher);
+            None
         } else {
             self.tables.checked_copy_type(copy)
         };

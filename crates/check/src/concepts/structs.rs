@@ -65,6 +65,9 @@ pub(crate) fn declare_struct_type(
         return semantic_types::TypeId::INVALID;
     }
     if checker.tables.types.is_open(named) {
+        checker
+            .tables
+            .keep_open_parts(field_types.into_iter().map(Some));
         return named;
     }
     let record = layout::record(&checker.tables.types, &field_types);
@@ -355,10 +358,11 @@ fn field_index(
     };
     // A field named on a value whose type was given, not written, as a
     // payload's binding is, reads the struct only here.
-    builder.checker.read_declaration(DeclarationCopy {
+    let given = DeclarationCopy {
         definition,
         arguments,
-    });
+    };
+    builder.checker.read_declaration(given);
     let file = &builder.checker.module().ast.file;
     let text = name.text(file);
     let modules = builder.checker.modules;
@@ -379,7 +383,7 @@ fn field_index(
     };
     builder.checker.record(name.span, member);
     let parts = if let semantic_types::Type::Named { .. } = builder.checker.tables.types[ty] {
-        (builder.checker).part_types_given(definition, arguments, name.span)
+        builder.checker.part_types_given(given, name.span)
     } else {
         let types = &builder.checker.tables.types;
         types.declared_part_types(&types[ty])

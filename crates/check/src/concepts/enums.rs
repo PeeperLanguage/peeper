@@ -8,6 +8,7 @@
 use crate::base::builder;
 use arena::Id;
 use arena::List;
+use ids::DeclarationCopy;
 use ids::DefId;
 use model::layout;
 use model::semantic_types;
@@ -59,6 +60,7 @@ pub(crate) fn declare_enum_type(
         return semantic_types::TypeId::INVALID;
     }
     if checker.tables.types.is_open(named) {
+        checker.tables.keep_open_parts(payloads.into_iter());
         return named;
     }
     let representation = layout::variants(&checker.tables.types, &payloads);
@@ -91,7 +93,12 @@ fn payloads_of<'c>(
             .cases()
             .is_some() =>
         {
-            Some(checker.part_types_given(definition, arguments, span))
+            let given = DeclarationCopy {
+                definition,
+                arguments,
+            };
+            checker.read_declaration(given);
+            Some(checker.part_types_given(given, span))
         }
         _ => None,
     }

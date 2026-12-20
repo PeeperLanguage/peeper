@@ -41,6 +41,12 @@ array or a struct, and what is wrong for it whatever `T` is, is reported:
 An open struct, such as `Box<T>` inside a generic body, stays
 `Type::Named`: it has no copy and no layout, since its size is each copy's.
 
+The declaration's checked fields or enum payloads are part of its
+fingerprint. Given open arguments, the checker shares the resolved parts
+and their reads for one compile. Each caller inherits those reads. A failed
+check owns its findings, and each use depends on that failure. Gathering
+follows nested parts from the first remaining caller in source order.
+
 ## Finding type arguments
 
 A call finds `<T>` by matching types, not syntax: each parameter's type in
@@ -48,15 +54,21 @@ the function's own type is the pattern, the argument's type the actual
 (`Types::find_parameters`). `Box<T>` against `Box<i32>`, `&[]T` against
 `&[3]i32` and nested copies all find `T` the same way.
 
-Given an open argument (a generic body calling another generic function),
-no copy is made: the call's type is the callee's own type with the
-arguments substituted (`Types::substitute`). A generic body's own check
-also defers method copies for closed runtime calls, including methods found
-by converting to an interface. Their exact signatures, including loan
-origins, are checked with those arguments. An interface conversion can
-check that its signatures match without creating a method table. A concrete
-use checks `where` and builds method bodies; closed compile-time demands
-and interface bounds still need a fully checked implementation immediately.
+An open call makes no function copy. It checks dependent parameter and
+result types in the callee's scope. A bare type parameter takes its bound
+value type directly; composite types are read as written. A `const` value's
+expected type uses the arguments before it. For example, if
+`Make<T, U>` returns `?[1]Box<T>`, `Make::<i32, V>()` needs a checked
+`Box<i32>` before the optional can be laid out, even while `V` is open.
+The function's `where` and body still wait for a concrete call.
+
+A generic body's own check also defers method copies for closed runtime
+calls, including methods found by converting to an interface. Their exact
+signatures, including loan origins, are checked with those arguments.
+An interface conversion can check that its signatures match without creating
+a method table. A concrete use checks `where` and builds method bodies;
+closed compile-time demands and interface bounds still need a fully checked
+implementation immediately.
 
 Expansion stops when one branch would make more than 64 copies of one
 declaration. Distinct declarations can nest up to 256 copies total; reaching

@@ -32,6 +32,7 @@ use tree::ast::Ident;
 
 use crate::Checker;
 use crate::Checking;
+use crate::Context;
 use crate::Frame;
 use crate::base::builder;
 use crate::base::builder::BindingSite;
@@ -91,7 +92,7 @@ impl Checker<'_, '_> {
             definition,
             arguments,
             used_at,
-            records_facts: true,
+            context: Context::Declaration,
         };
         let has_body = self.in_frame(frame, |checker| {
             let function = checker.function_declaration(definition);
@@ -219,7 +220,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         let mut given = given.into_iter().skip(signature.type_parameter_count());
         let mut types = types.iter();
         let visible_from = Some(self.body.blocks.span(scope).start);
-        for (place, parameter) in tree.children.lists.items(signature.parameters).enumerate() {
+        for parameter in tree.children.lists.items(signature.parameters) {
             let parameter = tree.children.params[parameter];
             let name = parameter.name.unwrap_or_default();
             if !parameter.constant {
@@ -249,10 +250,15 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 let constant = if let Some(ConstArgument::Value(constant)) = given {
                     constant
                 } else {
-                    let frame =
-                        (self.checker.tables.stack.last()).expect("a declaration is being checked");
-                    let (definition, used_at) = (frame.definition, frame.used_at);
-                    let ty = self.checker.const_value_type(definition, place, used_at);
+                    let frame = Frame {
+                        definition: self.checker.current_declaration(),
+                        arguments,
+                        used_at: tree.types.span(parameter.ty),
+                        context: Context::Reread,
+                    };
+                    let ty = self
+                        .checker
+                        .in_frame(frame, |checker| checker.resolve_value_type(parameter.ty));
                     CheckedConstant::PerCopy(ty)
                 };
                 let constant = thir::LocalConstant {

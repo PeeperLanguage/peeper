@@ -16,6 +16,7 @@ use source::Span;
 
 use crate::Checker;
 use crate::Checking;
+use crate::Context;
 use crate::Frame;
 use crate::State;
 
@@ -183,7 +184,7 @@ impl Checker<'_, '_> {
             definition,
             arguments,
             used_at,
-            records_facts: true,
+            context: Context::Declaration,
         };
         // A type parameter's name where it is declared means what its uses
         // do (`resolve_global`).

@@ -13,6 +13,7 @@ use source::Span;
 
 use crate::Checker;
 use crate::Checking;
+use crate::Context;
 
 impl Checker<'_, '_> {
     /// Records the fact `kind` at `span` (`record`) for a query at a place
@@ -25,7 +26,7 @@ impl Checker<'_, '_> {
 
     /// Records the fact `kind` about the text at `span` in the module being
     /// checked, under the result being built, when facts are recorded,
-    /// unless its declaration's are not (`Frame::records_facts`)
+    /// unless this is a reread of already checked text
     /// or it is a copy (`in_copy`), whose facts are of what it is given
     /// only.
     pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
@@ -37,7 +38,7 @@ impl Checker<'_, '_> {
         else {
             return;
         };
-        if frame.records_facts && !self.in_copy() {
+        if matches!(frame.context, Context::Declaration) && !self.in_copy() {
             let by = (self.tables.building()).expect("a fact is found by the result being built");
             let facts = self.tables.facts.as_mut().expect("facts are recorded");
             facts.entry(by).or_default().push(Fact { span, kind });

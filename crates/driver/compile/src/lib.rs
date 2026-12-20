@@ -33,7 +33,6 @@ use model::semantic_types::Types;
 use model::thir;
 use runtime_abi::abi::PANIC_EXIT_CODE;
 use runtime_abi::messages::panic_text;
-use rustc_hash::FxHashMap;
 use session::Session;
 use source::Origin;
 use source::Owner;
@@ -69,47 +68,6 @@ impl Results {
             reusable: true,
             ..Results::default()
         }
-    }
-
-    /// Every diagnostic, a copy's labeled at its first use
-    /// in program order, whichever module made it: so the order the checks
-    /// ran in cannot change it (docs/reuse-per-declaration.md, 3.3). One
-    /// that marks the use already, as a cycle through the copy does, says
-    /// where.
-    fn labeled_at_uses(
-        &self,
-        program: &model::program::Program,
-        map: &SourceMap,
-    ) -> Vec<Diagnostic> {
-        let mut first_use: FxHashMap<DeclarationCopy, (usize, u32, &Origin)> = FxHashMap::default();
-        for (place, &id) in self.order.iter().enumerate() {
-            for used in &self.checks(id).uses {
-                let (_, span) = map.locate(&used.at);
-                let key = (place, span.start, &used.at);
-                let first = first_use.entry(used.copy).or_insert(key);
-                if (key.0, key.1) < (first.0, first.1) {
-                    *first = key;
-                }
-            }
-        }
-        let types = self.types.as_ref();
-        let found = self.order.iter().flat_map(|&id| &self.checks(id).findings);
-        let labeled = found.map(|finding| {
-            let copy = finding.by.copy();
-            let mut diagnostic = finding.diagnostic.clone();
-            let (Some(&(_, _, at)), Some(types)) = (first_use.get(&copy), types) else {
-                return diagnostic;
-            };
-            let at_use = (diagnostic.labels.iter())
-                .any(|label| label.at.owner == at.owner && label.at.span == at.span);
-            if !at_use {
-                let name = model::program::copy_name(&program.modules, types, copy);
-                let message = format!("in `{name}`, the copy made here");
-                diagnostic = diagnostic.label(at.owner.clone(), at.span, message);
-            }
-            diagnostic
-        });
-        labeled.chain(self.entry_error.clone()).collect()
     }
 
     /// What an editor is told about the program's text, each fact with the
@@ -234,14 +192,18 @@ pub fn interpret(
 /// follow from the hole, and they come once it is filled; they stay in
 /// `results`, for the next compile that reuses them.
 pub fn reported(program: &model::program::Program, results: &Results) -> Vec<Diagnostic> {
+    let mut shown = program.diagnostics.clone();
     let complete = |id: &ModuleId| program.modules[id.index()].ast.complete;
-    let shown = program.checkable && program.order.iter().all(complete);
-    let map = program.source_map();
-    let mut checked: Vec<Diagnostic> = if shown {
-        results.labeled_at_uses(program, &map)
-    } else {
-        Vec::new()
+    if !program.checkable || !program.order.iter().all(complete) {
+        return shown;
+    }
+    let Some(types) = &results.types else {
+        return shown;
     };
+    let checks = results.order.iter().map(|&id| results.checks(id));
+    let mut checked = ModuleChecks::diagnostics(checks, &program.modules, types);
+    checked.extend(results.entry_error.clone());
+    let map = program.source_map();
     checked.sort_by_cached_key(|diagnostic| {
         let places: Vec<(String, u32, u32)> = (diagnostic.labels.iter())
             .map(|label| {
@@ -260,7 +222,6 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Vec<Dia
         let (file, span) = map.locate(&label.at);
         Some((file.path.as_str(), span))
     }
-    let mut shown: Vec<Diagnostic> = program.diagnostics.clone();
     let loaded = shown.len();
     for diagnostic in checked {
         let repeats = |earlier: &Diagnostic| {
