@@ -62,8 +62,9 @@ pub(super) enum SignatureCheck {
 
 impl Checker<'_, '_> {
     /// The signature a call or interface method uses for `copy`, whose
-    /// declaration's own is `own` (`function_type`). Only open arguments
-    /// need a projected signature. For closed runtime uses in a generic own
+    /// declaration's own is `own` (`function_type`). Open arguments and
+    /// incomplete signatures can only project the known types.
+    /// For closed runtime uses in a generic own
     /// check, check the exact signature but not its `where`. Other closed
     /// uses check the constraints and schedule the body.
     pub(crate) fn function_type_given(
@@ -76,7 +77,9 @@ impl Checker<'_, '_> {
         if copy.arguments == ConstArguments::NONE || own == semantic_types::TypeId::INVALID {
             return own;
         }
-        if self.tables.types.arguments_open(copy.arguments) {
+        if self.tables.types.arguments_open(copy.arguments)
+            || self.tables.types.signature_failed(own)
+        {
             if !self.tables.types.is_open(own) {
                 return own;
             }
@@ -132,7 +135,7 @@ impl Checker<'_, '_> {
         let written = self.function_declaration(copy.definition).signature;
         let slots = (tree.children.lists.items(written.parameters))
             .map(|parameter| tree.children.params[parameter])
-            .filter(|parameter| !parameter.constant)
+            .filter(|&parameter| !tree.is_type_parameter(parameter))
             .map(|parameter| parameter.ty)
             .chain(written.result);
         for (ty, slot) in parameters.iter_mut().chain([result]).zip(slots) {
@@ -156,13 +159,11 @@ impl Checker<'_, '_> {
         self.tables.types.intern(signature)
     }
 
-    /// The type of `copy`, asked for at `used_at`: given nothing, its
-    /// declaration's own (`function_type`, `declared_type`); else the type
-    /// of its copy for what it is given, made the first time it is asked
-    /// for, and for a function kept for the compile to build its body
-    /// (`next_copy`). Invalid when the declaration's own check, or the
-    /// copy's, has an error, or when a copy limit is reached, reported at
-    /// `used_at`. Open arguments need no copy (`open_type`, `function_type_given`).
+    /// The declaration's own type without arguments, otherwise the type
+    /// checked on the first use of `copy`. A function keeps known types
+    /// after an error. Only a complete signature can queue its body
+    /// (`next_copy`). A copy limit reports at `used_at` and gives an invalid
+    /// type. Open arguments need no copy (`open_type`, `function_type_given`).
     pub fn copy_type(&mut self, copy: DeclarationCopy, used_at: Span) -> semantic_types::TypeId {
         let own = match model::program::entry(self.modules, copy.definition).kind {
             entries::EntryKind::Function(_) => self.function_type(copy.definition, used_at),
@@ -277,10 +278,7 @@ impl Checker<'_, '_> {
         // first use, and another use is not checked again.
         (self.tables.module_checks[kept_in.index()].copies).insert(copy, ty);
         self.use_copy(copy, ty, used_at);
-        if ty == semantic_types::TypeId::INVALID {
-            return ty;
-        }
-        if has_body {
+        if has_body && !self.tables.types.signature_failed(ty) {
             self.tables.deferred_signatures.remove(&copy);
             self.tables.work[kept_in.index()].copies_to_build.push(copy);
         }
@@ -386,11 +384,8 @@ impl Checker<'_, '_> {
     /// What the declaration `definition` is checked with outside any copy
     /// (`Entry::copy_parameters`): each parameter that stands for a
     /// type, `<T>` or `const T: type`, is itself (`Type::Parameter`), so
-    /// what depends on it each copy decides; a `const` value's place holds
-    /// no value: `declare_parameters` gives it its type.
-    /// Not the type here: this runs before the signature is checked, and only
-    /// that check (`signature_type`) may report the type; it is read again
-    /// only once that check passed, silently. Nothing when it has none.
+    /// what depends on it each copy decides. A `const` value's place holds
+    /// no value yet. Its type belongs to the checked signature.
     pub(crate) fn own_arguments(&mut self, definition: DefId) -> ConstArguments {
         let parameters = &model::program::entry(self.modules, definition).copy_parameters;
         if parameters.is_empty() {
@@ -462,20 +457,18 @@ impl Checker<'_, '_> {
         used_at: Span,
         check: SignatureCheck,
     ) -> semantic_types::TypeId {
-        // Completion reads the function's own patterns without a caller.
-        let caller = self.tables.building().map(|by| {
-            let module = self.tables.result_module(by).index();
-            (by, module, self.tables.module_checks[module].findings.len())
-        });
+        let by = self
+            .tables
+            .building()
+            .expect("a call is checked in a result");
+        let module = self.tables.result_module(by).index();
+        let mark = self.tables.module_checks[module].findings.len();
         let frame = Frame {
             definition: copy.definition,
             arguments: copy.arguments,
             used_at,
-            context: match caller {
-                Some(_) => Context::Call {
-                    caller: self.current_declaration(),
-                },
-                None => Context::Reread,
+            context: Context::Call {
+                caller: self.current_declaration(),
             },
         };
         let ty = self.in_frame(frame, |checker| match check {
@@ -493,9 +486,7 @@ impl Checker<'_, '_> {
                 checker.resolve_value_type(tree.children.params[parameter].ty)
             }
         });
-        if let Some((by, module, mark)) = caller
-            && self.tables.module_checks[module].findings.len() != mark
-        {
+        if self.tables.module_checks[module].findings.len() != mark {
             let usage = Use {
                 by,
                 copy,
@@ -582,6 +573,14 @@ impl Checker<'_, '_> {
 }
 
 impl crate::Tables {
+    /// Failed copies keep their diagnostics for this compile only. A function
+    /// can also keep its usable parameter and result types.
+    pub(crate) fn copy_failed(&self, ty: semantic_types::TypeId) -> bool {
+        ty == semantic_types::TypeId::INVALID
+            || matches!(self.types[ty], semantic_types::Type::Function { .. })
+                && self.types.signature_failed(ty)
+    }
+
     /// A copy of a function whose body the compile has not built, the
     /// newest first; building one may make more. One grown from a root that
     /// hit a copy limit is skipped.

@@ -172,7 +172,7 @@ impl Checker<'_, '_> {
         };
         let own = self.function_type(function, span);
         let ty = self.function_type_given(copy, own, span, defer_copies);
-        (ty != semantic_types::TypeId::INVALID).then_some((copy, ty))
+        (!self.tables.types.signature_failed(ty)).then_some((copy, ty))
     }
 
     /// The type a function of the type `ty` has when it is the interface

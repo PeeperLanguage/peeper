@@ -150,7 +150,7 @@ impl Checker<'_, '_> {
         // leaves here: an invalid expression, with nothing reported again.
         body.has_errors |= invalid_signature
             || self.tables.module_checks[module].reported_error(by, reported)
-            || (body.exprs.ids()).any(|id| matches!(body.exprs[id].kind, ExprKind::Invalid));
+            || body.exprs.ids().any(|id| body.exprs[id].is_invalid());
         true
     }
 }
@@ -211,19 +211,35 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         scope: Id<Block>,
     ) {
         let tree = &self.checker.module().ast;
-        // Empty, so nothing is allocated, for a function without `const` parameters.
-        let given = self.checker.tables.types.arguments(arguments).to_vec();
-        // The type parameters come first (`copy_parameters`).
-        let mut given = given.into_iter().skip(signature.type_parameter_count());
-        let mut types = types.iter();
+        let mut copy_place = signature.type_parameter_count();
+        let mut types = types.iter().copied();
         let visible_from = Some(self.body.blocks.span(scope).start);
         for parameter in tree.children.lists.items(signature.parameters) {
             let parameter = tree.children.params[parameter];
+            let given = if parameter.constant {
+                let argument = &self.checker.tables.types.arguments(arguments)[copy_place];
+                copy_place += 1;
+                if tree.is_type_parameter(parameter) {
+                    continue;
+                }
+                Some(argument)
+            } else {
+                None
+            };
+            let ty = types.next().expect("each value parameter has a type");
             let name = parameter.name.unwrap_or_default();
-            if !parameter.constant {
-                let ty = *types
-                    .next()
-                    .expect("the signature has each parameter that is not `const`");
+            let local = if let Some(argument) = given {
+                let value = match argument {
+                    ConstArgument::Value(value) => value.clone(),
+                    ConstArgument::Type(_) => CheckedConstant::PerCopy(ty),
+                };
+                let constant = thir::LocalConstant {
+                    value: Some(value),
+                    scope,
+                    visible_from: None,
+                };
+                Local::Constant(self.body.constants.push(constant, name.span))
+            } else {
                 let variable = self.body.add(
                     Variable {
                         ty,
@@ -236,37 +252,9 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     },
                     name.span,
                 );
-                let local = Local::Variable(variable);
-                self.bind(name, local, BindingSite::Parameter, visible_from);
-                continue;
-            }
-            let given = given.next();
-            if !matches!(tree.types[parameter.ty], ast::Type::Type) {
-                // A copy is given the value; the own check knows only its
-                // type, which the signature already read, with its facts.
-                let constant = if let Some(ConstArgument::Value(constant)) = given {
-                    constant
-                } else {
-                    let frame = Frame {
-                        definition: self.checker.current_declaration(),
-                        arguments,
-                        used_at: tree.types.span(parameter.ty),
-                        context: Context::Reread,
-                    };
-                    let ty = self
-                        .checker
-                        .in_frame(frame, |checker| checker.resolve_value_type(parameter.ty));
-                    CheckedConstant::PerCopy(ty)
-                };
-                let constant = thir::LocalConstant {
-                    value: Some(constant),
-                    scope,
-                    visible_from: None,
-                };
-                let constant = self.body.constants.push(constant, name.span);
-                let local = Local::Constant(constant);
-                self.bind(name, local, BindingSite::Parameter, visible_from);
-            }
+                Local::Variable(variable)
+            };
+            self.bind(name, local, BindingSite::Parameter, visible_from);
         }
     }
 

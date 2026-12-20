@@ -1,0 +1,42 @@
+struct Bad<T> { r: range[T] } //~ error[P0011]: a range's values must be integers, found `bool`
+fn Read<T>(bad: Bad<T>, n: i32) -> bool { return false; } //~ label: in `Bad<bool>`, the copy made here
+
+type Unknown = Missing; //~ error[T0002]: unknown type `Missing`
+fn Pointer(const p: *Unknown, n: i32) -> bool { return false; }
+
+fn Pick<T>(const x: T, y: T, n: i32) -> T { return y; }
+fn Keep<T, U>(x: T, y: T, maybe: ?T, const z: U) -> T { return y; }
+
+fn main() {
+    let a: i32 = Read::<bool>(true, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    let b: i32 = Pointer(absent, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    //~ error[T0002]: unknown name `absent`
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+    // The type is known even when the value cannot be evaluated.
+    let runtime = 1; //~ label: `runtime` gets its value only when the program runs
+    let c: bool = Pick(runtime, true, true); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+    //~ error[T0004]: the value of a constant must be known at compile time
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    // The second argument can still supply T.
+    let d: bool = Pick(other, 1, true); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+    //~ error[T0002]: unknown name `other`
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    let e: bool = Pick::<Missing>(true, true, true); //~ error[T0002]: unknown type `Missing`
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    // Both 2 and none take their context from the first argument.
+    let f: u8 = Keep(1u8, 2, none, missing); //~ error[T0002]: unknown name `missing`
+}
+
+// The failed declaration already explains why x cannot give U.
+fn FromAlias(x: Unknown) {
+    let y: u8 = Keep(1u8, 2, none, x);
+}
+
+fn NoValue() {}
+
+fn Known() {
+    Pick(1, NoValue(), 2); //~ error[T0001]: mismatched types: expected `i32`, found `void`
+}

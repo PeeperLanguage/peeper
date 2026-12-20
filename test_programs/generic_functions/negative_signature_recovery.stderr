@@ -1,0 +1,161 @@
+[P0011]: a range's values must be integers, found `bool`
+  --> src/main.peep:1:20
+  |
+1 | struct Bad<T> { r: range[T] } //~ error[P0011]: a range's values must be integers, found `bool`
+  |                    ^^^^^^^^
+2 | fn Read<T>(bad: Bad<T>, n: i32) -> bool { return false; } //~ label: in `Bad<bool>`, the copy made here
+  |                 ------ in `Bad<bool>`, the copy made here
+
+[T0002]: unknown type `Missing`
+  --> src/main.peep:4:16
+  |
+4 | type Unknown = Missing; //~ error[T0002]: unknown type `Missing`
+  |                ^^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:11:18
+   |
+10 | fn main() {
+11 |     let a: i32 = Read::<bool>(true, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+11 |     let a: i32 = Read::<bool>(true, true) as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:11:37
+   |
+10 | fn main() {
+11 |     let a: i32 = Read::<bool>(true, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                                     ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+11 |     let a: i32 = Read::<bool>(true, true as i32); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:13:18
+   |
+12 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+13 |     let b: i32 = Pointer(absent, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                  ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+13 |     let b: i32 = Pointer(absent, true) as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0002]: unknown name `absent`
+   --> src/main.peep:13:26
+   |
+12 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+13 |     let b: i32 = Pointer(absent, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                          ^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:13:34
+   |
+12 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+13 |     let b: i32 = Pointer(absent, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                                  ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+13 |     let b: i32 = Pointer(absent, true as i32); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:19:19
+   |
+18 |     let runtime = 1; //~ label: `runtime` gets its value only when the program runs
+19 |     let c: bool = Pick(runtime, true, true); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:19:24
+   |
+17 |     // The type is known even when the value cannot be evaluated.
+18 |     let runtime = 1; //~ label: `runtime` gets its value only when the program runs
+   |         ------- `runtime` gets its value only when the program runs
+19 |     let c: bool = Pick(runtime, true, true); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                        ^^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:19:33
+   |
+18 |     let runtime = 1; //~ label: `runtime` gets its value only when the program runs
+19 |     let c: bool = Pick(runtime, true, true); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                                 ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+19 |     let c: bool = Pick(runtime, true as i32, true); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:19:39
+   |
+18 |     let runtime = 1; //~ label: `runtime` gets its value only when the program runs
+19 |     let c: bool = Pick(runtime, true, true); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                                       ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+19 |     let c: bool = Pick(runtime, true, true as i32); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:24:19
+   |
+23 |     // The second argument can still supply T.
+24 |     let d: bool = Pick(other, 1, true); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                   ^^^^^^^^^^^^^^^^^^^^
+
+[T0002]: unknown name `other`
+   --> src/main.peep:24:24
+   |
+23 |     // The second argument can still supply T.
+24 |     let d: bool = Pick(other, 1, true); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                        ^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:24:34
+   |
+23 |     // The second argument can still supply T.
+24 |     let d: bool = Pick(other, 1, true); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                                  ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+24 |     let d: bool = Pick(other, 1, true as i32); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+
+[T0002]: unknown type `Missing`
+   --> src/main.peep:27:26
+   |
+26 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+27 |     let e: bool = Pick::<Missing>(true, true, true); //~ error[T0002]: unknown type `Missing`
+   |                          ^^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:27:47
+   |
+26 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+27 |     let e: bool = Pick::<Missing>(true, true, true); //~ error[T0002]: unknown type `Missing`
+   |                                               ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+27 |     let e: bool = Pick::<Missing>(true, true, true as i32); //~ error[T0002]: unknown type `Missing`
+
+[T0002]: unknown name `missing`
+   --> src/main.peep:30:36
+   |
+29 |     // Both 2 and none take their context from the first argument.
+30 |     let f: u8 = Keep(1u8, 2, none, missing); //~ error[T0002]: unknown name `missing`
+   |                                    ^^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `void`
+   --> src/main.peep:41:13
+   |
+40 | fn Known() {
+41 |     Pick(1, NoValue(), 2); //~ error[T0001]: mismatched types: expected `i32`, found `void`
+   |             ^^^^^^^^^
+
+Compilation failed with 18 error(s)

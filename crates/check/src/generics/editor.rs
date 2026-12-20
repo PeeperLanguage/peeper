@@ -28,11 +28,14 @@ impl Checker<'_, '_> {
         let parameters = &function.parameters[first..];
         if !parameters.is_empty() {
             let signature = self.function_type(definition, span);
-            if signature == semantic_types::TypeId::INVALID {
+            if self.tables.types.signature_failed(signature) {
                 return None;
             }
-            let types = self.call_parameter_types(definition, signature, first, span);
-            for (_, _, pattern) in inference_inputs(parameters, &types) {
+            let semantic_types::Type::Function { parameters, .. } = &self.tables.types[signature]
+            else {
+                unreachable!("a checked signature is a function type")
+            };
+            for (_, _, pattern) in inference_inputs(function, parameters, first) {
                 self.tables
                     .types
                     .find_parameters(pattern, pattern, definition, &mut found);

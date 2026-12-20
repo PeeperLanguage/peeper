@@ -2091,16 +2091,123 @@ fn a_failed_signature_is_worked_out_by_each_generic_caller() {
     }
 }
 
-/// A copy's error is labeled at the use that made it, which an editor
-/// keeps from before while a fresh compile picks the first use it checks;
-/// and only that first use loses the whole signature, so only the others
-/// check the remaining arguments.
+/// The first use and the next both know the second parameter's type.
 #[test]
-#[ignore = "known bug: a failed copy made in a signature is handled by check order"]
 fn a_failed_copy_is_labeled_at_the_same_use_in_any_order() {
-    let b = "struct Bad<T> { r: range[T] }\nfn F<T>(x: Bad<T>, y: i32) {}\nfn B<U>() {\n    F::<bool>(true, 1);\n}\nfn main() {}";
-    let ab = "struct Bad<T> { r: range[T] }\nfn F<T>(x: Bad<T>, y: i32) {}\nfn A<U>() {\n    F::<bool>(true, true);\n}\nfn B<U>() {\n    F::<bool>(true, 1);\n}\nfn main() {}";
-    messages_kept_as_fresh(&[&[("app:main", b)], &[("app:main", ab)]]);
+    let signature = "struct Bad<T> { r: range[T] }\nfn F<T>(x: Bad<T>, y: i32) {}";
+    let a = "fn A<U>() { F::<bool>(true, true); }";
+    let b = "fn B<U>() { F::<bool>(true, 1); }";
+    let text = |calls: &str| format!("{signature}\n{calls}\nfn main() {{}}");
+    let ab = text(&format!("{a}\n{b}"));
+    let ba = text(&format!("{b}\n{a}"));
+    let found = messages_kept_as_fresh(&[
+        &[("app:main", &text(b))],
+        &[("app:main", &ab)],
+        &[("app:main", &ba)],
+        &[("app:main", &text(a))],
+    ]);
+    assert_eq!(found.iter().map(Vec::len).collect::<Vec<_>>(), [1, 2, 2, 2]);
+}
+
+#[test]
+fn a_failed_signature_cannot_run_even_when_the_result_type_matches() {
+    let lib = "struct Bad<T> { r: range[T] }
+        fn F<T>(x: Bad<T>, y: i32) -> bool { return false; }";
+    let main = "import \"app:lib\";
+        fn Bounds(x: bool) -> range[i32] { return 0..1; }
+        fn Direct() { let x: bool = lib::F::<bool>(true, 1); }
+        fn Skipped() { const X = false && lib::F::<bool>(true, 1); }
+        fn Nested() { const X = [Bounds(lib::F::<bool>(true, 1))...]; }
+        fn main() { lib::F::<i32>(lib::Bad::<i32>::{ r = 0..1 }, 1); }";
+    let program = load(&[("app:lib", lib), ("app:main", main)]);
+    let mut bodies = Vec::new();
+    let results = run(
+        &program,
+        x86_64(),
+        Results::reusable(),
+        false,
+        Some(&mut |checked| {
+            let (name, file) =
+                model::program::declared_name(&program.modules, checked.function.definition);
+            assert_eq!(checked.thir.unwrap().has_errors, checked.mir.is_none());
+            bodies.push((name.text(file), checked.mir.is_some()));
+        }),
+    );
+    bodies.sort();
+    assert_eq!(
+        bodies,
+        [
+            ("Bounds", true),
+            ("Direct", false),
+            ("F", true),
+            ("Nested", false),
+            ("Skipped", false),
+            ("main", true),
+        ]
+    );
+    assert_eq!(
+        messages(&program, &results),
+        ["a range's values must be integers, found `bool`"]
+    );
+}
+
+#[test]
+fn a_failed_const_argument_keeps_independent_types_across_imports_and_edits() {
+    let function = "fn F(const x: *Bad, y: i32) -> bool { return false; }";
+    let named = format!("struct Bad {{ x: Missing }}\n{function}");
+    let alias = format!("type Bad = Missing;\n{function}");
+    let imported = "import \"app:lib\";\nfn main() { let n: i32 = lib::F(1, true); }";
+    let local = format!("{named}\nfn main() {{ let n: i32 = F(1, true); }}");
+    let found = messages_kept_as_fresh(&[
+        &[("app:lib", &named), ("app:main", imported)],
+        &[("app:lib", &alias), ("app:main", imported)],
+        &[("app:lib", &named), ("app:main", imported)],
+        &[("app:main", &local)],
+    ]);
+    assert_eq!(found[0], found[2]);
+    assert_eq!(found[0], found[3]);
+    assert_eq!(found[0].len(), 4, "{found:?}");
+    assert_eq!(found[1].len(), 3, "{found:?}");
+}
+
+#[test]
+fn failed_calls_check_the_supplied_arguments_in_their_written_roles() {
+    let text = "fn Bound(const T: type) where T: Missing {}
+        unsafe fn Take(const x: i32, y: i32) -> bool { return false; }
+        fn main() { Bound(i32); let n: i32 = Take(absent); }";
+    assert_eq!(
+        diagnostics(&[("app:main", text)]),
+        expected(&[
+            ("T0002", "unknown name `Missing`", "Missing"),
+            (
+                "T0045",
+                "calling `Take` is allowed only in `unsafe` code",
+                "Take"
+            ),
+            (
+                "T0001",
+                "mismatched types: expected `i32`, found `bool`",
+                "Take(absent)"
+            ),
+            (
+                "T0006",
+                "`Take` takes 2 arguments, but 1 was given",
+                "Take(absent)"
+            ),
+            ("T0002", "unknown name `absent`", "absent"),
+        ])
+    );
+}
+
+#[test]
+fn a_skipped_call_with_a_failed_operand_gives_no_constant() {
+    let text = "const Bad = Missing;
+        fn Id(b: bool) -> bool { return b; }
+        const X = false && Id(Bad);
+        fn Watch(b: bool) -> i32 { if b { return 1; } panic \"accepted X\"; }
+        const Probe = Watch(X);
+        fn main() {}";
+    assert_eq!(messages_of(text), ["unknown name `Missing`"]);
 }
 
 /// A case named through an alias of a generic enum's copy has its type
@@ -4493,4 +4600,20 @@ fn a_tuple_size_follows_a_kind_change() {
         &text("struct I { x: i32, }"),
         &text("iface I { fn f(&self), }"),
     );
+}
+
+#[test]
+fn call_origins_count_only_runtime_parameters() {
+    let (_, main) = main_mir(
+        "fn Pick(const T: type, a: &T, flip: bool, const first: bool, b: &T) -> &T in (a, b) {
+            if flip == first { return a; }
+            return b;
+        }
+        fn main() { let n = 1; Pick(i32, &n, false, true, &n); }",
+    );
+    let [call] = main.signatures.as_slice() else {
+        panic!("main calls only Pick");
+    };
+    assert_eq!(call.parameters.len(), 3);
+    assert_eq!(call.origins.as_ref(), [0, 2]);
 }

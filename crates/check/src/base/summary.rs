@@ -296,7 +296,10 @@ impl Checker<'_, '_> {
             });
             // A copy with an error is made again: what its use reports, as a
             // false `where`, is worked out anew (`use_copy`).
-            let failed_copy = previous.copies.get(&member.copy()) == Some(&TypeId::INVALID);
+            let failed_copy = previous
+                .copies
+                .get(&member.copy())
+                .is_some_and(|&ty| self.tables.copy_failed(ty));
             if self.tables.is_settled(member)
                 || kept.text != self.text_fingerprint(member.definition())
                 || cycle
@@ -314,7 +317,11 @@ impl Checker<'_, '_> {
                     }
                     // A use of a copy with an error reports what it finds
                     // anew, as the copy is made again (`use_copy`).
-                    if self.tables.checked_copy_type(copy) == Some(TypeId::INVALID) {
+                    if self
+                        .tables
+                        .checked_copy_type(copy)
+                        .is_some_and(|ty| self.tables.copy_failed(ty))
+                    {
                         return false;
                     }
                     // Settling makes no copy: one not made yet has a face

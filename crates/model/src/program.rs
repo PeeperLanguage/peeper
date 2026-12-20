@@ -133,8 +133,8 @@ pub fn copy_parameters(
         .map(|parameter| tree.children.params[parameter])
         .filter(|parameter| parameter.constant)
         .map(|parameter| {
-            let is_type = matches!(tree.types[parameter.ty], ast::Type::Type);
-            is_type.then_some(parameter.name.unwrap_or_default().span)
+            tree.is_type_parameter(parameter)
+                .then_some(parameter.name.unwrap_or_default().span)
         });
     type_parameters.chain(const_parameters)
 }

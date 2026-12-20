@@ -310,31 +310,25 @@ pub(crate) fn copy_signature(
         let written = tree.file.slice(tree.children.params.span(parameter));
         let parameter = tree.children.params[parameter];
         let name = parameter.name.map_or("_", |name| name.text(&tree.file));
-        if parameter.constant {
-            match given
+        let argument = parameter.constant.then(|| {
+            given
                 .next()
                 .expect("a copy is given each `const` parameter")
-            {
-                semantic_types::ConstArgument::Type(ty) => {
-                    _ = write!(signature, "const {name}: type = {}", text(*ty));
-                }
-                // Of the type this copy gives it: `i32`, not the `T` written.
-                semantic_types::ConstArgument::Value(semantic_types::CheckedConstant::Known(
-                    constant,
-                )) => {
-                    let value = semantic_types::value_text(&constant.value, types, constant.ty);
-                    _ = write!(signature, "const {name}: {} = {value}", text(constant.ty));
-                }
-                // As `Types::argument_text` writes it: each copy gives it.
-                semantic_types::ConstArgument::Value(semantic_types::CheckedConstant::PerCopy(
-                    ty,
-                )) => {
-                    _ = write!(signature, "const {name}: {} = _", text(*ty));
-                }
-            }
+        });
+        if let Some(semantic_types::ConstArgument::Type(ty)) = argument {
+            _ = write!(signature, "const {name}: type = {}", text(*ty));
             continue;
         }
-        let ty = *taken.next().expect("a copy's type has each parameter");
+        let ty = *taken
+            .next()
+            .expect("a copy's type has each value parameter");
+        if let Some(argument) = argument {
+            let value = types.argument_text(argument, |naming| {
+                model::program::named_text(modules, naming)
+            });
+            _ = write!(signature, "const {name}: {} = {value}", text(ty));
+            continue;
+        }
         match (&tree.types[parameter.ty], &types[ty]) {
             _ if tree.is_self(parameter) => signature.push_str(written),
             (ast::Type::Variadic { .. }, semantic_types::Type::Slice { mutable, element }) => {

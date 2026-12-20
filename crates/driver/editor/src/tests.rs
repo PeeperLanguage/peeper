@@ -76,8 +76,7 @@ fn a_declaration_gives_its_own_facts() {
 }
 
 /// A function with `const` parameters gives the facts of its own signature
-/// once, though each call reads a value parameter's type again; a call
-/// gives none of the copy it makes.
+/// once. A call gives none of the copy it makes.
 #[test]
 fn a_function_with_const_parameters_gives_its_signature_once() {
     let checks = facts_by_declaration(
@@ -94,6 +93,19 @@ fn a_function_with_const_parameters_gives_its_signature_once() {
         (name.to_string(), facts.collect::<Vec<_>>())
     });
     assert_eq!(checks, expected);
+}
+
+#[test]
+fn hover_keeps_value_parameters_in_order() {
+    let text = "fn main() { G(i64, 2, 3); }
+fn G(const T: type, const n: i32, x: T) -> T { return x; }";
+    let program = load(text, &[]);
+    let target = Machine::named("x86_64-linux").unwrap();
+    let hover = super::hover(&[&program], Path::new(MAIN), 1, 13, target).unwrap();
+    assert!(
+        hover.contains("fn G(const T: type = i64, const n: i32 = 2, x: i64) -> i64"),
+        "{hover}"
+    );
 }
 
 /// A function's `where` check declares its parameters again, in a body of
@@ -324,6 +336,22 @@ fn main() { He; }";
             expected,
             "{name}"
         );
+    }
+}
+
+#[test]
+fn completion_uses_only_checked_parameter_types() {
+    let target = Machine::named("x86_64-linux").unwrap();
+    let file = Path::new(MAIN);
+    for (ty, snippet) in [("Missing", false), ("i32", true)] {
+        let text =
+            format!("fn Foo<T>(const n: {ty}, x: T) -> T {{ return x; }}\nfn main() {{ Fo; }}");
+        let program = load(&text, &[]);
+        let source = &program.module_of(file).unwrap().ast.file;
+        let (line, column) = source.utf16_position(text.rfind("Fo").unwrap() + 2);
+        let result = super::completion(&[&program], file, line, column, target, true).unwrap();
+        let item = result.items.iter().find(|item| item.name == "Foo").unwrap();
+        assert_eq!(item.snippet.is_some(), snippet);
     }
 }
 

@@ -39,6 +39,12 @@ fn Three<U>(x: U) -> U {
     return THREE * x;
 }
 
+struct Window { start: usize }
+
+fn Window::At(&self, const T: type, skip: &usize, const offset: usize, values: &[]T, rest: ...usize) -> &T in values {
+    return &values[self.start + skip.* + offset + rest[0]];
+}
+
 fn main() {
     println(Positive(5));
     println(Positive(-2));
@@ -52,4 +58,19 @@ fn main() {
     println(Inner(-1));
     println(Outer(1.5));
     println(Three(7));
+    println(Twice(Scale(i32, 3, 2), Three(2)));
+    const Value = {
+        for {
+            let xs = [{ if true { break; }; [1] }...];
+            break;
+        }
+        7
+    };
+    println(Three(Value));
+    let window = Window::{ start = 1 };
+    let mut skip: usize = 1;
+    let values = [3, 5, 7, 11, 13];
+    let picked = window.At(i32, &skip, 1, &values, 1);
+    skip = 0;
+    println(picked.*, skip);
 }

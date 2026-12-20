@@ -9,11 +9,9 @@ pub(crate) mod uses;
 
 use arena::Id;
 use arena::List;
-use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
 use mir::constant;
-use model::Callee;
 use model::entries;
 use model::semantic_types;
 use model::thir;
@@ -52,38 +50,6 @@ impl Checker<'_, '_> {
         ty
     }
 
-    /// The types of the written parameters in the function's own check,
-    /// including `const` values. A `const T: type` takes a type, not a value.
-    fn call_parameter_types(
-        &mut self,
-        definition: DefId,
-        signature: semantic_types::TypeId,
-        first: usize,
-        span: Span,
-    ) -> Vec<Option<semantic_types::TypeId>> {
-        let semantic_types::Type::Function { parameters, .. } = &self.tables.types[signature]
-        else {
-            unreachable!("a function's type is a function type")
-        };
-        let mut patterns = parameters.clone().into_iter().skip(first);
-        let function = model::program::entry(self.modules, definition).function();
-        function.parameters[first..]
-            .iter()
-            .enumerate()
-            .map(|(place, kind)| match kind {
-                entries::ParameterKind::Value | entries::ParameterKind::Variadic => patterns.next(),
-                entries::ParameterKind::Type => None,
-                entries::ParameterKind::Constant => {
-                    let own = DeclarationCopy {
-                        definition,
-                        arguments: self.own_arguments(definition),
-                    };
-                    Some(self.in_call_signature(own, span, SignatureCheck::Constant(first + place)))
-                }
-            })
-            .collect()
-    }
-
     /// The receiver or written owner supplies its own already-bound types.
     fn find_owner_arguments(
         &self,
@@ -106,13 +72,13 @@ impl Checker<'_, '_> {
 /// Written value arguments a call can use for inference. Variadic arguments
 /// are checked separately and don't participate.
 fn inference_inputs<'a>(
-    parameters: &'a [entries::ParameterKind],
-    types: &'a [Option<semantic_types::TypeId>],
+    function: &'a entries::FunctionEntry,
+    types: &'a [semantic_types::TypeId],
+    first: usize,
 ) -> impl Iterator<Item = (usize, entries::ParameterKind, semantic_types::TypeId)> + 'a {
-    parameters
-        .iter()
-        .copied()
-        .zip(types.iter().copied())
+    function
+        .typed_parameters(types)
+        .skip(first)
         .enumerate()
         .filter_map(|(place, (kind, ty))| {
             let ty = ty?;
@@ -152,8 +118,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// The copy of the function `definition` that its call at `span` with
     /// the written `arguments`, after `first` of the receiver, asks for,
     /// and its type. `owner_type`, the receiver's or the type written before
-    /// the function (`Box::<i32>::name`), gives the owner's parameters. The argument in the place of each `const` parameter,
-    /// put in `const_places`, is what the copy is made for: a type for
+    /// the function (`Box::<i32>::name`), gives the owner's parameters.
+    /// Each `const` argument is what the copy is made for: a type for
     /// `const T: type` (`resolve_type_argument`), else a value of the
     /// parameter's type known when compiling. A type parameter, `<T>`,
     /// takes no argument: its type is written at the call, in
@@ -161,10 +127,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// whose types name it, each matched against its parameter's type in the
     /// function's own type (`Types::find_parameters`), checked here, once,
     /// until every type parameter is found, and left in `checked_early` at
-    /// its place for `check_call` to take. When a `const` one is missing, the
-    /// function itself and its own type, for `check_call` to report the
-    /// count. `None` when one has an error, or the function's signature
-    /// has one, reported.
+    /// its place for `check_call` to take. A missing or failed input gives
+    /// no copy, but the caller can still check the types it knows.
     #[expect(clippy::too_many_arguments, reason = "each is one fact of the call")]
     pub(crate) fn copy_called(
         &mut self,
@@ -174,47 +138,32 @@ impl builder::ThirBuilder<'_, '_, '_> {
         arguments: &[Id<ast::Expr>],
         first: usize,
         owner_type: Option<semantic_types::TypeId>,
-        const_places: &mut Vec<usize>,
+        missing_type: &mut Option<String>,
         checked_early: &mut Vec<Option<thir::Expr>>,
         span: Span,
-    ) -> Option<(Callee, semantic_types::TypeId)> {
+    ) -> (Option<DeclarationCopy>, semantic_types::TypeId) {
         let modules = self.checker.modules;
         let entry = model::program::entry(modules, definition);
         let function_entry = entry.function();
         let written_parameters = &function_entry.parameters[first..];
-        let const_parameters = (written_parameters.iter().copied().enumerate())
-            .filter(|(_, kind)| {
-                matches!(
-                    kind,
-                    entries::ParameterKind::Type | entries::ParameterKind::Constant
-                )
-            })
-            .collect::<Vec<_>>();
-        const_places.extend(const_parameters.iter().map(|&(place, _)| place));
-        if pattern == semantic_types::TypeId::INVALID {
-            return None; // reported
-        }
-        // Too few arguments: `check_call` reports it, by the function's own type.
-        let required = (written_parameters.iter())
-            .filter(|&&kind| kind != entries::ParameterKind::Variadic)
-            .count();
-        if arguments.len() < required {
-            let function = DeclarationCopy {
-                definition,
-                arguments: ConstArguments::NONE,
-            };
-            return Some((Callee::Function(function), pattern));
-        }
-        let parameter_types = self
-            .checker
-            .call_parameter_types(definition, pattern, first, span);
+        let semantic_types::Type::Function {
+            parameters,
+            variadic,
+            ..
+        } = &self.checker.tables.types[pattern]
+        else {
+            return (None, pattern);
+        };
+        // A short call still checks the supplied arguments. The caller reports the count.
+        let required = written_parameters.len() - usize::from(*variadic);
+        let parameters = parameters.clone();
         // Its type parameters, its owner's (`fn Box<T>::name`) then its own (`<T>`),
         // which take no argument of their own. The receiver gives its
         // type's; the types written at the call, or else those found from
         // the arguments, give the rest.
         let owner_count = function_entry.owner_parameters;
         let type_parameters = owner_count + function_entry.type_parameters;
-        let mut failed = false;
+        let mut failed = arguments.len() < required;
         let mut types_found = vec![None; type_parameters];
         self.checker
             .find_owner_arguments(owner_type, &mut types_found[..owner_count]);
@@ -248,16 +197,18 @@ impl builder::ThirBuilder<'_, '_, '_> {
             failed |= self.infer_type_arguments(
                 definition,
                 arguments,
-                inference_inputs(written_parameters, &parameter_types),
+                inference_inputs(function_entry, &parameters, first)
+                    .take_while(|&(place, ..)| place < arguments.len()),
                 &mut types_found,
                 checked_early,
             );
         }
-        // What the call gives each parameter, in its place; where it gives
-        // nothing, after an error, the parameter itself (`own_arguments`),
-        // so a `const` value's type below still reads each place it names.
-        let own = self.checker.own_arguments(definition);
-        let mut given = self.checker.tables.types.arguments(own).to_vec();
+        // Keep each place even after an error. A missing type cannot supply
+        // an expectation to a later parameter.
+        let mut given = vec![
+            semantic_types::ConstArgument::Type(semantic_types::TypeId::INVALID);
+            entry.copy_parameters.len()
+        ];
         for (index, found) in types_found.into_iter().enumerate() {
             if let Some(ty) = found {
                 let ty = self.checker.type_argument(ty, span);
@@ -270,7 +221,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 let name =
                     file.slice(entry.copy_parameters[index].expect("a type parameter is named"));
                 let types = &self.checker.tables.types;
-                let named = (parameter_types.iter().flatten())
+                let named = parameters[first..]
+                    .iter()
                     .any(|&ty| types.parameters_named(ty, definition, type_parameters)[index]);
                 // The owner's parameters are written after its name.
                 let hint = match function.rsplit_once("::") {
@@ -280,14 +232,25 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     }
                     _ => format!(": write it at the call, `{function}::<...>(...)`"),
                 };
-                let message =
-                    format!("the arguments of `{function}` do not say what its `{name}` is{hint}");
-                self.checker
-                    .error(diagnostics::INVALID_OPERATION, message, span);
+                // An argument's own error takes precedence over missing inference.
+                *missing_type = Some(format!(
+                    "the arguments of `{function}` do not say what its `{name}` is{hint}"
+                ));
                 failed = true;
             }
         }
-        for (index, (place, kind)) in (type_parameters..).zip(const_parameters) {
+        let constants = function_entry
+            .typed_parameters(&parameters)
+            .skip(first)
+            .take(arguments.len())
+            .enumerate()
+            .filter(|(_, (kind, _))| {
+                matches!(
+                    kind,
+                    entries::ParameterKind::Type | entries::ParameterKind::Constant
+                )
+            });
+        for (index, (place, (kind, ty))) in (type_parameters..).zip(constants) {
             let argument = arguments[place];
             if kind == entries::ParameterKind::Type {
                 let ty = self.written_type_argument(argument);
@@ -296,7 +259,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     semantic_types::ConstArgument::Type(self.checker.tables.types.real(ty));
                 continue;
             }
-            let mut ty = parameter_types[place].expect("a `const` value has a type");
+            let mut ty = ty.expect("a `const` value has a type");
             if self.checker.tables.types.is_open(ty) {
                 // Its type can name only parameters before it (`signature_type`).
                 let prefix = DeclarationCopy {
@@ -321,26 +284,31 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 failed = true; // reported
             }
         }
-        if failed {
-            return None;
+        if failed && !self.checker.tables.types.is_open(pattern) {
+            return (None, pattern);
         }
         let copy = DeclarationCopy {
             definition,
             arguments: self.checker.tables.types.const_arguments(&given),
         };
+        if failed {
+            let ty = self
+                .checker
+                .in_call_signature(copy, span, SignatureCheck::Project(pattern));
+            return (None, ty);
+        }
         let ty =
             self.checker
                 .function_type_given(copy, pattern, span, self.defers_function_copies());
-        Some((Callee::Function(copy), ty))
+        (Some(copy), ty)
     }
 
     /// Infer missing type arguments by checking only the written arguments
     /// whose parameter's type names one still missing. Retain those
     /// expressions for the rest of the call; the others are checked as the
     /// copy's parameters, so they take the found types: `Max(small, 1)`,
-    /// `F(1, none, true)` for `fn F<T, U>(x: T, y: ?T, z: U)`. When no copy
-    /// can be made, the others that name one are checked here too, for
-    /// their own errors.
+    /// `F(1, none, true)` for `fn F<T, U>(x: T, y: ?T, z: U)`. An error
+    /// finding `U` still leaves `none` with the type `?i32`.
     fn infer_type_arguments(
         &mut self,
         definition: DefId,
@@ -350,80 +318,61 @@ impl builder::ThirBuilder<'_, '_, '_> {
         checked_early: &mut Vec<Option<thir::Expr>>,
     ) -> bool {
         checked_early.resize(arguments.len(), None);
-        let count = types_found.len();
-        let types = &self.checker.tables.types;
-        // Each place has an argument: too few arguments returned before this.
-        let parameters: Vec<_> = parameters
-            .map(|(place, kind, ty)| {
-                (
-                    place,
-                    kind,
-                    ty,
-                    types.parameters_named(ty, definition, count),
-                )
-            })
-            .filter(|(.., named)| named.contains(&true))
-            .collect();
         let mut failed = false;
-        for (place, kind, parameter_type, named) in &parameters {
+        for (place, kind, ty) in parameters {
             if types_found.iter().all(Option::is_some) {
                 break;
             }
-            if (named.iter().zip(types_found.iter()))
-                .any(|(&named, found)| named && found.is_none())
+            let named =
+                self.checker
+                    .tables
+                    .types
+                    .parameters_named(ty, definition, types_found.len());
+            if !named
+                .into_iter()
+                .zip(types_found.iter())
+                .any(|(named, found)| named && found.is_none())
             {
-                let argument = arguments[*place];
-                let checked =
-                    self.check_early(definition, argument, *kind, *parameter_type, types_found);
-                failed |= unusable(checked.ty);
-                checked_early[*place] = Some(checked);
+                continue;
             }
-        }
-        // A `const` one is checked for each copy, with the types found.
-        if failed || types_found.iter().any(Option::is_none) {
-            for &(place, kind, parameter_type, _) in &parameters {
-                if checked_early[place].is_none() && kind != entries::ParameterKind::Constant {
-                    let argument = arguments[place];
-                    let checked =
-                        self.check_early(definition, argument, kind, parameter_type, types_found);
-                    failed |= unusable(checked.ty);
-                    checked_early[place] = Some(checked);
+            // A failed constant can still give a type before evaluation rejects it.
+            let mut infer = |builder: &mut Self| {
+                let checked = builder.inferred_argument(arguments[place], None);
+                if checked.ty != semantic_types::TypeId::INVALID {
+                    builder.checker.tables.types.find_parameters(
+                        ty,
+                        checked.ty,
+                        definition,
+                        types_found,
+                    );
                 }
-            }
+                checked
+            };
+            let checked = if kind == entries::ParameterKind::Constant {
+                self.check_in_constant(infer)
+            } else {
+                infer(self)
+            };
+            failed |= checked.is_invalid();
+            checked_early[place] = Some(checked);
         }
         failed
     }
 
-    /// `argument`, of a parameter of type `parameter_type`, checked without
-    /// the type it is to have, and the types of `definition`'s parameters
-    /// it gives put in `types_found`. One with no value is reported.
-    fn check_early(
+    /// An argument in a call being inferred. A `void` expression can
+    /// neither supply a type nor be passed to the recovered parameter.
+    pub(crate) fn inferred_argument(
         &mut self,
-        definition: DefId,
         argument: Id<ast::Expr>,
-        kind: entries::ParameterKind,
-        parameter_type: semantic_types::TypeId,
-        types_found: &mut [Option<semantic_types::TypeId>],
+        hint: Option<semantic_types::TypeId>,
     ) -> thir::Expr {
-        let checked = if kind == entries::ParameterKind::Constant {
-            self.check_in_constant(|builder| builder.check_expr(argument, None))
-        } else {
-            self.check_expr(argument, None)
-        };
+        let checked = self.check_expr(argument, hint);
         if checked.ty == semantic_types::TypeId::VOID {
             let written = self.checker.module().ast.exprs.span(argument);
             let message = "this expression has no value to pass";
             self.checker
                 .error(diagnostics::INVALID_OPERATION, message, written);
-        }
-        // Nothing to pass gives no type: a copy for `void` cannot be laid out.
-        if !unusable(checked.ty) {
-            (self.checker.tables.types).find_parameters(
-                parameter_type,
-                checked.ty,
-                definition,
-                types_found,
-            );
+            return thir::Expr::INVALID;
         }
         checked
     }
@@ -475,13 +424,4 @@ pub fn first_copy_parameter(tree: &ast::Tree, signature: ast::Signature) -> Opti
     let mut parameters = tree.children.lists.items(signature.parameters);
     let parameter = parameters.find(|&parameter| tree.children.params[parameter].constant)?;
     Some(tree.children.params.span(parameter))
-}
-
-/// Whether a checked argument has no value to pass or has an error, each
-/// reported where it was found.
-fn unusable(ty: semantic_types::TypeId) -> bool {
-    matches!(
-        ty,
-        semantic_types::TypeId::VOID | semantic_types::TypeId::INVALID
-    )
 }

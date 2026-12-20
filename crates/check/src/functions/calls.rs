@@ -10,6 +10,7 @@ use ids::DeclarationCopy;
 use ids::DefId;
 use model::Callee;
 use model::editor_facts;
+use model::entries::ParameterKind;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -69,8 +70,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 // Each copy finds the function: the arguments are checked
                 // for their own errors only.
                 Some(None) => {
-                    let (types, arguments) = (type_arguments, arguments);
-                    self.call_found(None, None, None, callee_span, types, arguments, span);
+                    self.call_found(
+                        None,
+                        None,
+                        None,
+                        callee_span,
+                        type_arguments,
+                        arguments,
+                        span,
+                    );
                     return thir::Expr::UNDECIDED;
                 }
                 None => None,
@@ -112,79 +120,75 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let text = tree.file.slice(callee_span);
         // The written arguments come after the receiver's.
         let first = usize::from(receiver.is_some());
-        // The places among the written arguments of what a copy is for.
-        let mut const_places = Vec::new();
         // The written arguments checked to find a type parameter, by place.
         let mut checked_early = Vec::new();
-        let type_parameters = match found {
-            Some((Callee::Function(function), _)) => {
-                model::program::entry(self.checker.modules, function.definition)
-                    .function()
-                    .type_parameters
-            }
-            _ => 0,
+        let mut missing_type = None;
+        let entry = match found {
+            Some((Callee::Function(function), _)) => Some(model::program::entry(
+                self.checker.modules,
+                function.definition,
+            )),
+            _ => None,
         };
+        let function = entry.map(|entry| entry.function());
         let mut type_arguments = type_arguments;
-        if type_parameters == 0 && !type_arguments.is_empty() && found.is_some() {
+        if !type_arguments.is_empty()
+            && found.is_some()
+            && function.is_none_or(|f| f.type_parameters == 0)
+        {
             let message = format!("`{text}` takes no type arguments");
             self.checker
                 .error(diagnostics::WRONG_ARGUMENT_COUNT, message, callee_span);
             type_arguments = List::EMPTY;
         }
-        let found = match found {
+        let (callee, signature) = match found {
             Some((Callee::Function(function), signature))
-                if let definition = function.definition
-                    && !model::program::entry(self.checker.modules, definition)
-                        .copy_parameters
-                        .is_empty() =>
+                if entry.is_some_and(|entry| !entry.copy_parameters.is_empty()) =>
             {
-                let early = &mut checked_early;
                 // The type that gives the owner's type parameters.
                 let owner_type = receiver
                     .map(|receiver| self.body.exprs[receiver].ty)
                     .or(written_owner);
-                let copied = self.copy_called(
-                    definition,
+                let (copy, ty) = self.copy_called(
+                    function.definition,
                     signature,
                     type_arguments,
                     arguments,
                     first,
                     owner_type,
-                    &mut const_places,
-                    early,
+                    &mut missing_type,
+                    &mut checked_early,
                     span,
                 );
-                // The function's name ends its callee. Its own type, for too
-                // few arguments, and a type with an error are of no copy.
-                if let Some((Callee::Function(copy), ty)) = copied
-                    && copy.arguments != ConstArguments::NONE
-                    && ty != semantic_types::TypeId::INVALID
-                {
-                    self.checker.record_copy(callee_span.end, copy, ty);
-                }
-                copied
+                (copy.map(Callee::Function), ty)
             }
-            found => found,
+            Some((callee, ty)) => (Some(callee), ty),
+            None => (None, semantic_types::TypeId::INVALID),
         };
-        let not_const = |&(place, _): &(usize, Id<ast::Expr>)| !const_places.contains(&place);
-        let signature =
-            found.map(|(callee, ty)| (callee, ty, self.checker.tables.types[ty].clone()));
-        let Some((
-            callee,
-            signature,
-            semantic_types::Type::Function {
-                parameters,
-                result,
-                variadic,
-                ..
-            },
-        )) = signature
+        let semantic_types::Type::Function {
+            parameters,
+            result,
+            variadic,
+            ..
+        } = self.checker.tables.types[signature].clone()
         else {
-            let written = arguments.iter().copied().enumerate();
-            let unchecked = |&(place, _): &(usize, Id<ast::Expr>)| {
-                checked_early.get(place).is_none_or(Option::is_none)
-            };
-            for (_, argument) in written.filter(not_const).filter(unchecked) {
+            self.body.has_errors |= found.is_some();
+            for (place, &argument) in arguments.iter().enumerate() {
+                if checked_early.get(place).is_some_and(Option::is_some) {
+                    continue;
+                }
+                let kind = function.and_then(|f| f.parameters.get(first + place));
+                if matches!(kind, Some(ParameterKind::Type | ParameterKind::Constant)) {
+                    // A copy that failed its constraints already checked its inputs.
+                    if found.is_some_and(|(_, ty)| ty == semantic_types::TypeId::INVALID) {
+                        if kind == Some(&ParameterKind::Type) {
+                            self.written_type_argument(argument);
+                        } else {
+                            self.check_in_constant(|builder| builder.check_expr(argument, None));
+                        }
+                    }
+                    continue;
+                }
                 let argument = match tree.exprs[argument] {
                     ast::Expr::Spread(values) => values,
                     _ => argument,
@@ -193,19 +197,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
             return thir::Expr::INVALID;
         };
-        if let Callee::Function(function) = callee
-            && !self.in_unsafe
-            && model::program::entry(self.checker.modules, function.definition)
-                .function()
-                .unsafe_to_call()
-        {
+        if !self.in_unsafe && function.is_some_and(|f| f.unsafe_to_call()) {
             let message = format!("calling `{text}` is allowed only in `unsafe` code");
             self.checker
                 .error(diagnostics::UNSAFE_OPERATION, message, callee_span);
         }
-        let fixed = parameters.len() - usize::from(variadic) - first;
-        // A `const` parameter is not among the type's, but takes an argument.
-        let all = fixed + const_places.len();
+        let mut callee = callee.filter(|_| !self.checker.tables.types.signature_failed(signature));
+        if let Some(Callee::Function(copy)) = callee
+            && copy.arguments != ConstArguments::NONE
+        {
+            self.checker.record_copy(callee_span.end, copy, signature);
+        }
+        let all = function.map_or(parameters.len(), |f| f.parameters.len())
+            - usize::from(variadic)
+            - first;
         let arity_matches = if variadic {
             arguments.len() >= all
         } else {
@@ -221,6 +226,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             );
             self.checker
                 .error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
+            callee = None;
         }
         let mut checked: Vec<num::NonZeroU32> = Vec::with_capacity(parameters.len());
         if let Some(place) = receiver {
@@ -236,34 +242,66 @@ impl builder::ThirBuilder<'_, '_, '_> {
             };
             checked.push(argument.into());
         }
-        let written = arguments.iter().copied().enumerate();
-        let mut given = written.filter(not_const);
-        for (&parameter, (place, argument)) in
-            parameters[first..first + fixed].iter().zip(given.by_ref())
-        {
-            let argument = match checked_early.get_mut(place).and_then(Option::take) {
-                Some(checked) => {
-                    let required = self.require(checked, argument, parameter);
-                    self.body.add(required, tree.exprs.span(argument))
-                }
-                None => self.add_required(argument, parameter),
-            };
-            self.reborrow_in_place(argument);
+        let recovering = callee.is_none();
+        let mut pass = |builder: &mut Self, argument: Id<thir::Expr>| {
+            if builder.body.exprs[argument].is_invalid() {
+                callee = None;
+            }
+            builder.reborrow_in_place(argument);
             checked.push(argument.into());
+        };
+        let mut declared = function.map(|f| f.typed_parameters(&parameters).skip(first));
+        let (fixed, rest) = arguments.split_at(all.min(arguments.len()));
+        for (place, &argument) in fixed.iter().enumerate() {
+            let parameter = if let Some(declared) = &mut declared {
+                let (kind, ty) = declared.next().expect("a fixed argument has a parameter");
+                if kind != ParameterKind::Value {
+                    continue;
+                }
+                ty.expect("a value parameter has a type")
+            } else {
+                parameters[first + place]
+            };
+            let argument = if let Some(early) = checked_early.get_mut(place)
+                && (early.is_some() || recovering)
+            {
+                let value = early
+                    .take()
+                    .unwrap_or_else(|| self.inferred_argument(argument, Some(parameter)));
+                // A missing parameter type can itself make coercion fail.
+                if value.is_invalid() {
+                    missing_type = None;
+                }
+                let required = self.require(value, argument, parameter);
+                self.body.add(required, tree.exprs.span(argument))
+            } else {
+                self.add_required(argument, parameter)
+            };
+            pass(self, argument);
         }
         if variadic {
-            let rest: Vec<Id<ast::Expr>> = given.map(|(_, argument)| argument).collect();
-            let slice = self.check_variadic(&rest, parameters[first + fixed], span);
-            self.reborrow_in_place(slice);
-            checked.push(slice.into());
+            let parameter = *parameters
+                .last()
+                .expect("a variadic function ends in a slice");
+            let slice = self.check_variadic(rest, parameter, span);
+            pass(self, slice);
         } else {
-            for (_, extra) in given {
+            for &extra in rest {
                 self.add_expr(extra, None); // for its own errors
             }
         }
-        if !arity_matches {
-            return thir::Expr::INVALID;
+        if let Some(message) = missing_type {
+            self.checker
+                .error(diagnostics::INVALID_OPERATION, message, span);
         }
+        // Even a folded-away call must fail its enclosing constant or body.
+        let Some(callee) = callee else {
+            self.body.has_errors = true;
+            return thir::Expr {
+                ty: result,
+                kind: thir::ExprKind::Invalid,
+            };
+        };
         // A call given an open type, as in a generic body's own check, runs
         // in each copy only.
         let runs_now = !matches!(callee, Callee::Function(function)

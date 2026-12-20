@@ -52,4 +52,28 @@
 24 |     Two(i32, true, u8, 300); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
    |                        ^^^
 
-Compilation failed with 6 error(s)
+[T0016]: returns a reference into `first`, which `in` does not name
+   --> src/main.peep:31:9
+   |
+25 |     //~ error[L0003]: literal `300` does not fit `u8`
+26 |     Choose(i32, &runtime, true, &runtime); //~ label: in `Choose<i32, true>`, the copy made here
+   |     ------------------------------------- in `Choose<i32, true>`, the copy made here
+...
+30 |     if take_first {
+31 |         return first; //~ error[T0016]: returns a reference into `first`, which `in` does not name
+   |         ^^^^^^^^^^^^
+   |
+   = help: add `first` to `in`
+
+[T0037]: `source` is changed while a reference to it is still in use
+   --> src/main.peep:40:5
+   |
+38 |     let mut source = 2;
+39 |     let picked = Choose(i32, &other, false, &source); //~ label: reference made here
+   |                                             ------- reference made here
+40 |     source = 3; //~ error[T0037]: `source` is changed while a reference to it is still in use
+   |     ^^^^^^^^^^ changed here
+41 |     return picked.*; //~ label: reference used later here
+   |            -------- reference used later here
+
+Compilation failed with 8 error(s)

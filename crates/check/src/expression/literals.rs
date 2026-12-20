@@ -133,7 +133,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let (part, count) = if let ast::Expr::Spread(values) = tree.exprs[entry] {
                 let demand = infer_length && self.in_constant;
                 let values = tree.unparenthesized(values);
-                let spread = self.add_spread(values, element.unwrap_or(TypeId::INVALID));
+                let spread = self.add_spread(values, element.unwrap_or(TypeId::INVALID), demand);
                 let types = &self.checker.tables.types;
                 let element =
                     *element.get_or_insert_with(|| match types[self.body.exprs[spread].ty] {
@@ -272,7 +272,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             && let ast::Expr::Spread(spread) = tree.exprs[only]
         {
             let written = tree.unparenthesized(spread);
-            let spread = self.add_spread(written, element);
+            let spread = self.add_spread(written, element, false);
             if matches!(
                 self.checker.tables.types[self.body.exprs[spread].ty],
                 Type::Slice { .. } | Type::Reference { .. }
@@ -382,10 +382,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 
     /// The written `values` of a spread into `element`s, checked.
-    fn add_spread(&mut self, values: Id<ast::Expr>, element: TypeId) -> Id<Expr> {
+    fn add_spread(&mut self, values: Id<ast::Expr>, element: TypeId, demand: bool) -> Id<Expr> {
         // Only an integer element has ranges, whose ends then take its type.
         let hint = self.checker.tables.types.range(element);
-        self.add_expr(values, hint)
+        if !demand {
+            return self.add_expr(values, hint);
+        }
+        // An inferred length may need the value before the outer constant finishes.
+        let checked = self.check_for_evaluation(|builder| builder.check_expr(values, hint));
+        self.body
+            .add(checked, self.checker.module().ast.exprs.span(values))
     }
 
     /// `spread`, the values of a `values...` written at `entry` going into

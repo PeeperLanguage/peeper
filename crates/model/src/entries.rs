@@ -16,6 +16,8 @@ use source::Span;
 use tree::ast;
 use tree::ast::Ident;
 
+use crate::semantic_types::TypeId;
+
 /// What other modules and later phases read of one declaration.
 pub struct Entry {
     pub name: Ident,
@@ -67,6 +69,23 @@ pub struct FunctionEntry {
 }
 
 impl FunctionEntry {
+    /// Pair written parameters with the checked signature. Only a type
+    /// argument has no value type, so it consumes no slot.
+    pub fn typed_parameters<'a>(
+        &'a self,
+        types: &'a [TypeId],
+    ) -> impl Iterator<Item = (ParameterKind, Option<TypeId>)> + 'a {
+        let mut types = types.iter().copied();
+        self.parameters.iter().map(move |&kind| {
+            let ty = (kind != ParameterKind::Type).then(|| {
+                types
+                    .next()
+                    .expect("each value parameter has a checked type")
+            });
+            (kind, ty)
+        })
+    }
+
     /// Whether a call of it is `unsafe` code: it is an `unsafe fn`,
     /// or C runs it.
     pub fn unsafe_to_call(&self) -> bool {

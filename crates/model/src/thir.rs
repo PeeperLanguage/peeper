@@ -181,6 +181,12 @@ impl Expr {
         ty: TypeId::UNDECIDED,
         kind: ExprKind::Undecided,
     };
+
+    /// A failed call can keep its result type. A variable can keep its
+    /// binding even when its declared type failed.
+    pub fn is_invalid(&self) -> bool {
+        self.ty == TypeId::INVALID || matches!(self.kind, ExprKind::Invalid)
+    }
 }
 
 #[derive(Clone, Debug)]

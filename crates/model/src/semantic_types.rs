@@ -93,8 +93,10 @@ pub enum Type {
     /// slice. Text alone has no fixed size, so no value of it exists and
     /// this type stands for the reference.
     Str,
-    /// `origins`: the positions of the parameters a returned reference may
-    /// point into, in order. A result borrowing only constants has none.
+    /// `parameters`: every value type in written order, including `const`
+    /// values. A `const T: type` has no value slot.
+    /// `origins`: positions among the runtime parameters a returned reference
+    /// may point into. A result borrowing only constants has none.
     /// `variadic`: the last parameter, a slice, takes all the arguments past
     /// the others.
     Function {

@@ -1179,7 +1179,7 @@ impl<'t> Lowering<'t> {
         // In the interface's method types `self` is `&Shape` or an owned
         // `Shape`; both pass an address, as a call through the table does.
         let table = (methods.iter().zip(signatures))
-            .map(|(&copy, &signature)| (copy, self.signature(signature)))
+            .map(|(&copy, &signature)| (copy, self.signature(copy.definition, signature)))
             .collect();
         let table = mir::Operand::Global(self.add_global(mir::Global::Functions(table)));
         self.interface_words(reference, table, place, span);

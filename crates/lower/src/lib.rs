@@ -19,6 +19,7 @@ use arena::Arena;
 use arena::Id;
 use arena::Lists;
 use ids::DefId;
+use model::entries::ParameterKind;
 use model::layout;
 use model::program;
 use model::semantic_types;
@@ -80,7 +81,7 @@ pub fn lower_function(
         modules,
         debug_types,
     );
-    lowering.mir.signature = lowering.signature(function);
+    lowering.mir.signature = lowering.signature(declaration, function);
     lowering.mir.result_debug_type = (lowering.debug_types.is_some()
         && types.real(result) != semantic_types::TypeId::VOID)
         .then(|| lowering.debug_type(result, 0));
@@ -710,7 +711,7 @@ impl<'t> Lowering<'t> {
 
     /// How a Peeper function of the type `function` is passed its
     /// parameters and gives its result.
-    fn signature(&self, function: semantic_types::TypeId) -> mir::Signature {
+    fn signature(&self, declaration: DefId, function: semantic_types::TypeId) -> mir::Signature {
         let semantic_types::Type::Function {
             parameters,
             result,
@@ -720,8 +721,14 @@ impl<'t> Lowering<'t> {
         else {
             unreachable!("a signature is a function type's")
         };
+        let entry = program::entry(self.modules, declaration).function();
+        let parameters = entry
+            .typed_parameters(parameters)
+            .filter(|&(kind, _)| kind != ParameterKind::Constant)
+            .filter_map(|(_, ty)| ty.map(|ty| self.passing(ty)))
+            .collect();
         mir::Signature {
-            parameters: parameters.iter().map(|&ty| self.passing(ty)).collect(),
+            parameters,
             result: self.result_passing(*result),
             c: None,
             origins: origins.clone(),

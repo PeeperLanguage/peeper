@@ -18,7 +18,7 @@ pub(super) fn entry(
         .collect();
     // A `const` one is never `...T`: its check refuses that.
     let kind = |parameter: &ast::Param| match tree.types[parameter.ty] {
-        ast::Type::Type if parameter.constant => entries::ParameterKind::Type,
+        _ if tree.is_type_parameter(*parameter) => entries::ParameterKind::Type,
         _ if parameter.constant => entries::ParameterKind::Constant,
         ast::Type::Variadic { .. } => entries::ParameterKind::Variadic,
         _ => entries::ParameterKind::Value,

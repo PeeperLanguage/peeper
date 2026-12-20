@@ -23,4 +23,20 @@ fn main() {
     Same(1, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
     Two(i32, true, u8, 300); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
     //~ error[L0003]: literal `300` does not fit `u8`
+    Choose(i32, &runtime, true, &runtime); //~ label: in `Choose<i32, true>`, the copy made here
+}
+
+fn Choose(const T: type, first: &T, const take_first: bool, second: &T) -> &T in second {
+    if take_first {
+        return first; //~ error[T0016]: returns a reference into `first`, which `in` does not name
+    }
+    return second;
+}
+
+fn ChangeSource() -> i32 {
+    let other = 1;
+    let mut source = 2;
+    let picked = Choose(i32, &other, false, &source); //~ label: reference made here
+    source = 3; //~ error[T0037]: `source` is changed while a reference to it is still in use
+    return picked.*; //~ label: reference used later here
 }

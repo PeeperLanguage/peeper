@@ -124,18 +124,9 @@ impl Checker<'_, '_> {
             Runs::Builtin => &FunctionKind::COMPILER,
             Runs::Body | Runs::Nothing => &FunctionKind::BODY,
         };
-        let first_const = generics::first_copy_parameter(tree, signature);
-        let module = definition.module.index();
-        let reported = self.tables.module_checks[module].findings.len();
         let ty = self.signature_type(name, signature, owner.is_some(), kind, check_constraints);
-        // A copy's signature differs only by what it is given: an error in
-        // the function's own is in each copy's.
-        let failed = || {
-            let found = &self.tables.module_checks[module].findings[reported..];
-            found.iter().any(|finding| finding.diagnostic.is_error())
-        };
-        if ty == semantic_types::TypeId::INVALID || first_const.is_some() && failed() {
-            return semantic_types::TypeId::INVALID;
+        if ty == semantic_types::TypeId::INVALID {
+            return ty;
         }
         if builtin && !self.is_builtin_declared(definition, ty) {
             return semantic_types::TypeId::INVALID; // reported
@@ -190,8 +181,7 @@ impl Checker<'_, '_> {
                     .map(|parameter| tree.children.params[parameter]);
                 let takes_a_type = matches!(
                     (parameters.next(), parameters.next()),
-                    (Some(parameter), None)
-                        if parameter.constant && matches!(tree.types[parameter.ty], ast::Type::Type)
+                    (Some(parameter), None) if tree.is_type_parameter(parameter)
                 );
                 let result = match &self.tables.types[ty] {
                     semantic_types::Type::Function { result, .. } => *result,
@@ -211,13 +201,9 @@ impl Checker<'_, '_> {
     /// function `name`, of a type's function or an interface's method when
     /// `has_owner` (only these take `self`), of the kind `kind`.
     /// Invalid when the signature is reported; a parameter or result whose
-    /// type is reported is invalid inside it. A `const T: type` parameter is
-    /// not among its parameters: each call gives it a type, which makes its
-    /// own copy (`copy_type`). Each other parameter is recorded where it is
-    /// declared, with its type (`FactKind::Parameter`), up to one reported;
-    /// a `const` value is a constant of the body (`check_body`).
-    // shortcut: a `const` value of a function without a body records
-    // nothing; none takes one; record it when one does.
+    /// type is reported is invalid inside it. The signature holds every
+    /// value parameter's type in written order, including `const` values.
+    /// A `const T: type` parameter takes a type argument instead.
     pub(crate) fn signature_type(
         &mut self,
         name: ast::Ident,
@@ -280,21 +266,21 @@ impl Checker<'_, '_> {
                     return self.error(diagnostics::INVALID_DECLARATION, message, span);
                 }
                 copy_place += 1;
-                if let ast::Type::Type = tree.types[parameter.ty] {
+                if tree.is_type_parameter(parameter) {
                     continue;
                 }
                 let ty = self.resolve_value_type(parameter.ty);
-                if ty == semantic_types::TypeId::INVALID {
-                    return ty; // reported
+                parameters.push(ty);
+                if !self.tables.types.is_open(ty) {
+                    continue;
                 }
                 // A call gives the value's type its parameters before the
                 // value's own (`copy_called`): a type it names comes first.
-                let frame = (self.tables.stack.last()).expect("a declaration is being checked");
-                let count = model::program::copy_parameters(tree, signature).count();
-                let named = self
-                    .tables
-                    .types
-                    .parameters_named(ty, frame.definition, count);
+                let definition = self.current_declaration();
+                let count = model::program::entry(self.modules, definition)
+                    .copy_parameters
+                    .len();
+                let named = self.tables.types.parameters_named(ty, definition, count);
                 if named[copy_place - 1..].contains(&true) {
                     let message = "a `const` value's type names only the type parameters before it";
                     return self.error(diagnostics::INVALID_DECLARATION, message, span);
@@ -377,8 +363,7 @@ impl Checker<'_, '_> {
         let tree = &self.module().ast;
         let file = &tree.file;
         let mut names = tree.children.lists.items(signature.origins);
-        // An invalid type was reported, or is a `const T: type` parameter's
-        // in the function's own signature, which no copy gives one.
+        // An invalid result type was already reported.
         if result == semantic_types::TypeId::INVALID {
             return Some(Box::default());
         }
@@ -397,31 +382,36 @@ impl Checker<'_, '_> {
             }
             return Some(Box::default());
         }
-        // A struct may hold shared references too, so any parameter may be
-        // where they come from; the body's returns are checked by the loans.
+        // Match every value to its type before numbering the runtime arguments.
+        let runtime = || {
+            tree.children
+                .lists
+                .items(signature.parameters)
+                .map(|parameter| tree.children.params[parameter])
+                .filter(|&parameter| !tree.is_type_parameter(parameter))
+                .zip(parameters.iter().copied())
+                .filter(|(parameter, _)| !parameter.constant)
+                .enumerate()
+        };
         let mutable = self.tables.types[result].borrows() == Some(true);
         let mut origins: Vec<u32> = Vec::new();
         for origin in names {
             let span = tree.children.names.span(origin);
             let name = file.slice(span);
-            // A `const T: type` parameter is not among the function's.
-            let position = (tree.children.lists.items(signature.parameters))
-                .map(|parameter| tree.children.params[parameter])
-                .filter(|parameter| !parameter.constant)
-                .position(|parameter| {
-                    parameter
-                        .name
-                        .is_some_and(|written| written.text(file) == name)
-                });
-            let error = match position {
+            let source = runtime().find(|(_, (parameter, _))| {
+                parameter
+                    .name
+                    .is_some_and(|written| written.text(file) == name)
+            });
+            let error = match source {
                 None => Some((
                     diagnostics::UNDEFINED_NAME,
                     format!("`{name}` is not a parameter"),
                 )),
-                Some(position) if parameters[position] == semantic_types::TypeId::INVALID => None,
+                Some((_, (_, semantic_types::TypeId::INVALID))) => None,
                 // `Some(whether it can lend mutably)` for a parameter that lends.
-                Some(position) => match self.tables.types.holds_loans(parameters[position]) {
-                    None if self.tables.types.is_open(parameters[position]) => {
+                Some((position, (_, ty))) => match self.tables.types.holds_loans(ty) {
+                    None if self.tables.types.is_open(ty) => {
                         origins.push(position as u32);
                         None
                     }
@@ -433,7 +423,7 @@ impl Checker<'_, '_> {
                     )),
                     Some(false) if mutable => Some((
                         diagnostics::INVALID_RETURN,
-                        if self.tables.types[parameters[position]].borrows().is_some() {
+                        if self.tables.types[ty].borrows().is_some() {
                             format!("a `&mut` result cannot borrow from shared reference `{name}`")
                         } else {
                             format!(
@@ -457,14 +447,14 @@ impl Checker<'_, '_> {
             }
         }
         if signature.origins.is_empty() {
-            origins = (0..parameters.len())
-                .filter(|&position| {
+            origins = runtime()
+                .filter_map(|(position, (_, ty))| {
                     self.tables
                         .types
-                        .holds_loans(parameters[position])
+                        .holds_loans(ty)
                         .is_some_and(|source| source || !mutable)
+                        .then_some(position as u32)
                 })
-                .map(|position| position as u32)
                 .collect();
             if origins.is_empty() && (mutable || kind.c_types) {
                 let what = if mutable {

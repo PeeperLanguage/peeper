@@ -118,11 +118,22 @@ impl builder::ThirBuilder<'_, '_, '_> {
         self.known_constant(checked, span)
     }
 
-    /// Check a compile-time demand, rejecting it if its check reports an
-    /// error. Only the errors filed under the result being built count: a
-    /// declaration checked on the way files its own under its own result,
-    /// and whether it was checked before or now must not change this one.
+    /// A value evaluated on its own cannot leave an enclosing function or loop.
     pub(crate) fn check_in_constant(
+        &mut self,
+        check: impl FnOnce(&mut Self) -> thir::Expr,
+    ) -> thir::Expr {
+        let outer = std::mem::replace(&mut self.in_constant, true);
+        self.leave_targets.push(builder::LeaveTarget::ConstantValue);
+        let checked = self.check_for_evaluation(check);
+        self.leave_targets.pop();
+        self.in_constant = outer;
+        checked
+    }
+
+    /// Reject evaluation after an error in this expression. A declaration
+    /// checked on the way files its own errors under its own result.
+    pub(crate) fn check_for_evaluation(
         &mut self,
         check: impl FnOnce(&mut Self) -> thir::Expr,
     ) -> thir::Expr {
@@ -137,11 +148,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // A failed binding inside this initializer blocks it. An earlier
         // sibling's failure belongs to the enclosing body alone.
         let outer_errors = std::mem::take(&mut self.body.has_errors);
-        let outer = std::mem::replace(&mut self.in_constant, true);
-        self.leave_targets.push(builder::LeaveTarget::ConstantValue);
         let checked = check(self);
-        self.leave_targets.pop();
-        self.in_constant = outer;
         let failed = self.body.has_errors
             || self.checker.tables.module_checks[module].reported_error(by, reported);
         self.body.has_errors |= outer_errors;
@@ -158,50 +165,38 @@ impl builder::ThirBuilder<'_, '_, '_> {
         checked: thir::Expr,
         span: Span,
     ) -> Option<semantic_types::CheckedConstant> {
-        match checked.kind {
-            thir::ExprKind::Constant(value) => {
-                let ty = checked.ty;
-                Some(semantic_types::CheckedConstant::Known(
-                    semantic_types::Constant { ty, value },
-                ))
-            }
-            thir::ExprKind::Invalid => None, // reported
-            // An invalid type, as a call of a function whose signature has
-            // an error gives, was reported where it arose.
-            _ if checked.ty == semantic_types::TypeId::INVALID => None,
-            _ => {
-                let ty = checked.ty;
-                let per_copy = self.checker.tables.types.is_open(ty)
-                    || self.body.holds_undecided(&checked.kind);
-                let (captures, temporaries) =
-                    self.body.expression_variables(&checked.kind, !per_copy);
-                if per_copy {
-                    if let Some(&variable) = captures.first() {
-                        self.checker
-                            .report_runtime_constant_read(self.body.variables.span(variable), span);
-                        return None;
-                    }
-                    return Some(semantic_types::CheckedConstant::PerCopy(ty));
-                }
-                if ty == semantic_types::TypeId::VOID {
-                    self.checker.error(
-                        diagnostics::INVALID_OPERATION,
-                        "this value cannot be worked out at compile time",
-                        span,
-                    );
+        if checked.is_invalid() {
+            return None; // reported
+        }
+        let ty = checked.ty;
+        let value = if let thir::ExprKind::Constant(value) = checked.kind {
+            value
+        } else {
+            let per_copy =
+                self.checker.tables.types.is_open(ty) || self.body.holds_undecided(&checked.kind);
+            let (captures, temporaries) = self.body.expression_variables(&checked.kind, !per_copy);
+            if per_copy {
+                if let Some(&variable) = captures.first() {
+                    self.checker
+                        .report_runtime_constant_read(self.body.variables.span(variable), span);
                     return None;
                 }
-                let expression = self.body.add(checked, span);
-                let value = self.checker.evaluate_constant(
-                    self.body,
-                    expression,
-                    &captures,
-                    &temporaries,
-                )?;
-                Some(semantic_types::CheckedConstant::Known(
-                    semantic_types::Constant { ty, value },
-                ))
+                return Some(semantic_types::CheckedConstant::PerCopy(ty));
             }
-        }
+            if ty == semantic_types::TypeId::VOID {
+                self.checker.error(
+                    diagnostics::INVALID_OPERATION,
+                    "this value cannot be worked out at compile time",
+                    span,
+                );
+                return None;
+            }
+            let expression = self.body.add(checked, span);
+            self.checker
+                .evaluate_constant(self.body, expression, &captures, &temporaries)?
+        };
+        Some(semantic_types::CheckedConstant::Known(
+            semantic_types::Constant { ty, value },
+        ))
     }
 }

@@ -120,6 +120,11 @@ impl Tree {
         matches!(self.types[taken], Type::Owner)
     }
 
+    /// Only `const T: type` takes a type in place of a value.
+    pub fn is_type_parameter(&self, parameter: Param) -> bool {
+        parameter.constant && matches!(self.types[parameter.ty], Type::Type)
+    }
+
     /// The module's own declarations, in source order (`top_level`).
     pub fn declarations(&self) -> impl ExactSizeIterator<Item = Id<Decl>> + '_ {
         self.children.lists.items(self.top_level)

@@ -328,9 +328,9 @@ impl Tables {
         self.compiling
     }
 
-    /// The type `copy`'s check found: a function copy's function type, a
-    /// type copy's type, invalid for one with an error; `None` for a copy
-    /// not made or still being checked.
+    /// The type found for `copy`, or `None` until its check finishes.
+    /// A failed function signature can still hold usable parameter and
+    /// result types (`copy_failed`).
     pub(crate) fn checked_copy_type(&self, copy: DeclarationCopy) -> Option<TypeId> {
         let copied = self.copies.get(&copy)?;
         (self.module_checks[copied.kept_in.index()].copies.get(&copy)).copied()
