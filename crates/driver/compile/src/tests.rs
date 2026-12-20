@@ -2504,6 +2504,81 @@ const STORE_CALLER: (&str, &str) = (
 
 const STORE_CHANGED: &str = "`y` is changed while a reference to it is still in use";
 
+fn assert_store_reaches_both_callers(before: &[(&str, &str)], after: &[(&str, &str)]) {
+    let found = messages_kept_as_fresh(&[before, after, before]);
+    assert!(found[0].is_empty(), "{:?}", found[0]);
+    assert_eq!(found[1], [STORE_CHANGED, STORE_CHANGED]);
+    assert!(found[2].is_empty(), "{:?}", found[2]);
+}
+
+/// Later callers in the same module need the new summary to decide reuse.
+#[test]
+fn a_generic_body_edit_reaches_its_callers_loans() {
+    let stores = include_str!("../../../../test_programs/loans/negative_generic_store.peep");
+    let keeps = stores.replace("slot.* = value;", "");
+    assert_store_reaches_both_callers(&[("app:main", &keeps)], &[("app:main", stores)]);
+
+    let equivalent = stores.replace("slot.* = value;", "let v = value; slot.* = v;");
+    let (kept, _) = rechecked_functions(&[("app:main", stores)], Results::reusable());
+    let (reused, checked) = rechecked_functions(&[("app:main", &equivalent)], kept);
+    assert_eq!(checked, ["first", "Store"]);
+    assert_eq!(
+        messages(&load(&[("app:main", &equivalent)]), &reused),
+        [STORE_CHANGED, STORE_CHANGED]
+    );
+
+    // The reused error must still depend on Store when the store is removed.
+    let (cleared, _) = recompile(&[("app:main", &keeps)], reused);
+    assert!(messages(&load(&[("app:main", &keeps)]), &cleared).is_empty());
+}
+
+/// A constant needs its callees' final effects. A rejected callee cannot
+/// run, even if its loan check had to wait for another body.
+#[test]
+fn a_generic_body_edit_reaches_constants_before_they_run() {
+    let stores = include_str!("../../../../test_programs/loans/negative_const_store.peep");
+    let keeps = stores.replace("slot.* = value;", "");
+    let edited = keeps.replace("fn Inner<T>() {}", "fn Inner<T>() { let x = 0; }");
+    let initial = [("app:main", edited.as_str())];
+    let rejected = [("app:main", stores)];
+    let runnable = [("app:main", keeps.as_str())];
+    let found = messages_kept_as_fresh(&[&initial, &rejected, &runnable, &rejected]);
+    assert_eq!(
+        found[0],
+        ["this expression cannot be evaluated at compile time"]
+    );
+    assert_eq!(found[1], [STORE_CHANGED, STORE_CHANGED]);
+    assert_eq!(found[2..], found[..2]);
+}
+
+/// Store is still used by Live. Only calling Wrap again should expose its error.
+#[test]
+fn a_generic_body_edit_does_not_rebuild_an_unused_caller() {
+    let unused = include_str!("../../../../test_programs/loans/unused_generic_store.peep");
+    let called = unused.replace("fn main() {}", "fn main() { Wrap::<bool>(); }");
+    let before = called.replace("slot.* = value;", "");
+    let removed = unused.replace("slot.* = value;", "");
+    let (first, _) = rechecked_functions(&[("app:main", &before)], Results::reusable());
+    let (kept, _) = rechecked_functions(&[("app:main", &removed)], first);
+    let files = [("app:main", unused)];
+    let (changed, checked) = rechecked_functions(&files, kept);
+    assert_eq!(checked, ["Live", "Store"]);
+    assert!(messages(&load(&files), &changed).is_empty());
+
+    let files = [("app:main", called.as_str())];
+    let (next, _) = rechecked_functions(&files, changed);
+    assert_eq!(messages(&load(&files), &next), [STORE_CHANGED]);
+}
+
+/// A copy made in the first caller's module also lends to the second.
+#[test]
+fn a_generic_body_edit_reaches_callers_in_other_modules() {
+    let left = ("app:left", STORE_CALLER.1);
+    let keeps = ("app:utils", "fn Store<T>(r: &mut &T, v: &T) {}");
+    let stores = ("app:utils", "fn Store<T>(r: &mut &T, v: &T) { r.* = v; }");
+    assert_store_reaches_both_callers(&[keeps, left, STORE_CALLER], &[stores, left, STORE_CALLER]);
+}
+
 /// A body that starts storing a reference through a parameter changes its
 /// loan summary, so its unchanged callers are checked again.
 #[test]
@@ -4295,25 +4370,6 @@ fn a_copy_without_callers_reports_nothing() {
     let text =
         |calls: &str| format!("fn bad<T>(x: T) -> T {{ return x + x; }}\n{calls}fn main() {{}}");
     assert_edits_match_fresh(&text(calls), &text(""));
-}
-
-/// A generic function's loan summary is read per copy.
-#[test]
-#[ignore = "known bug: loan reads drop a copy's arguments"]
-fn a_generic_body_edit_reaches_its_callers_loans() {
-    let caller = |name: &str| {
-        format!(
-            "fn {name}() {{\n    let z = 0;\n    let mut y = 2;\n    let mut r = &z;\n    Store::<i32>(&mut r, &y);\n    y = 3;\n    let read = r.*;\n}}\n"
-        )
-    };
-    let text = |body: &str| {
-        format!(
-            "fn Store<T>(r: &mut &i32, v: &i32) {body}\n{}{}fn main() {{}}",
-            caller("first"),
-            caller("second")
-        )
-    };
-    assert_edits_match_fresh(&text("{}"), &text("{ r.* = v; }"));
 }
 
 /// A constant that runs a function reads what that function reads.

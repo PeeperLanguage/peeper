@@ -1,0 +1,23 @@
+[T0037]: `y` is changed while a reference to it is still in use
+   --> src/main.peep:10:5
+   |
+ 8 |     let mut r = &z;
+ 9 |     Store::<i32>(&mut r, &y);
+   |                          -- reference made here
+10 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |     ^^^^^ changed here
+11 |     let read = r.*;
+   |                --- reference used later here
+
+[T0037]: `y` is changed while a reference to it is still in use
+   --> src/main.peep:18:5
+   |
+16 |     let mut r = &z;
+17 |     Store(&mut r, &y);
+   |                   -- reference made here
+18 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |     ^^^^^ changed here
+19 |     return r.*;
+   |            --- reference used later here
+
+Compilation failed with 2 error(s)

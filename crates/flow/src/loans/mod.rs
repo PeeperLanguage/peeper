@@ -96,6 +96,7 @@ use arena::graphs;
 use diagnostics::Diagnostic;
 use ids::DeclarationCopy;
 use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
 
 use crate::Bits;
 use crate::loans::holders::Held;
@@ -150,7 +151,7 @@ struct ParameterStore {
 
 /// What a function does with the loans its callers pass, found from its
 /// body, so a call needs no more of them than the body does.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LoanSummary {
     /// The parameter loans its result may hold, in order. Its origins
     /// (`in`) name the parameters they may come from; for a body without
@@ -160,149 +161,213 @@ pub struct LoanSummary {
     stores: Box<[ParameterStore]>,
 }
 
-/// What the loan check of a body knows of a function it calls or names.
-pub enum CalleeLoans<'b> {
-    /// What its body does with the loans it is lent.
-    Summary(&'b LoanSummary),
-    /// Only its signature, as no summary will come: a call of it lends what
-    /// its origins name and stores nothing.
-    Signature,
-    /// It has a body not loan-checked yet, which the caller waits for.
-    Unchecked,
+/// Loan results for one program. Only a function whose body can still
+/// arrive delays a caller. Other calls use the origins in their signature.
+#[derive(Default)]
+pub struct Analysis {
+    summaries: FxHashMap<DeclarationCopy, Option<LoanSummary>>,
+    waiting: FxHashMap<DeclarationCopy, sync::Arc<mir::Body>>,
 }
 
-impl<'b> CalleeLoans<'b> {
-    /// The summary a call reads; `None` when it lends what the signature
-    /// names. One `Unchecked` at a module's end never will be: a copy
-    /// stopped by the copy depth limit.
-    fn summary(self) -> Option<&'b LoanSummary> {
-        match self {
-            CalleeLoans::Summary(summary) => Some(summary),
-            CalleeLoans::Signature | CalleeLoans::Unchecked => None,
+impl Analysis {
+    /// A body that has finished without MIR cannot produce a summary.
+    pub fn unavailable(&mut self, function: DeclarationCopy) {
+        self.summaries.insert(function, None);
+    }
+
+    /// Whether a caller still has to wait for this function's summary.
+    pub fn pending(
+        &self,
+        function: DeclarationCopy,
+        has_body: impl Fn(DeclarationCopy) -> bool,
+    ) -> bool {
+        !self.summaries.contains_key(&function) && has_body(function)
+    }
+
+    /// What a call can use now. A known empty summary is more precise
+    /// than the signature alone.
+    pub fn summary(&self, function: DeclarationCopy) -> Option<&LoanSummary> {
+        self.summaries.get(&function).and_then(Option::as_ref)
+    }
+
+    /// A reused body brings back its previous result, including the
+    /// absence of MIR after an error.
+    pub fn restore(&mut self, function: DeclarationCopy, previous: &Self) {
+        if let Some(summary) = previous.summaries.get(&function) {
+            self.summaries.insert(function, summary.clone());
         }
     }
-}
 
-/// Reports what the loan check finds in `body`, for a machine whose
-/// pointers are `pointer_bytes` wide, and gives its summary, by what
-/// `callee_loans` says of each function it calls or names; `None`, with
-/// nothing reported, when one is `Unchecked`: it waits to be checked with
-/// that body (`report_waiting_loan_errors`).
-pub fn report_loan_errors<'b>(
-    body: &mir::Body,
-    pointer_bytes: u64,
-    callee_loans: &dyn Fn(DeclarationCopy) -> CalleeLoans<'b>,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Option<LoanSummary> {
-    let unchecked = |callee| matches!(callee_loans(callee), CalleeLoans::Unchecked);
-    if body.named_functions().any(unchecked) {
-        return None;
+    /// Check a function when all its callees are ready, or keep its MIR
+    /// for the module's remaining groups of mutually dependent bodies.
+    pub fn check_function(
+        &mut self,
+        function: DeclarationCopy,
+        body: &sync::Arc<mir::Body>,
+        pointer_bytes: u64,
+        has_body: impl Fn(DeclarationCopy) -> bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        if body
+            .named_functions()
+            .any(|callee| self.pending(callee, &has_body))
+        {
+            self.waiting.insert(function, sync::Arc::clone(body));
+        } else {
+            let summary = self.check_now(body, pointer_bytes, diagnostics);
+            self.summaries.insert(function, Some(summary));
+        }
     }
-    let summary_of = |callee| callee_loans(callee).summary();
-    let summary = report_body_loan_errors(body, pointer_bytes, &summary_of, diagnostics);
-    Some(summary)
-}
 
-/// What the loan check finds in each of `bodies`, which waited for each
-/// other (`report_loan_errors`), for a machine whose pointers are
-/// `pointer_bytes` wide, with its summary, in order. A call of one of
-/// `bodies` reads that one's summary, found first; of any other function,
-/// what `callee_loans` gives. Bodies that call each
-/// other start from summaries that hold and store nothing and are checked
-/// again until none changes, what each finds then being what it does: each
-/// check keeps what the earlier ones found, so the summaries only grow and
-/// the checks end.
-pub fn report_waiting_loan_errors<'b>(
-    bodies: &'b [(DeclarationCopy, sync::Arc<mir::Body>)],
-    pointer_bytes: u64,
-    callee_loans: &dyn Fn(DeclarationCopy) -> CalleeLoans<'b>,
-) -> Vec<(LoanSummary, Vec<Diagnostic>)> {
-    let index_of: FxHashMap<DeclarationCopy, usize> = (bodies.iter().enumerate())
-        .map(|(index, (copy, _))| (*copy, index))
-        .collect();
-    let callees: Vec<Vec<usize>> = (bodies.iter())
-        .map(|(_, body)| {
-            (body.named_functions())
-                .filter_map(|callee| index_of.get(&callee).copied())
-                .collect()
-        })
-        .collect();
-    // Callees come first, so a body reads only summaries already found,
-    // or, in a group that calls itself, the empty one it starts from.
-    let mut summaries = vec![LoanSummary::default(); bodies.len()];
-    let mut found = vec![Vec::new(); bodies.len()];
-    for group in graphs::groups(&callees) {
-        let cyclic = group.len() > 1 || callees[group[0]].contains(&group[0]);
+    /// Check one body with the available summaries. Without a summary
+    /// a call uses the origins in its signature.
+    pub fn check_now(
+        &self,
+        body: &mir::Body,
+        pointer_bytes: u64,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> LoanSummary {
+        let summary_of = |callee| self.summary(callee);
+        let mut borrows = Vec::new();
+        let mut stores = false;
+        // A store may pass on a parameter's loan without a local borrow.
+        for id in body.instructions.ids() {
+            match &body.instructions[id].kind {
+                mir::InstructionKind::Borrow { .. } => borrows.push(id),
+                _ if stores => {}
+                mir::InstructionKind::Call {
+                    callee: mir::Callee::Function(function),
+                    ..
+                } => {
+                    stores =
+                        summary_of(*function).is_some_and(|summary| !summary.stores.is_empty());
+                }
+                kind => stores = passes::loan_stored_behind_pointer(kind, pointer_bytes).is_some(),
+            }
+        }
+        errors::function_value_errors(body, &summary_of, diagnostics);
+        if borrows.is_empty() && body.returned.is_none() && !stores {
+            return LoanSummary::default();
+        }
+        let holders = Holders::new(body, pointer_bytes, &summary_of, borrows);
+        let loans = Loans {
+            reserved: holders.reserved_loans(),
+            lines: holders.lines_that_matter(),
+            holders,
+        };
+        loans.report(diagnostics)
+    }
+
+    /// Settle the bodies reached by a constant, or all remaining bodies
+    /// at module end. Only complete groups can supply a final summary.
+    pub fn settle(
+        &mut self,
+        pointer_bytes: u64,
+        reached: Option<&FxHashSet<DeclarationCopy>>,
+        has_body: impl Fn(DeclarationCopy) -> bool,
+    ) -> Vec<(DeclarationCopy, Vec<Diagnostic>)> {
+        if self.waiting.is_empty() && reached.is_some() {
+            return Vec::new();
+        }
+        let functions: Vec<_> = match reached {
+            Some(calls) => calls
+                .iter()
+                .copied()
+                .filter(|call| self.waiting.contains_key(call))
+                .collect(),
+            None => self.waiting.keys().copied().collect(),
+        };
+        let index_of: FxHashMap<_, _> = functions
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(index, copy)| (copy, index))
+            .collect();
+        // A constant can mention a function still being built. Its
+        // callers must wait too, even through a recursive group.
+        let mut blocked = vec![false; functions.len()];
+        let mut edges = vec![Vec::new(); functions.len()];
+        for (index, function) in functions.iter().enumerate() {
+            for callee in self.waiting[function].named_functions() {
+                if let Some(&to) = index_of.get(&callee) {
+                    edges[index].push(to);
+                } else if reached.is_some() && self.pending(callee, &has_body) {
+                    blocked[index] = true;
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for group in graphs::groups(&edges) {
+            if group
+                .iter()
+                .any(|&i| blocked[i] || edges[i].iter().any(|&to| blocked[to]))
+            {
+                for i in group {
+                    blocked[i] = true;
+                }
+                continue;
+            }
+            let cyclic = group.len() > 1 || edges[group[0]].contains(&group[0]);
+            let members = group.iter().map(|&i| functions[i]);
+            self.check_group(members.clone(), cyclic, pointer_bytes, &mut found);
+            if reached.is_some() {
+                for function in members {
+                    self.waiting.remove(&function);
+                }
+            }
+        }
+        if reached.is_none() {
+            self.waiting = FxHashMap::default();
+        }
+        found
+    }
+
+    /// Callees outside the group have settled. In a cycle, start empty
+    /// and grow until stable. Only the last pass can report diagnostics.
+    fn check_group(
+        &mut self,
+        members: impl Iterator<Item = DeclarationCopy> + Clone,
+        cyclic: bool,
+        pointer_bytes: u64,
+        found: &mut Vec<(DeclarationCopy, Vec<Diagnostic>)>,
+    ) {
+        if cyclic {
+            for function in members.clone() {
+                self.summaries
+                    .insert(function, Some(LoanSummary::default()));
+            }
+        }
+        let start = found.len();
         loop {
+            found.truncate(start);
             let mut changed = false;
-            for &index in &group {
-                let (_, body) = &bodies[index];
-                let summary_of = |callee: DeclarationCopy| match index_of.get(&callee) {
-                    Some(&callee) => Some(&summaries[callee]),
-                    None => callee_loans(callee).summary(),
-                };
+            for function in members.clone() {
                 let mut diagnostics = Vec::new();
                 let mut summary =
-                    report_body_loan_errors(body, pointer_bytes, &summary_of, &mut diagnostics);
-                let earlier = &summaries[index];
-                summary = LoanSummary {
-                    result: passes::sorted_union(&summary.result, &earlier.result).into(),
-                    stores: passes::sorted_union(&summary.stores, &earlier.stores).into(),
-                };
-                changed |= *earlier != summary;
-                summaries[index] = summary;
-                found[index] = diagnostics;
+                    self.check_now(&self.waiting[&function], pointer_bytes, &mut diagnostics);
+                if !diagnostics.is_empty() {
+                    found.push((function, diagnostics));
+                }
+                if cyclic {
+                    let earlier = self
+                        .summary(function)
+                        .expect("a cycle starts with empty summaries");
+                    if *earlier == summary {
+                        continue;
+                    }
+                    summary = LoanSummary {
+                        result: passes::sorted_union(&summary.result, &earlier.result).into(),
+                        stores: passes::sorted_union(&summary.stores, &earlier.stores).into(),
+                    };
+                    changed |= *earlier != summary;
+                }
+                self.summaries.insert(function, Some(summary));
             }
-            if !cyclic || !changed {
+            if !changed {
                 break;
             }
         }
     }
-    summaries.into_iter().zip(found).collect()
-}
-
-/// Reports each access that a reference still in use forbids, once per
-/// loan, in `body`, for a machine whose pointers are `pointer_bytes` wide,
-/// and gives its summary. A call of a function `summary_of` gives a
-/// summary for needs only what that says; of any other, every loan of the
-/// arguments its origins name. A body with no `Borrow`, no result that
-/// holds a loan and no store behind a pointer has no loan to break and is
-/// not walked.
-fn report_body_loan_errors<'b>(
-    body: &'b mir::Body,
-    pointer_bytes: u64,
-    summary_of: &'b dyn Fn(DeclarationCopy) -> Option<&'b LoanSummary>,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> LoanSummary {
-    let borrows: Vec<Id<mir::Instruction>> = (body.instructions.ids())
-        .filter(|&id| {
-            matches!(
-                body.instructions[id].kind,
-                mir::InstructionKind::Borrow { .. }
-            )
-        })
-        .collect();
-    // A value stored behind a pointer, by a store or copy here or by a
-    // callee through its arguments, may hold a parameter's loan with no
-    // borrow here (`Holders::stores_behind_pointers`).
-    let stores = (body.instructions.ids()).any(|id| match &body.instructions[id].kind {
-        mir::InstructionKind::Call {
-            callee: mir::Callee::Function(function),
-            ..
-        } => summary_of(*function).is_some_and(|summary| !summary.stores.is_empty()),
-        kind => passes::loan_stored_behind_pointer(kind, pointer_bytes).is_some(),
-    });
-    errors::function_value_errors(body, summary_of, diagnostics);
-    if borrows.is_empty() && body.returned.is_none() && !stores {
-        return LoanSummary::default();
-    }
-    let holders = Holders::new(body, pointer_bytes, summary_of, borrows);
-    let loans = Loans {
-        reserved: holders.reserved_loans(),
-        lines: holders.lines_that_matter(),
-        holders,
-    };
-    loans.report(diagnostics)
 }
 
 fn holder_ids(range: Range<usize>) -> impl Iterator<Item = Id<Holder>> {

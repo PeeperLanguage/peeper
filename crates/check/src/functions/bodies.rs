@@ -72,7 +72,7 @@ impl Checker<'_, '_> {
         let definition = (self.tables.stack.last())
             .expect("a compile-time demand belongs to a declaration")
             .definition;
-        let ran = (self.demands).evaluate(
+        let ran = self.evaluator.evaluate(
             self.tables,
             definition,
             body,

@@ -1,0 +1,18 @@
+fn Live(r: &mut &i32, v: &i32) {
+    Store(r, v);
+}
+
+fn Store<T>(slot: &mut &T, value: &T) {
+    slot.* = value;
+}
+
+fn Wrap<U>() -> i32 {
+    let z = 0;
+    let mut y = 2;
+    let mut r = &z;
+    Store(&mut r, &y);
+    y = 3;
+    return r.*;
+}
+
+fn main() {}

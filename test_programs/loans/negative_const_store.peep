@@ -1,0 +1,36 @@
+fn Inner<T>() {}
+
+fn Store<T>(slot: &mut &T, value: &T) {
+    Inner::<T>();
+    slot.* = value;
+}
+
+fn relay(slot: &mut &i32, value: &i32) {
+    Store(slot, value);
+    Inner::<i32>();
+}
+
+fn read(mut y: i32) -> i32 {
+    let z = 0;
+    let mut r = &z;
+    relay(&mut r, &y);
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    return r.*;
+}
+
+const X = read(1);
+const Y = 1 / (X - 3);
+
+const Z: i32 = {
+    let z = 0;
+    let mut y = 2;
+    let mut r = &z;
+    Store::<i32>(&mut r, &y);
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    r.*
+};
+
+// A second call still depends on Store after the first one rejected read.
+const AGAIN = 1 / read(2);
+
+fn main() {}

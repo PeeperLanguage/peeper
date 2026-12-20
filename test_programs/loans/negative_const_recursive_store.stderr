@@ -1,0 +1,23 @@
+[T0037]: `n` is changed while a reference to it is still in use
+   --> src/main.peep:18:5
+   |
+16 |     let mut y = &z;
+17 |     Left(&mut x, &mut y, &n, true);
+   |                          -- reference made here
+18 |     n = 2; //~ error[T0037]: `n` is changed while a reference to it is still in use
+   |     ^^^^^ changed here
+19 |     y.*
+   |     --- reference used later here
+
+[T0037]: `n` is changed while a reference to it is still in use
+   --> src/main.peep:28:5
+   |
+26 |     let mut y = &z;
+27 |     Right(&mut x, &mut y, &n, true);
+   |                           -- reference made here
+28 |     n = 2; //~ error[T0037]: `n` is changed while a reference to it is still in use
+   |     ^^^^^ changed here
+29 |     x.*
+   |     --- reference used later here
+
+Compilation failed with 2 error(s)

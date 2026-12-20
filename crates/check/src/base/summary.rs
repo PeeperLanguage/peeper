@@ -8,7 +8,6 @@ use std::hash::Hash;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use arena::graphs;
 use diagnostics::Diagnostic;
 use diagnostics::NoteKind;
 use ids::ConstArguments;
@@ -21,7 +20,6 @@ use model::program::Module;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Symbol;
-use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 use source::Origin;
 use source::Owner;
@@ -80,51 +78,18 @@ impl ModuleChecks {
         reused.map(|(result, _)| result.definition())
     }
 
-    /// The kept results in groups of those that read each other, each
-    /// group after every group it reads: the order a later compile settles
-    /// them in (`Checker::group_holds`). A read of another module names an
-    /// earlier one, settled before, so only reads inside the module order
-    /// them.
-    pub fn kept_groups(&self) -> Vec<Vec<Checking>> {
-        let mut results: Vec<Checking> = self.results.keys().copied().collect();
-        // A fixed order, so the groups are the same every run.
-        results.sort_by_key(|result| {
-            let definition = result.definition();
-            let arguments = result.copy().arguments.index();
-            (
-                definition.index,
-                arguments,
-                matches!(result, Checking::Body(_)),
-            )
-        });
-        let place: FxHashMap<Checking, usize> = (results.iter().enumerate())
-            .map(|(place, &result)| (result, place))
-            .collect();
-        let edges: Vec<Vec<usize>> = (results.iter())
-            .map(|result| {
-                let reads = self.results[result].reads.keys();
-                reads
-                    .filter_map(|read| place.get(&read.result()?).copied())
-                    .collect()
-            })
-            .collect();
-        let groups = graphs::groups(&edges);
-        (groups.into_iter())
-            .map(|group| group.into_iter().map(|place| results[place]).collect())
-            .collect()
-    }
-}
-
-impl Read {
-    /// The result that gives what it reads: a declaration's face comes from
-    /// its declaration's result, a function's loans from its body's. A name
-    /// or a text comes from no result.
-    fn result(&self) -> Option<Checking> {
-        match *self {
-            Read::Declaration(copy) => Some(Checking::Declaration(copy)),
-            Read::Loans(copy) => Some(Checking::Body(copy)),
-            Read::Body(_) | Read::Found(..) | Read::Name(..) | Read::Names(..) => None,
-        }
+    /// Each saved result and the declarations it read. Names and source
+    /// text can be checked directly against the current program.
+    pub fn kept_results(
+        &self,
+    ) -> impl Iterator<Item = (Checking, impl Iterator<Item = Checking> + '_)> {
+        self.results.iter().map(|(&result, kept)| {
+            let reads = kept.reads.keys().filter_map(|read| match *read {
+                Read::Declaration(copy) => Some(Checking::Declaration(copy)),
+                Read::Body(_) | Read::Found(..) | Read::Name(..) | Read::Names(..) => None,
+            });
+            (result, reads)
+        })
     }
 }
 
@@ -231,22 +196,6 @@ impl Tables {
     pub(crate) fn read_copy(&mut self, copy: DeclarationCopy) {
         self.read(Read::Declaration(copy));
     }
-
-    /// Records that the body `by` read the loans of each function of
-    /// `callees`, which its loan check reads. A copy's are the face of its
-    /// generic, which a call reads already.
-    pub fn read_loans(&mut self, by: Checking, callees: impl IntoIterator<Item = DeclarationCopy>) {
-        let module = self.result_module(by).index();
-        let work = &mut self.work[module];
-        let Some(reads) = work.reads.get_mut(&by) else {
-            return;
-        };
-        for callee in callees {
-            if callee.arguments == ConstArguments::NONE {
-                reads.insert(Read::Loans(callee));
-            }
-        }
-    }
 }
 
 impl Checker<'_, '_> {
@@ -332,8 +281,7 @@ impl Checker<'_, '_> {
     /// declaration has the text it had and no cycle error, and each read
     /// leaving the group gives the fingerprint it gave. A declaration read
     /// that is not settled yet is checked first, for its face.
-    pub fn group_holds(&mut self, previous: &ModuleChecks, group: &[Checking]) -> bool {
-        let members: FxHashSet<Checking> = group.iter().copied().collect();
+    pub fn group_holds(&mut self, previous: &ModuleChecks, group: &FxHashSet<Checking>) -> bool {
         for &member in group {
             let kept = &previous.results[&member];
             let cycle = (previous.findings.iter()).any(|finding| {
@@ -360,13 +308,10 @@ impl Checker<'_, '_> {
         }
         for &member in group {
             for (read, &fingerprint) in &previous.results[&member].reads {
-                if read
-                    .result()
-                    .is_some_and(|result| members.contains(&result))
-                {
-                    continue;
-                }
                 if let Read::Declaration(copy) = *read {
+                    if group.contains(&Checking::Declaration(copy)) {
+                        continue;
+                    }
                     // A use of a copy with an error reports what it finds
                     // anew, as the copy is made again (`use_copy`).
                     if self.tables.checked_copy_type(copy) == Some(TypeId::INVALID) {
@@ -542,7 +487,6 @@ impl Checker<'_, '_> {
     fn fingerprint(&self, read: &Read) -> u64 {
         match read {
             Read::Declaration(copy) => self.face(*copy),
-            Read::Loans(copy) => self.demands.loans_fingerprint(copy.definition),
             Read::Body(definition) => self.text_fingerprint(*definition),
             Read::Found(module, owner, definition) => {
                 let declared = &self.modules[definition.module.index()].declarations;
@@ -614,7 +558,6 @@ impl Checker<'_, '_> {
     /// type). A type is fed by its id: results are reused only with the type
     /// table they were made in, where an id is one type. A declared type's
     /// id is its declaration, not what it holds, which its own face covers.
-    /// A function's loans are its body's (`Read::Loans`).
     fn face(&self, copy: DeclarationCopy) -> u64 {
         let definition = copy.definition;
         let module = &self.modules[definition.module.index()];

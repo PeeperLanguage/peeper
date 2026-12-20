@@ -76,6 +76,10 @@ declaration again.
 
 ### 3.2 A result per declaration, with its reads
 
+The sketch below records the original proposal. The implementation in
+part 3 keeps loan dependencies in the driver and compares summaries
+directly for each concrete function.
+
 ```text
 DeclarationResult { text: u64, start: u32, reads: [(Read, u64)], checked, diagnostics, body }
 Read  Name(owner, name) | Names(owner) | Declaration(DefId) | Loans(DefId) | Body(DefId)
@@ -473,22 +477,30 @@ mode:
 | | Before | After |
 | --- | --- | --- |
 | Checks of `Wrap<i32>` used by two modules | 2 | 1 (`a_copy_used_by_two_modules_is_made_once`) |
-| Callers checked again after an edit of a generic's body | every module that calls it | the first caller only (`a_generic_body_edit_checks_its_copies_not_their_users`) |
+| Callers checked again after a generic body edit with unchanged loans | every module that calls it | the first caller only (`a_generic_body_edit_checks_its_copies_not_their_users`) |
 | Fixture output | | unchanged |
 | Instructions of one fresh compile | 4,360.4M | 4,380.9M (+0.5%) |
 | Peak memory | 262 MB | 267 MB |
 
 Built as planned, with these differences:
 
-- **Made on demand.** Settling makes no copy: a kept copy that does not
-  hold is dropped, and a reader whose copy is not settled is checked again,
-  which makes it if it still uses it. So the first caller of an edited
-  generic is checked again; the others reuse. Remaking a copy while
-  settling made copies whose arguments name declarations an edit deleted.
+- **Made on demand.** Making a function copy checks its signature and
+  schedules its body. Reuse keeps them in one group. If either changes,
+  the first caller that still needs the copy requests it again. Restoring
+  the signature alone could schedule work after the last caller was removed.
+- **Loans belong to the concrete body.** The driver records each function
+  named in the caller's MIR once, including each copy's arguments. These edges
+  survive a borrow error so undo can clear it. `compile::reuse` orders
+  them together with the declaration reads supplied by the checker.
+  After rechecking a group, `settle_kept` builds the copies it requested.
+  Later callers can reuse their results if the callee summaries still
+  agree. A pending callee outside the group prevents reuse. A signature
+  alone differs from a body known to borrow nothing.
 - **A false `where` is each caller's error.** The copy's check keeps which
   constraints are false (`Copied::false_constraints`) and reports nothing;
   each use reports them at the call, primary there (`use_copy`). A copy
-  with an error is never reused between compiles.
+  with an invalid signature must be made again. A checked body can keep
+  its findings even if it cannot run.
 - **A copy reads its arguments' types,** a value argument's too.
 - **The generic's face no longer hashes its whole text**: its copies'
   results do.
@@ -503,10 +515,14 @@ Built as planned, with these differences:
 
 ### Part 4 (bodies kept with their results)
 
-A reusable session's results keep each module's built bodies with their
-loan summaries (`session::Builds`); settling a reused body takes both back
-(`Session::reuse_body`), so a run at compile time of a reused function
-reads its kept MIR. `Checker::drop_reported_again` goes: in its place,
+Each module keeps one `session::Built` per concrete function. Its MIR
+and the calls used to check reuse move together to the next compile.
+After an error the calls remain even when the MIR cannot run. Constants
+that reach a rejected body follow its saved calls for invalidation only.
+This lets an edit to a nested callee make the constant runnable again.
+
+All modules share the program's loan summaries in `loans::Analysis`. The previous
+summaries remain available while later modules validate their own calls.
 `Session::build` asserts that no body is built twice in a compile, which
 `a_run_of_a_reused_body_checks_nothing_again` would trip without the kept
 MIR. A compile no other follows keeps no bodies, as before. The language

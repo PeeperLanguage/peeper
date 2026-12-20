@@ -1,0 +1,29 @@
+fn Store<T>(slot: &mut &T, value: &T) {
+    slot.* = value;
+}
+
+fn first() {
+    let z = 0;
+    let mut y = 2;
+    let mut r = &z;
+    Store::<i32>(&mut r, &y);
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    let read = r.*;
+}
+
+fn second(mut y: i32) -> i32 {
+    let z = 0;
+    let mut r = &z;
+    Store(&mut r, &y);
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    return r.*;
+}
+
+fn main() {
+    let z = 0;
+    let mut y = 2;
+    let mut r = &z;
+    Store(&mut r, &y);
+    let read = r.*;
+    y = 3;
+}

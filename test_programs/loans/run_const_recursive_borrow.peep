@@ -1,0 +1,21 @@
+//@ run
+//@ exit-code: 7
+
+fn Pick<T>(a: &T, b: &T, again: bool) -> &T in (a, b) {
+    if again {
+        return Pick(a, b, false);
+    }
+    return a;
+}
+
+const X: i32 = {
+    let x = 7;
+    let mut y = 2;
+    let r = Pick(&x, &y, true);
+    y = 3;
+    r.*
+};
+
+fn main() -> i32 {
+    return X;
+}

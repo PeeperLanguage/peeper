@@ -96,7 +96,7 @@ fn lower_main(text: &str, target: &str, debug_info: bool) -> (String, mir::Body,
 /// time.
 struct NoRuns;
 
-impl check::Demands<'_> for NoRuns {
+impl check::ConstEvaluator for NoRuns {
     fn evaluate(
         &mut self,
         _: &mut check::Tables,
@@ -107,10 +107,6 @@ impl check::Demands<'_> for NoRuns {
         _: &[Id<thir::Variable>],
     ) -> Result<Option<constant::Value>, eval::interpreter::Failure> {
         unreachable!("a lowering test runs nothing at compile time")
-    }
-
-    fn loans_fingerprint(&self, _: DefId) -> u64 {
-        0
     }
 }
 

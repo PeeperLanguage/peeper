@@ -329,16 +329,24 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
 - A function's body is built (THIR, MIR, the path checks) once per compile
   by the compile's session (`compile::session`), for the compile's walk or
   for a call run at compile time, whichever comes first; a check asks the
-  session for a run through `check::Demands`, and `check` no longer calls
+  session for a run through `check::ConstEvaluator`, and `check` no longer calls
   `lower` or `flow` (2026-12-06, which replaces the owner's 2026-10-26
-  choice that check call them). The session keeps
-  every body's MIR, and a body a run built before the walk reached it keeps
-  its THIR until the walk hands it on. A run first builds every function it
-  may reach, except one still being checked, then only reads the session. A run that calls a function still being checked
-  (its body asks, through a constant, for a run that reaches it) is a cycle
-  (T0013); one that only may call it is not.
+  choice that check call them). A body built early for a constant keeps
+  its THIR until handoff. The session prepares reachable functions and
+  settles complete loan groups before the interpreter reads their MIR.
+  Rejected bodies have no executable MIR. Their saved calls still matter
+  for invalidation. Calling a function still being checked during evaluation
+  is a cycle (T0013). A call on an untaken branch does not trigger it.
 
 ## Reuse between compiles and the language server
+
+The driver now [reuses results per declaration and concrete copy](reuse-per-declaration.md#9-what-was-built).
+The checker validates declaration reads. The driver compares the loan
+summaries of concrete callees and reuses a function copy's signature and
+body together. Only a current use can request a new copy.
+
+<details>
+<summary>Previous module cache and its measurements</summary>
 
 Owner's choice (2026-10-17): reuse per module, as Go's and Zig's caches do, not
 per declaration. `compile::run` takes the previous compile's `Results` and
@@ -383,6 +391,8 @@ Measured on a generated 20k-function program (100-function modules): a full
 check costs about 160 ms; after a body edit the next compile takes about 9 ms,
 and after a constant's value changes about 10 ms (two modules). Collecting
 every module's names again is most of what remains (about 7 ms).
+
+</details>
 
 `peeper lsp` (crate `lsp`, the only user of `lsp-server` and `lsp-types`)
 keeps the text of open files, which `project::load` reads before
@@ -699,7 +709,7 @@ variable whose type moves can be moved, so the check is skipped for a function
 where every variable starts set and copies (decided by the owner, 2026-10-17;
 extended to moves 2026-10-23).
 
-The loan check (T0037, `flow::loans::report_loan_errors`) rejects an access that a
+The loan check (T0037, `flow::loans::Analysis`) rejects an access that a
 reference still in use forbids. A loan is one `borrow`; it lasts until the
 last use of a reference holding it (owner, 2026-10-23), found by liveness of
 its holders: each reference or slice in a variable or value, a struct's fields
@@ -740,13 +750,12 @@ pointers deep is refused (T0043, "storing a reference here is not
 supported"): it would outlive what it borrows unseen. A function whose
 summary stores may not be called through its address, as a function value
 or an interface's method (T0043), since that call has no summary. The
-checker runs a body's loan check when it builds it (`check_loans`), and
-flow decides the order: a body that calls a function with a body and no
-summary yet waits (`flow::loans::report_loan_errors`), and the module's
-waiting bodies are checked together at its end, callees first, those that
-call each other again until their summaries stop changing
-(`report_waiting_loan_errors`). A reused module keeps its summaries, and
-they are part of its interface. Nothing
+session passes MIR and body availability to `loans::Analysis::check_function`.
+Before a constant runs, `Analysis::settle` checks the complete groups
+it reaches, callees first. Recursive groups repeat until summaries stop
+changing. The same pass finishes outstanding checks at module end.
+The driver compares each concrete callee's summary when deciding
+whether to reuse a caller after an edit. Nothing
 goes through a raw pointer to a value that holds a reference nor takes its
 address (T0043), since no pointer says what it may point into; a written
 `*T` only names `T`, unless `T` is itself a reference, slice or interface

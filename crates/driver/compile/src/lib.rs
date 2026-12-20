@@ -4,10 +4,8 @@
 //! so a declaration is checked the first time anything needs it; what the
 //! phases after checking make of each body is kept in the `session`.
 //!
-//! A compile can reuse what the previous one found: each module's check
-//! (`check::ModuleChecks`) is kept, and the next compile takes it in place
-//! of checking the module again while it still holds (`Checker::reuse`).
-//! THIR and MIR are rebuilt.
+//! On an edit, reuse settles each group of dependent results together.
+//! Each reused body brings back its executable MIR and loan summary.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,6 +18,7 @@ use diagnostics::Diagnostic;
 use eval::interpreter::Failure;
 use eval::interpreter::program::Stream;
 use eval::interpreter::program::Written;
+use flow::loans;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
@@ -33,6 +32,7 @@ use model::semantic_types::Types;
 use model::thir;
 use runtime_abi::abi::PANIC_EXIT_CODE;
 use runtime_abi::messages::panic_text;
+use rustc_hash::FxHashMap;
 use session::Session;
 use source::Origin;
 use source::Owner;
@@ -40,6 +40,7 @@ use source::SourceMap;
 use source::Span;
 use tree::ast;
 
+mod reuse;
 pub mod session;
 
 /// What a compile found, kept for the next compile of the same program.
@@ -47,6 +48,8 @@ pub mod session;
 pub struct Results {
     /// By module id; `None` for a module the compile did not reach.
     modules: Vec<Option<ModuleResults>>,
+    /// One result per concrete function, shared across module boundaries.
+    loans: loans::Analysis,
     /// The modules the compile checked or reused, in the program's order.
     order: Vec<ModuleId>,
     /// The type table the results are in; `None` before a compile.
@@ -94,8 +97,8 @@ impl Results {
 /// What a compile found of one module.
 struct ModuleResults {
     checks: ModuleChecks,
-    /// The bodies it built and what each lends, kept only when `reusable`.
-    builds: session::Builds,
+    /// The bodies it built and the functions they name, kept only when `reusable`.
+    bodies: FxHashMap<DeclarationCopy, session::Built>,
 }
 
 /// A function with a body, or a copy of one with `const T: type`
@@ -300,10 +303,11 @@ pub fn run(
         let cached = kept.get_mut(id.index()).and_then(Option::take);
         Checker::new(modules, &mut tables, &mut session).begin_module(id);
         if let Some(cached) = cached {
-            settle_kept(
+            reuse::settle_kept(
                 &mut tables,
                 &mut session,
-                &cached,
+                cached,
+                &previous.loans,
                 &mut thir,
                 &mut use_output,
             );
@@ -319,14 +323,20 @@ pub fn run(
     }
     let (checks, types) = tables.into_checks_and_types();
     // A compile no other follows keeps no bodies.
-    let builds = session
-        .into_builds()
-        .map(|builds| if reusable { builds } else { Default::default() });
-    let found = (checks.into_iter().zip(builds)).zip(reached);
+    let bodies = session
+        .bodies
+        .into_iter()
+        .map(|bodies| if reusable { bodies } else { Default::default() });
+    let found = (checks.into_iter().zip(bodies)).zip(reached);
     Results {
         modules: found
-            .map(|((checks, builds), reached)| reached.then_some(ModuleResults { checks, builds }))
+            .map(|((checks, bodies), reached)| reached.then_some(ModuleResults { checks, bodies }))
             .collect(),
+        loans: if reusable {
+            session.loans
+        } else {
+            loans::Analysis::default()
+        },
         order: program.order.clone(),
         types: Some(types),
         entry_error: None,
@@ -436,55 +446,19 @@ fn compile_module<'p>(
         };
         compile_declaration(tables, session, definition, thir, use_output);
     }
-    // The copies the module's bodies made, and those their bodies made.
-    while let Some(copy) = tables.next_copy() {
-        session.hand_on(tables, copy, thir, use_output);
-    }
-    session.finish_loan_checks(tables);
+    build_pending_copies(tables, session, thir, use_output);
+    session.settle_loans(tables, None);
 }
 
-/// Settles the results `cached`, an earlier compile's of the module, kept:
-/// each group of those that read each other is reused whole while it holds
-/// (`Checker::group_holds`), else each member is checked again now, so the
-/// groups after it read its new face (docs/reuse-per-declaration.md, 3.2).
-fn settle_kept<'p>(
+/// Build only copies requested by this compile. Each body may request more.
+fn build_pending_copies(
     tables: &mut Tables,
-    session: &mut Session<'p>,
-    cached: &ModuleResults,
+    session: &mut Session<'_>,
     thir: &mut thir::Body,
     use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
 ) {
-    let modules = session.modules();
-    for group in cached.checks.kept_groups() {
-        let holds = Checker::new(modules, tables, session).group_holds(&cached.checks, &group);
-        for &result in &group {
-            if !holds {
-                // A body is checked by handing it on; a declaration's own
-                // result is its type, signature or value, and its body has
-                // a result of its own.
-                match result {
-                    Checking::Body(copy) if copy.arguments == ConstArguments::NONE => {
-                        compile_declaration(tables, session, copy.definition, thir, use_output);
-                    }
-                    // A copy is made on demand: one that no longer holds is
-                    // made again by a use that still needs it. Its body is
-                    // built here only when its type was reused.
-                    Checking::Body(copy) if tables.is_settled(Checking::Declaration(copy)) => {
-                        session.hand_on(tables, copy, thir, use_output);
-                    }
-                    Checking::Body(_) => {}
-                    Checking::Declaration(copy) if copy.arguments == ConstArguments::NONE => {
-                        Checker::new(modules, tables, session).check_declaration(copy.definition);
-                    }
-                    Checking::Declaration(_) => {}
-                }
-                continue;
-            }
-            Checker::new(modules, tables, session).reuse_result(&cached.checks, result);
-            if let Checking::Body(function) = result {
-                session.reuse_body(tables, function, &cached.builds);
-            }
-        }
+    while let Some(copy) = tables.next_copy() {
+        session.hand_on(tables, copy, thir, use_output);
     }
 }
 

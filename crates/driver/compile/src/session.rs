@@ -1,6 +1,6 @@
 //! The session of one compile: it holds what the phases after checking make
 //! of the compile's bodies, and decides when they make it. A checker asks it
-//! for a value at compile time (`check::Demands`); the compile asks it for
+//! for a value at compile time (`check::ConstEvaluator`); the compile asks it for
 //! each function in order (`hand_on`). Each body is checked, lowered and
 //! path-checked once, by whichever comes first.
 
@@ -12,15 +12,15 @@ use check::Checking;
 use check::Tables;
 use diagnostics::Diagnostic;
 use eval::interpreter;
-use flow::loans::CalleeLoans;
-use flow::loans::LoanSummary;
+use flow::loans;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
 use ids::ModuleId;
 use lower::TableDebugTypes;
 use mir::constant;
-use model::entries;
+use model::entries::EntryKind;
+use model::entries::Runs;
 use model::layout;
 use model::program;
 use model::semantic_types;
@@ -35,10 +35,8 @@ use crate::CheckedFunction;
 pub struct Session<'p> {
     modules: &'p [program::Module],
     /// By the module whose compile builds them (`builder`).
-    builds: Vec<Builds>,
-    /// Bodies whose loan check waits for a body they call, until the end of
-    /// the module being checked (`finish_loan_checks`).
-    waiting_loan_checks: Vec<(DeclarationCopy, Arc<mir::Body>)>,
+    pub(super) bodies: Vec<FxHashMap<DeclarationCopy, Built>>,
+    pub(super) loans: loans::Analysis,
     /// The compile's debug types, in a debug build alone.
     debug_types: Option<TableDebugTypes>,
     /// Each copy given to the output of a module other than the one that
@@ -47,24 +45,14 @@ pub struct Session<'p> {
     handed: FxHashSet<(ModuleId, DeclarationCopy)>,
 }
 
-/// What the compile of one module built: the bodies of its functions and of
-/// the copies it made. A session that keeps its results keeps them for the
-/// next compile, which takes back each body whose result it reuses
-/// (`reuse_body`), so a run of it at compile time checks nothing again.
+/// One concrete function. Its calls survive even when an error rules
+/// out execution, so an edit to a callee can clear the error.
 #[derive(Default)]
-pub(crate) struct Builds {
-    bodies: FxHashMap<DeclarationCopy, Built>,
-    /// What each lends a caller; `None` when no summary will come (no body,
-    /// or an error first). Kept between compiles with the module's checks.
-    loan_summaries: FxHashMap<DeclarationCopy, Option<LoanSummary>>,
-}
-
-struct Built {
-    /// Path-checked; `None` when it has no body or an error.
+pub(super) struct Built {
     mir: Option<Arc<mir::Body>>,
-    /// The checked body, when a run at compile time built it before the
-    /// compile reached it, until the compile hands it on.
-    thir: Option<thir::Body>,
+    pub(super) calls: Box<[DeclarationCopy]>,
+    /// Only a body built early for constant evaluation awaits handoff.
+    pub(super) thir: Option<Box<thir::Body>>,
 }
 
 impl<'p> Session<'p> {
@@ -73,8 +61,8 @@ impl<'p> Session<'p> {
     pub fn new(modules: &'p [program::Module], debug_info: bool) -> Session<'p> {
         Session {
             modules,
-            builds: (0..modules.len()).map(|_| Builds::default()).collect(),
-            waiting_loan_checks: Vec::new(),
+            bodies: (0..modules.len()).map(|_| FxHashMap::default()).collect(),
+            loans: loans::Analysis::default(),
             debug_types: debug_info.then(TableDebugTypes::default),
             handed: FxHashSet::default(),
         }
@@ -83,26 +71,6 @@ impl<'p> Session<'p> {
     /// The modules of the program compiled.
     pub(crate) fn modules(&self) -> &'p [program::Module] {
         self.modules
-    }
-
-    /// Takes back what `kept`, an earlier compile's, built of `function`,
-    /// whose body result this compile reuses: its MIR, which a run at compile
-    /// time reads, and what it lends. A body it reuses is not handed on: the
-    /// session that keeps results writes no machine code.
-    pub(crate) fn reuse_body(&mut self, tables: &Tables, function: DeclarationCopy, kept: &Builds) {
-        let builds = &mut self.builds[builder(tables, function).index()];
-        if let Some(summary) = kept.loan_summaries.get(&function) {
-            builds.loan_summaries.insert(function, summary.clone());
-        }
-        if let Some(built) = kept.bodies.get(&function) {
-            let mir = built.mir.clone();
-            builds.bodies.insert(function, Built { mir, thir: None });
-        }
-    }
-
-    /// What the compile built of each module, by module id.
-    pub(crate) fn into_builds(self) -> impl Iterator<Item = Builds> {
-        self.builds.into_iter()
     }
 
     /// Gives the function `function`, in the compile of the module being
@@ -119,12 +87,12 @@ impl<'p> Session<'p> {
         use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
     ) {
         let module = builder(tables, function);
-        let mir = if let Some(built) = self.builds[module.index()].bodies.get_mut(&function) {
+        let built = if let Some(built) = self.bodies[module.index()].get_mut(&function) {
             let Some(kept) = built.thir.take() else {
-                return; // no body
+                return; // already handed on or no body
             };
-            *thir = kept;
-            built.mir.clone()
+            *thir = *kept;
+            built
         } else if tables.is_settled(Checking::Body(function))
             && function.arguments == ConstArguments::NONE
         {
@@ -133,22 +101,16 @@ impl<'p> Session<'p> {
             let used_at = program::declared_name(self.modules, function.definition)
                 .0
                 .span;
-            let built = self.build(tables, function, used_at, thir);
-            let mir = built.clone().flatten();
-            let kept = Built {
-                mir: mir.clone(),
-                thir: None,
-            };
-            self.builds[module.index()].bodies.insert(function, kept);
-            if built.is_none() {
+            let Some(built) = self.build(tables, function, used_at, thir) else {
                 return;
-            }
-            mir
+            };
+            built
         };
         let Some(output) = use_output else {
             return;
         };
-        let calls = (mir.as_deref()).map(|mir| mir.named_functions().collect::<Vec<_>>());
+        let mir = built.mir.clone();
+        let calls = mir.iter().flat_map(|mir| mir.named_functions()).collect();
         output(CheckedFunction {
             function,
             module,
@@ -160,7 +122,7 @@ impl<'p> Session<'p> {
                 .as_ref()
                 .map(|debug_types| &debug_types.table),
         });
-        self.hand_on_copies(tables, module, calls.unwrap_or_default(), *output);
+        self.hand_on_copies(tables, module, calls, *output);
     }
 
     /// Gives each copy of `calls`, and each copy those call, that a module
@@ -182,7 +144,7 @@ impl<'p> Session<'p> {
             if built_by == module || !self.handed.insert((module, copy)) {
                 continue;
             }
-            let built = self.builds[built_by.index()].bodies.get(&copy);
+            let built = self.bodies[built_by.index()].get(&copy);
             let Some(mir) = built.and_then(|built| built.mir.clone()) else {
                 continue; // no body, or an error
             };
@@ -203,17 +165,18 @@ impl<'p> Session<'p> {
 
     /// Checks the body of the function `function`, asked for at `used_at`,
     /// into `thir`, lowers it, runs the path checks and its loan check, and
-    /// reports what they find. Gives its MIR, `None` when it has an error;
-    /// `None` when it has no body or no usable signature.
+    /// records the result. A checked body with errors still has THIR.
+    /// Only a missing body or unusable signature has nothing to hand on.
     fn build(
         &mut self,
         tables: &mut Tables,
         function: DeclarationCopy,
         used_at: Span,
         thir: &mut thir::Body,
-    ) -> Option<Option<Arc<mir::Body>>> {
+    ) -> Option<&mut Built> {
         let modules = self.modules;
-        // A reused body comes back with its MIR (`reuse_body`): checking it
+        let module = builder(tables, function).index();
+        // A reused body comes back with its MIR. Checking it
         // again would report what its kept findings hold a second time.
         assert!(
             !tables.is_settled(Checking::Body(function)),
@@ -223,7 +186,8 @@ impl<'p> Session<'p> {
         let signature = checker.copy_type(function, used_at);
         let checked = checker.check_function_body(function, signature, used_at, thir);
         let Some(mut failed) = checked else {
-            self.record_loan_summary(tables, function, None);
+            self.loans.unavailable(function);
+            self.bodies[module].insert(function, Built::default());
             return None;
         };
         let types = &tables.types;
@@ -246,87 +210,73 @@ impl<'p> Session<'p> {
                 flow::unreachable::warn_unreachable_code(mir, &mut found);
                 let pointer_bytes = types.target.pointer_bytes();
                 flow::returned_addresses::report_returned_addresses(mir, pointer_bytes, &mut found);
-                // Last: it points at the closing brace.
+                // The missing-return label points at the closing brace.
                 let result_text = || program::type_text(modules, types, *result);
                 flow::missing_return::report_missing_return(mir, result_text, &mut found);
-                // A summary kept from an earlier compile stands.
-                if matches!(self.callee_loans(tables, function), CalleeLoans::Unchecked) {
-                    let summary = flow::loans::report_loan_errors(
-                        mir,
-                        pointer_bytes,
-                        &|callee| self.callee_loans(tables, callee),
-                        &mut found,
-                    );
-                    match summary {
-                        Some(summary) => self.record_loan_summary(tables, function, Some(summary)),
-                        None => self.waiting_loan_checks.push((function, Arc::clone(mir))),
-                    }
-                }
+                self.loans.check_function(
+                    function,
+                    mir,
+                    pointer_bytes,
+                    |callee| has_body(modules, tables, callee),
+                    &mut found,
+                );
             }
-            None => self.record_loan_summary(tables, function, None),
-        }
-        if let Some(mir) = &mir {
-            // Its loan check read what each function it calls lends.
-            let by = Checking::Body(function);
-            tables.read_loans(by, mir.named_functions());
+            None => self.loans.unavailable(function),
         }
         failed |= Checker::new(modules, tables, self).report_found(function, found);
-        Some(mir.filter(|_| !failed))
+        let built = self.bodies[module].entry(function).or_default();
+        if tables.records_reads()
+            && let Some(mir) = &mir
+        {
+            let calls: FxHashSet<_> = mir.named_functions().collect();
+            built.calls = calls.into_iter().collect();
+        }
+        built.mir = mir.filter(|_| !failed);
+        Some(built)
     }
 
-    /// What a caller's loan check knows of the function `callee`: its loan
-    /// summary, or only its signature when no summary will come, as for a
-    /// copy removed with its error (`Checker::copy_type`).
-    fn callee_loans(&self, tables: &Tables, callee: DeclarationCopy) -> CalleeLoans<'_> {
-        if callee.arguments != ConstArguments::NONE && !tables.made_copy(callee) {
-            return CalleeLoans::Signature;
-        }
-        let summaries = &self.builds[builder(tables, callee).index()].loan_summaries;
-        match summaries.get(&callee) {
-            Some(Some(summary)) => CalleeLoans::Summary(summary),
-            Some(None) => CalleeLoans::Signature,
-            None if program::entry(self.modules, callee.definition)
-                .function()
-                .runs
-                != entries::Runs::Body =>
-            {
-                CalleeLoans::Signature
-            }
-            None => CalleeLoans::Unchecked,
-        }
-    }
-
-    /// Keeps `summary` as the loan summary of the function `function`
-    /// (`callee_loans`), `None` when none will come.
-    fn record_loan_summary(
+    /// Finish the functions a constant may run, or all remaining functions
+    /// at module end. A late error rules out execution just like an early one.
+    pub(super) fn settle_loans(
         &mut self,
-        tables: &Tables,
-        function: DeclarationCopy,
-        summary: Option<LoanSummary>,
+        tables: &mut Tables,
+        reached: Option<&FxHashSet<DeclarationCopy>>,
     ) {
-        let summaries = &mut self.builds[builder(tables, function).index()].loan_summaries;
-        summaries.insert(function, summary);
-    }
-
-    /// Runs the loan checks of the bodies that waited for each other, keeps
-    /// each one's summary for the calls of it, and reports what each found:
-    /// a copy's at its use.
-    pub(crate) fn finish_loan_checks(&mut self, tables: &mut Tables) {
-        let waiting = std::mem::take(&mut self.waiting_loan_checks);
         let modules = self.modules;
-        let found = flow::loans::report_waiting_loan_errors(
-            &waiting,
-            tables.types.target.pointer_bytes(),
-            &|callee| self.callee_loans(tables, callee),
-        );
-        for (&(copy, _), (summary, found)) in waiting.iter().zip(found) {
-            self.record_loan_summary(tables, copy, Some(summary));
-            Checker::new(modules, tables, self).report_found(copy, found);
+        let pointer_bytes = tables.types.target.pointer_bytes();
+        let found = self.loans.settle(pointer_bytes, reached, |callee| {
+            has_body(modules, tables, callee)
+        });
+        for (function, diagnostics) in found {
+            if Checker::new(modules, tables, self).report_found(function, diagnostics) {
+                let module = builder(tables, function).index();
+                let built = self.bodies[module]
+                    .get_mut(&function)
+                    .expect("a waiting body was built");
+                built.mir = None;
+            }
         }
     }
 }
 
-impl<'p> check::Demands<'p> for Session<'p> {
+/// Whether the current program can supply a body. Saved dependencies can
+/// refer to deleted declarations or copies that are no longer made.
+pub(super) fn has_body(
+    modules: &[program::Module],
+    tables: &Tables,
+    function: DeclarationCopy,
+) -> bool {
+    if function.arguments != ConstArguments::NONE && !tables.made_copy(function) {
+        return false;
+    }
+    let DefId { module, index } = function.definition;
+    let Some(entry) = modules[module.index()].declarations.get(index) else {
+        return false;
+    };
+    matches!(&entry.kind, EntryKind::Function(function) if function.runs == Runs::Body)
+}
+
+impl check::ConstEvaluator for Session<'_> {
     /// Lowers the expression, builds each function the run may call that
     /// is not built yet, runs flow on the expression and runs it.
     fn evaluate(
@@ -366,6 +316,7 @@ impl<'p> check::Demands<'p> for Session<'p> {
         };
         let mut reached = FxHashSet::default();
         let mut pending: Vec<_> = mir.named_functions().collect();
+        let mut skipped_calls = Vec::new();
         while let Some(next) = pending.pop() {
             if tables.grew_too_deep(next) {
                 return Ok(None); // reported
@@ -374,36 +325,42 @@ impl<'p> check::Demands<'p> for Session<'p> {
                 continue;
             }
             let module = builder(tables, next).index();
-            if !self.builds[module].bodies.contains_key(&next) {
+            let built = if let Some(built) = self.bodies[module].get(&next) {
+                built
+            } else {
                 // Only an executed call to a declaration still being checked
                 // is a cycle.
                 if tables.is_checking(next) {
                     continue;
                 }
                 let mut thir = thir::Body::default();
-                let built = self.build(tables, next, span, &mut thir);
-                let kept = Built {
-                    mir: built.clone().flatten(),
-                    thir: built.is_some().then_some(thir),
+                let Some(built) = self.build(tables, next, span, &mut thir) else {
+                    continue;
                 };
-                self.builds[module].bodies.insert(next, kept);
-            }
-            if let Some(callee) = &self.builds[module].bodies[&next].mir {
+                built.thir = Some(Box::new(thir));
+                built
+            };
+            if let Some(callee) = &built.mir {
                 pending.extend(callee.named_functions());
+            } else {
+                skipped_calls.extend_from_slice(&built.calls);
+            }
+        }
+        self.settle_loans(tables, Some(&reached));
+        // A rejected body still depends on its callees. Follow saved
+        // edges for invalidation only, without preparing them to run.
+        while let Some(next) = skipped_calls.pop() {
+            if reached.insert(next)
+                && let Some(built) = self.bodies[builder(tables, next).index()].get(&next)
+            {
+                skipped_calls.extend_from_slice(&built.calls);
             }
         }
         Checker::new(modules, tables, self).record_run_bodies(reached);
         let mut found = Vec::new();
         flow::variable_state::report_variable_state_errors(&mir, &mut found);
-        flow::loans::report_loan_errors(
-            &mir,
-            tables.types.target.pointer_bytes(),
-            &|callee| match self.callee_loans(tables, callee) {
-                CalleeLoans::Unchecked => CalleeLoans::Signature,
-                checked => checked,
-            },
-            &mut found,
-        );
+        self.loans
+            .check_now(&mir, tables.types.target.pointer_bytes(), &mut found);
         let failed = found.iter().any(Diagnostic::is_error);
         let mut checker = Checker::new(modules, tables, self);
         found.into_iter().for_each(|found| checker.report(found));
@@ -411,25 +368,11 @@ impl<'p> check::Demands<'p> for Session<'p> {
             return Ok(None);
         }
         let mir_of = |copy| {
-            let built = self.builds[builder(tables, copy).index()]
-                .bodies
-                .get(&copy)?;
+            let built = self.bodies[builder(tables, copy).index()].get(&copy)?;
             built.mir.as_deref()
         };
         let target = tables.types.target;
         interpreter::run_function(definition, &mir, &result, captures.len(), target, &mir_of)
-    }
-
-    fn loans_fingerprint(&self, function: DefId) -> u64 {
-        let function = DeclarationCopy {
-            definition: function,
-            arguments: ConstArguments::NONE,
-        };
-        let summaries = &self.builds[function.definition.module.index()].loan_summaries;
-        let summary = summaries.get(&function).and_then(Option::as_ref);
-        let mut hasher = std::hash::DefaultHasher::new();
-        std::hash::Hash::hash(&summary, &mut hasher);
-        std::hash::Hasher::finish(&hasher)
     }
 }
 

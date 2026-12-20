@@ -46,7 +46,7 @@ pub(crate) fn module(
 /// What a checking test gives a checker: no run at compile time.
 pub(crate) struct NoRuns;
 
-impl crate::Demands<'_> for NoRuns {
+impl crate::ConstEvaluator for NoRuns {
     fn evaluate(
         &mut self,
         _: &mut crate::Tables,
@@ -57,10 +57,6 @@ impl crate::Demands<'_> for NoRuns {
         _: &[arena::Id<thir::Variable>],
     ) -> Result<Option<constant::Value>, eval::interpreter::Failure> {
         unreachable!("a checking test runs nothing at compile time")
-    }
-
-    fn loans_fingerprint(&self, _: DefId) -> u64 {
-        0
     }
 }
 

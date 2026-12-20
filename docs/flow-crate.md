@@ -15,20 +15,20 @@ summaries of the functions it calls and gives the function's own
 
 ## 1. Who calls it, what it gives
 
-The compile's session runs the five checks on each function's MIR
-(`Session::build` in `crates/driver/compile/src/session.rs`, the loan
-check there too, and `finish_loan_checks` at a module's end).
+`Session::build` supplies each function's MIR to the five checks. The
+loan pass decides which bodies can run now. `Session::settle_loans`
+collects delayed diagnostics before constant evaluation and at module end.
 
 ```mermaid
 flowchart LR
-    subgraph check["check crate: functions/bodies.rs"]
+    subgraph session["compile crate · Session::build"]
         lower["lower::lower_function → mir::Body"]
     end
-    lower --> VS["variable_state::report_variable_state_errors<br/>(body, file, diagnostics)<br/>T0039 T0034 T0035 T0007"]
-    lower --> LO["loans::report_loan_errors<br/>(body, pointer_bytes, callee_loans, file, diagnostics)<br/>T0037 T0036 T0016 T0007 T0043"]
-    lower --> UR["unreachable::warn_unreachable_code<br/>(body, file, diagnostics)<br/>W0001"]
-    lower --> MR["missing_return::report_missing_return<br/>(body, file, result_text, diagnostics)<br/>T0017, last: points at the closing brace"]
-    lower --> RA["returned_addresses::report_returned_addresses<br/>(body, pointer_bytes, diagnostics)<br/>T0036 for an address taken with @"]
+    lower --> VS["variable_state::report_variable_state_errors<br/>T0039 T0034 T0035 T0007"]
+    lower --> LO["loans::Analysis::check_function<br/>T0037 T0036 T0016 T0007 T0043"]
+    lower --> UR["unreachable::warn_unreachable_code<br/>W0001"]
+    lower --> MR["missing_return::report_missing_return<br/>T0017 at the closing brace"]
+    lower --> RA["returned_addresses::report_returned_addresses<br/>T0036 for an address taken with @"]
 
     subgraph shared["lib.rs: shared by the checks"]
         DF["dataflow&lt;B, F, E&gt;<br/>(blocks, seeds, edges, run, join) → Vec&lt;Option&lt;F&gt;&gt;"]
@@ -152,18 +152,22 @@ its lookups (`holder_of`, `holders_of_slot`, `value_holders`, ...).
 
 The check of one body gives its `LoanSummary`: which parameter loans its
 result may hold (`result`) and the stores it makes through its parameters
-(`stores`). A caller asks the checker what it knows of each callee
-(`CalleeLoans`: a summary, the signature only, or not checked yet); a body
-that calls one not checked yet waits, and the waiting bodies of a module are
-checked together at its end, callees first (`report_waiting_loan_errors`,
-`arena::graphs::groups`).
+(`stores`). `loans::Analysis` keeps these summaries by concrete function
+across modules. The session tells it whether a body can still arrive.
+When one can, the caller waits. When none can, the check uses the
+signature's origins. Before interpreting a constant, the session passes
+the functions it reached to `Analysis::settle`. It uses `arena::graphs::groups`
+to check complete groups in callee-first order. A group depending on an
+active declaration stays queued. The interpreter still distinguishes
+an executed cycle from an untaken call. At module end the same solver
+finishes the remaining groups. A rejected function loses its executable MIR.
 
 Which file holds what. `Loans` is defined in `mod.rs`, `Holders` in
 `holders.rs`; each file adds the methods of its job in its own `impl` block.
 
 | File | Holds |
 | --- | --- |
-| `mod.rs` | `Holder`, `Loan`, `ParameterHolder`, `ParameterLoan`, `ParameterStore`, `LoanSummary`, `CalleeLoans`, `report_loan_errors`, `report_waiting_loan_errors`, `report_body_loan_errors`, `holder_ids`, `Loans` and its walk `Loans::report` |
+| `mod.rs` | `Holder`, `Loan`, `ParameterHolder`, `ParameterLoan`, `ParameterStore`, `LoanSummary`, `Analysis`, `holder_ids`, `Loans` and its walk `Loans::report` |
 | `places.rs` | `Bytes`, `Holders::levels`, `Holders::first_level`, `known_until_through`, `exactly_named_slot`, the `Bytes` tests |
 | `holders.rs` | `Holders`, its numbering (`Holders::new`, `holder_of`, `holders_of_slot` ... `lent`, `borrowed`), `summary`, `argument_holder`, `kept_holders` (which argument loans a call keeps), `uses`, `defines`, `Held`, `Lent`, `Borrowed` |
 | `two_phase.rs` | `Reservation`, `Holders::reserved_loans` |
@@ -241,9 +245,15 @@ classDiagram
 
 ```mermaid
 flowchart TD
-    RLE["report_loan_errors(body, pointer_bytes, callee_loans, file, diagnostics)<br/>None when a callee is not checked yet: the body waits"] --> RB
-    RWE["report_waiting_loan_errors(bodies, ...)<br/>graphs::groups, callees first; a group that calls itself repeats until its summaries stop changing"] --> RB
-    RB["report_body_loan_errors<br/>finds borrows; function_value_errors"] -->|no Borrow, no result holding a loan, no store behind a pointer| STOP[empty summary]
+    RLE["Analysis::check_function"] -->|ready| NOW["Analysis::check_now"]
+    RLE -->|waiting for a callee| RWE["Analysis::settle"]
+    CONST["Compile-time expression"] -->|reached functions| RWE
+    END["Module end"] -->|all waiting functions| RWE
+    RWE -->|complete groups| GROUP["Analysis::check_group<br/>Repeat cycles until summaries stabilize"]
+    GROUP --> NOW
+    CONST -->|after settlement| NOW
+    NOW --> RB["Find borrows and stores<br/>Check function values"]
+    RB -->|no Borrow, no result holding a loan, no store behind a pointer| STOP[empty summary]
     RB --> H["Holders::new: numbers holders and loans"]
     H --> RES["reserved_loans()<br/>which &mut loans wait for a call (two-phase)"]
     H --> LTM["lines_that_matter()<br/>per block: only lines that give, use or break a loan"]

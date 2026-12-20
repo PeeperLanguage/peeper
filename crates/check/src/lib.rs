@@ -83,16 +83,15 @@ pub struct Tables {
 /// Checks a program's declarations, each module-scope one once, the first
 /// time anything asks for it, into the session's `tables`. `modules` and
 /// the tables' module checks are indexed by `ModuleId`. It keeps nothing
-/// between requests: what a check needs of the phases after it, it asks
-/// the session (`demands`).
+/// between requests. The session evaluates constant expressions on request.
 pub struct Checker<'s, 'p> {
     pub modules: &'p [model::program::Module],
     tables: &'s mut Tables,
-    demands: &'s mut dyn Demands<'p>,
+    evaluator: &'s mut dyn ConstEvaluator,
 }
 
-/// What a check asks of the session that runs it.
-pub trait Demands<'p> {
+/// Runs checked expressions at compile time.
+pub trait ConstEvaluator {
     /// The value of `expression` of `body`, checked for `definition`, run
     /// at compile time with the given `captures` and `temporaries`
     /// (`thir::Body::expression_variables`), through `tables`. `Ok(None)`
@@ -106,10 +105,6 @@ pub trait Demands<'p> {
         captures: &[Id<thir::Variable>],
         temporaries: &[Id<thir::Variable>],
     ) -> Result<Option<constant::Value>, interpreter::Failure>;
-
-    /// A fingerprint of what callers know of the function `function`'s
-    /// loans, which changes when that does.
-    fn loans_fingerprint(&self, function: DefId) -> u64;
 }
 
 /// What one module's check works out on its way, by type and by copy, not
@@ -177,7 +172,7 @@ impl Checking {
 
 /// What checking one module found, kept between compiles: each result
 /// with what it read, which a later compile reuses or checks again result
-/// by result (`Checker::settle_kept`).
+/// by result.
 pub struct ModuleChecks {
     /// Its file when checked, whose path names the module in the next
     /// compile: an import list that resolves otherwise while the text is the
@@ -237,8 +232,6 @@ struct ModuleResolution {
 enum Read {
     /// The face of a declaration or copy: its type, signature or value.
     Declaration(DeclarationCopy),
-    /// A function's loan summary, which a caller's body checks lending by.
-    Loans(DeclarationCopy),
     /// A function's text, whose body a run at compile time used.
     Body(DefId),
     /// That a name of the owner in a module stands for the declaration it
@@ -306,6 +299,11 @@ impl Tables {
         self.cursor = cursor;
     }
 
+    /// Whether the compile keeps dependencies for the next edit.
+    pub fn records_reads(&self) -> bool {
+        self.records_reads
+    }
+
     /// The module of the result being built, or the module being compiled
     /// between results: a copy made then is its own.
     pub fn checking(&self) -> ModuleId {
@@ -359,17 +357,16 @@ impl Tables {
 }
 
 impl<'s, 'p> Checker<'s, 'p> {
-    /// Checks of `modules` into `tables`, asking `demands` for what only
-    /// the phases after checking give.
+    /// Checks declarations and bodies with the session's constant evaluator.
     pub fn new(
         modules: &'p [model::program::Module],
         tables: &'s mut Tables,
-        demands: &'s mut dyn Demands<'p>,
+        evaluator: &'s mut dyn ConstEvaluator,
     ) -> Checker<'s, 'p> {
         Checker {
             modules,
             tables,
-            demands,
+            evaluator,
         }
     }
 }

@@ -1,0 +1,32 @@
+// Each constant reads the slot written by the other member of the cycle.
+fn Left(x: &mut &i32, y: &mut &i32, v: &i32, again: bool) {
+    x.* = v;
+    if again { Right(x, y, v, false); }
+}
+
+fn Right(x: &mut &i32, y: &mut &i32, v: &i32, again: bool) {
+    y.* = v;
+    if again { Left(x, y, v, false); }
+}
+
+const FROM_LEFT: i32 = {
+    let z = 0;
+    let mut n = 1;
+    let mut x = &z;
+    let mut y = &z;
+    Left(&mut x, &mut y, &n, true);
+    n = 2; //~ error[T0037]: `n` is changed while a reference to it is still in use
+    y.*
+};
+
+const FROM_RIGHT: i32 = {
+    let z = 0;
+    let mut n = 1;
+    let mut x = &z;
+    let mut y = &z;
+    Right(&mut x, &mut y, &n, true);
+    n = 2; //~ error[T0037]: `n` is changed while a reference to it is still in use
+    x.*
+};
+
+fn main() {}
