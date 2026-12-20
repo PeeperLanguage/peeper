@@ -509,9 +509,9 @@ Built as planned, with these differences:
   function, so the module that built it alone is not enough.
   `CheckedFunction::thir` is `None` for such a hand-off, so a copy is dumped
   once.
-- **A stack of results being built** (`Tables::building`) replaces the one
-  current result: a cycle is filed under the result its first frame is
-  checked in, so a cycle through a copy is labeled at the copy's use.
+- **Each active frame names its result.** `Tables::building` reads the
+  top frame. A cycle belongs to its first frame's result, so a cycle
+  through a copy is labeled at the copy's use.
 
 ### Part 4 (bodies kept with their results)
 

@@ -32,11 +32,11 @@ use tree::ast::Ident;
 
 use crate::Checker;
 use crate::Checking;
-use crate::Context;
-use crate::Frame;
 use crate::base::builder;
 use crate::base::builder::BindingSite;
+use crate::base::found::Declaration;
 use crate::concepts::leaving;
+use crate::functions::Signature;
 
 impl Checker<'_, '_> {
     /// Puts in `body` the THIR of the function `copy`, given its checked
@@ -63,8 +63,10 @@ impl Checker<'_, '_> {
         } = copy;
         let invalid_signature = self.tables.types.signature_failed(signature);
         let signature = if signature == TypeId::INVALID && arguments == ConstArguments::NONE {
-            let found = &self.tables.module_checks[definition.module.index()].found;
-            let Some(&ty) = found.failed_constraint_signatures.get(&definition.index) else {
+            let checks = &self.tables.module_checks[definition.module.index()];
+            let Some(Declaration::Function(Signature::FailedConstraint(ty))) =
+                checks.declarations[definition.index as usize]
+            else {
                 return false;
             };
             ty
@@ -78,24 +80,14 @@ impl Checker<'_, '_> {
             return false; // the signature's error was reported
         };
         let (parameters, result) = (parameters.clone(), *result);
-        let arguments = match arguments {
-            ConstArguments::NONE => self.own_arguments(definition),
-            copy => copy,
-        };
         let by = Checking::Body(copy);
         let module = self.tables.result_module(by).index();
         let reported = self.tables.module_checks[module].findings.len();
-        self.tables.begin_result(by);
-        // The body works with its signature's types, what they hold too.
-        self.tables.read_copy(copy);
-        self.read_types(Some(signature));
-        let frame = Frame {
-            definition,
-            arguments,
-            used_at,
-            context: Context::Declaration,
-        };
-        let has_body = self.in_frame(frame, |checker| {
+        let has_body = self.in_result(by, used_at, |checker| {
+            // Record the signature's dependencies under the body that uses it.
+            checker.tables.read_copy(copy);
+            checker.read_types(Some(signature));
+            let arguments = checker.current_copy().arguments;
             let function = checker.function_declaration(definition);
             let Some(block) = function.body else {
                 return false;
@@ -141,7 +133,6 @@ impl Checker<'_, '_> {
             builder.body.blocks[outermost].statements = builder.body.children.lists.add(&checked);
             true
         });
-        self.tables.end_result();
         if !has_body {
             return false;
         }

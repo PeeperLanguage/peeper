@@ -43,12 +43,11 @@ impl Checker<'_, '_> {
     /// type: with what its copy is given, for a type with type parameters
     /// (`copy_type`).
     pub(crate) fn declared_name(&mut self, definition: DefId) -> TypeId {
-        let frame = (self.tables.stack.last()).expect("a declaration is being checked");
-        debug_assert_eq!(frame.definition, definition);
-        let arguments = frame.arguments;
+        let copy = self.current_copy();
+        debug_assert_eq!(copy.definition, definition);
         self.tables.types.intern(Type::Named {
             definition,
-            arguments,
+            arguments: copy.arguments,
         })
     }
 
@@ -705,12 +704,10 @@ impl Checker<'_, '_> {
                 // has one (`check_function`). An owner that is not a struct
                 // was reported by `project`'s `module_names`.
                 ast::Type::Owner => {
-                    let frame = self
-                        .tables
-                        .stack
-                        .last()
-                        .expect("a declaration is being checked");
-                    let (definition, given) = (frame.definition, frame.arguments);
+                    let DeclarationCopy {
+                        definition,
+                        arguments: given,
+                    } = self.current_copy();
                     let declaration = self.declaration(definition);
                     let (owner, owner_parameters) = match declaration {
                         ast::Decl::Function(ast::Function {

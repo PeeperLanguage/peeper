@@ -31,12 +31,7 @@ fn declared_types(text: &str) -> (Vec<String>, Vec<Reported>) {
                     index: index as u32,
                 };
                 // As a compile asks, so a use does not report it again.
-                let written = tree.decls[declaration];
-                let name_span = written.name().span;
-                match written {
-                    ast::Decl::Function(_) => checker.function_type(definition, name_span),
-                    _ => checker.declared_type(definition, name_span),
-                }
+                checker.declared_type(definition, tree.decls[declaration].name().span)
             })
             .collect();
         found
@@ -143,7 +138,7 @@ fn body_reports(text: &str) -> Vec<Reported> {
                 module: main,
                 index: index as u32,
             };
-            let signature = checker.function_type(definition, function.name.span);
+            let signature = checker.declared_type(definition, function.name.span);
             checker.check_body(
                 DeclarationCopy {
                     definition,
@@ -268,7 +263,7 @@ import \"app:utils\";";
     };
     let tree = &modules[1].ast;
     let name = tree.decls[tree.declarations().nth(2).unwrap()].name().span;
-    let signature = checker.function_type(function.definition, name);
+    let signature = checker.declared_type(function.definition, name);
     assert!(checker.check_body(function, signature, name, &mut thir::Body::default()));
     let reported: Vec<&str> = (checker.tables.module_checks.iter())
         .flat_map(|module| module.findings.iter().map(|finding| &finding.diagnostic))

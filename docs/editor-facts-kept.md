@@ -170,10 +170,9 @@ Each part keeps every test passing and stops for review.
 
 ### Part 1 (facts kept; references and document highlight)
 
-- `Checker::record` files each fact under the result being built
-  (`Tables::building`), as findings are; a reusable compile records them,
-  its one check of each body too, and each kept result holds its facts,
-  moved with its declaration when reused (`Checker::reuse_result`).
+- `Checker::record` reads the owning result from the active frame.
+  Only a declaration's own check records facts for its source text.
+  `Checker::reuse_result` moves those facts with the declaration.
 - `editor::references` finds what the name at the cursor stands for (a
   declaration, a member, or a local of one checked body) and every kept fact
   naming it, a declaration's own name too; the language server answers

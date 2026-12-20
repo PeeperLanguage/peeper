@@ -13,12 +13,30 @@ use model::editor_facts;
 use model::entries::Runs;
 use model::layout;
 use model::semantic_types;
+use model::semantic_types::TypeId;
 use model::thir;
 use source::Span;
 use tree::ast;
 
 use crate::Checker;
 use crate::generics;
+
+/// A failed constraint leaves types for the body but invalidates every call.
+#[derive(Clone, Copy)]
+pub(crate) enum Signature {
+    Checked(TypeId),
+    FailedConstraint(TypeId),
+    Invalid,
+}
+
+impl Signature {
+    pub(crate) fn call_type(self) -> TypeId {
+        match self {
+            Signature::Checked(ty) => ty,
+            Signature::FailedConstraint(_) | Signature::Invalid => TypeId::INVALID,
+        }
+    }
+}
 
 /// What a function's declaration may hold, from who gives its code: its
 /// body, C, the compiler or each type that implements its interface. Each
@@ -85,7 +103,7 @@ impl Checker<'_, '_> {
         &mut self,
         definition: DefId,
         check_constraints: bool,
-    ) -> semantic_types::TypeId {
+    ) -> Signature {
         let tree = &self.module().ast;
         let &ast::Function {
             owner,
@@ -108,7 +126,7 @@ impl Checker<'_, '_> {
             if given != count {
                 let name = written.text(&tree.file);
                 self.report_type_argument_count(name, count, given, written.span);
-                return semantic_types::TypeId::INVALID;
+                return Signature::Invalid;
             }
         }
         let runs = &model::program::entry(self.modules, definition)
@@ -124,12 +142,13 @@ impl Checker<'_, '_> {
             Runs::Builtin => &FunctionKind::COMPILER,
             Runs::Body | Runs::Nothing => &FunctionKind::BODY,
         };
-        let ty = self.signature_type(name, signature, owner.is_some(), kind, check_constraints);
-        if ty == semantic_types::TypeId::INVALID {
-            return ty;
-        }
+        let checked =
+            self.signature_type(name, signature, owner.is_some(), kind, check_constraints);
+        let Signature::Checked(ty) = checked else {
+            return checked;
+        };
         if builtin && !self.is_builtin_declared(definition, ty) {
-            return semantic_types::TypeId::INVALID; // reported
+            return Signature::Invalid; // reported
         }
         if kind.has_body != body.is_some() {
             let message = if kind.has_body {
@@ -140,13 +159,14 @@ impl Checker<'_, '_> {
                     kind.name, kind.coded_by
                 )
             };
-            return self.error(diagnostics::INVALID_DECLARATION, message, name.span);
+            self.error(diagnostics::INVALID_DECLARATION, message, name.span);
+            return Signature::Invalid;
         }
         // Reported above; invalid, so no call of it is lowered.
         if let Runs::C { symbol: Err(_) } = runs {
-            return semantic_types::TypeId::INVALID;
+            return Signature::Invalid;
         }
-        ty
+        checked
     }
 
     /// Whether the `#[builtin]` function `definition`, of the type `ty`, is
@@ -211,7 +231,7 @@ impl Checker<'_, '_> {
         has_owner: bool,
         kind: &FunctionKind,
         check_constraints: bool,
-    ) -> semantic_types::TypeId {
+    ) -> Signature {
         let tree = &self.module().ast;
         let first = tree.children.lists.items(signature.parameters).next();
         if kind.takes_self_first
@@ -219,7 +239,8 @@ impl Checker<'_, '_> {
         {
             let (what, text) = (kind.name, name.text(&tree.file));
             let message = format!("{what} takes `self` first: `fn {text}(&self)`");
-            return self.error(diagnostics::INVALID_DECLARATION, message, name.span);
+            self.error(diagnostics::INVALID_DECLARATION, message, name.span);
+            return Signature::Invalid;
         }
         if !kind.has_copies
             && let Some(span) = generics::first_copy_parameter(tree, signature)
@@ -228,7 +249,8 @@ impl Checker<'_, '_> {
                 "{} takes no type or `const` parameter: {} gives one function for every call",
                 kind.name, kind.coded_by
             );
-            return self.error(diagnostics::INVALID_DECLARATION, message, span);
+            self.error(diagnostics::INVALID_DECLARATION, message, span);
+            return Signature::Invalid;
         }
         // Each name that stands for a type, `<T>` or `const T: type`, once.
         let type_names: Vec<Span> = (model::program::copy_parameters(tree, signature))
@@ -242,11 +264,11 @@ impl Checker<'_, '_> {
                 self.report(Diagnostic::redeclared(
                     owner, name, "function", again, first,
                 ));
-                return semantic_types::TypeId::INVALID;
+                return Signature::Invalid;
             }
         }
         if self.report_type_named_parameters(&type_names) {
-            return semantic_types::TypeId::INVALID;
+            return Signature::Invalid;
         }
         let tree = &self.module().ast;
         let mut parameters = Vec::with_capacity(signature.parameters.len());
@@ -256,14 +278,16 @@ impl Checker<'_, '_> {
         for (position, parameter) in tree.children.lists.items(signature.parameters).enumerate() {
             let parameter = tree.children.params[parameter];
             if let Some(default) = parameter.default {
-                return self.not_supported(tree.exprs.span(default), "default parameters");
+                self.not_supported(tree.exprs.span(default), "default parameters");
+                return Signature::Invalid;
             }
             let span = tree.types.span(parameter.ty);
             let is_variadic = matches!(tree.types[parameter.ty], ast::Type::Variadic { .. });
             if parameter.constant {
                 if parameter.mutable || is_variadic {
                     let message = "a `const` parameter is one value known when compiling, so it takes no `mut` or `...`";
-                    return self.error(diagnostics::INVALID_DECLARATION, message, span);
+                    self.error(diagnostics::INVALID_DECLARATION, message, span);
+                    return Signature::Invalid;
                 }
                 copy_place += 1;
                 if tree.is_type_parameter(parameter) {
@@ -283,17 +307,20 @@ impl Checker<'_, '_> {
                 let named = self.tables.types.parameters_named(ty, definition, count);
                 if named[copy_place - 1..].contains(&true) {
                     let message = "a `const` value's type names only the type parameters before it";
-                    return self.error(diagnostics::INVALID_DECLARATION, message, span);
+                    self.error(diagnostics::INVALID_DECLARATION, message, span);
+                    return Signature::Invalid;
                 }
                 continue;
             }
             if is_variadic && !kind.takes_variadic {
                 let message = format!("{} cannot have a `...` parameter", kind.name);
-                return self.error(diagnostics::INVALID_DECLARATION, message, span);
+                self.error(diagnostics::INVALID_DECLARATION, message, span);
+                return Signature::Invalid;
             }
             if is_variadic && position + 1 != signature.parameters.len() {
                 let message = "a `...` parameter must be the last one";
-                return self.error(diagnostics::INVALID_DECLARATION, message, span);
+                self.error(diagnostics::INVALID_DECLARATION, message, span);
+                return Signature::Invalid;
             }
             if tree.is_self(parameter) {
                 let message = match (position, has_owner) {
@@ -304,7 +331,8 @@ impl Checker<'_, '_> {
                     _ => Some("`self` must be the first parameter"),
                 };
                 if let Some(message) = message {
-                    return self.error(diagnostics::INVALID_DECLARATION, message, span);
+                    self.error(diagnostics::INVALID_DECLARATION, message, span);
+                    return Signature::Invalid;
                 }
             }
             variadic |= is_variadic;
@@ -324,7 +352,7 @@ impl Checker<'_, '_> {
                 self.resolve_signature_type(result, kind.c_types)
             });
         let Some(origins) = self.result_origins(&signature, &parameters, result, kind) else {
-            return semantic_types::TypeId::INVALID;
+            return Signature::Invalid;
         };
         let constraints_hold = !check_constraints
             || signature.constraints.is_empty()
@@ -336,16 +364,12 @@ impl Checker<'_, '_> {
             variadic,
         });
         if constraints_hold {
-            return ty;
+            Signature::Checked(ty)
+        } else if kind.has_body {
+            Signature::FailedConstraint(ty)
+        } else {
+            Signature::Invalid
         }
-        if kind.has_body && !self.in_copy() {
-            let definition = self.current_declaration();
-            let found = &mut self.tables.module_checks[definition.module.index()].found;
-            found
-                .failed_constraint_signatures
-                .insert(definition.index, ty);
-        }
-        semantic_types::TypeId::INVALID
     }
 
     /// The positions of the parameters a `result` of `signature` holding
@@ -532,7 +556,6 @@ impl Checker<'_, '_> {
 mod tests {
     use ids::DefId;
     use model::semantic_types;
-    use tree::ast;
 
     use crate::testing;
 
@@ -540,7 +563,6 @@ mod tests {
     /// text, and the diagnostics.
     fn declared_types(text: &str) -> (Vec<String>, Vec<testing::Reported>) {
         let (found, types, reported) = testing::with_checker(text, |checker, main| {
-            let tree = &checker.modules[main.index()].ast;
             let declarations = &checker.modules[main.index()].declarations;
             let found: Vec<semantic_types::TypeId> = (declarations.in_order())
                 .map(|(slot, entry)| {
@@ -549,12 +571,7 @@ mod tests {
                         index: slot,
                     };
                     // As a compile asks, so a use does not report it again.
-                    let written = tree.decls[entry.declaration];
-                    let name_span = written.name().span;
-                    match written {
-                        ast::Decl::Function(_) => checker.function_type(definition, name_span),
-                        _ => checker.declared_type(definition, name_span),
-                    }
+                    checker.declared_type(definition, entry.name.span)
                 })
                 .collect();
             found

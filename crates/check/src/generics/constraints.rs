@@ -27,8 +27,7 @@ impl Checker<'_, '_> {
         signature: ast::Signature,
         parameters: &[semantic_types::TypeId],
     ) -> bool {
-        let frame = (self.tables.stack.last()).expect("a declaration is being checked");
-        let (arguments, copy) = (frame.arguments, frame.copy());
+        let copy = self.current_copy();
         let known = !self.in_own_check();
         let module = copy.definition.module.index();
         let tree = &self.module().ast;
@@ -48,7 +47,7 @@ impl Checker<'_, '_> {
             tail: None,
         };
         let scope = builder.body.add(block, span);
-        builder.declare_parameters(signature, arguments, parameters, scope);
+        builder.declare_parameters(signature, copy.arguments, parameters, scope);
         let mut holds = true;
         let mut false_ones = Vec::new();
         for constraint in constraints {

@@ -1494,6 +1494,51 @@ fn a_function_moved_to_another_type_checks_its_importers() {
 }
 
 #[test]
+fn reused_failures_keep_the_signature_private_to_its_body() {
+    let original = "const K = MissingValue;
+fn Read(n: i32) -> i32 where n: MissingBound { return K; }
+fn main() { let b: bool = Read(1); }";
+    let caller = original.replace("Read(1)", "Read(2); let v = K");
+    let repaired = caller.replace("MissingValue", "true");
+    let missing = ["unknown name `MissingValue`", "unknown name `MissingBound`"];
+    let mut previous = Results::reusable();
+    for (source, errors) in [
+        (original, missing),
+        (&caller, missing),
+        (
+            &repaired,
+            [
+                "unknown name `MissingBound`",
+                "mismatched types: expected `i32`, found `bool`",
+            ],
+        ),
+    ] {
+        let program = load(&[("app:main", source)]);
+        (previous, _) = checked_modules(&program, previous);
+        // Reporting merges duplicates. A failed constant must be checked only once.
+        assert_eq!(
+            previous.checks(program.entry.unwrap()).findings.len(),
+            errors.len()
+        );
+        assert_eq!(messages(&program, &previous), errors);
+    }
+}
+
+#[test]
+fn a_failed_constraint_cannot_give_an_external_function_a_body() {
+    let found = diagnostics(&[(
+        "app:main",
+        "#[extern(\"read\")]
+         fn Read(n: i32) -> i32 where n: Missing { return true; }
+         fn main() {}",
+    )]);
+    assert_eq!(
+        found,
+        expected(&[("T0002", "unknown name `Missing`", "Missing")])
+    );
+}
+
+#[test]
 fn a_struct_edit_rechecks_a_body_with_a_failed_constraint() {
     let text = "struct Point { x: i32 }
 fn Read(point: Point) -> i32 where point: Missing { return point.x; }

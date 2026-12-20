@@ -278,19 +278,21 @@ Floats (`f32`, `f64`) follow the same idea:
 ## Scheduling per declaration
 
 ```
-declared_type(d)  the type written after the name of type declaration or
-                  alias d
-function_type(d)  the function type of function or method d
+declared_type(d)  the type of a type declaration, alias, function or method
 constant(d)       the type and value of module constant d (without a written
                   type, its type is its value's)
 body(d)           THIR of function d (needs the function types it calls)
 mir(d)            MIR of function d (needs body(d)); also asked for by a call run at compile time
 ```
 
-- Module-scope declarations (`DefId`) are checked on demand, one table per
-  language category: declared types, function types, constants. A body's own
-  names (`Symbol::Local`: a variable or a `const`) are checked in place with
-  the body, never asked for. Naming a type declaration checks nothing
+- Each module has one stable result slot per declaration (`DefId`).
+  `Checker::check_once` fills an empty slot on the first request.
+  A failed constant occupies its slot. When a function's `where` fails,
+  only its own body can use the recovered signature. Calls remain invalid
+  and the body cannot be lowered. A module function's signature and body
+  can be reused independently.
+- The checker resolves local names in the body that declares them.
+  Naming a type declaration checks nothing
   (`Type::Named`); a value's type is complete: a struct value has its
   declaration's type, `Type::Struct { definition, fields }`, and a struct
   that holds another by value asks for that one's type, so a struct that
@@ -302,19 +304,16 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   going through a pointer to one is invalid. A walk over types must not
   follow pointers without remembering what it met: a struct can reach itself.
   Lowering and LLVM read all of it from `Types`.
-- Each declaration's result is written once and never changed. The checker holds
-  a table of them per module, indexed by the declaration's place among its
-  top-level declarations (`DefId`), so a body edit does not move it.
-- A declaration asked for while its check is running is a cycle (`const A = B; const B = A;`)
-  and is reported once (T0013), at the declaration asked for again, with a place
-  at each use on the path (the checker keeps a stack of the declarations being
-  checked and where each was named); the other declarations of the cycle become
-  silently invalid.
-- `check::Tables` holds the tables; a `check::Checker`, a short view over
-  them, checks each declaration once (`check_once`). The `compile` crate
-  runs a compile: its session owns the tables, walks the modules, reuses
-  unchanged ones and lowers each body. `Tables::new` collects the scopes of
-  all modules before any is checked.
+- The stack holds active checks. Each frame identifies the source being
+  read and the result that owns its diagnostics and dependencies. For
+  example, reading a callee's signature at a call can belong to the caller.
+  Asking for an unfinished declaration again (`const A = B; const B = A;`)
+  reports one cycle (T0013) under the first frame in that cycle, with a
+  label at each use.
+- The project loader collects declarations and module names.
+  `compile::run` creates `check::Tables` and borrows them through a
+  `check::Checker` for each request. The driver walks the modules,
+  reuses unchanged results and lowers checked bodies.
   Programs with a missing module or an import cycle are not checked. One
   with a syntax hole is checked, for an editor's facts, but what the check
   finds is reported only once the hole is filled (`compile::reported`).
@@ -336,7 +335,9 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   settles complete loan groups before the interpreter reads their MIR.
   Rejected bodies have no executable MIR. Their saved calls still matter
   for invalidation. Calling a function still being checked during evaluation
-  is a cycle (T0013). A call on an untaken branch does not trigger it.
+  is a cycle (T0013). The interpreter skips untaken branches. Checking a
+  callee before evaluation can still report a cycle on an untaken branch
+  in some declaration orders.
 
 ## Reuse between compiles and the language server
 

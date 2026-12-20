@@ -237,7 +237,7 @@ fn library_call(
     let prelude = checker.prelude(module).unwrap_or(module);
     let declared = match checker.name_in(prelude, scope::Owner::Module, name) {
         Some(thir::Symbol::Function(definition)) => {
-            Some((definition, checker.function_type(definition, span)))
+            Some((definition, checker.declared_type(definition, span)))
         }
         _ => None,
     };

@@ -1,7 +1,6 @@
-//! The declarations being checked, innermost last (`Checker::stack`): the
-//! module being checked, whose tree alone may be read, whether a copy is
-//! being checked, and the cycle a declaration closes by asking for one
-//! still being checked.
+//! Active checks. Each frame identifies both the result being built and
+//! the source being read. A call can read another module's signature while
+//! keeping its findings and dependencies with the caller.
 
 use diagnostics::Diagnostic;
 use ids::ConstArguments;
@@ -13,20 +12,62 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
+use crate::Checking;
 use crate::Finding;
-use crate::Frame;
+use crate::Tables;
 
-impl Frame {
-    /// The declaration, or copy of one, it is.
-    pub(crate) fn copy(&self) -> DeclarationCopy {
-        DeclarationCopy {
-            definition: self.definition,
-            arguments: self.arguments,
-        }
+pub(crate) struct Frame {
+    /// The stable key that owns findings and dependencies.
+    pub(crate) result: Checking,
+    /// The text and substitutions in use, including a generic's own parameters.
+    pub(crate) source: DeclarationCopy,
+    pub(crate) used_at: Span,
+    /// A signature read at a call is labeled at the caller's use site.
+    pub(crate) caller: Option<DefId>,
+}
+
+impl Tables {
+    pub(crate) fn building(&self) -> Option<Checking> {
+        self.stack.last().map(|frame| frame.result)
+    }
+
+    /// Between requests a new copy belongs to the module being compiled.
+    pub(crate) fn checking(&self) -> ModuleId {
+        self.building()
+            .map_or(self.compiling, |result| result.definition().module)
+    }
+
+    /// A constant that calls an active function would depend on itself.
+    pub fn is_checking(&self, copy: DeclarationCopy) -> bool {
+        self.stack.iter().any(|frame| frame.source == copy)
     }
 }
 
 impl<'p> Checker<'_, 'p> {
+    /// Start one result. Reading a signature at a call uses `in_frame`
+    /// directly because that work still belongs to the caller.
+    pub(crate) fn in_result<T>(
+        &mut self,
+        result: Checking,
+        used_at: Span,
+        check: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.tables.begin_reads(result);
+        let mut source = result.copy();
+        if source.arguments == ConstArguments::NONE {
+            source.arguments = self.own_arguments(source.definition);
+        }
+        self.in_frame(
+            Frame {
+                result,
+                source,
+                used_at,
+                caller: None,
+            },
+            check,
+        )
+    }
+
     /// What `check` finds with `frame` on top of the stack.
     pub(crate) fn in_frame<T>(&mut self, frame: Frame, check: impl FnOnce(&mut Self) -> T) -> T {
         self.tables.stack.push(frame);
@@ -35,23 +76,24 @@ impl<'p> Checker<'_, 'p> {
         result
     }
 
-    /// Whether the declaration being checked is a copy (`copy_type`). A
-    /// declaration's own check (`own_arguments`) is none.
-    pub(crate) fn in_copy(&self) -> bool {
-        let frame = self
-            .tables
+    pub(crate) fn current_copy(&self) -> DeclarationCopy {
+        self.tables
             .stack
             .last()
-            .expect("a declaration is being checked");
-        self.tables.copies.contains_key(&frame.copy())
+            .expect("a declaration is being checked")
+            .source
+    }
+
+    /// Whether the declaration being checked is a copy (`copy_type`).
+    pub(crate) fn in_copy(&self) -> bool {
+        self.tables.copies.contains_key(&self.current_copy())
     }
 
     /// Whether the declaration being checked is a generic declaration's own
     /// check (`own_arguments`): neither a copy nor a declaration without
     /// type or `const` parameters.
     pub(crate) fn in_own_check(&self) -> bool {
-        let frame = (self.tables.stack.last()).expect("a declaration is being checked");
-        frame.arguments != ConstArguments::NONE && !self.in_copy()
+        self.current_copy().arguments != ConstArguments::NONE && !self.in_copy()
     }
 
     /// Reports the cycle that the declaration checked last closes by asking,
@@ -60,11 +102,11 @@ impl<'p> Checker<'_, 'p> {
     pub(crate) fn report_cycle(&mut self, start: usize, closing: Span) {
         let modules = self.modules;
         let cycle = &self.tables.stack[start..];
-        let first = cycle[0].definition;
+        let first = cycle[0].source.definition;
         let (first_name, _) = model::program::declared_name(modules, first);
         let kind = |definition| &model::program::entry(modules, definition).kind;
-        let only_aliases =
-            (cycle.iter()).all(|asker| matches!(kind(asker.definition), entries::EntryKind::Alias));
+        let only_aliases = (cycle.iter())
+            .all(|asker| matches!(kind(asker.source.definition), entries::EntryKind::Alias));
         let what = match kind(first) {
             entries::EntryKind::Alias if only_aliases => "is an alias of itself",
             entries::EntryKind::Constant | entries::EntryKind::Function(_) => "depends on itself",
@@ -86,10 +128,10 @@ impl<'p> Checker<'_, 'p> {
         // Each declaration of the cycle asks for the next, the last for the
         // first again.
         let asked = (cycle[1..].iter())
-            .map(|asked| (asked.definition, asked.used_at))
+            .map(|asked| (asked.source.definition, asked.used_at))
             .chain([(first, closing)]);
         for (step, (asker, (asked, span))) in cycle.iter().zip(asked).enumerate() {
-            let asker = asker.definition;
+            let asker = asker.source.definition;
             let verb = match kind(asker) {
                 entries::EntryKind::Alias => "is an alias of",
                 entries::EntryKind::Constant | entries::EntryKind::Function(_) => "uses",
@@ -116,12 +158,8 @@ impl<'p> Checker<'_, 'p> {
                 && (earlier.labels.iter().zip(labels).rev().skip(1))
                     .all(|(a, b)| a.at.span == b.at.span && a.at.owner == b.at.owner)
         };
-        // A cycle is its first declaration's: the result its first frame is
-        // checked in, which a copy's use labels when gathered.
-        let by = (self.tables.building.iter().rev())
-            .find(|&&(depth, _)| depth <= start)
-            .map(|&(_, result)| result)
-            .expect("a cycle is found while a result is built");
+        // The first frame owns the cycle, even if it was reading a callee.
+        let by = cycle[0].result;
         let module = self.tables.result_module(by).index();
         let found = &mut self.tables.module_checks[module].findings;
         if !found.iter().any(same_path) {
@@ -135,8 +173,7 @@ impl<'p> Checker<'_, 'p> {
     /// declaration moves with it when lines are added above it
     /// (docs/reuse-per-declaration.md, 3.1).
     pub(crate) fn current_declaration(&self) -> DefId {
-        let frame = self.tables.stack.last();
-        frame.expect("a declaration is being checked").definition
+        self.current_copy().definition
     }
 
     /// The module being checked: the innermost declaration's.

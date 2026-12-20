@@ -341,7 +341,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Option<(Callee, semantic_types::TypeId)> {
         match symbol {
             Some(thir::Symbol::Function(definition)) => {
-                let ty = self.checker.function_type(definition, span);
+                let ty = self.checker.declared_type(definition, span);
                 let function = DeclarationCopy {
                     definition,
                     arguments: ConstArguments::NONE,

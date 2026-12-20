@@ -10,226 +10,142 @@ use ids::ModuleId;
 use model::editor_facts::FactKind;
 use model::entries;
 use model::semantic_types;
+use model::semantic_types::Constant;
+use model::semantic_types::TypeId;
 use model::thir::Symbol;
-use rustc_hash::FxHashMap;
 use source::Span;
 
 use crate::Checker;
 use crate::Checking;
-use crate::Context;
-use crate::Frame;
-use crate::State;
+use crate::ModuleChecks;
+use crate::functions::Signature;
 
-/// What the check of each top-level declaration of a module found, by its
-/// slot (`Checker::check_once`). A list holds a slot for each; a slot whose
-/// declaration's kind it does not hold stays `NotStarted`.
-pub(crate) struct Found {
-    /// Each type declaration, alias and function: the type it declares
-    /// (`check_type_declaration`), or the function's type (`check_function`).
-    declared_types: Vec<State<semantic_types::TypeId>>,
-    /// When a constraint fails, keep the function's real type only for
-    /// checking its own body. Callers still get `INVALID` from `declared_types`.
-    pub(crate) failed_constraint_signatures: FxHashMap<u32, semantic_types::TypeId>,
-    /// Each module constant: its type and value, `None` when it had an error
-    /// (`check_constant`).
-    constants: Vec<State<Option<semantic_types::Constant>>>,
+/// One checked result per occupied declaration slot. A failed constant is
+/// still a completed check. An empty slot has no result yet.
+#[derive(Clone)]
+pub(crate) enum Declaration {
+    Type(TypeId),
+    Function(Signature),
+    Constant(Option<Constant>),
 }
 
-impl Found {
-    /// Nothing found yet of a module of `declarations` slots.
-    pub(crate) fn new(declarations: usize) -> Found {
-        Found {
-            declared_types: vec![State::NotStarted; declarations],
-            failed_constraint_signatures: FxHashMap::default(),
-            constants: vec![State::NotStarted; declarations],
-        }
-    }
-
-    /// Takes the type or constant `previous` found in `index`, for a result
-    /// a later compile reuses (`Checker::reuse_result`).
-    pub(crate) fn reuse_slot(&mut self, previous: &Found, index: u32) {
-        if let Some(&ty) = previous.failed_constraint_signatures.get(&index) {
-            self.failed_constraint_signatures.insert(index, ty);
-        }
-        let index = index as usize;
-        self.declared_types[index] = previous.declared_types[index].clone();
-        self.constants[index] = previous.constants[index].clone();
-    }
-
-    fn checked_type(&self, index: u32) -> Option<semantic_types::TypeId> {
-        match self.declared_types[index as usize] {
-            State::Done(ty) => Some(ty),
-            State::NotStarted => None,
+impl Declaration {
+    /// What a use can see. A failed constraint never exposes the signature
+    /// kept for checking the function's own body.
+    fn declared_type(&self) -> Option<TypeId> {
+        match self {
+            Declaration::Type(ty) => Some(*ty),
+            Declaration::Function(signature) => Some(signature.call_type()),
+            Declaration::Constant(_) => None,
         }
     }
 }
 
-/// A result of a declaration's check, which may name a type
-/// (`Checker::check_once`).
-trait NamesType {
-    fn named_type(&self) -> Option<semantic_types::TypeId>;
-}
-
-impl NamesType for semantic_types::TypeId {
-    fn named_type(&self) -> Option<semantic_types::TypeId> {
-        Some(*self)
-    }
-}
-
-impl NamesType for Option<semantic_types::Constant> {
-    // A constant's value names no type; its type does.
-    fn named_type(&self) -> Option<semantic_types::TypeId> {
-        self.as_ref().map(|constant| constant.ty)
-    }
-}
-
-impl crate::ModuleChecks {
-    /// A declaration's checked type, in the type table its compile kept.
-    pub fn declaration_type(&self, index: u32) -> Option<semantic_types::TypeId> {
-        self.found.checked_type(index)
+impl ModuleChecks {
+    /// The type or signature already checked at this slot.
+    pub fn declaration_type(&self, index: u32) -> Option<TypeId> {
+        self.declarations[index as usize].as_ref()?.declared_type()
     }
 }
 
 impl Checker<'_, '_> {
-    /// The type the type declaration or alias `definition` declares
-    /// (`check_type_declaration`), named at `used_at`.
-    pub fn declared_type(&mut self, definition: DefId, used_at: Span) -> semantic_types::TypeId {
-        self.check_once(
-            definition,
-            used_at,
-            |found| &mut found.declared_types,
-            semantic_types::TypeId::INVALID,
-            Checker::check_type_declaration,
-        )
-    }
-
-    /// The type of the function or method `definition` (`check_function`),
-    /// named at `used_at`.
-    pub fn function_type(&mut self, definition: DefId, used_at: Span) -> semantic_types::TypeId {
-        self.check_once(
-            definition,
-            used_at,
-            |found| &mut found.declared_types,
-            semantic_types::TypeId::INVALID,
-            |checker, definition| checker.check_function(definition, true),
-        )
-    }
-
-    /// The type and value of the constant `definition`, named at `used_at`;
-    /// `None` when it had an error (`check_constant`).
-    pub fn constant(
-        &mut self,
-        definition: DefId,
-        used_at: Span,
-    ) -> Option<semantic_types::Constant> {
-        self.check_once(
-            definition,
-            used_at,
-            |found| &mut found.constants,
-            None,
-            Checker::check_constant,
-        )
-    }
-
-    /// The type the check of `definition` found; `None` before its check,
-    /// or for a declaration of none.
-    pub(crate) fn checked_type(&self, definition: DefId) -> Option<semantic_types::TypeId> {
-        self.tables.module_checks[definition.module.index()]
-            .found
-            .checked_type(definition.index)
-    }
-
-    /// The constant `definition`, once checked without an error.
-    pub(crate) fn checked_constant(&self, definition: DefId) -> Option<&semantic_types::Constant> {
-        let found = &self.tables.module_checks[definition.module.index()].found;
-        match &found.constants[definition.index as usize] {
-            State::Done(constant) => constant.as_ref(),
-            State::NotStarted => None,
+    /// Recheck a declaration by slot. A previous load may have kept a
+    /// result for a declaration that has since been removed.
+    pub fn check_declaration(&mut self, definition: DefId) {
+        let module = &self.modules[definition.module.index()];
+        if let Some(entry) = module.declarations.get(definition.index) {
+            self.check_once(definition, entry.name.span);
         }
     }
 
-    /// The result of `definition`, named at `used_at`, in `results`: the
-    /// one already found, `on_cycle` when it is asked for while its check
-    /// runs (a cycle, reported), or else what `check` finds as the
-    /// declaration's own result (`Checking::Declaration`), kept for the next
-    /// ask, after its attributes are checked. The result that asks reads
-    /// what the result's type reaches.
-    fn check_once<T: Clone + NamesType>(
-        &mut self,
-        definition: DefId,
-        used_at: Span,
-        results: for<'m> fn(&'m mut Found) -> &'m mut Vec<State<T>>,
-        on_cycle: T,
-        check: fn(&mut Self, DefId) -> T,
-    ) -> T {
+    /// The type declared by a type, alias, function or method.
+    pub fn declared_type(&mut self, definition: DefId, used_at: Span) -> TypeId {
+        self.check_once(definition, used_at)
+            .and_then(Declaration::declared_type)
+            .unwrap_or(TypeId::INVALID)
+    }
+
+    /// The value of a module constant, absent after a reported error.
+    pub fn constant(&mut self, definition: DefId, used_at: Span) -> Option<Constant> {
+        let Declaration::Constant(value) = self.check_once(definition, used_at)? else {
+            unreachable!("a constant name resolves to a constant declaration")
+        };
+        value.clone()
+    }
+
+    /// Both cached and new results belong to the declaration. The asking
+    /// result reads the declaration and everything its type reaches.
+    fn check_once(&mut self, definition: DefId, used_at: Span) -> Option<&Declaration> {
         let own = DeclarationCopy {
             definition,
             arguments: ConstArguments::NONE,
         };
-        self.read_declaration(own);
+        self.tables.read_copy(own);
         let (module, index) = (definition.module.index(), definition.index as usize);
-        if let State::Done(result) = &results(&mut self.tables.module_checks[module].found)[index] {
-            let result = result.clone();
-            self.read_types(result.named_type());
-            return result;
+        if self.tables.module_checks[module].declarations[index].is_none() {
+            if let Some(start) = self
+                .tables
+                .stack
+                .iter()
+                .position(|frame| frame.source.definition == definition)
+            {
+                self.report_cycle(start, used_at);
+                return None;
+            }
+            // Declarations such as a long chain of constants can nest deeply.
+            let checked = source::grow_stack(|| {
+                self.in_result(Checking::Declaration(own), used_at, Self::check_slot)
+            });
+            self.tables.module_checks[module].declarations[index] = Some(checked);
         }
-        let mut frames = self.tables.stack.iter();
-        if let Some(start) = frames.position(|frame| frame.definition == definition) {
-            self.report_cycle(start, used_at);
-            return on_cycle;
-        }
-        self.tables.begin_result(Checking::Declaration(own));
-        let arguments = self.own_arguments(definition);
-        let frame = Frame {
+        let result = self.tables.module_checks[module].declarations[index].as_ref();
+        let ty = match result? {
+            Declaration::Constant(value) => value.as_ref().map(|constant| constant.ty),
+            other => other.declared_type(),
+        };
+        self.read_types(ty);
+        self.tables.module_checks[module].declarations[index].as_ref()
+    }
+
+    fn check_slot(&mut self) -> Declaration {
+        let DeclarationCopy {
             definition,
             arguments,
-            used_at,
-            context: Context::Declaration,
-        };
+        } = self.current_copy();
         // A type parameter's name where it is declared means what its uses
         // do (`resolve_global`).
-        let parameters = model::program::entry(self.modules, definition)
-            .copy_parameters
-            .iter()
-            .copied();
-        let given = parameters.zip(self.tables.types.arguments(arguments));
-        let type_parameters: Vec<(Span, semantic_types::TypeId)> = given
-            .filter_map(|(declared, given)| match (declared, given) {
-                (Some(declared), &semantic_types::ConstArgument::Type(ty)) => Some((declared, ty)),
-                _ => None,
-            })
-            .collect();
-        // A long chain of declarations, each asking for the next, is a deep
-        // recursion here.
-        let result = source::grow_stack(|| {
-            self.in_frame(frame, |checker| {
-                for (declared, ty) in type_parameters {
-                    let symbol = Symbol::TypeArgument { ty, declared };
-                    checker.record(declared, FactKind::Name(symbol));
-                }
-                checker.check_attributes(definition);
-                check(checker, definition)
-            })
-        });
-        self.tables.end_result();
-        let checks = &mut self.tables.module_checks[module];
-        results(&mut checks.found)[index] = State::Done(result.clone());
-        self.read_types(result.named_type());
-        result
+        let entry = model::program::entry(self.modules, definition);
+        for (place, &declared) in entry.copy_parameters.iter().enumerate() {
+            if let Some(declared) = declared
+                && let semantic_types::ConstArgument::Type(ty) =
+                    self.tables.types.arguments(arguments)[place]
+            {
+                let symbol = Symbol::TypeArgument { ty, declared };
+                self.record(declared, FactKind::Name(symbol));
+            }
+        }
+        self.check_attributes(definition);
+        match entry.kind {
+            entries::EntryKind::Constant => Declaration::Constant(self.check_constant(definition)),
+            entries::EntryKind::Function(_) => {
+                Declaration::Function(self.check_function(definition, true))
+            }
+            _ => Declaration::Type(self.check_type_declaration(definition)),
+        }
     }
 
     /// Records that the result being built read the declaration of each
     /// declared type that `ty` reaches: in its parts, its fields and its
     /// signatures, through pointers too. A change to any of them checks the
     /// result again.
-    pub(crate) fn read_types(&mut self, ty: Option<semantic_types::TypeId>) {
+    pub(crate) fn read_types(&mut self, ty: Option<TypeId>) {
         let Some(by) = self.tables.building() else {
             return;
         };
         if !self.tables.records_reads {
             return;
         }
-        let mut pending: Vec<semantic_types::TypeId> = ty.into_iter().collect();
+        let mut pending: Vec<TypeId> = ty.into_iter().collect();
         while let Some(ty) = pending.pop() {
             let module = self.tables.result_module(by).index();
             let work = &mut self.tables.work[module];

@@ -170,7 +170,7 @@ impl Checker<'_, '_> {
             definition: function,
             arguments,
         };
-        let own = self.function_type(function, span);
+        let own = self.declared_type(function, span);
         let ty = self.function_type_given(copy, own, span, defer_copies);
         (!self.tables.types.signature_failed(ty)).then_some((copy, ty))
     }
@@ -238,7 +238,7 @@ mod tests {
                         arguments: ConstArguments::NONE,
                     };
                     let mut body = Body::default();
-                    let signature = checker.function_type(definition, span);
+                    let signature = checker.declared_type(definition, span);
                     assert!(checker.check_body(copy, signature, span, &mut body));
                     assert!(!body.has_errors);
                     let tables: Vec<_> = body

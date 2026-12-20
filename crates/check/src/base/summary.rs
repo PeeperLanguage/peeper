@@ -15,7 +15,6 @@ use ids::DeclarationCopy;
 use ids::DefId;
 use ids::ModuleId;
 use model::editor_facts::Fact;
-use model::entries;
 use model::program::Module;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
@@ -35,6 +34,7 @@ use crate::ModuleResolution;
 use crate::OpenParts;
 use crate::Read;
 use crate::Tables;
+use crate::base::found::Declaration;
 use crate::base::scope;
 
 fn resolved_imports(modules: &[Module], module: ModuleId) -> impl Iterator<Item = &str> {
@@ -114,7 +114,6 @@ impl Tables {
         given: DeclarationCopy,
         parts: Box<[Option<TypeId>]>,
     ) {
-        self.end_result();
         let reads = if self.records_reads {
             let work = &mut self.work[self.compiling.index()];
             work.reads
@@ -144,25 +143,12 @@ impl Tables {
         &checked.parts
     }
 
-    /// Starts building `result`: what is read is filed under it from now on,
-    /// afresh, until `end_result`.
-    pub(crate) fn begin_result(&mut self, result: Checking) {
+    /// A fresh result records its own reads until the module finishes.
+    pub(crate) fn begin_reads(&mut self, result: Checking) {
         if self.records_reads {
             let module = self.result_module(result).index();
-            let work = &mut self.work[module];
-            work.reads.insert(result, FxHashSet::default());
+            self.work[module].reads.insert(result, FxHashSet::default());
         }
-        self.building.push((self.stack.len(), result));
-    }
-
-    /// Ends the result begun last.
-    pub(crate) fn end_result(&mut self) {
-        self.building.pop();
-    }
-
-    /// The result being built, if any: the one begun last.
-    pub(crate) fn building(&self) -> Option<Checking> {
-        self.building.last().map(|&(_, result)| result)
     }
 
     /// Whether `result` was checked or reused in this compile.
@@ -405,9 +391,8 @@ impl Checker<'_, '_> {
         let checks = &mut self.tables.module_checks[module];
         match result {
             Checking::Declaration(copy) if copy.arguments == ConstArguments::NONE => {
-                checks
-                    .found
-                    .reuse_slot(&previous.found, copy.definition.index);
+                let index = copy.definition.index as usize;
+                checks.declarations[index] = previous.declarations[index].clone();
                 if let Some(parts) = previous.open_parts.get(&copy.definition.index) {
                     checks
                         .open_parts
@@ -446,21 +431,6 @@ impl Checker<'_, '_> {
         (owners.into_iter())
             .map(|definition| (definition, self.declaration_start(definition)))
             .collect()
-    }
-
-    /// Checks the declaration `definition` by its kind: its type, signature
-    /// or value. A slot whose declaration is gone has none.
-    pub fn check_declaration(&mut self, definition: DefId) {
-        let module = &self.modules[definition.module.index()];
-        let Some(entry) = module.declarations.get(definition.index) else {
-            return;
-        };
-        let used_at = entry.name.span;
-        match entry.kind {
-            entries::EntryKind::Constant => _ = self.constant(definition, used_at),
-            entries::EntryKind::Function(_) => _ = self.function_type(definition, used_at),
-            _ => _ = self.declared_type(definition, used_at),
-        }
     }
 
     /// Where `definition` begins now; 0 for a declaration that is gone.
@@ -592,13 +562,16 @@ impl Checker<'_, '_> {
             file.slice(written).hash(&mut hasher);
         }
         let checked = if copy.arguments == ConstArguments::NONE {
-            if let Some(parts) = self.tables.module_checks[definition.module.index()]
-                .open_parts
-                .get(&definition.index)
-            {
+            let checks = &self.tables.module_checks[definition.module.index()];
+            if let Some(parts) = checks.open_parts.get(&definition.index) {
                 parts.hash(&mut hasher);
             }
-            self.checked_type(definition)
+            if let Some(Declaration::Constant(Some(constant))) =
+                &checks.declarations[definition.index as usize]
+            {
+                constant.hash(&mut hasher);
+            }
+            checks.declaration_type(definition.index)
         } else if let Some(open) = self.tables.open_part_types.get(&copy) {
             // A failed projection must be requested again before a user
             // can reuse its error. Its findings live only for this compile.
@@ -619,10 +592,6 @@ impl Checker<'_, '_> {
                 }
                 self.tables.types.representation(ty).hash(&mut hasher);
             }
-        }
-        if let Some(constant) = self.checked_constant(definition) {
-            constant.ty.hash(&mut hasher);
-            constant.value.hash(&mut hasher);
         }
         hasher.finish()
     }

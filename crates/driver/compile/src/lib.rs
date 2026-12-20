@@ -494,16 +494,13 @@ fn compile_declaration<'p>(
             let name = declared.name.span;
             let settled = tables.is_settled(Checking::Body(function));
             let mut checker = Checker::new(modules, tables, session);
-            let signature = checker.function_type(definition, name);
+            let signature = checker.declared_type(definition, name);
             if !settled {
                 checker.check_body(function, signature, name, thir);
             }
         }
         ast::Decl::Function(_) => session.hand_on(tables, function, thir, use_output),
-        ast::Decl::Const { name, .. } => {
-            _ = Checker::new(modules, tables, session).constant(definition, name.span);
-        }
-        ast::Decl::Type(_) | ast::Decl::Alias(_) => {
+        ast::Decl::Const { .. } | ast::Decl::Type(_) | ast::Decl::Alias(_) => {
             Checker::new(modules, tables, session).check_declaration(definition);
         }
     }

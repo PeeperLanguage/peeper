@@ -45,9 +45,7 @@ impl Checker<'_, '_> {
         captures: &[Id<thir::Variable>],
         temporaries: &[Id<thir::Variable>],
     ) -> Option<constant::Value> {
-        let definition = (self.tables.stack.last())
-            .expect("a compile-time demand belongs to a declaration")
-            .definition;
+        let definition = self.current_declaration();
         let ran = self.evaluator.evaluate(
             self.tables,
             definition,
@@ -94,7 +92,7 @@ impl Checker<'_, '_> {
                 } => (callee, (function, span)),
             };
             // Another copy of a function being checked is no cycle.
-            if let Some(start) = (self.tables.stack.iter()).position(|frame| frame.copy() == callee)
+            if let Some(start) = (self.tables.stack.iter()).position(|frame| frame.source == callee)
             {
                 self.report_cycle(start, span);
                 return;

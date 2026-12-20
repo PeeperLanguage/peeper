@@ -82,7 +82,11 @@ pub(crate) fn declare_interface_type(
         };
         repeated |= !checker.declare_member(definition, index);
         let kind = &functions::FunctionKind::INTERFACE_METHOD;
-        methods.push(checker.signature_type(method.name, method.signature, true, kind, true));
+        methods.push(
+            checker
+                .signature_type(method.name, method.signature, true, kind, true)
+                .call_type(),
+        );
     }
     let types = &checker.tables.types;
     if repeated || methods.iter().any(|&method| types.signature_failed(method)) {

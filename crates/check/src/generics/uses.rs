@@ -13,7 +13,6 @@ use source::Span;
 
 use crate::Checker;
 use crate::Checking;
-use crate::Context;
 use crate::Finding;
 use crate::ModuleChecks;
 
@@ -54,13 +53,13 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn record_use(&mut self, copy: DeclarationCopy, span: Span) {
-        let Some(by) = self.tables.building() else {
+        let Some(frame) = self.tables.stack.last() else {
             return; // settling a check outside any caller
         };
-        let frame = self.tables.stack.last().expect("a use is in a declaration");
-        let (owner, span, call) = match frame.context {
-            Context::Call { caller } => (caller, frame.used_at, Some(frame.definition)),
-            Context::Declaration | Context::Reread => (frame.definition, span, None),
+        let by = frame.result;
+        let (owner, span, call) = match frame.caller {
+            Some(caller) => (caller, frame.used_at, Some(frame.source.definition)),
+            None => (by.definition(), span, None),
         };
         let at = Origin {
             owner: Owner::Declaration(owner),

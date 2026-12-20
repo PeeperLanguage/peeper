@@ -27,7 +27,7 @@ impl Checker<'_, '_> {
         }
         let parameters = &function.parameters[first..];
         if !parameters.is_empty() {
-            let signature = self.function_type(definition, span);
+            let signature = self.declared_type(definition, span);
             if self.tables.types.signature_failed(signature) {
                 return None;
             }

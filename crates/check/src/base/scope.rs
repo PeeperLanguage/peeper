@@ -91,18 +91,14 @@ impl<'p> Checker<'_, 'p> {
 
     /// What `name` stands for at the top level: a type parameter of the
     /// function or struct being checked, `<T>` or `const T: type`, the type
-    /// it is given (`Frame::arguments`; a `const` value is a local of the
+    /// it is given (`current_copy`; a `const` value is a local of the
     /// body); else what it stands for around the declaration
     /// (`resolve_around`).
     pub(crate) fn resolve_global(&mut self, name: &str) -> Option<Symbol> {
-        let frame = self
-            .tables
-            .stack
-            .last()
-            .expect("a declaration is being checked");
-        if frame.arguments != ConstArguments::NONE {
+        let copy = self.current_copy();
+        if copy.arguments != ConstArguments::NONE {
             let file = &self.module().ast.file;
-            let found = (model::program::entry(self.modules, frame.definition)
+            let found = (model::program::entry(self.modules, copy.definition)
                 .copy_parameters
                 .iter())
             .copied()
@@ -110,7 +106,7 @@ impl<'p> Checker<'_, 'p> {
             .find(|(_, parameter)| parameter.is_some_and(|written| file.slice(written) == name));
             if let Some((place, Some(declared))) = found
                 && let semantic_types::ConstArgument::Type(ty) =
-                    self.tables.types.arguments(frame.arguments)[place]
+                    self.tables.types.arguments(copy.arguments)[place]
             {
                 return Some(Symbol::TypeArgument { ty, declared });
             }

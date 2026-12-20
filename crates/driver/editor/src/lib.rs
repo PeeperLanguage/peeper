@@ -631,7 +631,7 @@ impl<'p> Found<'p> {
                             definition,
                             arguments: ConstArguments::NONE,
                         };
-                        let signature = checker.function_type(definition, name);
+                        let signature = checker.declared_type(definition, name);
                         // Without a checked body, no local its names stand
                         // for is declared (`other_facts`).
                         if checker.check_body(function, signature, name, &mut body) {
@@ -641,11 +641,11 @@ impl<'p> Found<'p> {
                         }
                     }
                     ast::Decl::Const { .. } => {
-                        checker.constant(definition, name);
+                        checker.check_declaration(definition);
                         checker.declaration_facts(&mut body)
                     }
                     ast::Decl::Type(_) | ast::Decl::Alias(_) => {
-                        checker.declared_type(definition, name);
+                        checker.check_declaration(definition);
                         checker.other_facts(module)
                     }
                 }

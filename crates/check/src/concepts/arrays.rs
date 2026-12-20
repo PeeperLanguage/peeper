@@ -322,7 +322,7 @@ mod tests {
         let check = |text| {
             let ((), reported) = testing::with_functions(text, |checker, functions| {
                 let (definition, name) = functions[0];
-                checker.function_type(definition, name);
+                checker.declared_type(definition, name);
             });
             reported
         };
