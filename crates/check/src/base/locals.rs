@@ -126,19 +126,26 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         check: impl FnOnce(&mut Self) -> thir::Expr,
     ) -> thir::Expr {
-        let module = self.checker.current_module().index();
+        let by = self
+            .checker
+            .tables
+            .building()
+            .expect("a constant is checked in a result");
+        let module = self.checker.tables.result_module(by).index();
         let reported = self.checker.tables.module_checks[module].findings.len();
 
+        // A failed binding inside this initializer blocks it. An earlier
+        // sibling's failure belongs to the enclosing body alone.
+        let outer_errors = std::mem::take(&mut self.body.has_errors);
         let outer = std::mem::replace(&mut self.in_constant, true);
         self.leave_targets.push(builder::LeaveTarget::ConstantValue);
         let checked = check(self);
         self.leave_targets.pop();
         self.in_constant = outer;
-        let by = self.checker.tables.building();
-        if self.checker.tables.module_checks[module].findings[reported..]
-            .iter()
-            .any(|finding| Some(finding.by) == by && finding.diagnostic.is_error())
-        {
+        let failed = self.body.has_errors
+            || self.checker.tables.module_checks[module].reported_error(by, reported);
+        self.body.has_errors |= outer_errors;
+        if failed {
             return thir::Expr::INVALID;
         }
         checked

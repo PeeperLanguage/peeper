@@ -664,6 +664,102 @@ fn a_function_whose_path_checks_fail_gives_no_mir() {
     assert_eq!(lowered, [false, true]); // `broken` has none, `main` has one
 }
 
+#[test]
+fn a_skipped_call_keeps_the_callers_own_errors_after_edits() {
+    let text = include_str!("../../../../test_programs/constants/negative_skipped_call.peep");
+    let (caller, broken) = text.split_at(text.find("fn Broken").unwrap());
+    let moved = format!("{broken}\n{caller}");
+    let fixed = format!("{caller}\nfn Broken() {{}}");
+    let executed = text.replace("if false", "if true");
+    let original = [("app:main", text)];
+    let found = messages_kept_as_fresh(&[
+        &original,
+        &[("app:main", &moved)],
+        &[("app:main", &fixed)],
+        &original,
+        &[("app:main", &executed)],
+        &original,
+    ]);
+    let mismatch = "mismatched types: expected `bool`, found `i32`";
+    assert_eq!(found[0], [STORE_CHANGED, mismatch]);
+    assert_eq!(found[1], [mismatch, STORE_CHANGED]);
+    assert_eq!(found[2], [STORE_CHANGED]);
+    assert_eq!(found[3], found[0]);
+    assert_eq!(found[4], [mismatch]);
+    assert_eq!(found[5], found[0]);
+}
+
+#[test]
+fn a_failed_unused_constant_blocks_its_body_in_either_order() {
+    let broken = "fn Broken() { let b: bool = 1; }";
+    let caller = "fn Caller() -> i32 { const X = { if true { Broken(); } 1 }; return 1; }";
+    for pair in [format!("{broken}\n{caller}"), format!("{caller}\n{broken}")] {
+        let text = format!("{pair}\nconst D = 1 / (Caller() - 1);\nfn main() {{}}");
+        let program = load(&[("app:main", &text)]);
+        let mut bodies = Vec::new();
+        let results = run(
+            &program,
+            x86_64(),
+            Results::reusable(),
+            false,
+            Some(&mut |checked| {
+                let (name, file) =
+                    model::program::declared_name(&program.modules, checked.function.definition);
+                bodies.push((
+                    name.text(file),
+                    checked.thir.unwrap().has_errors,
+                    checked.mir.is_some(),
+                ));
+            }),
+        );
+        bodies.sort();
+        assert_eq!(
+            bodies,
+            [
+                ("Broken", true, false),
+                ("Caller", true, false),
+                ("main", false, true),
+            ]
+        );
+        assert_eq!(
+            messages(&program, &results),
+            ["mismatched types: expected `bool`, found `i32`"]
+        );
+    }
+}
+
+#[test]
+fn an_imported_copy_checks_its_own_errors_before_evaluation_and_lowering() {
+    for statement in ["Hidden();", "const X = 1 / (Hidden() - n);"] {
+        let lib = format!(
+            "unsafe fn Hidden() -> i32 {{ return 1; }}
+             fn F(const n: i32) -> i32 {{ {statement} return n; }}"
+        );
+        let program = load(&[
+            ("app:lib", &lib),
+            ("app:main", "import \"app:lib\";\nfn main() { lib::F(1); }"),
+        ]);
+        let mut copies = Vec::new();
+        let results = run(
+            &program,
+            x86_64(),
+            Results::reusable(),
+            false,
+            Some(&mut |checked| {
+                if checked.function.arguments != ConstArguments::NONE {
+                    assert_eq!(Some(checked.module), program.entry);
+                    copies.push((checked.thir.unwrap().has_errors, checked.mir.is_some()));
+                }
+            }),
+        );
+        assert_eq!(copies, [(true, false)], "{statement}");
+        assert_eq!(
+            messages(&program, &results),
+            ["calling `Hidden` is allowed only in `unsafe` code"]
+        );
+    }
+}
+
 /// A cycle gets one error with a place for each step, however often it
 /// is closed (`A + A` closes it twice); a figure 8 is two cycles.
 #[test]

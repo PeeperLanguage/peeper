@@ -1,0 +1,15 @@
+[T0001]: mismatched types: expected `bool`, found `i32`
+  --> src/main.peep:2:19
+  |
+1 | fn Broken() -> i32 {
+2 |     let b: bool = 1; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+  |                   ^
+
+[T0004]: division by zero
+   --> src/main.peep:13:29
+   |
+12 |     const Good = 2;
+13 |     const Independent = 1 / (Good - 2); //~ error[T0004]: division by zero
+   |                             ^^^^^^^^^^
+
+Compilation failed with 2 error(s)

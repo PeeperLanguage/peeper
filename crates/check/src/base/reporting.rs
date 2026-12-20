@@ -14,7 +14,18 @@ use source::Owner;
 use source::Span;
 
 use crate::Checker;
+use crate::Checking;
 use crate::Finding;
+use crate::ModuleChecks;
+
+impl ModuleChecks {
+    /// Checks started on demand can append their own errors to the same module.
+    pub(crate) fn reported_error(&self, by: Checking, since: usize) -> bool {
+        self.findings[since..]
+            .iter()
+            .any(|finding| finding.by == by && finding.diagnostic.is_error())
+    }
+}
 
 /// Why a call of `callee` with `given` arguments is wrong, when it takes
 /// `fixed` of them, or at least that many when `variadic`.

@@ -184,12 +184,11 @@ impl<'p> Session<'p> {
         );
         let mut checker = Checker::new(modules, tables, self);
         let signature = checker.copy_type(function, used_at);
-        let checked = checker.check_function_body(function, signature, used_at, thir);
-        let Some(mut failed) = checked else {
+        if !checker.check_body(function, signature, used_at, thir) {
             self.loans.unavailable(function);
             self.bodies[module].insert(function, Built::default());
             return None;
-        };
+        }
         let types = &tables.types;
         let mir = lower::lower_function(
             thir,
@@ -223,7 +222,7 @@ impl<'p> Session<'p> {
             }
             None => self.loans.unavailable(function),
         }
-        failed |= Checker::new(modules, tables, self).report_found(function, found);
+        let failed = Checker::new(modules, tables, self).report_found(function, found);
         let built = self.bodies[module].entry(function).or_default();
         if tables.records_reads()
             && let Some(mir) = &mir

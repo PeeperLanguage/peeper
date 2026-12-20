@@ -1,0 +1,19 @@
+[T0037]: `y` is changed while a reference to it is still in use
+  --> src/main.peep:5:5
+  |
+3 |     let mut y = X;
+4 |     let r = &y;
+  |             -- reference made here
+5 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+  |     ^^^^^ changed here
+6 |     return r.*;
+  |            --- reference used later here
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:10:19
+   |
+ 9 | fn Broken() {
+10 |     let b: bool = 1; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                   ^
+
+Compilation failed with 2 error(s)

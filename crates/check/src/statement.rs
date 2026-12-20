@@ -61,11 +61,9 @@ impl Checker<'_, '_> {
             definition,
             arguments,
         } = copy;
-        let module = definition.module.index();
-        let reported = self.tables.module_checks[module].findings.len();
-        let invalid_signature = signature == TypeId::INVALID;
-        let signature = if invalid_signature && arguments == ConstArguments::NONE {
-            let found = &self.tables.module_checks[module].found;
+        let invalid_signature = self.tables.types.signature_failed(signature);
+        let signature = if signature == TypeId::INVALID && arguments == ConstArguments::NONE {
+            let found = &self.tables.module_checks[definition.module.index()].found;
             let Some(&ty) = found.failed_constraint_signatures.get(&definition.index) else {
                 return false;
             };
@@ -84,7 +82,10 @@ impl Checker<'_, '_> {
             ConstArguments::NONE => self.own_arguments(definition),
             copy => copy,
         };
-        self.tables.begin_result(Checking::Body(copy));
+        let by = Checking::Body(copy);
+        let module = self.tables.result_module(by).index();
+        let reported = self.tables.module_checks[module].findings.len();
+        self.tables.begin_result(by);
         // The body works with its signature's types, what they hold too.
         self.tables.read_copy(copy);
         self.read_types(Some(signature));
@@ -147,12 +148,8 @@ impl Checker<'_, '_> {
         // A part of the signature that failed was reported with the signature,
         // and so was what a call of another function with such a signature
         // leaves here: an invalid expression, with nothing reported again.
-        body.has_errors = invalid_signature
-            || parameters.contains(&TypeId::INVALID)
-            || result == TypeId::INVALID
-            || self.tables.module_checks[module].findings[reported..]
-                .iter()
-                .any(|finding| finding.diagnostic.is_error())
+        body.has_errors |= invalid_signature
+            || self.tables.module_checks[module].reported_error(by, reported)
             || (body.exprs.ids()).any(|id| matches!(body.exprs[id].kind, ExprKind::Invalid));
         true
     }
@@ -734,6 +731,8 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 } => self.check_let_statement(mutable, name, ty, value, visible_after(value)),
                 ast::Stmt::Const(declaration) => {
                     let value = self.check_const_statement(declaration);
+                    // An unused constant leaves no expression to reject at lowering.
+                    self.body.has_errors |= value.is_none();
                     let ast::Decl::Const {
                         name,
                         value: written,

@@ -53,9 +53,8 @@ pub struct Body {
     /// folded.
     pub constants: Arena<LocalConstant>,
     pub children: Children,
-    /// Checking it reported an error, or it holds an invalid expression
-    /// whose error another body's check reported: later phases would only
-    /// find what follows from that, so it is not lowered.
+    /// Blocks lowering after a body error, an invalid signature or expression,
+    /// or a failed required constant, even if the error was reported elsewhere.
     pub has_errors: bool,
 }
 

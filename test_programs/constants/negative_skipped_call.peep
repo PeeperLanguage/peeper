@@ -1,0 +1,11 @@
+fn main() -> i32 {
+    const X = { if false { Broken(); } 1 };
+    let mut y = X;
+    let r = &y;
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    return r.*;
+}
+
+fn Broken() {
+    let b: bool = 1; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+}

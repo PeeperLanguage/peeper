@@ -1,6 +1,4 @@
-//! A function's body checked for the session, which lowers and
-//! flow-checks it, and checked expressions run at compile time
-//! (`evaluate_constant`), which the session runs.
+//! Findings from later phases and expressions the session runs at compile time.
 
 use arena::Id;
 use diagnostics::Diagnostic;
@@ -8,7 +6,6 @@ use eval::interpreter;
 use ids::DeclarationCopy;
 use mir::constant;
 use model::entries;
-use model::semantic_types::TypeId;
 use model::thir;
 use source::Span;
 
@@ -17,27 +14,6 @@ use crate::Checking;
 use crate::Finding;
 
 impl Checker<'_, '_> {
-    /// Checks the body of the function `copy`, of the type `signature`
-    /// (`copy_type`), asked for at `used_at`, into `thir`, and reports what
-    /// it finds, under the body's result. Whether it found an error; `None`
-    /// when there is no body or no usable signature.
-    pub fn check_function_body(
-        &mut self,
-        copy: DeclarationCopy,
-        signature: TypeId,
-        used_at: Span,
-        thir: &mut thir::Body,
-    ) -> Option<bool> {
-        let by = Checking::Body(copy);
-        let module = self.tables.result_module(by).index();
-        let reported = self.tables.module_checks[module].findings.len();
-        let checked = self.check_body(copy, signature, used_at, thir);
-        let found = &self.tables.module_checks[module].findings[reported..];
-        let failed =
-            (found.iter()).any(|finding| finding.by == by && finding.diagnostic.is_error());
-        checked.then_some(failed)
-    }
-
     /// Reports `found`, what the phases after checking found in the body
     /// of the function `copy`, under the body's result. Whether one is an
     /// error.

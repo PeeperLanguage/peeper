@@ -142,7 +142,7 @@ in.
 
 **Two results for a function.** Its signature is one result
 (`check_once`, `found.rs:135`), like a type or a constant; its body is
-another (`check_function_body`, then lowering and flow in the session).
+another (`check_body`, then lowering and flow in the session).
 `Tables::checking`, the module whose work is running (`lib.rs:51`),
 becomes the result being built: a declaration, and for a function whether
 its signature or its body. `check_once` already switches it for a

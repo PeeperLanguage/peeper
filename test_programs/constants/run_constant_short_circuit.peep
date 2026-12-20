@@ -10,10 +10,15 @@ fn bad() -> bool {
 const Never = false && bad();
 const Always = true || bad();
 
+fn ExitCode(const fail: bool) -> i32 {
+    const Code = { if fail { bad(); } 3 };
+    return Code;
+}
+
 fn main() -> i32 {
     const Local = false && bad() || Always;
     if Never || !Always || !Local {
         return 1;
     }
-    return 3;
+    return ExitCode(false);
 }
