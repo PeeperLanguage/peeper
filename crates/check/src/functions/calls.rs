@@ -389,23 +389,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         interface: semantic_types::TypeId,
         name: ast::Ident,
     ) -> Option<(Id<thir::Expr>, Callee, semantic_types::TypeId)> {
-        let (semantic_types::Type::Named { definition, .. }
-        | semantic_types::Type::Interface { definition, .. }) =
-            self.checker.tables.types[interface]
-        else {
-            unreachable!("an interface reference refers to an interface")
-        };
-        // Checked first, so the place's type is the interface, not its name.
-        if self.checker.declared_type(definition, name.span) == semantic_types::TypeId::INVALID {
-            return None;
-        }
         let modules = self.checker.modules;
         let text = name.text(&self.checker.module().ast.file);
+        let (definition, methods) = self.checker.interface_methods(interface, name.span)?;
         let names = || {
             model::program::method_names(modules, definition)
                 .expect("an interface declaration has methods")
         };
-        let head = self.checker.type_text(interface);
         let Some(slot) = names().position(|method| method == text) else {
             // Another module's private ones cannot be called from here.
             let elsewhere = definition.module != self.checker.current_module();
@@ -414,21 +404,18 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .map(|(function, _)| function)
                 .filter(|function| !elsewhere || model::program::is_exported(function));
             let meant = scope::nearest(text, names(), functions);
+            let head = self.checker.type_text(interface);
             let message = format!("unknown name `{text}` in interface `{head}`");
             self.checker
                 .report_unknown(diagnostics::UNDEFINED_NAME, name.span, message, meant);
             return None;
         };
+        let signature = methods[slot];
         let member = editor_facts::FactKind::Member {
             owner: definition,
             place: slot as u32,
         };
         self.checker.record(name.span, member);
-        let semantic_types::Type::Interface { methods, .. } = &self.checker.tables.types[interface]
-        else {
-            unreachable!("a checked interface is `Type::Interface`")
-        };
-        let signature = methods[slot];
         let semantic_types::Type::Function { parameters, .. } =
             &self.checker.tables.types[signature]
         else {
@@ -444,6 +431,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.checker.tables.types[parameters[0]],
             semantic_types::Type::InterfaceReference { .. }
         ) {
+            let head = self.checker.type_text(interface);
             let message =
                 format!("`{text}` takes `self` whole, so it cannot be called through `&{head}`");
             self.checker

@@ -1637,6 +1637,21 @@ fn a_returned_copy_layout_edit_reaches_each_caller() {
     assert!(found[2].is_empty(), "{:?}", found[2]);
 }
 
+#[test]
+fn an_edited_generic_interface_is_still_its_own_declaration() {
+    let before = [(
+        "app:main",
+        "iface Holder<T> { fn held(&self) -> T, }\nfn main() {}",
+    )];
+    let after = [(
+        "app:main",
+        "iface Holder<T> { fn renamed(&self) -> T, }\nfn main() {}",
+    )];
+    for errors in messages_kept_as_fresh(&[&before, &after, &before]) {
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+}
+
 /// An open use's field type read from a cache still reads the alias in it.
 #[test]
 #[ignore = "known bug: an open use's cached parts record no reads (step 16.4)"]

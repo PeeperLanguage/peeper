@@ -1,0 +1,35 @@
+// An interface given type arguments is not supported yet: a conversion or
+// a method call reports it where it is written; an owned value's copy
+// reports it at the interface. One only named, as `Unused`'s parameter, is
+// not checked.
+import "negative_generic_interface_types:holders";
+
+iface Getter<T> { //~ error[T0043]: generic interface types are not supported
+    fn get(&self) -> T,
+}
+
+type GetterI32 = Getter<i32>;
+
+struct Count { n: i32 }
+
+fn Count::get(&self) -> i32 {
+    return self.n;
+}
+
+fn Count::held(&self) -> i32 {
+    return self.n;
+}
+
+fn Take<T>(getter: &Getter<T>) -> T {
+    return getter.get(); //~ error[T0043]: generic interface types are not supported
+}
+
+fn Unused(getter: &Getter<bool>) {}
+
+fn main() {
+    let count = Count::{ n = 4 };
+    let borrowed: &Getter<i32> = &count; //~ error[T0043]: generic interface types are not supported
+    let imported: &holders::Holder<i32> = &count; //~ error[T0043]: generic interface types are not supported
+    let owned: GetterI32 = count;
+    println(Take(borrowed));
+}

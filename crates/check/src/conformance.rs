@@ -42,18 +42,8 @@ impl Checker<'_, '_> {
                 "only a reference to a type with members converts to an interface reference"
             )
         };
-        let (semantic_types::Type::Named { definition, .. }
-        | semantic_types::Type::Interface { definition, .. }) = self.tables.types[interface]
-        else {
-            unreachable!("an interface reference refers to an interface")
-        };
-        if self.declared_type(definition, span) == semantic_types::TypeId::INVALID {
-            return None;
-        }
-        let semantic_types::Type::Interface { methods, .. } = &self.tables.types[interface] else {
-            unreachable!("a checked interface is `Type::Interface`")
-        };
-        let signatures = methods.clone();
+        let (definition, methods) = self.interface_methods(interface, span)?;
+        let signatures = methods.to_vec();
         let declared = model::program::method_names(modules, definition)
             .expect("an interface declaration has methods");
         let mut found = Some(Vec::with_capacity(signatures.len()));

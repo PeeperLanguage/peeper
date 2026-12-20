@@ -1,0 +1,31 @@
+[T0043]: generic interface types are not supported
+   --> src/main.peep:7:7
+   |
+ 7 | iface Getter<T> { //~ error[T0043]: generic interface types are not supported
+   |       ^^^^^^
+...
+11 | type GetterI32 = Getter<i32>;
+   |                  ----------- in `Getter<i32>`, the copy made here
+
+[T0043]: generic interface types are not supported
+   --> src/main.peep:24:19
+   |
+23 | fn Take<T>(getter: &Getter<T>) -> T {
+24 |     return getter.get(); //~ error[T0043]: generic interface types are not supported
+   |                   ^^^
+
+[T0043]: generic interface types are not supported
+   --> src/main.peep:31:34
+   |
+30 |     let count = Count::{ n = 4 };
+31 |     let borrowed: &Getter<i32> = &count; //~ error[T0043]: generic interface types are not supported
+   |                                  ^^^^^^
+
+[T0043]: generic interface types are not supported
+   --> src/main.peep:32:43
+   |
+31 |     let borrowed: &Getter<i32> = &count; //~ error[T0043]: generic interface types are not supported
+32 |     let imported: &holders::Holder<i32> = &count; //~ error[T0043]: generic interface types are not supported
+   |                                           ^^^^^^
+
+Compilation failed with 4 error(s)

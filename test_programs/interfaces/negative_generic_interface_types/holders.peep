@@ -1,0 +1,3 @@
+iface Holder<T> {
+    fn held(&self) -> T,
+}
