@@ -316,7 +316,7 @@ impl check::ConstEvaluator for Session<'_> {
         let mut pending: Vec<_> = mir.named_functions().collect();
         let mut skipped_calls = Vec::new();
         while let Some(next) = pending.pop() {
-            if tables.grew_too_deep(next) {
+            if tables.blocked_by_limit(next) {
                 return Ok(None); // reported
             }
             if !reached.insert(next) {

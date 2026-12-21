@@ -59,14 +59,13 @@ pub struct Tables {
     /// this compile made or reused: one for the program, made by the first
     /// module that uses it (docs/reuse-per-declaration.md, 3.3).
     copies: FxHashMap<DeclarationCopy, generics::copies::Copied>,
+    /// Body requests and nesting limits shared by all modules in this compile.
+    expansions: generics::copies::GenericExpansions,
     /// Exact types without a checked `where` or a scheduled body.
     deferred_signatures: FxHashMap<DeclarationCopy, TypeId>,
     /// Open arguments need checked parts only for this compile. Each user
     /// inherits their reads instead of keeping a result for every nesting.
     open_part_types: FxHashMap<DeclarationCopy, OpenParts>,
-    /// No copy grown from these is built any more: each nesting level
-    /// could double the copies.
-    roots_too_deep: FxHashSet<DeclarationCopy>,
     /// What a reusable compile or a cursor query found about each declaration.
     facts: Option<FxHashMap<Checking, Vec<Fact>>>,
     /// Only a cursor query needs locals from a constant or a `where` clause.
@@ -104,8 +103,7 @@ pub trait ConstEvaluator {
     ) -> Result<Option<constant::Value>, interpreter::Failure>;
 }
 
-/// What one module's check works out on its way, by type and by copy, not
-/// kept for the next compile.
+/// Reads collected while checking one module.
 #[derive(Default)]
 struct TableWork {
     /// Each type whose declarations a result has read (`read_types`), so
@@ -114,9 +112,6 @@ struct TableWork {
     /// What each result checked in the module read; fingerprinted when the
     /// module finishes, everything read being settled then.
     reads: FxHashMap<Checking, FxHashSet<Read>>,
-    /// The copies the module made whose bodies are not built yet, in the
-    /// order made: the module that makes a copy builds it.
-    copies_to_build: Vec<DeclarationCopy>,
 }
 
 struct OpenParts {
@@ -241,9 +236,9 @@ impl Tables {
             compiling: ModuleId::from_index(0),
             records_reads: reusable,
             copies: FxHashMap::default(),
+            expansions: generics::copies::GenericExpansions::default(),
             deferred_signatures: FxHashMap::default(),
             open_part_types: FxHashMap::default(),
-            roots_too_deep: FxHashSet::default(),
             facts: reusable.then(FxHashMap::default),
             cursor: None,
             declaration_body: None,
@@ -288,13 +283,6 @@ impl Tables {
     pub(crate) fn checked_copy_type(&self, copy: DeclarationCopy) -> Option<TypeId> {
         let copied = self.copies.get(&copy)?;
         (self.module_checks[copied.kept_in.index()].copies.get(&copy)).copied()
-    }
-
-    /// What the module of the result being built works out on its way, to
-    /// change.
-    fn current_work_mut(&mut self) -> &mut TableWork {
-        let module = self.checking().index();
-        &mut self.work[module]
     }
 
     /// Whether this compile made or reused `copy`, a copy of a declaration

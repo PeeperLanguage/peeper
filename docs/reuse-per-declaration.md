@@ -23,8 +23,8 @@ generic copies are made once per module that uses them.
   skips its own module (`summary.rs:61`, `:69`), since it is checked again
   whole. Results are kept per module (`ModuleChecks`, `check/src/lib.rs:130`),
   diagnostics included (`Checker::report`, `reporting.rs:82`).
-- **Each module makes its own copies.** `TableWork::copies`
-  (`check/src/lib.rs:104`) and `copies_to_build` are per checking module, so
+- **Each module makes its own copies.** Originally each checking module
+  kept its own copy table and list of pending bodies, so
   `left` and `right` in `test_programs/modules/run_generics_across_modules`
   each build `Wrap<i32>`. A copy's diagnostics carry where to report them
   (`Copied::used_in`, `reported_in`, `generics/copies.rs:41`), and a module's
@@ -213,18 +213,14 @@ A copy is keyed by its `DeclarationCopy`, made once for the program, and
 kept like a declaration: its reads are the generic's text and what its
 arguments' types give. The copy owns its diagnostics. Gathering shows
 each once, labeled at the first live use in program order (target page,
-open question 1). `TableWork::copies`, `copies_to_build` and
-`roots_too_deep` move to the session, once; `Copied::used_in` and
-`reported_in` go, and so does hashing a generic's text into its readers.
+open question 1). The copy table and pending bodies belong to the
+compile. Each copy reads its generic's text directly.
 
 #### Plan for part 3
 
-**Today, per module** (`check/src/generics/copies.rs`). A copy is made the
-first time a module uses it (`copy_type`, `:138`; `function_type_given`,
-`:65`) and kept in that module's `TableWork`: `copies` (each `Copied`:
-its type, its nesting `depth`, `parent` and `root`, `reported_in`,
-`used_by`, `used_at`, `made_for`), `copies_to_build`,
-`deferred_signatures`, `open_part_types` and `roots_too_deep`. Its
+**Original design, per module** (`check/src/generics/copies.rs`). A copy
+is made the first time a module uses it. That module keeps its type,
+nesting, uses, pending bodies and expansion limits in `TableWork`. Its
 check's diagnostics move to the user's module with a label at the use
 (`report_from_copy`, `:380`), and a repeat in that module is dropped:
 the first reporter wins, so the order of checking decides which shows.
@@ -258,15 +254,13 @@ writes it, `linkonce_odr` (`llvm/src/body.rs:110`).
   `report_from_copy`, `Copied::used_by`, `used_at`, `reported_in` and
   `made_for` go; so does gathering's rule for a copy's repeat, there being
   none.
-- **Limits as now, for copies made in this compile.** A copy's body is
-  checked at its module's end (`copies_to_build`), from a nearly empty
-  stack, so nesting through bodies cannot be counted on the stack: an
-  endless `fn Grow<T>() { Grow::<[1]T>(); }` would never reach a limit.
-  Each copy made keeps the chain it grew from (`depth`, `parent`, `root`)
-  and `roots_too_deep` stays, in the one copy table of the compile, never
-  kept between compiles: a reused copy is not made again, starts no chain,
-  and its body is not checked again. The limits of 64 copies of one
-  declaration on a branch and 256 nested copies, and their messages, stay.
+- **Limits for copies made in this compile.** A pending body can run
+  after its caller has left the stack. Each copy therefore keeps its
+  expansion chain (`depth`, `parent`, `root`). [Generic expansion](generics.md)
+  limits a branch to 64 copies of one declaration and 256 copies in total.
+  An interrupted check may have a signature without a body or an error
+  specific to the original chain. It stays available to later importers
+  in this compile. The next compile must request it again.
 - **One body, handed to each user.** The session builds a copy's body once
   (`builder` keys it by the copy alone) and hands its MIR on to each module
   that uses it, which writes it `linkonce_odr` as now.

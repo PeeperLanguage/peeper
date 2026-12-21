@@ -247,6 +247,12 @@ impl Checker<'_, '_> {
     pub fn finish_module(&mut self, module: ModuleId) {
         let reads = std::mem::take(&mut self.tables.work[module.index()].reads);
         for (result, keys) in reads {
+            // Keep interrupted checks settled for later importers in this
+            // compile. Their signatures and bodies cannot be reused apart.
+            if self.tables.affected_by_limit(result.copy()) {
+                self.tables.work[module.index()].reads.insert(result, keys);
+                continue;
+            }
             let text = self.text_fingerprint(result.definition());
             let places = self.found_places(module, result);
             let reads = (keys.into_iter())
@@ -315,12 +321,13 @@ impl Checker<'_, '_> {
                     if group.contains(&Checking::Declaration(copy)) {
                         continue;
                     }
-                    // A use of a copy with an error reports what it finds
-                    // anew, as the copy is made again (`use_copy`).
-                    if self
-                        .tables
-                        .checked_copy_type(copy)
-                        .is_some_and(|ty| self.tables.copy_failed(ty))
+                    // A caller must request an interrupted body again, even
+                    // if its signature still matches. Failed uses report anew.
+                    if self.tables.affected_by_limit(copy)
+                        || self
+                            .tables
+                            .checked_copy_type(copy)
+                            .is_some_and(|ty| self.tables.copy_failed(ty))
                     {
                         return false;
                     }

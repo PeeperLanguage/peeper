@@ -3631,6 +3631,143 @@ fn distinct_generic_copies_have_a_separate_nesting_limit() {
     )]);
 }
 
+/// Both importers reach the limit after checking Wrap but before checking
+/// Leaf. The independent call in main needs both, including after an edit.
+#[test]
+fn a_stopped_expansion_cannot_hide_a_shared_body() {
+    let lib = (
+        "app:lib",
+        "fn Leaf<T>(x: T) { let bad: bool = x; }
+         fn Wrap<T>(x: T) { Leaf(x); }
+         fn Down<T>(const n: i32, x: T) {
+             if n == 0 { return; }
+             if n == 64 { Leaf(1); }
+             Down(n - 1, x);
+             if n == 64 { Wrap(1); }
+         }",
+    );
+    let first = ("app:a", "import \"app:lib\"; fn A() { lib::Down(64, 1); }");
+    let second = (
+        "app:b",
+        "import \"app:a\"; import \"app:lib\"; fn B() { lib::Down(64, true); }",
+    );
+    let empty_a = ("app:a", "import \"app:lib\"; fn A() {}");
+    let empty_b = ("app:b", "import \"app:a\"; import \"app:lib\"; fn B() {}");
+    let main = (
+        "app:main",
+        "import \"app:b\"; import \"app:lib\"; fn main() {}",
+    );
+    let wrap = (
+        "app:main",
+        "import \"app:b\"; import \"app:lib\"; fn main() { lib::Wrap(1); }",
+    );
+    let errors = messages_kept_as_fresh(&[
+        &[lib, first, empty_b, main],
+        &[lib, first, empty_b, main],
+        &[lib, empty_a, empty_b, wrap],
+        &[lib, first, second, wrap],
+        &[lib, first, second, wrap],
+        &[lib, first, empty_b, wrap],
+        &[lib, empty_a, empty_b, main],
+    ]);
+    let limit = "generic expansion exceeds the compiler limit of 64 copies of `Down` on one branch";
+    let bad = "mismatched types: expected `bool`, found `i32`";
+    assert_eq!(errors[0], [limit]);
+    assert_eq!(errors[1], errors[0]);
+    assert_eq!(errors[2], [bad]);
+    assert_eq!(errors[3], [bad, limit]);
+    assert_eq!(errors[4], errors[3]);
+    assert_eq!(errors[5], errors[3]);
+    assert!(errors[6].is_empty());
+}
+
+#[test]
+fn a_stopped_expansion_keeps_one_limit_per_independent_caller() {
+    let files = [(
+        "app:main",
+        "fn Grow(const T: type) -> i32 { Grow(*T); Grow([1]T); return 0; }
+         const K = Grow(i32);
+         fn main() { Grow([1]i32); }",
+    )];
+    let limit = "generic expansion exceeds the compiler limit of 64 copies of `Grow` on one branch";
+    for errors in messages_kept_as_fresh(&[&files, &files]) {
+        assert_eq!(errors, [limit, limit]);
+    }
+}
+
+/// Wrap resumes both neighbors. Leaf must run before Grow reaches its
+/// own limit, just as it does when Wrap makes the requests first.
+#[test]
+fn a_stopped_expansion_keeps_the_order_of_pending_bodies() {
+    let lib = "fn Leaf<T>(x: T) { let bad: bool = x; }
+        fn Grow(const T: type) { Grow(*T); }
+        fn Wrap<T>(x: T) { Grow(i32); Leaf(x); }
+        fn Down(const n: i32) -> i32 {
+            if n == 0 { return 1; }
+            if n == 64 { Grow(i32); Wrap(1); Leaf(1); }
+            return Down(n - 1);
+        }";
+    let deep = "const K = Down(64);";
+    let main = "fn main() { Wrap(1); }";
+    for text in [
+        format!("{lib} {deep} {main}"),
+        format!("{lib} {main} {deep}"),
+    ] {
+        assert_eq!(
+            messages_of(&text),
+            [
+                "mismatched types: expected `bool`, found `i32`",
+                "generic expansion exceeds the compiler limit of 64 copies of `Grow` on one branch",
+                "generic expansion exceeds the compiler limit of 64 copies of `Down` on one branch",
+            ]
+        );
+    }
+}
+
+/// The call inside down(1) reached the limit only on the path from K.
+#[test]
+fn a_stopped_expansion_does_not_leave_its_error_on_a_shared_body() {
+    let both = "fn down(const n: i32) -> i32 {
+            if n == 0 { return 0; }
+            return down(n - 1);
+        }
+        const K = down(64);
+        const Short = down(1);
+        fn main() {}";
+    let short = both.replace("const K = down(64);", "");
+    let errors = messages_kept_as_fresh(&[&[("app:main", both)], &[("app:main", &short)]]);
+    assert_eq!(
+        errors[0],
+        ["generic expansion exceeds the compiler limit of 64 copies of `down` on one branch"]
+    );
+    assert!(errors[1].is_empty());
+}
+
+/// Preparing K checks other before the limit is reached. Its type error
+/// leaves no MIR, but its call still needs the body of leaf.
+#[test]
+fn a_stopped_expansion_preserves_an_earlier_body_request() {
+    let text = "fn leaf<T>(x: T) { let bad: bool = x; }
+        fn down(const n: i32) -> i32 {
+            if n == 0 { return 1; }
+            leaf(1);
+            down(n - 1);
+            other();
+            return 1;
+        }
+        const K = down(64);
+        fn other() { leaf(1); let bad: i32 = false; }
+        fn main() {}";
+    assert_eq!(
+        messages_of(text),
+        [
+            "mismatched types: expected `bool`, found `i32`",
+            "generic expansion exceeds the compiler limit of 64 copies of `down` on one branch",
+            "mismatched types: expected `i32`, found `bool`",
+        ]
+    );
+}
+
 /// `target<i32>` reached the limit evaluating K. Reading its signature
 /// in an unrelated generic still needs to resolve the type of `wrong`.
 #[test]

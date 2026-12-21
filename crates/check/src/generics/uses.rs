@@ -21,7 +21,7 @@ use crate::base::stack::Frame;
 /// A result required a copy or an open type check at this place.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GenericUse {
-    copy: DeclarationCopy,
+    pub(super) copy: DeclarationCopy,
     pub(crate) owner: DefId,
     pub(crate) span: Span,
     /// The function whose signature required the type at this call.

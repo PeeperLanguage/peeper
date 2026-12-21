@@ -1,0 +1,24 @@
+fn check<T>(value: T) {
+    let wrong: bool = value; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+}
+
+fn identity<T>(value: T) -> T {
+    return value;
+}
+
+fn down(const n: i32) -> i32 {
+    if n == 0 { return 1; }
+    check(1);
+    down(n - 1); //~ error[T0043]: generic expansion exceeds the compiler limit of 64 copies of `down` on one branch
+    return identity(1);
+}
+
+// Both functions also have callers outside the stopped expansion.
+const Deep = down(64);
+const Short = identity(1);
+const Wrong: bool = Short; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+
+fn main() {
+    check(1);
+    check(true);
+}

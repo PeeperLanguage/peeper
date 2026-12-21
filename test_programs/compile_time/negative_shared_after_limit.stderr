@@ -1,0 +1,26 @@
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:2:23
+   |
+ 1 | fn check<T>(value: T) {
+ 2 |     let wrong: bool = value; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                       ^^^^^
+...
+10 |     if n == 0 { return 1; }
+11 |     check(1);
+   |     -------- in `check<i32>`, the copy made here
+
+[T0043]: generic expansion exceeds the compiler limit of 64 copies of `down` on one branch
+   --> src/main.peep:12:5
+   |
+11 |     check(1);
+12 |     down(n - 1); //~ error[T0043]: generic expansion exceeds the compiler limit of 64 copies of `down` on one branch
+   |     ^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:19:21
+   |
+18 | const Short = identity(1);
+19 | const Wrong: bool = Short; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                     ^^^^^
+
+Compilation failed with 3 error(s)

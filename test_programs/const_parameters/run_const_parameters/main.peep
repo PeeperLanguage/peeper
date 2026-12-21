@@ -49,7 +49,8 @@ fn Count(const n: u64) -> u64 {
     return 1 + Count(n - 1);
 }
 
-const COUNTED: u64 = Count(4);
+// Exactly 64 copies including zero. The runtime call shares Count(3).
+const COUNTED: u64 = Count(63);
 
 // `unsafe` passes on the `if` it holds, decided the same way.
 fn CountUnsafe(const n: u64) -> u64 {

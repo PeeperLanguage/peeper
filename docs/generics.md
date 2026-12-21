@@ -95,3 +95,10 @@ even when every declaration is different.
 Each new copy belongs to the expansion of the result that requested it,
 even when the checker is reading a callee's signature for that result.
 Reusing a copy adds no link to that chain.
+
+Reaching a limit stops work under that root. Another caller can still
+need a pending body, even through a wrapper checked earlier. The checker
+follows recorded uses from that caller and resumes the shared branch in
+its original request order. The first module keeps the copy and its
+diagnostics. Interrupted checks stay local to this compile, including
+those resumed under another caller.
