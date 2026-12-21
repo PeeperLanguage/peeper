@@ -44,7 +44,15 @@ fn borrowed_result<U>() {
     println(read(&box));
 }
 
+fn selected<T>(box: &Box<T>) -> i32 {
+    const good: Box<i32> = .{ value = 11 };
+    const number = if false { show_ref(box) } else { show_ref(&good) };
+    return number;
+}
+
 fn main() {
     show_through_interface::<u8>();
     borrowed_result::<u8>();
+    let other = Box::<bool>::{ value = false };
+    println(selected(&other));
 }

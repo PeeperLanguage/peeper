@@ -36,18 +36,40 @@
 29 |     items: [4097]A, //~ error[P0011]: `[4097]&i32` holds more than 4096 references and slices
    |            ^^^^^^^
 ...
-41 |     PairOf(1, x[0]);
-42 |     PairOf(n, x[0]); //~ label: in this call to `PairOf`
+43 |     PairOf(1, x[0]);
+44 |     PairOf(n, x[0]); //~ label: in this call to `PairOf`
    |     --------------- in this call to `PairOf`
 
-[T0043]: raw pointers to references are not supported
-   --> src/main.peep:47:23
+[P0011]: `[4097]&i32` holds more than 4096 references and slices
+   --> src/main.peep:29:12
    |
-47 | fn Take<A>(const ptr: *A) {} //~ error[T0043]: raw pointers to references are not supported
+28 | struct Pair<A, B> {
+29 |     items: [4097]A, //~ error[P0011]: `[4097]&i32` holds more than 4096 references and slices
+   |            ^^^^^^^
+...
+58 | fn NestedPairs<U>(
+59 |     x: Nested<&i32, bool, U>, //~ label: in `Pair<&i32, bool>`, the copy made here
+   |        --------------------- in `Pair<&i32, bool>`, the copy made here
+
+[P0011]: `[4097]&i32` holds more than 4096 references and slices
+   --> src/main.peep:29:12
+   |
+28 | struct Pair<A, B> {
+29 |     items: [4097]A, //~ error[P0011]: `[4097]&i32` holds more than 4096 references and slices
+   |            ^^^^^^^
+...
+59 |     x: Nested<&i32, bool, U>, //~ label: in `Pair<&i32, bool>`, the copy made here
+60 |     y: Nested<&i32, i32, U>, //~ label: in `Pair<&i32, i32>`, the copy made here
+   |        -------------------- in `Pair<&i32, i32>`, the copy made here
+
+[T0043]: raw pointers to references are not supported
+   --> src/main.peep:49:23
+   |
+49 | fn Take<A>(const ptr: *A) {} //~ error[T0043]: raw pointers to references are not supported
    |                       ^^
 ...
-50 |     Take::<i32>(none);
-51 |     Take::<&i32>(none); //~ label: in this call to `Take`
+52 |     Take::<i32>(none);
+53 |     Take::<&i32>(none); //~ label: in this call to `Take`
    |     ------------------ in this call to `Take`
 
-Compilation failed with 5 error(s)
+Compilation failed with 7 error(s)

@@ -140,6 +140,20 @@ fn placeable(types: &Types, part: TypeId) -> bool {
     !types.is_open(part) && types.representation(part).is_some()
 }
 
+/// An open type can already have storage, as `&T` and `[2]*T` do.
+/// A repeat stores its innermost element and the product of all lengths.
+pub(crate) fn depends_on_copy(types: &Types, ty: TypeId) -> bool {
+    if !types.is_open(ty) {
+        return false;
+    }
+    match types.representation(ty) {
+        Some(Representation::Repeat { base, count }) => {
+            count.is_none() || types.representation(*base).is_none()
+        }
+        other => other.is_none(),
+    }
+}
+
 /// The record of `fields`, complete types in order: each field at the next
 /// multiple of its alignment, the size rounded up to the largest.
 pub fn record(types: &Types, fields: &[TypeId]) -> Representation {
@@ -253,7 +267,6 @@ pub fn layout(types: &Types, ty: TypeId) -> (u64, u64) {
         ) => (size, align),
         Some(&Representation::Repeat { base, count }) => {
             let (size, align) = layout(types, base);
-            // An open type is never laid out: no copy is made from it.
             let count = count.expect("only a type whose lengths are all known is laid out");
             (size.saturating_mul(count), align)
         }

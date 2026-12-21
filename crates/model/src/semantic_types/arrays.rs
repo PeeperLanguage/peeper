@@ -48,7 +48,6 @@ impl CheckedConstant {
 
     /// Its value as the length of an array in a type that is laid out.
     pub fn laid_out_length(&self) -> u64 {
-        // An open type is never laid out: no copy is made from it.
         self.known_length()
             .expect("only a type whose lengths are all known is laid out")
     }

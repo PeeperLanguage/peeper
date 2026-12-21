@@ -33,7 +33,26 @@ fn Passes(const n: i32, runtime: i32) -> i32 {
     return Value;
 }
 
+fn Take<T>(x: i32) -> i32 { return x; }
+const Five: ?i32 = 5;
+
+fn WithLocal<T>(x: i32) -> i32 {
+    const One = { let local: T; 1 };
+    const Value = Five orelse Take::<T>(x);
+    return One + Value;
+}
+
+fn Empty<T>() -> bool {
+    const Literal = (none as ?T) == none;
+    const Local = { let item: ?T = none; item == none };
+    const Cast = { let pointer: *T = none; (pointer as *i32) == none };
+    return Literal && Local && Cast;
+}
+
 fn main() -> i32 {
+    if WithLocal::<i32>(10) != 6 || !Empty::<u8>() {
+        return 3;
+    }
     if Passes(0, 9) != 0 {
         return 2;
     }

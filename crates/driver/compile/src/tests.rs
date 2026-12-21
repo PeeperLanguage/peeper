@@ -613,7 +613,7 @@ fn a_tree_with_a_hole_is_checked_but_reports_only_its_syntax_error() {
     let text = "fn Half( {\n}\n\nfn main() {\n    let x: i32 = true;\n}\n";
     let program = load(&[("app:main", text)]);
     let results = run(&program, x86_64(), Results::reusable(), false, None);
-    let mut found = (results.order.iter()).flat_map(|&id| results.checks(id).emitted_diagnostics());
+    let mut found = (program.order.iter()).flat_map(|&id| results.checks(id).emitted_diagnostics());
     assert!(found.any(|diagnostic| diagnostic.code.id == "T0001"));
     let reported = reported(&program, &results);
     let codes: Vec<&str> = reported.iter().map(|d| d.code.id).collect();
@@ -3426,6 +3426,40 @@ fn main() { Wrap(true, 1); Wrap(true, false); }";
     ]);
     assert_eq!(errors[0], ["operator `+` cannot be applied to `bool`"]);
     assert_eq!(errors[1].len(), 2);
+}
+
+/// A copy can encounter a different runtime variable first. Each bad
+/// initializer still has one error, even when the caller owns the copy.
+#[test]
+fn copies_report_each_invalid_constant_once() {
+    let library = (
+        "app:lib",
+        "fn Take<T>(x: i32) -> i32 { return x; }
+        fn Read<T>(x: i32, y: i32) {
+            const A = Take::<T>(y + x);
+            const B = Take::<T>(x + y);
+        }",
+    );
+    let none = ("app:main", "import \"app:lib\"; fn main() {}");
+    let both = (
+        "app:main",
+        "import \"app:lib\"; fn main() { lib::Read::<i32>(1, 2); lib::Read::<bool>(1, 2); }",
+    );
+    let errors = messages_kept_as_fresh(&[
+        &[library, none],
+        &[library, both],
+        &[library, none],
+        &[library, both],
+    ]);
+    let message = "the value of a constant must be known at compile time";
+    assert_eq!(errors, [[message; 2]; 4]);
+    assert_eq!(
+        diagnostics(&[library, both]),
+        expected(&[
+            ("T0004", message, "Take::<T>(y + x)"),
+            ("T0004", message, "Take::<T>(x + y)"),
+        ])
+    );
 }
 
 /// A copy finds again what its function's own body reports, and leaves it

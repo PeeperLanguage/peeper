@@ -302,25 +302,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 kind: thir::ExprKind::Invalid,
             };
         };
-        // A call given an open type, as in a generic body's own check, runs
-        // in each copy only.
-        let runs_now = !matches!(callee, Callee::Function(function)
-            if self.checker.tables.types.arguments_open(function.arguments));
         if let Callee::Function(function) = callee
-            && runs_now
-            && model::program::entry(self.checker.modules, function.definition).is_builtin()
+            && entry.is_some_and(|entry| entry.is_builtin())
+            && !self.checker.tables.types.arguments_open(function.arguments)
         {
-            // Its answer is known now, wherever the call is.
             return (self.checker.builtin_answer(function, span)).unwrap_or(thir::Expr::INVALID);
         }
 
-        if !runs_now && self.in_constant {
-            return thir::Expr {
-                ty: result,
-                kind: thir::ExprKind::Undecided,
-            };
-        }
-
+        // An open call still evaluates its arguments, including runtime reads.
         thir::Expr {
             ty: result,
             kind: thir::ExprKind::Call {

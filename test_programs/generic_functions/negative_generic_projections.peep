@@ -27,6 +27,8 @@ fn Unused<U>() {
 
 struct Pair<A, B> {
     items: [4097]A, //~ error[P0011]: `[4097]&i32` holds more than 4096 references and slices
+    //~ error[P0011]: `[4097]&i32` holds more than 4096 references and slices
+    //~ error[P0011]: `[4097]&i32` holds more than 4096 references and slices
     rest: B,
 }
 
@@ -50,5 +52,12 @@ fn CheckPrefix() {
     Take::<i32>(none);
     Take::<&i32>(none); //~ label: in this call to `Take`
 }
+
+// The outer type is open but its two Pair copies are concrete.
+struct Nested<A, B, C> { pair: Pair<A, B>, other: C }
+fn NestedPairs<U>(
+    x: Nested<&i32, bool, U>, //~ label: in `Pair<&i32, bool>`, the copy made here
+    y: Nested<&i32, i32, U>, //~ label: in `Pair<&i32, i32>`, the copy made here
+) {}
 
 fn main() {}

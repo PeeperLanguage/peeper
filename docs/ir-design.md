@@ -173,10 +173,15 @@ functions, on top of `bigint` for integer arithmetic. Two paths reuse them:
   runtime code (`docs/feature-free-mir.md`), entered without runtime arguments.
   An expression entry takes only its reachable temporaries and enclosing
   variables; an enclosing variable is unavailable if execution touches it.
-  An open generic const rejects required runtime reads. A known `if`
-  condition selects one branch. An unknown `if`, `&&` or `||` condition
-  leaves conditional reads to the concrete copy. Lowering still needs
-  slots for both branches.
+  A closed result can still have open operands. For example, `x == x`
+  returns `bool` even when `x` has type `T`. Lowering needs a known
+  layout for each slot, a decided operation for each expression and
+  concrete arguments for each generic call, even in skipped branches.
+  A slice has a known size, but slicing it needs the element size too.
+  The generic check still rejects required runtime reads, including
+  arguments to open calls. A known condition selects the required arm
+  of `if`, `&&`, `||` or `orelse`. Conditional reads wait for the concrete
+  copy when the condition is unknown.
   Calls inside the expression use ordinary argument and result passing. Inferred
   range spread lengths use the same evaluator when the type needs a count and
   retain the evaluated range rather than run it twice.

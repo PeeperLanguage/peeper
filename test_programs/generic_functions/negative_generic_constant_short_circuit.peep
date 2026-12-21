@@ -20,6 +20,7 @@ fn UncalledRight(const RUN: bool, right: bool) -> bool { //~ label: `right` gets
 fn main() {
     ReadIfWide::<u8>(true);
     ReadIfWide::<i32>(false); //~ label: in `ReadIfWide<i32>`, the copy made here
+    Reversed::<bool>(1, 2);
 }
 
 // A known condition picks one branch even before a copy is made.
@@ -68,4 +69,43 @@ fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its val
         }
         a
     };
+}
+
+fn Take<T>(x: i32) -> i32 { return x; }
+
+fn UncalledArgument<T>(x: i32) { //~ label: `x` gets its value only when the program runs
+    const Read = Take::<T>(x); //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+const Both: [2]?i32 = [5, none];
+fn UncalledFallback<T>(x: i32) { //~ label: `x` gets its value only when the program runs
+    const Skipped = Both[0] orelse Take::<T>(x);
+    const Read = Both[1] orelse Take::<T>(x); //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn UncalledComparison<T>(x: T) { //~ label: `x` gets its value only when the program runs
+    const Same = x == x; //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn UncalledPointers<T>(x: bool) { //~ label: `x` gets its value only when the program runs
+    const Skipped = if { let p: *T = none; p != none } { x } else { true };
+    const Read = if { let p: [2]*T = [none, none]; p == p } { x } else { true }; //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn UncalledReference<T>(x: &T) { //~ label: `x` gets its value only when the program runs
+    const Same = x == x; //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn UncalledSlice<T>(s: &[]T) { //~ label: `s` gets its value only when the program runs
+    const Count = (&s[0..]).len; //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn UncalledSpread<T>(x: T) {
+    let a = [1, x...]; //~ label: `a` gets its value only when the program runs
+    const Skipped = if false { a[0] } else { 0 };
+    const Read = a[0]; //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn Reversed<T>(x: i32, y: i32) { //~ label: `x` gets its value only when the program runs
+    const Read = Take::<T>(y + x); //~ error[T0004]: the value of a constant must be known at compile time
 }

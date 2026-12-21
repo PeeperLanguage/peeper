@@ -77,15 +77,42 @@ impl ModuleChecks {
             return Vec::new();
         }
         let first = first_uses(checks.clone(), program, types);
+
+        // A copy may fail on a different variable in the same initializer.
+        // Keep errors from a callee's signature with their individual calls.
+        let source_place = |check: Checking, diagnostic: &Diagnostic| {
+            let at = &diagnostic.labels.first()?.at;
+            let definition = check.definition();
+            let body = matches!(check, Checking::Body(_));
+            (at.owner == Owner::Declaration(definition)).then_some((definition, body, at.span))
+        };
+        let mut originals: FxHashMap<_, Vec<_>> = FxHashMap::default();
         let mut live = Vec::new();
+        let mut copies = Vec::new();
         for (check, diagnostic) in checks.flat_map(|module| module.diagnostics.with_owners()) {
             let copy = check.copy();
-            if let Some(used) = first.get(&copy) {
-                let concrete = (!types.arguments_open(copy.arguments)).then_some(copy);
-                live.push(used.label(diagnostic.clone(), &program.modules, types, concrete));
-            } else if copy.arguments == ConstArguments::NONE {
+            if copy.arguments == ConstArguments::NONE {
+                if !first.is_empty()
+                    && let Some(at) = source_place(check, diagnostic)
+                {
+                    originals.entry(at).or_default().push(diagnostic);
+                }
                 live.push(diagnostic.clone());
+            } else if let Some(&used) = first.get(&copy) {
+                copies.push((check, diagnostic, used));
             }
+        }
+        for (check, diagnostic, used) in copies {
+            if let Some(at) = source_place(check, diagnostic)
+                && let Some(earlier) = originals.get(&at)
+                && earlier.iter().any(|own| own.reports_same(diagnostic))
+            {
+                continue;
+            }
+            // A concrete field can inherit an open parent's use site.
+            let copy = check.copy();
+            let concrete = (!types.arguments_open(copy.arguments)).then_some(copy);
+            live.push(used.label(diagnostic.clone(), &program.modules, types, concrete));
         }
         live
     }

@@ -8,9 +8,11 @@ use std::fmt::Write;
 
 use crate::Callee;
 use crate::entries::EntryKind;
+use crate::layout;
 use crate::program;
 use crate::program::ImportId;
 use crate::semantic_types::CheckedConstant;
+use crate::semantic_types::Conversion;
 use crate::semantic_types::ImplementationId;
 use crate::semantic_types::Naming;
 use crate::semantic_types::Type;
@@ -355,8 +357,8 @@ pub enum ExprKind {
     Continue,
     /// A value each copy computes its own way, in a generic declaration's
     /// own check, which never runs: an operation whose meaning depends on an
-    /// open type (`Types::is_open`), as `t[0]` of a `t: T`, or a call that
-    /// runs at compile time given one. Its type is what is known of it,
+    /// open type (`Types::is_open`), as `t[0]` of a `t: T`, or the value
+    /// of a `const` parameter. Its type is what is known of it,
     /// else `Type::Undecided`.
     Undecided,
     /// After an error, reported.
@@ -504,10 +506,7 @@ impl Body {
             ) {
                 return true;
             }
-            self.any_part(kind, |inner| {
-                pending.push(inner);
-                false
-            });
+            self.push_parts(kind, &mut pending);
             match pending.pop() {
                 Some(next) => part = next,
                 None => return false,
@@ -522,21 +521,20 @@ impl Body {
     /// checking other arguments can allocate slots in between.
     pub fn expression_variables(
         &self,
-        kind: &ExprKind,
+        expression: &Expr,
+        types: &Types,
         include_conditional: bool,
     ) -> (Vec<Id<Variable>>, Vec<Id<Variable>>) {
         let mut captures = Vec::new();
         let mut temporaries = Vec::new();
-        self.any_evaluation_part(kind, include_conditional, |part| {
+        self.any_evaluation_part(expression, types, include_conditional, |part| {
             match part {
-                EvaluationPart::Expression(ExprKind::Variable(variable)) => {
-                    captures.push(*variable);
-                }
-                EvaluationPart::Expression(ExprKind::Temporary { variable, .. }) => {
-                    temporaries.push(*variable);
-                }
+                EvaluationPart::Expression(expr) => match expr.kind {
+                    ExprKind::Variable(variable) => captures.push(variable),
+                    ExprKind::Temporary { variable, .. } => temporaries.push(variable),
+                    _ => {}
+                },
                 EvaluationPart::Local(variable) => temporaries.push(variable),
-                EvaluationPart::Expression(_) => {}
             }
             false
         });
@@ -548,12 +546,82 @@ impl Body {
         (captures, temporaries)
     }
 
-    /// Whether evaluation depends on a value only a copy can compute,
-    /// such as a const parameter read in a block's tail or one branch of an `if`.
-    pub fn holds_undecided(&self, kind: &ExprKind) -> bool {
-        self.any_evaluation_part(kind, true, |part| {
-            matches!(part, EvaluationPart::Expression(ExprKind::Undecided))
+    /// Lowering needs every slot and call, even in a branch the interpreter
+    /// will skip. A closed result can still depend on an open operand.
+    pub fn needs_specialization(&self, expression: &Expr, types: &Types) -> bool {
+        // Equality can read through a reference. At a raw pointer it stops.
+        fn comparison_is_open(types: &Types, ty: TypeId) -> bool {
+            if !types.is_open(ty) || types[ty].compares_held() {
+                return false;
+            }
+            layout::depends_on_copy(types, ty)
+                || types
+                    .reached(ty)
+                    .any(|part| source::grow_stack(|| comparison_is_open(types, part)))
+        }
+
+        // Extracting the result can follow a reference all the way to its target.
+        if types.is_open(expression.ty) {
+            return true;
+        }
+        self.any_evaluation_part(expression, types, true, |part| match part {
+            EvaluationPart::Local(variable) => {
+                layout::depends_on_copy(types, self.variables[variable].ty)
+            }
+            EvaluationPart::Expression(expr) if layout::depends_on_copy(types, expr.ty) => true,
+            EvaluationPart::Expression(expr) => match expr.kind {
+                ExprKind::Undecided => true,
+                ExprKind::Convert(value) => {
+                    let from = self.exprs[value].ty;
+                    (types.is_open(from) || types.is_open(expr.ty))
+                        && types.conversion(from, expr.ty) == Conversion::Undecided
+                }
+                ExprKind::Binary {
+                    op: BinaryOp::EqualTo | BinaryOp::NotEqualTo,
+                    left,
+                    ..
+                } => comparison_is_open(types, self.exprs[left].ty),
+                ExprKind::Slice { .. } => types[expr.ty]
+                    .elements()
+                    .is_some_and(|(element, _)| layout::depends_on_copy(types, element)),
+                ExprKind::Call {
+                    callee: Callee::Function(copy),
+                    ..
+                } => types.arguments_open(copy.arguments),
+                _ => false,
+            },
         })
+    }
+
+    /// A case test can save its operand in a temporary or read it through
+    /// a reference. Looking up the tag must leave the read itself in THIR.
+    fn known_condition(&self, condition: Id<Expr>, types: &Types) -> Option<bool> {
+        let kind = &self.exprs[condition].kind;
+        let ExprKind::IsCase { value, case } = *kind else {
+            return match self.constant_value(kind, types)? {
+                constant::Value::Bool(value) => Some(*value),
+                _ => None,
+            };
+        };
+        let mut tested = &self.exprs[value];
+        while let ExprKind::Temporary { value, .. }
+        | ExprKind::Borrow(value)
+        | ExprKind::Dereference(value) = tested.kind
+        {
+            tested = &self.exprs[value];
+        }
+        if let ExprKind::Variant { case: tag, .. } = tested.kind {
+            return Some(tag == case);
+        }
+        let mut constant = self.constant_value(&tested.kind, types)?;
+        while let constant::Value::Reference(inner) = constant {
+            constant = inner;
+        }
+        // A raw pointer (including a null one) gives no known case.
+        let constant::Value::Aggregate(_) = constant else {
+            return None;
+        };
+        Some(types.case_constant(self.exprs[value].ty, constant).1 == case)
     }
 
     /// Visits evaluated expressions and their block-local declarations. An
@@ -562,16 +630,13 @@ impl Body {
     /// condition, a known `true` one, a `..=` range, or a `..` range of known
     /// ends that differ; and a block only up to a statement that leaves it
     /// (`never_arrives`).
-    fn any_evaluation_part(
-        &self,
-        kind: &ExprKind,
+    fn any_evaluation_part<'a>(
+        &'a self,
+        mut expression: &'a Expr,
+        types: &Types,
         include_conditional: bool,
         mut test: impl FnMut(EvaluationPart<'_>) -> bool,
     ) -> bool {
-        let known_bool = |id: Id<Expr>| match self.exprs[id].kind {
-            ExprKind::Constant(constant::Value::Bool(value)) => Some(value),
-            _ => None,
-        };
         let known_not_empty = |range: Id<Expr>| match self.exprs[range].kind {
             ExprKind::Range {
                 start,
@@ -588,19 +653,22 @@ impl Body {
         };
         let mut pending = Vec::new();
         let mut blocks = Vec::new();
-        let mut kind = kind;
         loop {
-            if test(EvaluationPart::Expression(kind)) {
+            if test(EvaluationPart::Expression(expression)) {
                 return true;
             }
-            match *kind {
+            match expression.kind {
                 ExprKind::Block(block) => blocks.push(block),
                 ExprKind::If {
                     condition,
                     then,
                     otherwise,
                 } => {
-                    let taken = known_bool(condition);
+                    let taken = if include_conditional {
+                        None
+                    } else {
+                        self.known_condition(condition, types)
+                    };
                     if include_conditional || taken == Some(true) {
                         blocks.push(then);
                     }
@@ -609,18 +677,27 @@ impl Body {
                     }
                     pending.push(condition);
                 }
-                // A known left operand that skips the right was already folded.
-                ExprKind::Binary {
-                    op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
-                    left,
-                    ..
-                } if !include_conditional && known_bool(left).is_none() => pending.push(left),
-                _ => {
-                    self.any_part(kind, |part| {
-                        pending.push(part);
-                        false
-                    });
+                ExprKind::OrElse {
+                    holds,
+                    value,
+                    fallback,
+                } if !include_conditional => {
+                    if let Some(taken) = self.known_condition(holds, types) {
+                        pending.push(if taken { value } else { fallback });
+                    }
+                    pending.push(holds);
                 }
+                ExprKind::Binary {
+                    op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
+                    left,
+                    right,
+                } if !include_conditional => {
+                    if self.known_condition(left, types) == Some(op == BinaryOp::LogicalAnd) {
+                        pending.push(right);
+                    }
+                    pending.push(left);
+                }
+                _ => self.push_parts(&expression.kind, &mut pending),
             }
             'blocks: while pending.is_empty()
                 && let Some(block) = blocks.pop()
@@ -645,7 +722,8 @@ impl Body {
                         Stmt::Loop { condition, body } => {
                             pending.extend(condition);
                             if include_conditional
-                                || condition.is_none_or(|c| known_bool(c) == Some(true))
+                                || condition
+                                    .is_none_or(|c| self.known_condition(c, types) == Some(true))
                             {
                                 blocks.push(body);
                             }
@@ -673,7 +751,7 @@ impl Body {
                 pending.extend(tail);
             }
             let Some(next) = pending.pop() else { break };
-            kind = &self.exprs[next].kind;
+            expression = &self.exprs[next];
         }
         false
     }
@@ -688,38 +766,35 @@ impl Body {
             if let ExprKind::Temporary { variable, .. } = self.exprs[part].kind {
                 self.variables[variable].kept_by = Some(kept_by);
             }
-            self.any_part(&self.exprs[part].kind, |inner| {
-                parts.push(inner);
-                false
-            });
+            self.push_parts(&self.exprs[part].kind, &mut parts);
         }
     }
 
-    /// Whether `test` holds for an expression directly inside `kind`, tried
-    /// in the order they are computed.
-    fn any_part(&self, kind: &ExprKind, mut test: impl FnMut(Id<Expr>) -> bool) -> bool {
+    /// Push direct operands. The caller handles blocks and conditional reads.
+    fn push_parts(&self, kind: &ExprKind, pending: &mut Vec<Id<Expr>>) {
         match *kind {
-            // A block's statements are not directly inside it.
-            ExprKind::If { condition, .. } => test(condition),
-            ExprKind::Assign { target, value, .. } => test(value) || test(target),
+            ExprKind::If { condition, .. } => pending.push(condition),
+            ExprKind::Assign { target, value, .. } => pending.extend([value, target]),
             ExprKind::Constant(_)
             | ExprKind::Variable(_)
             | ExprKind::Block(_)
             | ExprKind::Break
             | ExprKind::Continue
             | ExprKind::Undecided
-            | ExprKind::Invalid => false,
-            ExprKind::Return(value) => value.is_some_and(test),
+            | ExprKind::Invalid => {}
+            ExprKind::Return(value) | ExprKind::Variant { payload: value, .. } => {
+                pending.extend(value);
+            }
             ExprKind::Binary { left, right, .. }
             | ExprKind::Index {
                 array: left,
                 index: right,
-            } => test(left) || test(right),
+            } => pending.extend([left, right]),
             ExprKind::OrElse {
                 holds,
                 value,
                 fallback,
-            } => test(holds) || test(value) || test(fallback),
+            } => pending.extend([holds, value, fallback]),
             ExprKind::Unary { value, .. }
             | ExprKind::Convert(value)
             | ExprKind::Field { value, .. }
@@ -733,20 +808,25 @@ impl Body {
             | ExprKind::ToInterface {
                 reference: value, ..
             }
-            | ExprKind::Temporary { value, .. } => test(value),
-            ExprKind::Variant { payload, .. } => payload.is_some_and(test),
+            | ExprKind::Temporary { value, .. } => pending.push(value),
             ExprKind::Range {
                 start, end, step, ..
-            } => test(start) || test(end) || test(step),
+            } => pending.extend([start, end, step]),
             ExprKind::Slice {
                 array, start, end, ..
-            } => test(array) || [start, end].into_iter().flatten().any(test),
-            ExprKind::RecordLiteral(fields) => (self.children.lists.items(fields))
-                .any(|field| test(self.children.field_values[field].value)),
+            } => {
+                pending.push(array);
+                pending.extend(start);
+                pending.extend(end);
+            }
+            ExprKind::RecordLiteral(fields) => {
+                let items = self.children.lists.items(fields);
+                pending.extend(items.map(|field| self.children.field_values[field].value));
+            }
             ExprKind::Call {
                 arguments: parts, ..
             }
-            | ExprKind::ArrayLiteral(parts) => (self.children.lists.items(parts)).any(test),
+            | ExprKind::ArrayLiteral(parts) => pending.extend(self.children.lists.items(parts)),
         }
     }
 
@@ -777,7 +857,7 @@ impl Body {
 
 /// A part of a THIR expression's evaluation, including its nested blocks.
 enum EvaluationPart<'a> {
-    Expression(&'a ExprKind),
+    Expression(&'a Expr),
     Local(Id<Variable>),
 }
 
@@ -1148,6 +1228,7 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use machine::Machine;
 
     #[test]
     fn a_const_dependency_can_be_in_a_conditional_block() {
@@ -1156,7 +1237,7 @@ mod tests {
         let condition = body.add(
             Expr {
                 ty: TypeId::BOOL,
-                kind: ExprKind::Constant(constant::Value::Bool(true)),
+                kind: ExprKind::Constant(constant::Value::Bool(false)),
             },
             span,
         );
@@ -1175,12 +1256,21 @@ mod tests {
             },
             span,
         );
-        assert!(body.holds_undecided(&ExprKind::Block(then)));
-        assert!(body.holds_undecided(&ExprKind::If {
-            condition,
-            then,
-            otherwise: None,
-        }));
+        let types = Types::new(Machine::named("x86_64-linux").unwrap());
+        for kind in [
+            ExprKind::Block(then),
+            ExprKind::If {
+                condition,
+                then,
+                otherwise: None,
+            },
+        ] {
+            let expression = Expr {
+                ty: TypeId::BOOL,
+                kind,
+            };
+            assert!(body.needs_specialization(&expression, &types));
+        }
     }
 
     #[test]
@@ -1221,14 +1311,7 @@ mod tests {
             },
             span,
         );
-        let choice = ExprKind::If {
-            condition: left,
-            then,
-            otherwise: Some(right),
-        };
-        assert!(body.expression_variables(&choice, false).0.is_empty());
-        assert_eq!(body.expression_variables(&choice, true).0, [capture]);
-
+        let types = Types::new(Machine::named("x86_64-linux").unwrap());
         let choices = [
             (
                 ExprKind::Binary {
@@ -1246,14 +1329,33 @@ mod tests {
                 },
                 false,
             ),
-            (choice, false),
+            (
+                ExprKind::If {
+                    condition: left,
+                    then,
+                    otherwise: Some(right),
+                },
+                false,
+            ),
         ];
         for (kind, continues) in choices {
-            body.exprs[left].kind = ExprKind::Undecided;
-            assert!(body.expression_variables(&kind, false).0.is_empty());
-            assert_eq!(body.expression_variables(&kind, true).0, [capture]);
+            let expression = Expr {
+                ty: TypeId::BOOL,
+                kind,
+            };
+            for condition in [
+                ExprKind::Undecided,
+                ExprKind::Constant(constant::Value::Bool(!continues)),
+            ] {
+                body.exprs[left].kind = condition;
+                let (required, _) = body.expression_variables(&expression, &types, false);
+                let (all, _) = body.expression_variables(&expression, &types, true);
+                assert!(required.is_empty());
+                assert_eq!(all, [capture]);
+            }
             body.exprs[left].kind = ExprKind::Constant(constant::Value::Bool(continues));
-            assert_eq!(body.expression_variables(&kind, false).0, [capture]);
+            let (required, _) = body.expression_variables(&expression, &types, false);
+            assert_eq!(required, [capture]);
         }
     }
 }

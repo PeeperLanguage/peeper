@@ -57,4 +57,12 @@
 37 |     take(reference, bad, 0); //~ error[T0004]: `T: is_int` is false for `Box::show<bool>`
    |                     ^^^
 
-Compilation failed with 5 error(s)
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:45:20
+   |
+44 | fn uncalled<T>(box: &Box<T>) { //~ label: `box` gets its value only when the program runs
+   |                --- `box` gets its value only when the program runs
+45 |     const number = show_ref(box); //~ error[T0004]: the value of a constant must be known at compile time
+   |                    ^^^^^^^^^^^^^
+
+Compilation failed with 6 error(s)

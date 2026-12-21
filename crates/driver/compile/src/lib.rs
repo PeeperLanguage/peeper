@@ -50,8 +50,6 @@ pub struct Results {
     modules: Vec<Option<ModuleResults>>,
     /// One result per concrete function, shared across module boundaries.
     loans: loans::Analysis,
-    /// The modules the compile checked or reused, in the program's order.
-    order: Vec<ModuleId>,
     /// The type table the results are in; `None` before a compile.
     types: Option<Types>,
     /// A startup error from `run_hosted`, outside the reusable modules.
@@ -203,7 +201,7 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Vec<Dia
     let Some(types) = &results.types else {
         return shown;
     };
-    let checks = results.order.iter().map(|&id| results.checks(id));
+    let checks = program.order.iter().map(|&id| results.checks(id));
     let mut checked = ModuleChecks::live_diagnostics(checks, program, types);
     checked.extend(results.entry_error.clone());
     let map = program.source_map();
@@ -344,7 +342,6 @@ pub fn run(
         } else {
             loans::Analysis::default()
         },
-        order: program.order.clone(),
         types: Some(types),
         entry_error: None,
         reusable,

@@ -498,9 +498,13 @@ Built as planned, with these differences:
   A `GenericUse` records where a check required a copy or an open type,
   even when it produced no message. Reuse keeps both independently.
   `ModuleChecks::live_diagnostics` follows uses from current declarations
-  through signatures and bodies. It labels a shared error at the first
-  live site in source order and omits it when no caller remains. Open
-  projections live in their declaration's module for one compile.
+  through signatures and bodies. A copy can encounter a different runtime
+  variable in the same invalid initializer. If the declaration's own check
+  reports the same error at that place, its diagnostic stands for all copies.
+  Otherwise the checker labels a shared error at the first live site in
+  source order and omits it when no caller remains. A concrete field
+  can inherit its open parent's site while keeping its own copy name.
+  Open projections live in their declaration's module for one compile.
 - **A false `where` is each caller's error.** The copy's check keeps which
   constraints are false (`Copied::false_constraints`) and reports nothing;
   each use reports them at the call, primary there (`use_copy`). A copy

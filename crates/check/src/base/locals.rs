@@ -172,9 +172,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let value = if let thir::ExprKind::Constant(value) = checked.kind {
             value
         } else {
-            let per_copy =
-                self.checker.tables.types.is_open(ty) || self.body.holds_undecided(&checked.kind);
-            let (captures, temporaries) = self.body.expression_variables(&checked.kind, !per_copy);
+            let types = &self.checker.tables.types;
+            let per_copy = self.body.needs_specialization(&checked, types);
+            let (captures, temporaries) =
+                self.body.expression_variables(&checked, types, !per_copy);
             if per_copy {
                 if let Some(&variable) = captures.first() {
                     self.checker

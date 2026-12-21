@@ -29,73 +29,142 @@
    |                   ^^^^^^^^^^^^^^^^^^^^^^
 
 [T0004]: the value of a constant must be known at compile time
-   --> src/main.peep:28:18
+   --> src/main.peep:29:18
    |
-25 | // A known condition picks one branch even before a copy is made.
-26 | fn UncalledIf(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
+26 | // A known condition picks one branch even before a copy is made.
+27 | fn UncalledIf(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
    |                             ------- `runtime` gets its value only when the program runs
-27 |     const Skipped = if true { n } else { runtime };
-28 |     const Read = if false { n } else { runtime }; //~ error[T0004]: the value of a constant must be known at compile time
+28 |     const Skipped = if true { n } else { runtime };
+29 |     const Read = if false { n } else { runtime }; //~ error[T0004]: the value of a constant must be known at compile time
    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0004]: the value of a constant must be known at compile time
-   --> src/main.peep:41:18
+   --> src/main.peep:42:18
    |
-32 | // made; one that may not is left to each copy.
-33 | fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
+33 | // made; one that may not is left to each copy.
+34 | fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
    |                                ------- `runtime` gets its value only when the program runs
 ...
-40 |     };
-41 |     const Once = { //~ error[T0004]: the value of a constant must be known at compile time
+41 |     };
+42 |     const Once = { //~ error[T0004]: the value of a constant must be known at compile time
    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ...
-46 |         a
-47 |     };
+47 |         a
+48 |     };
    | ^^^^^
 
 [T0004]: the value of a constant must be known at compile time
-   --> src/main.peep:48:23
+   --> src/main.peep:49:23
    |
-32 | // made; one that may not is left to each copy.
-33 | fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
+33 | // made; one that may not is left to each copy.
+34 | fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
    |                                ------- `runtime` gets its value only when the program runs
 ...
-47 |     };
-48 |     const Inclusive = { //~ error[T0004]: the value of a constant must be known at compile time
+48 |     };
+49 |     const Inclusive = { //~ error[T0004]: the value of a constant must be known at compile time
    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ...
-53 |         a
-54 |     };
+54 |         a
+55 |     };
    | ^^^^^
 
 [T0004]: the value of a constant must be known at compile time
-   --> src/main.peep:55:21
+   --> src/main.peep:56:21
    |
-32 | // made; one that may not is left to each copy.
-33 | fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
+33 | // made; one that may not is left to each copy.
+34 | fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
    |                                ------- `runtime` gets its value only when the program runs
 ...
-54 |     };
-55 |     const Forever = { //~ error[T0004]: the value of a constant must be known at compile time
+55 |     };
+56 |     const Forever = { //~ error[T0004]: the value of a constant must be known at compile time
    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ...
-61 |         a
-62 |     };
+62 |         a
+63 |     };
    | ^^^^^
 
 [T0004]: the value of a constant must be known at compile time
-   --> src/main.peep:63:18
+   --> src/main.peep:64:18
    |
-32 | // made; one that may not is left to each copy.
-33 | fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
+33 | // made; one that may not is left to each copy.
+34 | fn UncalledLoops(const n: i32, runtime: i32) { //~ label: `runtime` gets its value only when the program runs
    |                                ------- `runtime` gets its value only when the program runs
 ...
-62 |     };
-63 |     const Sure = { //~ error[T0004]: the value of a constant must be known at compile time
+63 |     };
+64 |     const Sure = { //~ error[T0004]: the value of a constant must be known at compile time
    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ...
-69 |         a
-70 |     };
+70 |         a
+71 |     };
    | ^^^^^
 
-Compilation failed with 8 error(s)
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:77:18
+   |
+76 | fn UncalledArgument<T>(x: i32) { //~ label: `x` gets its value only when the program runs
+   |                        - `x` gets its value only when the program runs
+77 |     const Read = Take::<T>(x); //~ error[T0004]: the value of a constant must be known at compile time
+   |                  ^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:83:18
+   |
+80 | const Both: [2]?i32 = [5, none];
+81 | fn UncalledFallback<T>(x: i32) { //~ label: `x` gets its value only when the program runs
+   |                        - `x` gets its value only when the program runs
+82 |     const Skipped = Both[0] orelse Take::<T>(x);
+83 |     const Read = Both[1] orelse Take::<T>(x); //~ error[T0004]: the value of a constant must be known at compile time
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:87:18
+   |
+86 | fn UncalledComparison<T>(x: T) { //~ label: `x` gets its value only when the program runs
+   |                          - `x` gets its value only when the program runs
+87 |     const Same = x == x; //~ error[T0004]: the value of a constant must be known at compile time
+   |                  ^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:92:18
+   |
+90 | fn UncalledPointers<T>(x: bool) { //~ label: `x` gets its value only when the program runs
+   |                        - `x` gets its value only when the program runs
+91 |     const Skipped = if { let p: *T = none; p != none } { x } else { true };
+92 |     const Read = if { let p: [2]*T = [none, none]; p == p } { x } else { true }; //~ error[T0004]: the value of a constant must be known at compile time
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:96:18
+   |
+95 | fn UncalledReference<T>(x: &T) { //~ label: `x` gets its value only when the program runs
+   |                         - `x` gets its value only when the program runs
+96 |     const Same = x == x; //~ error[T0004]: the value of a constant must be known at compile time
+   |                  ^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:100:19
+    |
+ 99 | fn UncalledSlice<T>(s: &[]T) { //~ label: `s` gets its value only when the program runs
+    |                     - `s` gets its value only when the program runs
+100 |     const Count = (&s[0..]).len; //~ error[T0004]: the value of a constant must be known at compile time
+    |                   ^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:106:18
+    |
+103 | fn UncalledSpread<T>(x: T) {
+104 |     let a = [1, x...]; //~ label: `a` gets its value only when the program runs
+    |         - `a` gets its value only when the program runs
+105 |     const Skipped = if false { a[0] } else { 0 };
+106 |     const Read = a[0]; //~ error[T0004]: the value of a constant must be known at compile time
+    |                  ^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:110:18
+    |
+109 | fn Reversed<T>(x: i32, y: i32) { //~ label: `x` gets its value only when the program runs
+    |                - `x` gets its value only when the program runs
+110 |     const Read = Take::<T>(y + x); //~ error[T0004]: the value of a constant must be known at compile time
+    |                  ^^^^^^^^^^^^^^^^
+
+Compilation failed with 16 error(s)

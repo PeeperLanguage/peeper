@@ -14,11 +14,15 @@ parameter) is checked twice over:
 
 ## Open types
 
-A type that holds a `Type::Parameter` or `Type::Undecided` is **open**
-(`Types::is_open`, stored at intern: it is asked of every type checked, and
-a type never changes once interned). An open type has no copy of its
-own: no layout, and a call given one makes none. `Type::Invalid` keeps
-one meaning: an error was reported.
+A type is **open** when it depends on a type parameter, an undecided
+type or a value supplied by each copy. The type table records this at
+interning time (`Types::is_open`). A call given an open argument makes
+no copy. `Type::Invalid` still means an error was reported.
+
+An open type can have a known layout. A local of type `&T` needs one
+pointer and `[2]*T` needs two. Equality on `*T` compares addresses, so a
+constant can compare those pointers immediately. Equality on `&T` reads
+the target, so it waits until the comparison for `T` is known.
 
 What depends on a type each copy decides (a bare `T`, or `Undecided`,
 `Type::is_decided_per_copy`) is left to each copy, silently, in the own
