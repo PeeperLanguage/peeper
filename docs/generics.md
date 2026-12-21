@@ -18,6 +18,11 @@ errors, hover and the label on a shared error. The copy sees `i32`.
 For `fn F<T>(const n: T)`, the type of `n` in the copy key also uses
 the underlying type. Different values of `n` still make different copies.
 
+An alias can name a whole generic type. With `type Parcel = Box<Meters>`,
+a parameter written as `Parcel` appears as `Parcel (aka Box<i32>)`.
+The inner type uses its underlying name, so `Box<Meters>` and `Box<i32>`
+still share one type.
+
 ## Open types
 
 A type is **open** when it depends on a type parameter, an undecided

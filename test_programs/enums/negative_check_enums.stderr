@@ -164,4 +164,11 @@
 84 |         Maybe::Some::(v) => {} //~ error[T0006]: `Maybe` takes 1 type argument, but 0 were given
    |         ^^^^^^^^^^^
 
-Compilation failed with 22 error(s)
+[T0001]: mismatched types: expected `IntMaybe (aka Maybe<i32>)`, found `bool`
+   --> src/main.peep:89:27
+   |
+88 |     let q = Maybe::<i32>::Empty();
+89 |     let wrong: IntMaybe = true; //~ error[T0001]: mismatched types: expected `IntMaybe (aka Maybe<i32>)`, found `bool`
+   |                           ^^^^
+
+Compilation failed with 23 error(s)

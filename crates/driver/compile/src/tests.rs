@@ -4781,6 +4781,27 @@ fn main() { F::<lib::Meters>(1); F::<i32>(1); }";
     );
 }
 
+#[test]
+fn an_imported_alias_keeps_its_name_when_its_nested_type_changes() {
+    let lib = (
+        "app:lib",
+        "struct Box<T> { value: T }\ntype Parcel = Box<Box<i32>>;",
+    );
+    let changed = lib.1.replace("i32", "u32");
+    let main = (
+        "app:main",
+        "import \"app:lib\";\nfn Take(x: lib::Parcel) {}\nfn main() { Take(true); }",
+    );
+    let errors =
+        messages_kept_as_fresh(&[&[lib, main], &[("app:lib", &changed), main], &[lib, main]]);
+    let expected = ["i32", "u32", "i32"].map(|ty| {
+        [format!(
+            "mismatched types: expected `Parcel (aka Box<Box<{ty}>>)`, found `bool`"
+        )]
+    });
+    assert_eq!(errors, expected);
+}
+
 /// An empty array of references holds no reference, inside a tuple or
 /// not, so a result of one cannot borrow (`Types::holders_in`).
 #[test]

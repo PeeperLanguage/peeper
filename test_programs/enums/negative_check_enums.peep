@@ -86,4 +86,5 @@ fn main() {
     }
     let p = IntMaybe::Some::(3);
     let q = Maybe::<i32>::Empty();
+    let wrong: IntMaybe = true; //~ error[T0001]: mismatched types: expected `IntMaybe (aka Maybe<i32>)`, found `bool`
 }

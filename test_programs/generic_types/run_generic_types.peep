@@ -154,6 +154,8 @@ fn main() {
     let items: [3]i32 = [13, 14, 15];
     let d: Box<i32> = .{ value = 16 };
     println(Head(items), Read(&items[1]), Inner(d));
+    println(Inner::<IntBox>(.{ value = 17 }));
+//          ^ hover
     let mut point = Point::{ x = 0 };
     SetX(&mut point);
     let made = Make::<Point>();

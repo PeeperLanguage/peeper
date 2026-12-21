@@ -1,0 +1,11 @@
+== main.peep:157:13 hover
+```peeper
+fn Inner(boxed: IntBox (aka Box<i32>)) -> i32
+
+// from
+fn Inner<T>(boxed: T) -> i32 { /* ... */ }
+```
+
+---
+
+*in* `run_generic_types:main` *· line 80*

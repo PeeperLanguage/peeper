@@ -93,7 +93,8 @@ impl Checker<'_, '_> {
             if !written.type_parameters.is_empty() {
                 return self.not_supported(written.name.span, "generic aliases");
             }
-            return self.resolve_value_type(written.ty);
+            let target = self.resolve_value_type(written.ty);
+            return self.tables.types.real(target);
         }
         if !self.frame().is_generic_declaration() {
             return self.declare_written_type(definition, written);
@@ -242,16 +243,12 @@ impl Checker<'_, '_> {
         self.value_type_at(resolved, span)
     }
 
-    /// `resolved`, written at `span`, as a value's type: a named type, or a
-    /// copy of one, is checked (`copy_type`); one given an open type
-    /// (`open_type`) is not copied. A copy is made once a compile: one an
-    /// earlier compile left in the table is made again, as what it is made
-    /// from may have changed. A declared type this compile has checked
-    /// already is read, so the result being built is checked again when
-    /// the type's face, its layout too, changes, whatever the order of
-    /// the declarations.
+    /// Check a named type used by value. Open types need only their parts.
+    /// Read the current declaration or copy even if an earlier compile
+    /// left its layout in the type table.
     pub(crate) fn value_type_at(&mut self, resolved: TypeId, span: Span) -> TypeId {
-        let ty = &self.tables.types[resolved];
+        // An alias already checked its target at the declaration. Keep its name here.
+        let ty = self.tables.types.written(resolved);
         let Some(definition) = ty.definition() else {
             return resolved;
         };
