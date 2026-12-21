@@ -70,14 +70,24 @@ expected type uses the arguments before it. For example, if
 `Box<i32>` before the optional can be laid out, even while `V` is open.
 The function's `where` and body still wait for a concrete call.
 
-A generic body's own check also defers method copies for closed runtime
-calls, including methods found by converting to an interface. Their exact
-signatures, including loan origins, are checked with those arguments.
-An interface conversion can check that its signatures match without creating
-a method table. A concrete use checks `where` and builds method bodies;
-closed compile-time demands and interface bounds still need a fully checked
-implementation immediately.
+For closed arguments, a direct call and a method found by an interface
+conversion ask for the same kind of check (`FunctionUse`).
+
+- A runtime call in a generic declaration needs the exact signature,
+  including loan origins. It can check that methods match an interface
+  without making method copies or a table. This stays true even if another
+  caller has already made those copies.
+- A concrete use checks `where`, records the use and requests the body.
+  This includes a closed call needed at compile time and a method needed
+  to prove an interface bound.
+
+When the driver prepares a body, `Checker::body_signature` reads the
+signature already checked for the call. Preparing the body adds no call
+label or second `where` error.
 
 Expansion stops when one branch would make more than 64 copies of one
-declaration. Distinct declarations can nest up to 256 copies total; reaching
-that compiler limit is not reported as recursion.
+declaration. A separate diagnostic limits total nesting to 256 copies,
+even when every declaration is different.
+Each new copy belongs to the expansion of the result that requested it,
+even when the checker is reading a callee's signature for that result.
+Reusing a copy adds no link to that chain.

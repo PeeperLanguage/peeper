@@ -137,11 +137,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         check: impl FnOnce(&mut Self) -> thir::Expr,
     ) -> thir::Expr {
-        let by = self
-            .checker
-            .tables
-            .building()
-            .expect("a constant is checked in a result");
+        let by = self.checker.frame().result;
         let module = self.checker.tables.result_module(by).index();
         let before = self.checker.tables.module_checks[module]
             .emitted_diagnostics()

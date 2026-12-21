@@ -2304,7 +2304,12 @@ fn a_cached_signature_reads_its_types() {
 /// an edit would find changed: the `where` error stays one, at its call.
 #[test]
 fn a_cached_signature_keeps_an_unchanged_compile_unchanged() {
-    let program = "fn No(const T: type) -> bool {\n    return false;\n}\nfn F<T>(x: T)\nwhere\n    T: No\n{}\nfn A<U>() {\n    F::<bool>(true);\n}\nfn Z() {\n    F::<bool>(true);\n}\nfn B<U>() {\n    F::<bool>(false);\n}\nfn main() {}";
+    let program = "fn No(const T: type) -> bool { return false; }
+fn F<T>(x: T) where T: No {}
+fn A<U>() { F::<bool>(true); }
+fn Z() { F::<bool>(true); }
+fn B(const n: i32) { F::<bool>(false); }
+fn main() {}";
     let found = messages_kept_as_fresh(&[&[("app:main", program)], &[("app:main", program)]]);
     assert_eq!(found[1], ["`T: No` is false for `F<bool>`"]);
 }
@@ -3562,21 +3567,25 @@ fn Unused(const T: type, given: T) -> i32 { return Half(i32) + missing + given; 
     assert_eq!(built, ["main"]);
 }
 
-#[test]
-fn distinct_generic_copies_have_a_separate_nesting_limit() {
+fn append_generic_steps(text: &mut String, count: usize, last: &str) {
     use std::fmt::Write;
 
+    for step in 0..count - 1 {
+        writeln!(
+            text,
+            "fn step_{step}<T>(value: T) {{ step_{}(value); }}",
+            step + 1
+        )
+        .unwrap();
+    }
+    writeln!(text, "fn step_{}<T>(value: T) {{ {last} }}", count - 1).unwrap();
+}
+
+#[test]
+fn distinct_generic_copies_have_a_separate_nesting_limit() {
     let check = |count| {
         let mut text = "fn main() { step_0(0); }\n".to_string();
-        for step in 0..count - 1 {
-            writeln!(
-                text,
-                "fn step_{step}<T>(value: T) {{ step_{}(value); }}",
-                step + 1
-            )
-            .unwrap();
-        }
-        writeln!(text, "fn step_{}<T>(value: T) {{}}", count - 1).unwrap();
+        append_generic_steps(&mut text, count, "");
         diagnostics(&[("app:main", &text)])
     };
     let accepted = check(256);
@@ -3586,6 +3595,37 @@ fn distinct_generic_copies_have_a_separate_nesting_limit() {
         "generic copy nesting exceeds the compiler limit of 256 while making a copy of `step_256`".into(),
         "step_256(value)".into(),
     )]);
+}
+
+/// `target<i32>` reached the limit evaluating K. Reading its signature
+/// in an unrelated generic still needs to resolve the type of `wrong`.
+#[test]
+fn a_signature_read_uses_its_callers_copy_depth() {
+    let mut text = String::new();
+    append_generic_steps(&mut text, 255, "target(value);");
+    text.push_str(
+        "struct Box<T> { value: T }
+fn target<T>(x: T) -> Box<T> { return Box::<T>::{ value = x }; }
+fn start() -> i32 { step_0(1); return 0; }
+const K = start();
+fn unused<U>() { let wrong: bool = target(1); }
+fn main() {}",
+    );
+    assert_eq!(
+        diagnostics(&[("app:main", &text)]),
+        expected(&[
+            (
+                "T0043",
+                "generic copy nesting exceeds the compiler limit of 256 while making a copy of `Box`",
+                "Box<T>"
+            ),
+            (
+                "T0001",
+                "mismatched types: expected `bool`, found `Box<i32>`",
+                "target(1)"
+            ),
+        ])
+    );
 }
 
 /// Each element of an array keeps its own loans: a constant index reads,

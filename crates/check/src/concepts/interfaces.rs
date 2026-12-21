@@ -64,7 +64,7 @@ pub(crate) fn declare_interface_type(
     let &ast::Decl::Type(written) = checker.declaration(definition) else {
         unreachable!("an interface is a type declaration")
     };
-    if checker.in_copy() {
+    if !checker.frame().is_original() {
         return checker.not_supported(written.name.span, GENERIC_INTERFACES);
     }
     // A table kept from an earlier compile holds it defined (`undefine`).
@@ -84,7 +84,7 @@ pub(crate) fn declare_interface_type(
         let kind = &functions::FunctionKind::INTERFACE_METHOD;
         methods.push(
             checker
-                .signature_type(method.name, method.signature, true, kind, true)
+                .signature_type(method.name, method.signature, true, kind)
                 .call_type(),
         );
     }

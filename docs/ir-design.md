@@ -306,7 +306,10 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   Lowering and LLVM read all of it from `Types`.
 - The stack holds active checks. Each frame identifies the source being
   read and the result that owns its diagnostics and dependencies. For
-  example, reading a callee's signature at a call can belong to the caller.
+  example, reading a callee's signature at a call belongs to the caller.
+  The original declaration owns its editor facts. The active frame
+  distinguishes it from a signature read or a specialization regardless
+  of which copies have been cached.
   Asking for an unfinished declaration again (`const A = B; const B = A;`)
   reports one cycle (T0013) under the first frame in that cycle, with a
   label at each use.

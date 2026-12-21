@@ -20,7 +20,6 @@ use model::semantic_types::Integer;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::semantic_types::Types;
-use model::thir::Block;
 use model::thir::Body;
 use model::thir::Symbol;
 use source::Span;
@@ -43,7 +42,7 @@ impl Checker<'_, '_> {
     /// type: with what its copy is given, for a type with type parameters
     /// (`copy_type`).
     pub(crate) fn declared_name(&mut self, definition: DefId) -> TypeId {
-        let copy = self.current_copy();
+        let copy = self.frame().source;
         debug_assert_eq!(copy.definition, definition);
         self.tables.types.intern(Type::Named {
             definition,
@@ -96,7 +95,7 @@ impl Checker<'_, '_> {
             }
             return self.resolve_value_type(written.ty);
         }
-        if written.type_parameters.is_empty() || self.in_copy() {
+        if !self.frame().is_generic_declaration() {
             return self.declare_written_type(definition, written);
         }
         let names = &self.module().ast.children;
@@ -216,14 +215,7 @@ impl Checker<'_, '_> {
         let mut body = Body::default();
         let span = self.module().ast.decls.span(declaration);
         let mut builder =
-            builder::ThirBuilder::new(self, &mut body, builder::LeaveTarget::ConstantValue);
-        // The block a body's blocks are in, as a function's has.
-        let root = Block {
-            parent: None,
-            statements: List::EMPTY,
-            tail: None,
-        };
-        builder.body.add(root, span);
+            builder::ThirBuilder::new(self, &mut body, builder::LeaveTarget::ConstantValue, span);
         let checked = builder.check_const_statement(declaration);
         self.record_declaration_body(span, body);
         match checked? {
@@ -708,7 +700,7 @@ impl Checker<'_, '_> {
                     let DeclarationCopy {
                         definition,
                         arguments: given,
-                    } = self.current_copy();
+                    } = self.frame().source;
                     let declaration = self.declaration(definition);
                     let (owner, owner_parameters) = match declaration {
                         ast::Decl::Function(ast::Function {

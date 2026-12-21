@@ -2,11 +2,13 @@
 //! statement and expression checks are methods of.
 
 use arena::Id;
+use arena::List;
 use model::semantic_types::TypeId;
 use model::thir::Block;
 use model::thir::Body;
 use model::thir::Local;
 use rustc_hash::FxHashMap;
+use source::Span;
 
 use crate::Checker;
 
@@ -63,19 +65,28 @@ pub(crate) struct ThirBuilder<'a, 'c, 'p> {
 }
 
 impl<'a, 'c, 'p> ThirBuilder<'a, 'c, 'p> {
-    /// Building code into `body`, the code of `outermost`.
+    /// Start a function, constant or constraint list with its own root block.
     pub(crate) fn new(
         checker: &'a mut Checker<'c, 'p>,
         body: &'a mut Body,
         outermost: LeaveTarget,
+        span: Span,
     ) -> ThirBuilder<'a, 'c, 'p> {
+        let block = body.add(
+            Block {
+                parent: None,
+                statements: List::EMPTY,
+                tail: None,
+            },
+            span,
+        );
         ThirBuilder {
             checker,
             body,
             names: Vec::new(),
             innermost: FxHashMap::default(),
             block_start: 0,
-            block: Id::from_index(0), // the root block, which every body adds first
+            block,
             leave_targets: vec![outermost],
             in_unsafe: false,
             in_constant: false,

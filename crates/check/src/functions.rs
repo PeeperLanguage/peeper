@@ -99,11 +99,7 @@ impl FunctionKind {
 impl Checker<'_, '_> {
     /// The type of the module's function or method `definition`. Checking
     /// a closed signature without making a copy does not ask its `where`.
-    pub(crate) fn check_function(
-        &mut self,
-        definition: DefId,
-        check_constraints: bool,
-    ) -> Signature {
+    pub(crate) fn check_function(&mut self, definition: DefId) -> Signature {
         let tree = &self.module().ast;
         let &ast::Function {
             owner,
@@ -142,8 +138,7 @@ impl Checker<'_, '_> {
             Runs::Builtin => &FunctionKind::COMPILER,
             Runs::Body | Runs::Nothing => &FunctionKind::BODY,
         };
-        let checked =
-            self.signature_type(name, signature, owner.is_some(), kind, check_constraints);
+        let checked = self.signature_type(name, signature, owner.is_some(), kind);
         let Signature::Checked(ty) = checked else {
             return checked;
         };
@@ -230,7 +225,6 @@ impl Checker<'_, '_> {
         signature: ast::Signature,
         has_owner: bool,
         kind: &FunctionKind,
-        check_constraints: bool,
     ) -> Signature {
         let tree = &self.module().ast;
         let first = tree.children.lists.items(signature.parameters).next();
@@ -354,9 +348,7 @@ impl Checker<'_, '_> {
         let Some(origins) = self.result_origins(&signature, &parameters, result, kind) else {
             return Signature::Invalid;
         };
-        let constraints_hold = !check_constraints
-            || signature.constraints.is_empty()
-            || self.constraints_hold(signature, &parameters);
+        let constraints_hold = self.constraints_hold(signature, &parameters);
         let ty = self.tables.types.intern(semantic_types::Type::Function {
             parameters: parameters.into(),
             result,

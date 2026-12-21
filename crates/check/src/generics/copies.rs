@@ -11,16 +11,17 @@ use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
 use ids::ModuleId;
-use model::editor_facts;
+use model::editor_facts::FactKind;
 use model::entries;
 use model::semantic_types;
-use model::thir;
+use model::thir::Symbol;
 use source::Span;
 use tree::ast;
 
 use crate::Checker;
 use crate::Checking;
 use crate::base::stack::Frame;
+use crate::generics::FunctionUse;
 
 /// A copy of a declaration with type or `const` parameters (`Tables::copies`).
 /// How it was reached, its nesting, holds only for a copy made in this
@@ -60,15 +61,13 @@ impl Checker<'_, '_> {
     /// The signature a call or interface method uses for `copy`, whose
     /// declaration's own is `own` (`declared_type`). Open arguments and
     /// incomplete signatures can only project the known types.
-    /// For closed runtime uses in a generic own
-    /// check, check the exact signature but not its `where`. Other closed
-    /// uses check the constraints and schedule the body.
+    /// Only concrete uses check constraints and schedule the body.
     pub(crate) fn function_type_given(
         &mut self,
         copy: DeclarationCopy,
         own: semantic_types::TypeId,
         used_at: Span,
-        defer_copies: bool,
+        usage: FunctionUse,
     ) -> semantic_types::TypeId {
         if copy.arguments == ConstArguments::NONE || own == semantic_types::TypeId::INVALID {
             return own;
@@ -81,7 +80,7 @@ impl Checker<'_, '_> {
             }
             return self.in_call_signature(copy, used_at, SignatureCheck::Project(own));
         }
-        if !defer_copies {
+        if usage == FunctionUse::Concrete {
             return self.copy_type(copy, own, used_at);
         }
         if let Some(&ty) = self.tables.deferred_signatures.get(&copy) {
@@ -203,17 +202,18 @@ impl Checker<'_, '_> {
             entries::EntryKind::Function(_)
         );
         let check: fn(&mut Self, DefId) -> semantic_types::TypeId = if has_body {
-            |checker, definition| checker.check_function(definition, true).call_type()
+            |checker, definition| checker.check_function(definition).call_type()
         } else {
             Checker::check_type_declaration
         };
-        // Made outside any copy, as when a compile settles a kept one, it
-        // starts a chain of its own.
-        let made_inside = self.tables.stack.last().map(|frame| frame.source);
-        let inside = made_inside.and_then(|made_inside| self.tables.copies.get(&made_inside));
-        let (depth, parent, root) = match inside {
-            Some(inside) => (inside.depth + 1, made_inside, inside.root),
-            None => (1, None, copy),
+        // A signature read belongs to the caller's expansion, even if
+        // another call already made a copy of that signature.
+        let (depth, parent, root) = if let Some(parent) = self.tables.building().map(Checking::copy)
+            && let Some(inside) = self.tables.copies.get(&parent)
+        {
+            (inside.depth + 1, Some(parent), inside.root)
+        } else {
+            (1, None, copy)
         };
         if depth > RECURSIVE_COPY_LIMIT {
             let recursive = self.repeats_copy_definition(copy.definition, parent, root, depth);
@@ -450,28 +450,19 @@ impl Checker<'_, '_> {
         used_at: Span,
         check: SignatureCheck,
     ) -> semantic_types::TypeId {
-        let by = self
-            .tables
-            .building()
-            .expect("a call is checked in a result");
         let frame = Frame {
-            result: by,
+            result: self.frame().result,
             used_at,
             source: copy,
             call: Some(check),
         };
         self.in_frame(frame, |checker| match check {
             SignatureCheck::Project(own) => checker.project_signature(copy, own),
-            SignatureCheck::Deferred => checker.check_function(copy.definition, false).call_type(),
+            SignatureCheck::Deferred => checker.check_function(copy.definition).call_type(),
             SignatureCheck::Constant(place) => {
                 let tree = &checker.module().ast;
                 let signature = checker.function_declaration(copy.definition).signature;
-                let parameter = tree
-                    .children
-                    .lists
-                    .items(signature.parameters)
-                    .nth(place)
-                    .expect("the function has a parameter at `place`");
+                let parameter = tree.children.lists.get(signature.parameters, place);
                 checker.resolve_value_type(tree.children.params[parameter].ty)
             }
         })
@@ -509,19 +500,20 @@ impl Checker<'_, '_> {
         copy: DeclarationCopy,
         ty: semantic_types::TypeId,
     ) {
-        if self.current_copy().arguments != ConstArguments::NONE {
+        let frame = self.frame();
+        if frame.source.arguments != ConstArguments::NONE {
             return;
         }
-        let names_it = |kind| matches!(kind, editor_facts::FactKind::Name(thir::Symbol::Function(named)) if named == copy.definition);
-        let by = self.tables.building();
-        let facts = self.tables.facts.as_mut();
-        let Some(facts) = facts.zip(by).and_then(|(facts, by)| facts.get_mut(&by)) else {
+        let by = frame.result;
+        let Some(facts) = self.tables.facts.as_mut().and_then(|all| all.get_mut(&by)) else {
             return; // none are recorded
         };
-        let mut facts = facts.iter_mut().rev();
         // The facts of the call's arguments were recorded after its name's.
-        if let Some(fact) = facts.find(|fact| fact.span.end == name_end && names_it(fact.kind)) {
-            fact.kind = editor_facts::FactKind::Copy { function: copy, ty };
+        if let Some(fact) = facts.iter_mut().rfind(|fact| {
+            fact.span.end == name_end
+                && matches!(fact.kind, FactKind::Name(Symbol::Function(id)) if id == copy.definition)
+        }) {
+            fact.kind = FactKind::Copy { function: copy, ty };
         }
     }
 }

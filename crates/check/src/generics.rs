@@ -22,6 +22,13 @@ use crate::Checker;
 use crate::base::builder;
 use copies::SignatureCheck;
 
+/// What a call or an interface conversion needs from a closed function.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FunctionUse {
+    SignatureOnly,
+    Concrete,
+}
+
 impl Checker<'_, '_> {
     /// The value type the argument `argument` is read as where a parameter
     /// takes a type: a type the parser read (`ast::Expr::Type`), or a value
@@ -89,8 +96,12 @@ fn inference_inputs<'a>(
 impl builder::ThirBuilder<'_, '_, '_> {
     /// A generic body checked on its own is never lowered. Only uses
     /// evaluated at compile time need a function copy during that check.
-    pub(crate) fn defers_function_copies(&self) -> bool {
-        !self.in_constant && self.checker.in_own_check()
+    pub(crate) fn function_use(&self) -> FunctionUse {
+        if !self.in_constant && self.checker.frame().is_generic_declaration() {
+            FunctionUse::SignatureOnly
+        } else {
+            FunctionUse::Concrete
+        }
     }
 
     /// The type `argument`, written in the body for a type (a `const T:
@@ -297,9 +308,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .in_call_signature(copy, span, SignatureCheck::Project(pattern));
             return (None, ty);
         }
-        let ty =
-            self.checker
-                .function_type_given(copy, pattern, span, self.defers_function_copies());
+        let ty = self
+            .checker
+            .function_type_given(copy, pattern, span, self.function_use());
         (Some(copy), ty)
     }
 

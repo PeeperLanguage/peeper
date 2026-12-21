@@ -27,8 +27,7 @@ impl Checker<'_, '_> {
     pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
         if let Some(facts) = &mut self.tables.facts
             && let Some(frame) = self.tables.stack.last()
-            && frame.call.is_none()
-            && frame.result.copy().arguments == ConstArguments::NONE
+            && frame.is_original()
         {
             facts
                 .entry(frame.result)
@@ -44,7 +43,7 @@ impl Checker<'_, '_> {
             && self.current_declaration() == definition
             && span.start <= offset
             && offset <= span.end
-            && !self.in_copy()
+            && self.frame().is_original()
         {
             self.tables.declaration_body = Some(Box::new(body));
         }

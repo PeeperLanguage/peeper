@@ -14,6 +14,7 @@ use tree::ast;
 
 use crate::Checker;
 use crate::base::builder;
+use crate::generics::FunctionUse;
 
 impl Checker<'_, '_> {
     /// Whether the constraints of `signature`, after `where`, hold for what
@@ -27,36 +28,39 @@ impl Checker<'_, '_> {
         signature: ast::Signature,
         parameters: &[semantic_types::TypeId],
     ) -> bool {
-        let copy = self.current_copy();
-        let known = !self.in_own_check();
+        let constraints = signature.constraints;
+        if constraints.is_empty() {
+            return true;
+        }
+        let frame = self.frame();
+        if frame.call.is_some() {
+            return true;
+        }
+        let copy = frame.source;
+        let known = !frame.is_generic_declaration();
+        let original = frame.is_original();
         let module = copy.definition.module.index();
         let tree = &self.module().ast;
-        let constraints: Vec<Id<ast::Constraint>> =
-            tree.children.lists.items(signature.constraints).collect();
-        let last = *constraints.last().expect("the signature has constraints");
+        let lists = &tree.children.lists;
+        let first = lists.get(constraints, 0);
+        let last = lists.get(constraints, constraints.len() - 1);
         let span = Span {
-            start: tree.children.constraints.span(constraints[0]).start,
+            start: tree.children.constraints.span(first).start,
             end: tree.children.constraints.span(last).end,
         };
         let mut body = thir::Body::default();
-        let outermost = builder::LeaveTarget::ConstantValue;
-        let mut builder = builder::ThirBuilder::new(self, &mut body, outermost);
-        let block = thir::Block {
-            parent: None,
-            statements: List::EMPTY,
-            tail: None,
-        };
-        let scope = builder.body.add(block, span);
-        builder.declare_parameters(signature, copy.arguments, parameters, scope);
+        let mut builder =
+            builder::ThirBuilder::new(self, &mut body, builder::LeaveTarget::ConstantValue, span);
+        builder.declare_parameters(signature, parameters);
         let mut holds = true;
-        let mut false_ones = Vec::new();
-        for constraint in constraints {
+        let mut false_constraints = Vec::new();
+        for constraint in lists.items(constraints) {
             let before = builder.checker.tables.module_checks[module]
                 .emitted_diagnostics()
                 .len();
             match builder.constraint_value(constraint) {
                 Some(true) => {}
-                Some(false) => false_ones.push(constraint),
+                Some(false) => false_constraints.push(tree.children.constraints.span(constraint)),
                 None if known => holds = false, // reported
                 None => {
                     let diagnostics =
@@ -66,19 +70,18 @@ impl Checker<'_, '_> {
             }
         }
         self.record_declaration_body(span, body);
-        let tree = &self.module().ast;
-        let spans: Vec<Span> = (false_ones.iter())
-            .map(|&constraint| tree.children.constraints.span(constraint))
-            .collect();
-        holds &= spans.is_empty();
-        // A made copy's false constraint is each caller's error, reported at
-        // each use (`use_copy`); a copy checked without being made is the
-        // use's own check.
-        if let Some(copied) = self.tables.copies.get_mut(&copy) {
-            copied.false_constraints = spans;
+        holds &= false_constraints.is_empty();
+        // Each concrete use reports its own failed constraints (`use_copy`).
+        if !original {
+            let copied = self
+                .tables
+                .copies
+                .get_mut(&copy)
+                .expect("a concrete use started this copy");
+            copied.false_constraints = false_constraints;
             return holds;
         }
-        for span in spans {
+        for span in false_constraints {
             let message = format!("`{}` is false", tree.file.slice(span));
             let diagnostic = Diagnostic::new(diagnostics::INVALID_OPERATION, message);
             self.report(diagnostic.label(self.current_declaration(), span, ""));
@@ -175,7 +178,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 // `None` after reporting what the type lacks.
                 return self
                     .checker
-                    .interface_conformance(ty, interface, span, false)
+                    .interface_conformance(ty, interface, span, FunctionUse::Concrete)
                     .map(|_| true);
             }
             let message = format!("`{bound_text}` is an interface, which takes no arguments");

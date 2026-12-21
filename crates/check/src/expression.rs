@@ -221,21 +221,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
             ) => (target, interface, from_mutable && !mutable),
             _ => unreachable!("a reference converts to an interface reference"),
         };
-        let implementation = match self.checker.interface_conformance(
-            target,
-            interface,
-            span,
-            self.defers_function_copies(),
-        ) {
-            None => return Expr::INVALID, // reported
-            Some(Conformance::SignatureOnly) => {
-                return Expr {
-                    ty: to,
-                    kind: ExprKind::Undecided,
-                };
-            }
-            Some(Conformance::Implemented(id)) => id,
-        };
+        let implementation =
+            match self
+                .checker
+                .interface_conformance(target, interface, span, self.function_use())
+            {
+                None => return Expr::INVALID, // reported
+                Some(Conformance::SignatureOnly) => {
+                    return Expr {
+                        ty: to,
+                        kind: ExprKind::Undecided,
+                    };
+                }
+                Some(Conformance::Implemented(id)) => id,
+            };
         let reference = if to == interface {
             self.owned_interface_reference(expr, span)
         } else if share_mutable {

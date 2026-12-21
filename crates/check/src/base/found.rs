@@ -111,7 +111,7 @@ impl Checker<'_, '_> {
         let DeclarationCopy {
             definition,
             arguments,
-        } = self.current_copy();
+        } = self.frame().source;
         // A type parameter's name where it is declared means what its uses
         // do (`resolve_global`).
         let entry = model::program::entry(self.modules, definition);
@@ -128,7 +128,7 @@ impl Checker<'_, '_> {
         match entry.kind {
             entries::EntryKind::Constant => Declaration::Constant(self.check_constant(definition)),
             entries::EntryKind::Function(_) => {
-                Declaration::Function(self.check_function(definition, true))
+                Declaration::Function(self.check_function(definition))
             }
             _ => Declaration::Type(self.check_type_declaration(definition)),
         }

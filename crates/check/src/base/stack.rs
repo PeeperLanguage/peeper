@@ -26,6 +26,18 @@ pub(crate) struct Frame {
     pub(crate) call: Option<SignatureCheck>,
 }
 
+impl Frame {
+    /// Only the declaration's own signature and body describe its source text.
+    pub(crate) fn is_original(&self) -> bool {
+        self.call.is_none() && self.result.copy().arguments == ConstArguments::NONE
+    }
+
+    /// Generic declarations bind their own parameters until a caller supplies arguments.
+    pub(crate) fn is_generic_declaration(&self) -> bool {
+        self.is_original() && self.source.arguments != ConstArguments::NONE
+    }
+}
+
 impl Tables {
     pub(crate) fn building(&self) -> Option<Checking> {
         self.stack.last().map(|frame| frame.result)
@@ -76,24 +88,11 @@ impl<'p> Checker<'_, 'p> {
         result
     }
 
-    pub(crate) fn current_copy(&self) -> DeclarationCopy {
+    pub(crate) fn frame(&self) -> &Frame {
         self.tables
             .stack
             .last()
             .expect("a declaration is being checked")
-            .source
-    }
-
-    /// Whether the declaration being checked is a copy (`copy_type`).
-    pub(crate) fn in_copy(&self) -> bool {
-        self.tables.copies.contains_key(&self.current_copy())
-    }
-
-    /// Whether the declaration being checked is a generic declaration's own
-    /// check (`own_arguments`): neither a copy nor a declaration without
-    /// type or `const` parameters.
-    pub(crate) fn in_own_check(&self) -> bool {
-        self.current_copy().arguments != ConstArguments::NONE && !self.in_copy()
     }
 
     /// Reports the cycle that the declaration checked last closes by asking,
@@ -175,7 +174,7 @@ impl<'p> Checker<'_, 'p> {
     /// declaration moves with it when lines are added above it
     /// (docs/reuse-per-declaration.md, 3.1).
     pub(crate) fn current_declaration(&self) -> DefId {
-        self.current_copy().definition
+        self.frame().source.definition
     }
 
     /// The module being checked: the innermost declaration's.

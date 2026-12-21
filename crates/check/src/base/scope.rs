@@ -91,11 +91,10 @@ impl<'p> Checker<'_, 'p> {
 
     /// What `name` stands for at the top level: a type parameter of the
     /// function or struct being checked, `<T>` or `const T: type`, the type
-    /// it is given (`current_copy`; a `const` value is a local of the
-    /// body); else what it stands for around the declaration
-    /// (`resolve_around`).
+    /// it is given in the current frame. A `const` value is a body local.
+    /// Other names resolve around the declaration (`resolve_around`).
     pub(crate) fn resolve_global(&mut self, name: &str) -> Option<Symbol> {
-        let copy = self.current_copy();
+        let copy = self.frame().source;
         if copy.arguments != ConstArguments::NONE {
             let file = &self.module().ast.file;
             let found = (model::program::entry(self.modules, copy.definition)

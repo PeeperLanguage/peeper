@@ -13,6 +13,7 @@ use source::Span;
 
 use crate::Checker;
 use crate::base::scope;
+use crate::generics::FunctionUse;
 
 /// A conformance either proves the signatures match or also supplies the
 /// method table used by lowering. Only the latter has checked `where`.
@@ -34,7 +35,7 @@ impl Checker<'_, '_> {
         ty: semantic_types::TypeId,
         interface: semantic_types::TypeId,
         span: Span,
-        defer_copies: bool,
+        usage: FunctionUse,
     ) -> Option<Conformance> {
         let modules = self.modules;
         let Some(owner) = self.functions_of(ty) else {
@@ -67,7 +68,7 @@ impl Checker<'_, '_> {
                     )
                 }
                 Some(function) => {
-                    let (copy, actual) = self.function_copy(function, ty, span, defer_copies)?;
+                    let (copy, actual) = self.function_copy(function, ty, span, usage)?;
                     if self.tables.types.same(actual, expected) {
                         if matches!(
                             model::program::entry(modules, function).function().runs,
@@ -76,7 +77,9 @@ impl Checker<'_, '_> {
                             self.not_supported(span, "C functions as interface methods");
                             return None;
                         }
-                        if defer_copies && copy.arguments != ConstArguments::NONE {
+                        if usage == FunctionUse::SignatureOnly
+                            && copy.arguments != ConstArguments::NONE
+                        {
                             found = None;
                         } else if let Some(found) = &mut found {
                             found.push(copy);
@@ -155,7 +158,7 @@ impl Checker<'_, '_> {
         function: DefId,
         ty: semantic_types::TypeId,
         span: Span,
-        defer_copies: bool,
+        usage: FunctionUse,
     ) -> Option<(DeclarationCopy, semantic_types::TypeId)> {
         let owner_parameters = model::program::entry(self.modules, function)
             .function()
@@ -171,7 +174,7 @@ impl Checker<'_, '_> {
             arguments,
         };
         let own = self.declared_type(function, span);
-        let ty = self.function_type_given(copy, own, span, defer_copies);
+        let ty = self.function_type_given(copy, own, span, usage);
         (!self.tables.types.signature_failed(ty)).then_some((copy, ty))
     }
 

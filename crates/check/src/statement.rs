@@ -88,7 +88,6 @@ impl Checker<'_, '_> {
         let has_body = self.in_result(by, used_at, |checker| {
             // Record the signature's dependencies under the body that uses it.
             checker.read_copy_type(copy, signature);
-            let arguments = checker.current_copy().arguments;
             let function = checker.function_declaration(definition);
             let Some(block) = function.body else {
                 return false;
@@ -96,16 +95,9 @@ impl Checker<'_, '_> {
             let tree = &checker.module().ast;
             body.clear();
             let outermost = builder::LeaveTarget::Function { result };
-            let mut builder = builder::ThirBuilder::new(checker, body, outermost);
-            let outermost = builder.body.add(
-                Block {
-                    parent: None,
-                    statements: List::EMPTY,
-                    tail: None,
-                },
-                tree.blocks.span(block),
-            );
-            builder.declare_parameters(function.signature, arguments, &parameters, outermost);
+            let mut builder =
+                builder::ThirBuilder::new(checker, body, outermost, tree.blocks.span(block));
+            builder.declare_parameters(function.signature, &parameters);
             if copy.arguments == ConstArguments::NONE {
                 builder.record_body_parameters(definition);
             }
@@ -131,7 +123,8 @@ impl Checker<'_, '_> {
                 let result = builder.check_body_tail(tail, result, reaches_tail);
                 checked.push(result.into());
             }
-            builder.body.blocks[outermost].statements = builder.body.children.lists.add(&checked);
+            builder.body.blocks[builder.block].statements =
+                builder.body.children.lists.add(&checked);
             true
         });
         if !has_body {
@@ -189,25 +182,15 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         }
     }
 
-    /// Declares the parameters of `signature`, of the function being
-    /// checked, in `scope`: each one that is not `const` as a variable of
-    /// its type in `types`, and each `const` value as a constant, the value
-    /// `arguments` give it or, in the function's own body or signature
-    /// (`own_arguments`), one known by its type only, each copy giving the
-    /// value (`CheckedConstant::PerCopy`). A type parameter, `<T>` or
-    /// `const T: type`, is a type (`resolve_global`). Nothing is recorded
-    /// (`check_body`).
-    pub(crate) fn declare_parameters(
-        &mut self,
-        signature: ast::Signature,
-        arguments: ConstArguments,
-        types: &[TypeId],
-        scope: Id<Block>,
-    ) {
+    /// Bind value parameters in the current block. A `const` parameter
+    /// gets its value from the active copy. The original declaration knows
+    /// only its type. Type parameters resolve as types (`resolve_global`).
+    pub(crate) fn declare_parameters(&mut self, signature: ast::Signature, types: &[TypeId]) {
         let tree = &self.checker.module().ast;
+        let arguments = self.checker.frame().source.arguments;
         let mut copy_place = signature.type_parameter_count();
         let mut types = types.iter().copied();
-        let visible_from = Some(self.body.blocks.span(scope).start);
+        let visible_from = Some(self.body.blocks.span(self.block).start);
         for parameter in tree.children.lists.items(signature.parameters) {
             let parameter = tree.children.params[parameter];
             let given = if parameter.constant {
@@ -229,7 +212,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 };
                 let constant = thir::LocalConstant {
                     value: Some(value),
-                    scope,
+                    scope: self.block,
                     visible_from: None,
                 };
                 Local::Constant(self.body.constants.push(constant, name.span))
@@ -239,7 +222,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                         ty,
                         mutable: parameter.mutable,
                         initialized: true,
-                        scope,
+                        scope: self.block,
                         kept_by: None,
                         visible_from: None,
                         name: Some(name.text(&tree.file).into()),
@@ -269,8 +252,6 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         let mut reaches_tail = !first
             .iter()
             .any(|&stmt| leaving::statement_exit(self.body, stmt).is_some());
-        // A copy's constants may rule out code.
-        let in_copy = self.checker.in_copy();
         for written in self.checker.module().ast.children.lists.items(statements) {
             let Some(statement) = self.check_statement(written, &mut checked) else {
                 continue;
@@ -282,7 +263,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             reaches_tail = false;
             // A decided `if` in a copy may make otherwise invalid code
             // unreachable. A written `return` still permits checking it.
-            if in_copy {
+            if !self.checker.frame().is_original() {
                 let tree = &self.checker.module().ast;
                 let decided = matches!(
                     tree.stmts[written],
@@ -317,7 +298,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             checked
         } else if let Some(result) = target {
             let checked = self.require(checked, tail, result);
-            if reaches_tail && checked.ty != TypeId::INVALID && !self.checker.in_copy() {
+            if reaches_tail && checked.ty != TypeId::INVALID && self.checker.frame().is_original() {
                 let fixes = vec![
                     self.checker
                         .fix(Span::at(span.start as usize), "return ".into()),
@@ -404,7 +385,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             _ => Some(TypeId::VOID),
         };
         if let ExprKind::Constant(constant::Value::Bool(taken)) = self.body.exprs[condition].kind
-            && self.checker.in_copy()
+            && !self.checker.frame().is_original()
         {
             return match (taken, otherwise) {
                 (true, _) => {
