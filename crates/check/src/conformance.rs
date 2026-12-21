@@ -174,7 +174,7 @@ impl Checker<'_, '_> {
             arguments,
         };
         let own = self.declared_type(function, span);
-        let ty = self.function_type_given(copy, own, span, usage);
+        let ty = self.function_type_given(copy, own, span, usage, arguments);
         (!self.tables.types.signature_failed(ty)).then_some((copy, ty))
     }
 

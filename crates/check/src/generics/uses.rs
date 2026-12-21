@@ -22,6 +22,8 @@ use crate::base::stack::Frame;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GenericUse {
     pub(super) copy: DeclarationCopy,
+    /// The arguments written at this use, including any aliases.
+    written: ConstArguments,
     pub(crate) owner: DefId,
     pub(crate) span: Span,
     /// The function whose signature required the type at this call.
@@ -34,23 +36,31 @@ impl Checker<'_, '_> {
         for pair in self.tables.stack[..=index].windows(2).rev() {
             let (caller, frame) = (&pair[0], &pair[1]);
             let Some(check) = frame.call else { break };
-            let usage = GenericUse::at_call(frame.source, caller, frame);
-            let copy = matches!(check, SignatureCheck::Deferred).then_some(frame.source);
+            let (copy, written) = match check {
+                SignatureCheck::Deferred(written) => (Some(frame.source), written),
+                SignatureCheck::Project(_) | SignatureCheck::Constant(_) => {
+                    (None, frame.source.arguments)
+                }
+            };
+            let usage = GenericUse::at_call(frame.source, written, caller, frame);
             diagnostic = usage.label(diagnostic, self.modules, &self.tables.types, copy);
         }
         diagnostic
     }
 
-    pub(super) fn record_use(&mut self, copy: DeclarationCopy, span: Span) {
+    pub(super) fn record_use(&mut self, copy: DeclarationCopy, at: Span, written: ConstArguments) {
         let Some(frame) = self.tables.stack.last() else {
             return; // settling a check outside any caller
         };
         let usage = match &self.tables.stack[..] {
-            [.., caller, frame] if frame.call.is_some() => GenericUse::at_call(copy, caller, frame),
+            [.., caller, frame] if frame.call.is_some() => {
+                GenericUse::at_call(copy, written, caller, frame)
+            }
             _ => GenericUse {
                 copy,
+                written,
                 owner: frame.source.definition,
-                span,
+                span: at,
                 call: None,
             },
         };
@@ -179,12 +189,13 @@ fn first_uses<'a>(
 }
 
 impl GenericUse {
-    fn at_call(copy: DeclarationCopy, caller: &Frame, frame: &Frame) -> Self {
+    fn at_call(copy: DeclarationCopy, written: ConstArguments, from: &Frame, call: &Frame) -> Self {
         Self {
             copy,
-            owner: caller.source.definition,
-            span: frame.used_at,
-            call: Some(frame.source.definition),
+            written,
+            owner: from.source.definition,
+            span: call.used_at,
+            call: Some(call.source.definition),
         }
     }
 
@@ -202,7 +213,10 @@ impl GenericUse {
         }) {
             return diagnostic;
         }
-        let message = if let Some(copy) = copy {
+        let message = if let Some(mut copy) = copy {
+            if copy == self.copy {
+                copy.arguments = self.written;
+            }
             let name = model::program::copy_name(modules, types, copy);
             format!("in `{name}`, the copy made here")
         } else if let Some(call) = self.call {

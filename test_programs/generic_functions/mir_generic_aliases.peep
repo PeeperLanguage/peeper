@@ -1,0 +1,19 @@
+//@ dump: mir
+
+type Meters = i32;
+type Length = Meters;
+
+fn Pick<T, U>(const n: T, other: U, fixed: i32) -> T {
+    return n;
+}
+
+fn main() {
+    Pick::<Meters, Length>(1, 2, 3);
+//  ^ hover
+    Pick::<i32, i32>(1, 2, 3);
+//  ^ hover
+    Pick::<Length, Meters>(1, 2, 3);
+//  ^ hover
+    Pick(1, 2, 3);
+    Pick::<Meters, i32>(4, 2, 3);
+}

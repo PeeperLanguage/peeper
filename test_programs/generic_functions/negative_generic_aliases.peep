@@ -1,0 +1,29 @@
+type Flag = bool;
+
+fn Twice<T>(x: T) -> T {
+    return x + x; //~ error[T0004]: operator `+` cannot be applied to `bool`
+}
+
+fn Whole<T>(const x: T)
+where
+    T: is_int
+{}
+
+fn Bounds<T>(x: T) -> range[T] { //~ error[P0011]: a range's values must be integers, found `bool`
+    panic "no bounds";
+}
+
+fn Wrapper<U>() {
+    Bounds::<Flag>(true); //~ label: in `Bounds<Flag (aka bool)>`, the copy made here
+}
+
+fn main() {
+    Twice::<Flag>(true); //~ label: in `Twice<Flag (aka bool)>`, the copy made here
+    Twice(false);
+    Twice::<Flag>(1); //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
+    Whole::<Flag>(1); //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
+    Whole::<Flag>(true); //~ error[T0004]: `T: is_int` is false for `Whole<Flag (aka bool), true>`
+    Whole::<bool>(true); //~ error[T0004]: `T: is_int` is false for `Whole<bool, true>`
+    Wrapper::<i32>();
+    size_of(range[Flag]); //~ error[P0011]: a range's values must be integers, found `Flag (aka bool)`
+}

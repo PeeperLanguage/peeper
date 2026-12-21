@@ -141,7 +141,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .error(diagnostics::WRONG_ARGUMENT_COUNT, message, callee_span);
             type_arguments = List::EMPTY;
         }
-        let (callee, signature) = match found {
+        let (callee, signature, named) = match found {
             Some((Callee::Function(function), signature))
                 if entry.is_some_and(|entry| !entry.copy_parameters.is_empty()) =>
             {
@@ -149,7 +149,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 let owner_type = receiver
                     .map(|receiver| self.body.exprs[receiver].ty)
                     .or(written_owner);
-                let (copy, ty) = self.copy_called(
+                let (copy, ty, named) = self.copy_called(
                     function.definition,
                     signature,
                     type_arguments,
@@ -160,17 +160,24 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     &mut checked_early,
                     span,
                 );
-                (copy.map(Callee::Function), ty)
+                (copy.map(Callee::Function), ty, named)
             }
-            Some((callee, ty)) => (Some(callee), ty),
-            None => (None, semantic_types::TypeId::INVALID),
+            Some((callee, ty)) => (Some(callee), ty, None),
+            None => (None, semantic_types::TypeId::INVALID, None),
         };
+        let mut callee = callee.filter(|_| !self.checker.tables.types.signature_failed(signature));
+        if let Some(Callee::Function(copy)) = callee
+            && copy.arguments != ConstArguments::NONE
+        {
+            self.checker
+                .record_copy(callee_span.end, copy, signature, named.as_ref());
+        }
         let semantic_types::Type::Function {
             parameters,
             result,
             variadic,
             ..
-        } = self.checker.tables.types[signature].clone()
+        } = named.unwrap_or_else(|| self.checker.tables.types[signature].clone())
         else {
             self.body.has_errors |= found.is_some();
             for (place, &argument) in arguments.iter().enumerate() {
@@ -201,12 +208,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let message = format!("calling `{text}` is allowed only in `unsafe` code");
             self.checker
                 .error(diagnostics::UNSAFE_OPERATION, message, callee_span);
-        }
-        let mut callee = callee.filter(|_| !self.checker.tables.types.signature_failed(signature));
-        if let Some(Callee::Function(copy)) = callee
-            && copy.arguments != ConstArguments::NONE
-        {
-            self.checker.record_copy(callee_span.end, copy, signature);
         }
         let all = function.map_or(parameters.len(), |f| f.parameters.len())
             - usize::from(variadic)

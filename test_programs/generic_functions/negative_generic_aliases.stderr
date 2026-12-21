@@ -1,0 +1,65 @@
+[T0004]: operator `+` cannot be applied to `bool`
+   --> src/main.peep:4:14
+   |
+ 3 | fn Twice<T>(x: T) -> T {
+ 4 |     return x + x; //~ error[T0004]: operator `+` cannot be applied to `bool`
+   |            - ^
+...
+20 | fn main() {
+21 |     Twice::<Flag>(true); //~ label: in `Twice<Flag (aka bool)>`, the copy made here
+   |     ------------------- in `Twice<Flag (aka bool)>`, the copy made here
+
+[P0011]: a range's values must be integers, found `bool`
+   --> src/main.peep:12:23
+   |
+12 | fn Bounds<T>(x: T) -> range[T] { //~ error[P0011]: a range's values must be integers, found `bool`
+   |                       ^^^^^^^^
+...
+16 | fn Wrapper<U>() {
+17 |     Bounds::<Flag>(true); //~ label: in `Bounds<Flag (aka bool)>`, the copy made here
+   |     -------------------- in `Bounds<Flag (aka bool)>`, the copy made here
+
+[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
+   --> src/main.peep:23:19
+   |
+22 |     Twice(false);
+23 |     Twice::<Flag>(1); //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
+   |                   ^
+
+[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
+   --> src/main.peep:24:19
+   |
+23 |     Twice::<Flag>(1); //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
+24 |     Whole::<Flag>(1); //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
+   |                   ^
+
+[T0004]: `T: is_int` is false for `Whole<Flag (aka bool), true>`
+   --> src/main.peep:25:5
+   |
+ 8 | where
+ 9 |     T: is_int
+   |     ---------
+...
+24 |     Whole::<Flag>(1); //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
+25 |     Whole::<Flag>(true); //~ error[T0004]: `T: is_int` is false for `Whole<Flag (aka bool), true>`
+   |     ^^^^^^^^^^^^^^^^^^^
+
+[T0004]: `T: is_int` is false for `Whole<bool, true>`
+   --> src/main.peep:26:5
+   |
+ 8 | where
+ 9 |     T: is_int
+   |     ---------
+...
+25 |     Whole::<Flag>(true); //~ error[T0004]: `T: is_int` is false for `Whole<Flag (aka bool), true>`
+26 |     Whole::<bool>(true); //~ error[T0004]: `T: is_int` is false for `Whole<bool, true>`
+   |     ^^^^^^^^^^^^^^^^^^^
+
+[P0011]: a range's values must be integers, found `Flag (aka bool)`
+   --> src/main.peep:28:13
+   |
+27 |     Wrapper::<i32>();
+28 |     size_of(range[Flag]); //~ error[P0011]: a range's values must be integers, found `Flag (aka bool)`
+   |             ^^^^^^^^^^^
+
+Compilation failed with 7 error(s)

@@ -12,6 +12,12 @@ parameter) is checked twice over:
    `Symbol::TypeArgument`). A copy is checked, laid out and lowered like
    any declaration.
 
+With `type Meters = i32`, `Max::<Meters>` and `Max::<i32>` share one
+copy. The caller reads the alias and keeps its spelling for argument
+errors, hover and the label on a shared error. The copy sees `i32`.
+For `fn F<T>(const n: T)`, the type of `n` in the copy key also uses
+the underlying type. Different values of `n` still make different copies.
+
 ## Open types
 
 A type is **open** when it depends on a type parameter, an undecided

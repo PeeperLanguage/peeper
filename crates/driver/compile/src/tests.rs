@@ -4742,7 +4742,6 @@ fn an_open_array_is_refused_where_every_array_is() {
 
 /// An alias names the same type, so it makes the same copy.
 #[test]
-#[ignore = "known bug: an explicit alias argument makes its own copy"]
 fn an_alias_argument_makes_the_same_copy() {
     let text = "type Meters = i32;\nfn F<T>(x: T) {}\nfn main() {\n    F::<Meters>(1);\n    F::<i32>(1);\n}";
     let program = load(&[("app:main", text)]);
@@ -4758,6 +4757,28 @@ fn an_alias_argument_makes_the_same_copy() {
     );
     assert_eq!(messages(&program, &results), Vec::<String>::new());
     assert_eq!(copies, 1);
+}
+
+#[test]
+fn an_imported_alias_edit_splits_and_rejoins_a_shared_copy() {
+    let lib = ("app:lib", "type Meters = i32;");
+    let changed = ("app:lib", "type Meters = u32;");
+    let text = "import \"app:lib\";
+fn F<T>(x: T) { let bad: bool = x; }
+fn main() { F::<lib::Meters>(1); F::<i32>(1); }";
+    let both = ("app:main", text);
+    let only_second = text.replace("F::<lib::Meters>(1); ", "");
+    let errors = messages_kept_as_fresh(&[
+        &[lib, both],
+        &[changed, both],
+        &[lib, both],
+        &[lib, ("app:main", &only_second)],
+        &[changed, ("app:main", &only_second)],
+    ]);
+    assert_eq!(
+        errors.iter().map(Vec::len).collect::<Vec<_>>(),
+        [1, 2, 1, 1, 1]
+    );
 }
 
 /// An empty array of references holds no reference, inside a tuple or

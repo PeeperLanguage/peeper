@@ -69,7 +69,8 @@ const COPY_NESTING_LIMIT: u32 = 256;
 pub(crate) enum SignatureCheck {
     Project(semantic_types::TypeId),
     Constant(usize),
-    Deferred,
+    /// The call must get the same label when its body later needs this copy.
+    Deferred(ConstArguments),
 }
 
 impl Checker<'_, '_> {
@@ -83,6 +84,7 @@ impl Checker<'_, '_> {
         own: semantic_types::TypeId,
         used_at: Span,
         usage: FunctionUse,
+        written: ConstArguments,
     ) -> semantic_types::TypeId {
         if copy.arguments == ConstArguments::NONE || own == semantic_types::TypeId::INVALID {
             return own;
@@ -96,7 +98,7 @@ impl Checker<'_, '_> {
             return self.in_call_signature(copy, used_at, SignatureCheck::Project(own));
         }
         if usage == FunctionUse::Concrete {
-            return self.copy_type(copy, own, used_at);
+            return self.copy_type(copy, own, used_at, written);
         }
         if let Some(&ty) = self.tables.deferred_signatures.get(&copy) {
             // What its types reach, which working it out read, for this
@@ -115,8 +117,9 @@ impl Checker<'_, '_> {
             self.report_cycle(start, used_at);
             return semantic_types::TypeId::INVALID;
         }
-        let ty =
-            source::grow_stack(|| self.in_call_signature(copy, used_at, SignatureCheck::Deferred));
+        let ty = source::grow_stack(|| {
+            self.in_call_signature(copy, used_at, SignatureCheck::Deferred(written))
+        });
         // Only a signature worked out whole is kept: one with an invalid
         // part reads no copy that failed, so the next caller checks again
         // and reads it.
@@ -124,6 +127,50 @@ impl Checker<'_, '_> {
             self.tables.deferred_signatures.insert(copy, ty);
         }
         ty
+    }
+
+    /// The argument for a bare parameter of this declaration.
+    fn bound_type(
+        &self,
+        copy: DeclarationCopy,
+        slot: semantic_types::TypeId,
+    ) -> Option<semantic_types::TypeId> {
+        let semantic_types::Type::Parameter { definition, place } = self.tables.types[slot] else {
+            return None;
+        };
+        if definition != copy.definition {
+            return None;
+        }
+        let semantic_types::ConstArgument::Type(given) =
+            self.tables.types.arguments(copy.arguments)[place as usize]
+        else {
+            unreachable!("a type parameter is given a type")
+        };
+        Some(given)
+    }
+
+    /// A fixed i32 and a T can both be i32. Only T takes the caller's name.
+    pub(super) fn signature_as_written(
+        &self,
+        signature: semantic_types::TypeId,
+        written: DeclarationCopy,
+        slots: impl Iterator<Item = semantic_types::TypeId>,
+    ) -> semantic_types::Type {
+        let mut called = self.tables.types[signature].clone();
+        let semantic_types::Type::Function {
+            parameters, result, ..
+        } = &mut called
+        else {
+            return called;
+        };
+        for (ty, slot) in parameters.iter_mut().chain([result]).zip(slots) {
+            if *ty != semantic_types::TypeId::INVALID
+                && let Some(given) = self.bound_type(written, slot)
+            {
+                *ty = given;
+            }
+        }
+        called
     }
 
     /// Only dependent slots need another check. The call can still be open
@@ -152,15 +199,7 @@ impl Checker<'_, '_> {
             if !self.tables.types.is_open(*ty) {
                 continue;
             }
-            *ty = if let semantic_types::Type::Parameter { definition, place } =
-                self.tables.types[*ty]
-                && definition == copy.definition
-            {
-                let semantic_types::ConstArgument::Type(given) =
-                    self.tables.types.arguments(copy.arguments)[place as usize]
-                else {
-                    unreachable!("a type parameter is given a type")
-                };
+            *ty = if let Some(given) = self.bound_type(copy, *ty) {
                 self.value_type_at(given, tree.types.span(slot))
             } else {
                 self.resolve_value_type(slot)
@@ -195,6 +234,7 @@ impl Checker<'_, '_> {
         copy: DeclarationCopy,
         own: semantic_types::TypeId,
         used_at: Span,
+        written: ConstArguments,
     ) -> semantic_types::TypeId {
         if copy.arguments == ConstArguments::NONE || own == semantic_types::TypeId::INVALID {
             return own;
@@ -215,7 +255,7 @@ impl Checker<'_, '_> {
             {
                 self.tables.resume_shared_copies(vec![(by.copy(), copy)]);
             }
-            self.use_copy(copy, ty, used_at);
+            self.use_copy(copy, ty, used_at, written);
             return ty;
         }
         let has_body = matches!(
@@ -291,7 +331,7 @@ impl Checker<'_, '_> {
         });
         // Keep a failed copy too so its first live use can show the error.
         (self.tables.module_checks[kept_in.index()].copies).insert(copy, ty);
-        self.use_copy(copy, ty, used_at);
+        self.use_copy(copy, ty, used_at, written);
         if has_body && !self.tables.types.signature_failed(ty) {
             self.tables.deferred_signatures.remove(&copy);
             self.tables.expansions.pending.push(copy);
@@ -371,7 +411,7 @@ impl Checker<'_, '_> {
         if checks.generic_uses.contains_key(&result)
             || checks.diagnostics.for_check(result).next().is_some()
         {
-            self.record_use(given, span);
+            self.record_use(given, span, given.arguments);
         }
         self.tables.read_open_parts(given)
     }
@@ -475,7 +515,7 @@ impl Checker<'_, '_> {
         };
         self.in_frame(frame, |checker| match check {
             SignatureCheck::Project(own) => checker.project_signature(copy, own),
-            SignatureCheck::Deferred => checker.check_function(copy.definition).call_type(),
+            SignatureCheck::Deferred(_) => checker.check_function(copy.definition).call_type(),
             SignatureCheck::Constant(place) => {
                 let tree = &checker.module().ast;
                 let signature = checker.function_declaration(copy.definition).signature;
@@ -487,16 +527,26 @@ impl Checker<'_, '_> {
 
     /// A shared error gets one live use label. A false `where` constraint
     /// belongs to each call and is reported at that call.
-    fn use_copy(&mut self, copy: DeclarationCopy, ty: semantic_types::TypeId, used_at: Span) {
+    fn use_copy(
+        &mut self,
+        copy: DeclarationCopy,
+        ty: semantic_types::TypeId,
+        used_at: Span,
+        written: ConstArguments,
+    ) {
         self.read_copy_type(copy, ty);
-        self.record_use(copy, used_at);
+        self.record_use(copy, used_at, written);
         let false_constraints = self.tables.copies[&copy].false_constraints.clone();
         if false_constraints.is_empty() || self.tables.building().is_none() {
             return;
         }
         let user = self.current_declaration();
         let file = &self.modules[copy.definition.module.index()].ast.file;
-        let name = model::program::copy_name(self.modules, &self.tables.types, copy);
+        let named = DeclarationCopy {
+            arguments: written,
+            ..copy
+        };
+        let name = model::program::copy_name(self.modules, &self.tables.types, named);
         for span in false_constraints {
             let message = format!("`{}` is false for `{name}`", file.slice(span));
             let diagnostic = Diagnostic::new(diagnostics::INVALID_OPERATION, message)
@@ -506,16 +556,14 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Makes the fact that the name ending at `name_end` is a function
-    /// (`record`) the fact that its call there made `copy`, of the type
-    /// `ty`. Only a body checked once has it: a copy has no facts, and a
-    /// function's own body (`check_body`) makes no copy, so it would have
-    /// only those that other calls happened to make.
+    /// Keep the shared function and its signature as seen at this call.
+    /// Only editor facts need a separate id for a signature with aliases.
     pub(crate) fn record_copy(
         &mut self,
         name_end: u32,
         copy: DeclarationCopy,
-        ty: semantic_types::TypeId,
+        signature: semantic_types::TypeId,
+        named: Option<&semantic_types::Type>,
     ) {
         let frame = self.frame();
         if frame.source.arguments != ConstArguments::NONE {
@@ -530,7 +578,10 @@ impl Checker<'_, '_> {
             fact.span.end == name_end
                 && matches!(fact.kind, FactKind::Name(Symbol::Function(id)) if id == copy.definition)
         }) {
-            fact.kind = FactKind::Copy { function: copy, ty };
+            fact.kind = FactKind::Copy {
+                function: copy,
+                ty: named.map_or(signature, |ty| self.tables.types.intern(ty.clone())),
+            };
         }
     }
 }

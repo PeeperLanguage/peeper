@@ -1,0 +1,30 @@
+fn main:
+  bb0:
+    %0 = call Pick<i32, i32, 1>(2, 3)
+    %1 = call Pick<i32, i32, 1>(2, 3)
+    %2 = call Pick<i32, i32, 1>(2, 3)
+    %3 = call Pick<i32, i32, 1>(2, 3)
+    %4 = call Pick<i32, i32, 4>(2, 3)
+    fall off at `}`
+fn Pick<i32, i32, 4>:
+  bb0:
+    store i32 other.0, arg0
+    store i32 fixed.1, arg1
+    dead fixed.1
+    dead other.0
+    return 4
+  bb1:
+    dead fixed.1
+    dead other.0
+    fall off at `}`
+fn Pick<i32, i32, 1>:
+  bb0:
+    store i32 other.0, arg0
+    store i32 fixed.1, arg1
+    dead fixed.1
+    dead other.0
+    return 1
+  bb1:
+    dead fixed.1
+    dead other.0
+    fall off at `}`
