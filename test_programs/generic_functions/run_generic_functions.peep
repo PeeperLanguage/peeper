@@ -109,8 +109,8 @@ fn Twice<T>(value: T) -> T {
     return Id(Id(value));
 }
 
-// A call on constants runs when compiling.
-const SEVEN: i32 = Id(7);
+// Both the outer call and the calls in its body run when compiling.
+const SEVEN: i32 = Twice(Id(7));
 
 // A generic body's constants: one of a known type is worked out once, in
 // its own check, which makes the copy it runs; one of `T`, and arithmetic on

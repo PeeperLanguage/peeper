@@ -2,73 +2,65 @@
 //! A shared check owns its errors until the first remaining use is known.
 
 use diagnostics::Diagnostic;
+use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
 use model::program::Module;
+use model::program::Program;
 use model::semantic_types::Types;
 use rustc_hash::FxHashMap;
-use source::Origin;
 use source::Owner;
 use source::Span;
 
+use super::copies::SignatureCheck;
 use crate::Checker;
 use crate::Checking;
-use crate::Finding;
 use crate::ModuleChecks;
+use crate::base::stack::Frame;
 
 /// A result required a copy or an open type check at this place.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Use {
-    pub(crate) by: Checking,
-    pub(super) copy: DeclarationCopy,
-    pub(crate) at: Origin,
+    copy: DeclarationCopy,
+    pub(crate) owner: DefId,
+    pub(crate) span: Span,
     /// The function whose signature required the type at this call.
-    pub(super) call: Option<DefId>,
+    call: Option<DefId>,
 }
 
 impl Checker<'_, '_> {
-    /// Label the caller's new findings once. Gathering labels a real type
-    /// copy's findings at its first use, not whichever call checked it.
-    pub(super) fn label_since(&mut self, mark: usize, usage: Use) {
-        let by = usage.by;
-        let module = self.tables.result_module(by).index();
-        let found = &mut self.tables.module_checks[module].findings;
-        let new: Vec<Finding> = found.drain(mark..).collect();
-        for finding in new {
-            if finding.by != by {
-                found.push(finding);
-                continue;
-            }
-            let diagnostic = finding.diagnostic;
-            if found
-                .iter()
-                .any(|earlier| earlier.by == by && earlier.diagnostic.reports_same(&diagnostic))
-            {
-                continue;
-            }
-            let copy = usage.call.is_none().then_some(usage.copy);
-            let diagnostic = usage.label(diagnostic, self.modules, &self.tables.types, copy);
-            found.push(Finding { by, diagnostic });
+    /// Reading a signature can itself require another call's signature.
+    pub(crate) fn label_calls(&self, index: usize, mut diagnostic: Diagnostic) -> Diagnostic {
+        for pair in self.tables.stack[..=index].windows(2).rev() {
+            let (caller, frame) = (&pair[0], &pair[1]);
+            let Some(check) = frame.call else { break };
+            let usage = Use::at_call(frame.source, caller, frame);
+            let copy = matches!(check, SignatureCheck::Deferred).then_some(frame.source);
+            diagnostic = usage.label(diagnostic, self.modules, &self.tables.types, copy);
         }
+        diagnostic
     }
 
     pub(super) fn record_use(&mut self, copy: DeclarationCopy, span: Span) {
         let Some(frame) = self.tables.stack.last() else {
             return; // settling a check outside any caller
         };
-        let by = frame.result;
-        let (owner, span, call) = match frame.caller {
-            Some(caller) => (caller, frame.used_at, Some(frame.source.definition)),
-            None => (by.definition(), span, None),
+        let usage = match &self.tables.stack[..] {
+            [.., caller, frame] if frame.call.is_some() => Use::at_call(copy, caller, frame),
+            _ => Use {
+                copy,
+                owner: frame.source.definition,
+                span,
+                call: None,
+            },
         };
-        let at = Origin {
-            owner: Owner::Declaration(owner),
-            span,
-        };
-        let module = self.tables.result_module(by).index();
+        let module = self.tables.result_module(frame.result).index();
         self.tables.module_checks[module]
+            .reports
+            .entry(frame.result)
+            .or_default()
             .uses
-            .push(Use { by, copy, at, call });
+            .push(usage);
     }
 }
 
@@ -77,58 +69,92 @@ impl ModuleChecks {
     /// first caller, so attach the use label only to the reported diagnostic.
     pub fn diagnostics<'a>(
         checks: impl Iterator<Item = &'a Self> + Clone,
-        modules: &[Module],
+        program: &Program,
         types: &Types,
     ) -> Vec<Diagnostic> {
-        let mut found = checks
-            .clone()
-            .flat_map(|module| &module.findings)
-            .peekable();
-        if found.peek().is_none() {
+        if checks.clone().all(|module| module.findings.is_empty()) {
             return Vec::new();
         }
-        let first = first_uses(checks, types);
-        found
-            .map(|finding| {
-                let copy = finding.by.copy();
-                let diagnostic = finding.diagnostic.clone();
-                let Some(used) = first.get(&copy) else {
-                    return diagnostic;
-                };
+        let first = first_uses(checks.clone(), program, types);
+        let mut found = Vec::new();
+        for module in checks {
+            for (&by, reports) in &module.reports {
+                if reports.finding_indices.is_empty() {
+                    continue;
+                }
+                let copy = by.copy();
+                let used = first.get(&copy);
+                if copy.arguments != ConstArguments::NONE && used.is_none() {
+                    continue;
+                }
                 let concrete = (!types.arguments_open(copy.arguments)).then_some(copy);
-                used.label(diagnostic, modules, types, concrete)
-            })
-            .collect()
+                for &index in &reports.finding_indices {
+                    let mut diagnostic = module.findings[index].clone();
+                    if let Some(used) = used {
+                        diagnostic = used.label(diagnostic, &program.modules, types, concrete);
+                    }
+                    found.push(diagnostic);
+                }
+            }
+        }
+        found
     }
 }
 
-/// A nested part is required at the use of its open parent. Order the
-/// actual sites first, so field declaration order never picks the caller.
+/// Only declarations checked in their own right start a chain of uses.
+/// An abandoned copy can still be cached, even in a mutually recursive group.
 fn first_uses<'a>(
     checks: impl Iterator<Item = &'a ModuleChecks>,
+    program: &Program,
     types: &Types,
 ) -> FxHashMap<DeclarationCopy, &'a Use> {
-    let mut sites = Vec::new();
-    let mut nested: FxHashMap<DeclarationCopy, Vec<DeclarationCopy>> = FxHashMap::default();
-    for (place, module) in checks.enumerate() {
-        for used in &module.uses {
-            let parent = used.by.copy();
-            if types.arguments_open(parent.arguments) {
-                nested.entry(parent).or_default().push(used.copy);
+    let mut sites: Vec<&Use> = Vec::new();
+    let mut nested = FxHashMap::default();
+    for (&by, reports) in checks.flat_map(|module| &module.reports) {
+        if by.copy().arguments == ConstArguments::NONE {
+            sites.extend(&reports.uses);
+        } else if !reports.uses.is_empty() {
+            nested.insert(by, reports.uses.as_slice());
+        }
+    }
+
+    // Each live body and signature contributes its written sites once.
+    // Only open parts inherit the site that requested their parent.
+    let mut parts = FxHashMap::default();
+    let mut pending: Vec<_> = sites.iter().map(|used| used.copy).collect();
+    while let Some(copy) = pending.pop() {
+        for result in [Checking::Declaration(copy), Checking::Body(copy)] {
+            let Some(uses) = nested.remove(&result) else {
+                continue;
+            };
+            pending.extend(uses.iter().map(|used| used.copy));
+            if types.arguments_open(copy.arguments) {
+                parts.insert(copy, uses);
             } else {
-                sites.push((place, used.at.span.start, used));
+                sites.extend(uses);
             }
         }
     }
-    sites.sort_by_key(|&(place, start, _)| (place, start));
+
+    // The module storing a reused copy need not contain its source text.
+    let mut order = vec![0; program.modules.len()];
+    for (place, id) in program.order.iter().enumerate() {
+        order[id.index()] = place;
+    }
+    sites.sort_unstable_by_key(|used| {
+        (
+            order[used.owner.module.index()],
+            used.span.start,
+            used.span.end,
+        )
+    });
     let mut first = FxHashMap::default();
-    let mut pending = Vec::new();
-    for (_, _, used) in sites {
-        pending.push(used.copy);
+    for site in sites {
+        pending.push(site.copy);
         while let Some(copy) = pending.pop() {
-            first.entry(copy).or_insert(used);
-            if let Some(parts) = nested.remove(&copy) {
-                pending.extend(parts);
+            first.entry(copy).or_insert(site);
+            if let Some(uses) = parts.remove(&copy) {
+                pending.extend(uses.iter().map(|used| used.copy));
             }
         }
     }
@@ -136,6 +162,15 @@ fn first_uses<'a>(
 }
 
 impl Use {
+    fn at_call(copy: DeclarationCopy, caller: &Frame, frame: &Frame) -> Self {
+        Self {
+            copy,
+            owner: caller.source.definition,
+            span: frame.used_at,
+            call: Some(frame.source.definition),
+        }
+    }
+
     /// A cycle can already mark the use. A type checked with open arguments
     /// has no copy to name, but the call that required it can still be shown.
     fn label(
@@ -145,11 +180,9 @@ impl Use {
         types: &Types,
         copy: Option<DeclarationCopy>,
     ) -> Diagnostic {
-        if diagnostic
-            .labels
-            .iter()
-            .any(|label| label.at.owner == self.at.owner && label.at.span == self.at.span)
-        {
+        if diagnostic.labels.iter().any(|label| {
+            label.at.owner == Owner::Declaration(self.owner) && label.at.span == self.span
+        }) {
             return diagnostic;
         }
         let message = if let Some(copy) = copy {
@@ -161,6 +194,6 @@ impl Use {
         } else {
             return diagnostic;
         };
-        diagnostic.label(self.at.owner.clone(), self.at.span, message)
+        diagnostic.label(self.owner, self.span, message)
     }
 }

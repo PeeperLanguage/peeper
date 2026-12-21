@@ -27,7 +27,7 @@ impl Checker<'_, '_> {
     pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
         if let Some(facts) = &mut self.tables.facts
             && let Some(frame) = self.tables.stack.last()
-            && frame.caller.is_none()
+            && frame.call.is_none()
             && frame.result.copy().arguments == ConstArguments::NONE
         {
             facts

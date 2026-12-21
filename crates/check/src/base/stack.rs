@@ -13,8 +13,8 @@ use tree::ast;
 
 use crate::Checker;
 use crate::Checking;
-use crate::Finding;
 use crate::Tables;
+use crate::generics::copies::SignatureCheck;
 
 pub(crate) struct Frame {
     /// The stable key that owns findings and dependencies.
@@ -22,8 +22,8 @@ pub(crate) struct Frame {
     /// The text and substitutions in use, including a generic's own parameters.
     pub(crate) source: DeclarationCopy,
     pub(crate) used_at: Span,
-    /// A signature read at a call is labeled at the caller's use site.
-    pub(crate) caller: Option<DefId>,
+    /// A signature read for the preceding frame belongs to that caller.
+    pub(crate) call: Option<SignatureCheck>,
 }
 
 impl Tables {
@@ -62,7 +62,7 @@ impl<'p> Checker<'_, 'p> {
                 result,
                 source,
                 used_at,
-                caller: None,
+                call: None,
             },
             check,
         )
@@ -151,8 +151,7 @@ impl<'p> Checker<'_, 'p> {
         }
         // `A + A` closes the same cycle twice: only the closing place differs.
         let labels = &diagnostic.labels;
-        let same_path = |earlier: &Finding| {
-            let earlier = &earlier.diagnostic;
+        let same_path = |earlier: &Diagnostic| {
             earlier.code == diagnostics::CIRCULAR_DEPENDENCY
                 && earlier.labels.len() == labels.len()
                 && (earlier.labels.iter().zip(labels).rev().skip(1))
@@ -161,9 +160,12 @@ impl<'p> Checker<'_, 'p> {
         // The first frame owns the cycle, even if it was reading a callee.
         let by = cycle[0].result;
         let module = self.tables.result_module(by).index();
-        let found = &mut self.tables.module_checks[module].findings;
-        if !found.iter().any(same_path) {
-            found.push(Finding { by, diagnostic });
+        if !self.tables.module_checks[module]
+            .findings
+            .iter()
+            .any(same_path)
+        {
+            self.report_at(start, diagnostic);
         }
     }
 

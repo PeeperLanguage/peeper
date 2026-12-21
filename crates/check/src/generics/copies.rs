@@ -15,12 +15,9 @@ use model::editor_facts;
 use model::entries;
 use model::semantic_types;
 use model::thir;
-use source::Origin;
-use source::Owner;
 use source::Span;
 use tree::ast;
 
-use super::uses::Use;
 use crate::Checker;
 use crate::Checking;
 use crate::base::stack::Frame;
@@ -53,7 +50,8 @@ const RECURSIVE_COPY_LIMIT: u32 = 64;
 const COPY_NESTING_LIMIT: u32 = 256;
 
 /// What the caller needs before a function copy can be made.
-pub(super) enum SignatureCheck {
+#[derive(Clone, Copy)]
+pub(crate) enum SignatureCheck {
     Project(semantic_types::TypeId),
     Constant(usize),
     Deferred,
@@ -85,7 +83,7 @@ impl Checker<'_, '_> {
             return self.in_call_signature(copy, used_at, SignatureCheck::Project(own));
         }
         if !defer_copies {
-            return self.copy_type_from_own(copy, own, used_at);
+            return self.copy_type(copy, own, used_at);
         }
         if let Some(&ty) = self.tables.deferred_signatures.get(&copy) {
             // What its types reach, which working it out read, for this
@@ -158,18 +156,28 @@ impl Checker<'_, '_> {
         self.tables.types.intern(signature)
     }
 
-    /// The declaration's own type without arguments, otherwise the type
-    /// checked on the first use of `copy`. A function keeps known types
-    /// after an error. Only a complete signature can queue its body
-    /// (`next_copy`). A copy limit reports at `used_at` and gives an invalid
-    /// type. Open arguments need no copy (`open_type`, `function_type_given`).
-    pub fn copy_type(&mut self, copy: DeclarationCopy, used_at: Span) -> semantic_types::TypeId {
+    /// Preparing a body reads its signature. The source use that requested
+    /// a copy already checked its constraints and owns its call site.
+    pub fn body_signature(
+        &mut self,
+        copy: DeclarationCopy,
+        used_at: Span,
+    ) -> semantic_types::TypeId {
         let own = self.declared_type(copy.definition, used_at);
-        self.copy_type_from_own(copy, own, used_at)
+        if copy.arguments == ConstArguments::NONE {
+            return own;
+        }
+        let signature = self
+            .tables
+            .checked_copy_type(copy)
+            .expect("a function copy has a signature before its body is requested");
+        self.read_copy_type(copy, signature);
+        signature
     }
 
-    /// `copy_type` for a caller that has the declaration's own type, `own`.
-    fn copy_type_from_own(
+    /// A source use of a declaration with its own type `own`. Only a
+    /// complete signature queues a body. A copy limit reports at `used_at`.
+    pub(crate) fn copy_type(
         &mut self,
         copy: DeclarationCopy,
         own: semantic_types::TypeId,
@@ -327,7 +335,6 @@ impl Checker<'_, '_> {
         let parts = self.part_types_given(given, span);
         if parts.contains(&Some(semantic_types::TypeId::INVALID)) {
             self.tables.read_copy(given);
-            self.record_use(given, span);
             return semantic_types::TypeId::INVALID;
         }
         named
@@ -342,6 +349,16 @@ impl Checker<'_, '_> {
     ) -> &[Option<semantic_types::TypeId>] {
         if !self.tables.open_part_types.contains_key(&given) {
             self.check_open_parts(given, span);
+        }
+        // A completed projection with no findings or nested uses has
+        // nothing to trace. Each reader still inherits its dependencies.
+        let result = Checking::Declaration(given);
+        let module = self.tables.result_module(result).index();
+        if self.tables.module_checks[module]
+            .reports
+            .contains_key(&result)
+        {
+            self.record_use(given, span);
         }
         self.tables.read_open_parts(given)
     }
@@ -441,15 +458,13 @@ impl Checker<'_, '_> {
             .tables
             .building()
             .expect("a call is checked in a result");
-        let module = self.tables.result_module(by).index();
-        let mark = self.tables.module_checks[module].findings.len();
         let frame = Frame {
             result: by,
             used_at,
             source: copy,
-            caller: Some(self.current_declaration()),
+            call: Some(check),
         };
-        let ty = self.in_frame(frame, |checker| match check {
+        self.in_frame(frame, |checker| match check {
             SignatureCheck::Project(own) => checker.project_signature(copy, own),
             SignatureCheck::Deferred => checker.check_function(copy.definition, false).call_type(),
             SignatureCheck::Constant(place) => {
@@ -463,25 +478,7 @@ impl Checker<'_, '_> {
                     .expect("the function has a parameter at `place`");
                 checker.resolve_value_type(tree.children.params[parameter].ty)
             }
-        });
-        if self.tables.module_checks[module].findings.len() != mark {
-            let usage = Use {
-                by,
-                copy,
-                at: Origin {
-                    owner: Owner::Declaration(self.current_declaration()),
-                    span: used_at,
-                },
-                call: match check {
-                    SignatureCheck::Deferred => None,
-                    SignatureCheck::Project(_) | SignatureCheck::Constant(_) => {
-                        Some(copy.definition)
-                    }
-                },
-            };
-            self.label_since(mark, usage);
-        }
-        ty
+        })
     }
 
     /// Records that the result being built uses `copy`, whose checked type
@@ -490,16 +487,7 @@ impl Checker<'_, '_> {
     /// the copy's findings at. A `where` constraint false for the copy is
     /// this use's error, at the use.
     fn use_copy(&mut self, copy: DeclarationCopy, ty: semantic_types::TypeId, used_at: Span) {
-        self.tables.read_copy(copy);
-        // A struct's or enum's face holds its parts and layout; a function's
-        // or interface's holds only the types its signatures name, as a
-        // returned enum the caller lays out, so it reads what they reach.
-        if !matches!(
-            self.tables.types[ty],
-            semantic_types::Type::Struct { .. } | semantic_types::Type::Enum { .. }
-        ) {
-            self.read_types(Some(ty));
-        }
+        self.read_copy_type(copy, ty);
         self.record_use(copy, used_at);
         let false_constraints = self.tables.copies[&copy].false_constraints.clone();
         if false_constraints.is_empty() || self.tables.building().is_none() {

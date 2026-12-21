@@ -272,7 +272,8 @@ impl Checker<'_, '_> {
             return self.open_type(resolved, copy, span);
         }
         if named || copy.arguments != ConstArguments::NONE {
-            return self.copy_type(copy, span);
+            let own = self.declared_type(definition, span);
+            return self.copy_type(copy, own, span);
         }
         self.read_declaration(copy);
         resolved

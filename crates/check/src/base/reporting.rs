@@ -15,15 +15,48 @@ use source::Span;
 
 use crate::Checker;
 use crate::Checking;
-use crate::Finding;
 use crate::ModuleChecks;
+use crate::generics::uses::Use;
+
+/// What one check reported and which other checks it required.
+#[derive(Default)]
+pub(crate) struct Reports {
+    pub(crate) finding_indices: Vec<usize>,
+    pub(crate) uses: Vec<Use>,
+}
 
 impl ModuleChecks {
+    /// Raw findings in emission order. Use `diagnostics` to report a program.
+    pub fn findings(&self) -> &[Diagnostic] {
+        &self.findings
+    }
+
+    /// Checks can nest. Keep emission order while indexing each result separately.
+    pub(crate) fn add_finding(&mut self, by: Checking, diagnostic: Diagnostic) {
+        let reports = self.reports.entry(by).or_default();
+        reports.finding_indices.push(self.findings.len());
+        self.findings.push(diagnostic);
+    }
+
+    pub(crate) fn findings_of(&self, by: Checking) -> impl Iterator<Item = &Diagnostic> {
+        self.reports
+            .get(&by)
+            .into_iter()
+            .flat_map(|reports| &reports.finding_indices)
+            .map(|&index| &self.findings[index])
+    }
+
     /// Checks started on demand can append their own errors to the same module.
     pub(crate) fn reported_error(&self, by: Checking, since: usize) -> bool {
-        self.findings[since..]
-            .iter()
-            .any(|finding| finding.by == by && finding.diagnostic.is_error())
+        self.findings.len() != since
+            && self.reports.get(&by).is_some_and(|reports| {
+                reports
+                    .finding_indices
+                    .iter()
+                    .rev()
+                    .take_while(|&&index| index >= since)
+                    .any(|&index| self.findings[index].is_error())
+            })
     }
 }
 
@@ -90,12 +123,32 @@ impl Checker<'_, '_> {
         )
     }
 
-    /// Adds `diagnostic` to what the module being checked reported.
+    /// Report a diagnostic in the active check.
     pub fn report(&mut self, diagnostic: Diagnostic) {
-        let by = (self.tables.building()).expect("a finding belongs to the result being built");
+        let active = self
+            .tables
+            .stack
+            .len()
+            .checked_sub(1)
+            .expect("a finding belongs to a check");
+        self.report_at(active, diagnostic);
+    }
+
+    /// A cycle starts at an earlier frame. Its caller owns the diagnostic.
+    pub(crate) fn report_at(&mut self, index: usize, mut diagnostic: Diagnostic) {
+        let frame = &self.tables.stack[index];
+        let by = frame.result;
         let module = self.tables.result_module(by).index();
-        let finding = Finding { by, diagnostic };
-        self.tables.module_checks[module].findings.push(finding);
+        if frame.call.is_some() {
+            if self.tables.module_checks[module]
+                .findings_of(by)
+                .any(|earlier| earlier.reports_same(&diagnostic))
+            {
+                return;
+            }
+            diagnostic = self.label_calls(index, diagnostic);
+        }
+        self.tables.module_checks[module].add_finding(by, diagnostic);
     }
 
     /// A fix that writes `new_text` over `span` of the declaration being

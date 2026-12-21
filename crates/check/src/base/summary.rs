@@ -27,7 +27,6 @@ use tree::ast;
 
 use crate::Checker;
 use crate::Checking;
-use crate::Finding;
 use crate::Kept;
 use crate::ModuleChecks;
 use crate::ModuleResolution;
@@ -115,9 +114,11 @@ impl Tables {
         parts: Box<[Option<TypeId>]>,
     ) {
         let reads = if self.records_reads {
-            let work = &mut self.work[self.compiling.index()];
-            work.reads
-                .remove(&Checking::Declaration(given))
+            let result = Checking::Declaration(given);
+            let module = self.result_module(result).index();
+            self.work[module]
+                .reads
+                .remove(&result)
                 .expect("an open check records its reads")
         } else {
             FxHashSet::default()
@@ -185,6 +186,18 @@ impl Tables {
 }
 
 impl Checker<'_, '_> {
+    /// A struct or enum already includes its parts and layout in its face.
+    /// Signatures also depend on the layout of the types they name.
+    pub(crate) fn read_copy_type(&mut self, copy: DeclarationCopy, ty: TypeId) {
+        self.tables.read_copy(copy);
+        if !matches!(
+            self.tables.types[ty],
+            Type::Struct { .. } | Type::Enum { .. }
+        ) {
+            self.read_types(Some(ty));
+        }
+    }
+
     /// Records that the result being built read `copy`, made or not; one
     /// given open arguments, which no copy is made for, reads its
     /// declaration.
@@ -270,9 +283,9 @@ impl Checker<'_, '_> {
     pub fn group_holds(&mut self, previous: &ModuleChecks, group: &FxHashSet<Checking>) -> bool {
         for &member in group {
             let kept = &previous.results[&member];
-            let cycle = (previous.findings.iter()).any(|finding| {
-                finding.by == member && finding.diagnostic.code == diagnostics::CIRCULAR_DEPENDENCY
-            });
+            let cycle = previous
+                .findings_of(member)
+                .any(|diagnostic| diagnostic.code == diagnostics::CIRCULAR_DEPENDENCY);
             let modules = self.modules;
             let gone = (kept.places.iter()).any(|&(definition, _)| {
                 (modules[definition.module.index()]
@@ -346,40 +359,13 @@ impl Checker<'_, '_> {
                 (definition, i64::from(now) - i64::from(then))
             })
             .collect();
-        let found = previous
-            .findings
-            .iter()
-            .filter(|finding| finding.by == result);
-        let found: Vec<Finding> = (found.cloned())
-            .map(|mut finding| {
-                move_places(&mut finding.diagnostic, &shifts);
-                finding
-            })
-            .collect();
-        let uses: Vec<_> = (previous.uses.iter())
-            .filter(|used| used.by == result)
-            .cloned()
-            .map(|mut used| {
-                move_origin(&mut used.at, &shifts);
-                used
-            })
-            .collect();
         let places = (kept.places.iter())
             .map(|&(definition, _)| (definition, self.declaration_start(definition)))
             .collect();
-        let facts = (kept.facts.iter())
-            .map(|&fact| {
-                let mut at = Origin {
-                    owner: Owner::Declaration(result.definition()),
-                    span: fact.span,
-                };
-                move_origin(&mut at, &shifts);
-                Fact {
-                    span: at.span,
-                    ..fact
-                }
-            })
-            .collect();
+        let mut facts = kept.facts.clone();
+        for fact in &mut facts {
+            move_span(result.definition(), &mut fact.span, &shifts);
+        }
         let kept = Kept {
             text: kept.text,
             places,
@@ -404,8 +390,18 @@ impl Checker<'_, '_> {
             }
             Checking::Body(_) => {}
         }
-        checks.findings.extend(found);
-        checks.uses.extend(uses);
+        if let Some(reports) = previous.reports.get(&result) {
+            for &index in &reports.finding_indices {
+                let mut diagnostic = previous.findings[index].clone();
+                move_places(&mut diagnostic, &shifts);
+                checks.add_finding(result, diagnostic);
+            }
+            let mut uses = reports.uses.clone();
+            for used in &mut uses {
+                move_span(used.owner, &mut used.span, &shifts);
+            }
+            checks.reports.entry(result).or_default().uses = uses;
+        }
         checks.results.insert(result, kept);
     }
 
@@ -413,21 +409,15 @@ impl Checker<'_, '_> {
     /// by, with where it begins now.
     fn found_places(&self, module: ModuleId, result: Checking) -> Vec<(DefId, u32)> {
         let checks = &self.tables.module_checks[module.index()];
-        let found = checks
-            .findings
-            .iter()
-            .filter(|finding| finding.by == result);
-        let uses = checks.uses.iter().filter(|used| used.by == result);
-        let used_at = uses.filter_map(|used| match used.at.owner {
-            Owner::Declaration(definition) => Some(definition),
-            Owner::File(_) => None,
-        });
-        let mut owners: Vec<DefId> = (found.flat_map(|finding| places_of(&finding.diagnostic)))
-            .chain(used_at)
-            .chain([result.definition()]) // its facts are in its own text
-            .collect();
-        owners.sort_by_key(|definition| (definition.module.index(), definition.index));
-        owners.dedup();
+        let mut owners = vec![result.definition()]; // its facts are in its own text
+        if let Some(reports) = checks.reports.get(&result) {
+            for &index in &reports.finding_indices {
+                owners.extend(places_of(&checks.findings[index]));
+            }
+            owners.extend(reports.uses.iter().map(|used| used.owner));
+            owners.sort_by_key(|definition| (definition.module.index(), definition.index));
+            owners.dedup();
+        }
         (owners.into_iter())
             .map(|definition| (definition, self.declaration_start(definition)))
             .collect()
@@ -615,24 +605,25 @@ fn places_of(diagnostic: &Diagnostic) -> impl Iterator<Item = DefId> + '_ {
 /// that declaration's bytes. A place lies in its owner's text, so it stays
 /// in the file.
 fn move_places(diagnostic: &mut Diagnostic, shifts: &[(DefId, i64)]) {
+    let move_origin = |origin: &mut Origin| {
+        if let Owner::Declaration(definition) = origin.owner {
+            move_span(definition, &mut origin.span, shifts);
+        }
+    };
     for label in &mut diagnostic.labels {
-        move_origin(&mut label.at, shifts);
+        move_origin(&mut label.at);
     }
     for note in &mut diagnostic.notes {
         if let NoteKind::Help(fixes) | NoteKind::Guess(fixes) = &mut note.kind {
-            fixes
-                .iter_mut()
-                .for_each(|fix| move_origin(&mut fix.at, shifts));
+            for fix in fixes {
+                move_origin(&mut fix.at);
+            }
         }
     }
 }
 
-/// Moves `origin`, when a declaration of `shifts` owns it, by that
-/// declaration's bytes.
-fn move_origin(origin: &mut Origin, shifts: &[(DefId, i64)]) {
-    let Owner::Declaration(definition) = origin.owner else {
-        return;
-    };
+/// Shift a fact, use or diagnostic by the movement of its declaration.
+fn move_span(definition: DefId, span: &mut Span, shifts: &[(DefId, i64)]) {
     let Some(&(_, shift)) = shifts.iter().find(|&&(owner, _)| owner == definition) else {
         return;
     };
@@ -640,5 +631,5 @@ fn move_origin(origin: &mut Origin, shifts: &[(DefId, i64)]) {
         let moved = i64::from(offset) + shift;
         usize::try_from(moved).expect("a place lies in its owner's text")
     };
-    origin.span = Span::new(moved(origin.span.start), moved(origin.span.end));
+    *span = Span::new(moved(span.start), moved(span.end));
 }

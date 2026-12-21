@@ -1,0 +1,12 @@
+[T0004]: operator `+` cannot be applied to `bool`
+  --> src/main.peep:9:14
+  |
+4 | fn Wrap() -> bool {
+5 |     return Twice(true); //~ label: in `Twice<bool>`, the copy made here
+  |            ----------- in `Twice<bool>`, the copy made here
+...
+8 | fn Twice<T>(x: T) -> T {
+9 |     return x + x; //~ error[T0004]: operator `+` cannot be applied to `bool`
+  |            - ^
+
+Compilation failed with 1 error(s)

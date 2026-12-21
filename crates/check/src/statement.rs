@@ -85,8 +85,7 @@ impl Checker<'_, '_> {
         let reported = self.tables.module_checks[module].findings.len();
         let has_body = self.in_result(by, used_at, |checker| {
             // Record the signature's dependencies under the body that uses it.
-            checker.tables.read_copy(copy);
-            checker.read_types(Some(signature));
+            checker.read_copy_type(copy, signature);
             let arguments = checker.current_copy().arguments;
             let function = checker.function_declaration(definition);
             let Some(block) = function.body else {

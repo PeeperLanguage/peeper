@@ -266,7 +266,7 @@ import \"app:utils\";";
     let signature = checker.declared_type(function.definition, name);
     assert!(checker.check_body(function, signature, name, &mut thir::Body::default()));
     let reported: Vec<&str> = (checker.tables.module_checks.iter())
-        .flat_map(|module| module.findings.iter().map(|finding| &finding.diagnostic))
+        .flat_map(|module| &module.findings)
         .map(|diagnostic| diagnostic.message.as_str())
         .collect();
     assert!(reported.is_empty(), "{reported:?}");

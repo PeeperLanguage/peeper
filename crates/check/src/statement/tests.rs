@@ -384,7 +384,7 @@ fn notes(text: &str) -> Vec<(String, Option<String>)> {
         checker.tables.module_checks[main.index()]
             .findings
             .iter()
-            .map(|finding| note(&finding.diagnostic))
+            .map(note)
             .collect()
     });
     notes

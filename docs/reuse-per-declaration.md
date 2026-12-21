@@ -496,6 +496,12 @@ Built as planned, with these differences:
   Later callers can reuse their results if the callee summaries still
   agree. A pending callee outside the group prevents reuse. A signature
   alone differs from a body known to borrow nothing.
+- **Reusing a copy does not make its diagnostics visible.** Each result
+  indexes its findings in emission order and owns its outgoing uses.
+  Gathering follows those uses from current declarations through both
+  signatures and bodies. It ranks sites by source module and span, even
+  if the module that first requested the copy no longer uses it. Open
+  projections live in their declaration's module for one compile.
 - **A false `where` is each caller's error.** The copy's check keeps which
   constraints are false (`Copied::false_constraints`) and reports nothing;
   each use reports them at the call, primary there (`use_copy`). A copy

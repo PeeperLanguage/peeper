@@ -613,8 +613,8 @@ fn a_tree_with_a_hole_is_checked_but_reports_only_its_syntax_error() {
     let text = "fn Half( {\n}\n\nfn main() {\n    let x: i32 = true;\n}\n";
     let program = load(&[("app:main", text)]);
     let results = run(&program, x86_64(), Results::reusable(), false, None);
-    let mut found = (results.order.iter()).flat_map(|&id| &results.checks(id).findings);
-    assert!(found.any(|finding| finding.diagnostic.code.id == "T0001"));
+    let mut found = (results.order.iter()).flat_map(|&id| results.checks(id).findings());
+    assert!(found.any(|diagnostic| diagnostic.code.id == "T0001"));
     let reported = reported(&program, &results);
     let codes: Vec<&str> = reported.iter().map(|d| d.code.id).collect();
     assert!(codes.iter().all(|code| code.starts_with('P')), "{codes:?}");
@@ -833,6 +833,14 @@ fn a_cycle_is_reported_once_with_its_path() {
             ),
         ]
     );
+}
+
+#[test]
+fn two_copies_closing_the_same_cycle_report_it_once() {
+    let text = "fn CallsBack(const T: type) -> bool { return Loop::<T>() == 1; }
+fn Loop<T>() -> i32 where T: CallsBack { return 0; }
+fn main() { Loop::<i32>(); Loop::<bool>(); }";
+    assert_eq!(messages_of(text), ["`Loop` depends on itself"]);
 }
 
 #[test]
@@ -1517,7 +1525,7 @@ fn main() { let b: bool = Read(1); }";
         (previous, _) = checked_modules(&program, previous);
         // Reporting merges duplicates. A failed constant must be checked only once.
         assert_eq!(
-            previous.checks(program.entry.unwrap()).findings.len(),
+            previous.checks(program.entry.unwrap()).findings().len(),
             errors.len()
         );
         assert_eq!(messages(&program, &previous), errors);
@@ -1692,8 +1700,9 @@ fn described(program: &model::program::Program, results: &Results) -> Vec<String
     let label = |label: &diagnostics::Label| {
         let (file, span) = map.locate(&label.at);
         format!(
-            "`{}` at {}: {}",
+            "`{}` at {}:{}: {}",
             file.slice(span),
+            file.path,
             span.start,
             label.message
         )
@@ -2023,11 +2032,14 @@ fn a_conversion_copy_is_labeled_at_its_concrete_use() {
     let concrete = "fn c(x: &B<bool>) {\n    let i: &I = x;\n}\n";
     let generic = "fn g<U>(y: &B<bool>) {\n    let i: &I = y;\n}\n";
     let (before, after) = (text(concrete, generic), text(generic, concrete));
-    messages_kept_as_fresh(&[
+    let deferred = text(generic, "");
+    let errors = messages_kept_as_fresh(&[
         &[("app:main", &before)],
         &[("app:main", &after)],
+        &[("app:main", &deferred)],
         &[("app:main", &before)],
     ]);
+    assert!(errors[2].is_empty(), "{errors:?}");
     let program = load(&[("app:main", &after)]);
     let (fresh, _) = checked_modules(&program, Results::reusable());
     let [error] = described(&program, &fresh).try_into().expect("one error");
@@ -3206,9 +3218,9 @@ fn generic_copies_do_not_repeat_the_return_hint() {
         }),
     );
     assert_eq!(copies, 2);
-    let findings = &results.checks(program.entry.unwrap()).findings;
+    let findings = results.checks(program.entry.unwrap()).findings();
     assert_eq!(findings.len(), 1);
-    let diagnostic = &findings[0].diagnostic;
+    let diagnostic = &findings[0];
     assert_eq!(diagnostic.code.severity, Severity::Hint);
     let [help] = diagnostic.notes.as_slice() else {
         panic!("expected one fix")
@@ -3264,13 +3276,7 @@ fn copies_report_once_to_the_calling_module() {
         "mismatched types: expected `i32`, found `bool`".to_string(),
         vec!["true ".to_string()],
     );
-    let own = found(
-        &mut results
-            .checks(ModuleId::from_index(0))
-            .findings
-            .iter()
-            .map(|finding| &finding.diagnostic),
-    );
+    let own = found(&mut results.checks(ModuleId::from_index(0)).findings().iter());
     assert_eq!(own, std::slice::from_ref(&wrong_whatever_its_types));
     assert_eq!(
         found(&mut reported(&program, &results).iter()),
@@ -3326,6 +3332,86 @@ fn a_copy_error_stays_when_its_first_caller_stops_calling() {
         messages(&load(&[list, edited, second_caller, main]), &second),
         found
     );
+    // Identical calls at the same offset still have distinct source files.
+    let matching = (
+        "app:b",
+        "import \"app:list\";\nfn B() { list::Add(bool, true); }",
+    );
+    let neither = ("app:b", "import \"app:list\";\nfn B() {}");
+    let errors = messages_kept_as_fresh(&[
+        &[list, first_caller, matching, main],
+        &[list, edited, matching, main],
+        &[list, edited, neither, main],
+        &[list, first_caller, second_caller, main],
+    ]);
+    assert_eq!(errors, [found.clone(), found.clone(), vec![], found]);
+}
+
+/// The recursive call cannot keep either copy alive on its own.
+#[test]
+fn a_recursive_copy_needs_a_live_caller() {
+    let both = "fn Add<T>(x: T) -> T { return x + x; }
+fn Wrap<T>(x: T) -> T { Wrap(x); return Add(x); }
+fn A() { Wrap(true); }
+fn B() { Wrap(false); }
+fn main() { Wrap(1); let wrong: i32 = true; }";
+    let one = both.replace("Wrap(true);", "");
+    let neither = one.replace("Wrap(false);", "");
+    let errors = messages_kept_as_fresh(&[
+        &[("app:main", both)],
+        &[("app:main", &one)],
+        &[("app:main", &neither)],
+        &[("app:main", both)],
+    ]);
+    let other = "mismatched types: expected `i32`, found `bool`";
+    assert_eq!(
+        errors[0],
+        ["operator `+` cannot be applied to `bool`", other]
+    );
+    assert_eq!(errors[1], errors[0]);
+    assert_eq!(errors[2], [other]);
+    assert_eq!(errors[3], errors[0]);
+}
+
+/// The nested call is in the library even if a different importer keeps Wrap.
+#[test]
+fn a_copy_label_follows_source_order_across_modules() {
+    let lib = (
+        "app:lib",
+        "fn Add<T>(x: T) -> T { return x + x; }\nfn Wrap<T>(x: T) -> T { return Add(x); }",
+    );
+    let first = ("app:a", "import \"app:lib\";\nfn A() { lib::Wrap(true); }");
+    let edited = ("app:a", "import \"app:lib\";\nfn A() {}");
+    let second = (
+        "app:b",
+        "import \"app:lib\";\nfn B() { lib::Add(true); lib::Wrap(false); }",
+    );
+    let main = (
+        "app:main",
+        "import \"app:a\";\nimport \"app:b\";\nfn main() {}",
+    );
+    let errors =
+        messages_kept_as_fresh(&[&[lib, first, second, main], &[lib, edited, second, main]]);
+    assert_eq!(errors[0], ["operator `+` cannot be applied to `bool`"]);
+    assert_eq!(errors[1], errors[0]);
+}
+
+/// Both errors have the same spans. Only their copy names distinguish them.
+#[test]
+fn copy_labels_at_the_same_place_keep_their_order() {
+    let both = "fn Add<T,U>(x: T, y: U) -> T { return x + x; }
+fn Wrap<T,U>(x: T, y: U) -> T { return Add(x, y); }
+fn main() { Wrap(true, 1); Wrap(true, false); }";
+    let one = both.replace("Wrap(true, 1); ", "");
+    let extra = both.replace("fn main()", "fn Other() { Wrap(0, true); }\nfn main()");
+    let errors = messages_kept_as_fresh(&[
+        &[("app:main", &one)],
+        &[("app:main", both)],
+        &[("app:main", &extra)],
+        &[("app:main", both)],
+    ]);
+    assert_eq!(errors[0], ["operator `+` cannot be applied to `bool`"]);
+    assert_eq!(errors[1].len(), 2);
 }
 
 /// A copy finds again what its function's own body reports, and leaves it
@@ -3389,8 +3475,9 @@ fn a_false_constraint_is_reported_at_each_call() {
                 label.message
             )
         };
-        let diagnostics = module.findings.iter().map(|finding| &finding.diagnostic);
-        diagnostics
+        module
+            .findings()
+            .iter()
             .map(|diagnostic| {
                 (
                     diagnostic.message.clone(),
@@ -4612,7 +4699,6 @@ fn an_implementing_method_edit_reaches_every_conversion() {
 
 /// A copy no caller uses any more reports nothing.
 #[test]
-#[ignore = "known bug: an abandoned copy keeps its error"]
 fn a_copy_without_callers_reports_nothing() {
     let calls = "fn first() { bad::<bool>(true); }\nfn second() { bad::<bool>(false); }\n";
     let text =

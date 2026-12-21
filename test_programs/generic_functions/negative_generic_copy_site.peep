@@ -1,0 +1,14 @@
+// Preparing the constant's callees must leave the label on the actual call.
+const Broken = Wrap();
+
+fn Wrap() -> bool {
+    return Twice(true); //~ label: in `Twice<bool>`, the copy made here
+}
+
+fn Twice<T>(x: T) -> T {
+    return x + x; //~ error[T0004]: operator `+` cannot be applied to `bool`
+}
+
+fn main() {
+    Twice(1);
+}

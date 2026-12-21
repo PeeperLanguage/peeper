@@ -69,12 +69,12 @@ fn lower_main(text: &str, target: &str, debug_info: bool) -> (String, mir::Body,
         },
         arguments: ConstArguments::NONE,
     };
-    let ty = checker.copy_type(main, name);
+    let ty = checker.body_signature(main, name);
     let mut body = thir::Body::default();
     assert!(checker.check_body(main, ty, name, &mut body));
     let reported: Vec<String> = (tables.module_checks.iter())
-        .flat_map(|module| &module.findings)
-        .map(|finding| finding.diagnostic.message.clone())
+        .flat_map(|module| module.findings())
+        .map(|diagnostic| diagnostic.message.clone())
         .collect();
     assert!(reported.is_empty(), "{reported:?}");
     let mut debug_types = super::TableDebugTypes::default();

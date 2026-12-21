@@ -11,7 +11,6 @@ use source::Span;
 
 use crate::Checker;
 use crate::Checking;
-use crate::Finding;
 
 impl Checker<'_, '_> {
     /// Reports `found`, what the phases after checking found in the body
@@ -21,10 +20,9 @@ impl Checker<'_, '_> {
         let failed = found.iter().any(Diagnostic::is_error);
         let by = Checking::Body(copy);
         let module = self.tables.result_module(by).index();
-        let found = found
-            .into_iter()
-            .map(|diagnostic| Finding { by, diagnostic });
-        self.tables.module_checks[module].findings.extend(found);
+        for diagnostic in found {
+            self.tables.module_checks[module].add_finding(by, diagnostic);
+        }
         failed
     }
 

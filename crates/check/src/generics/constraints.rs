@@ -58,7 +58,7 @@ impl Checker<'_, '_> {
                 None if known => holds = false, // reported
                 None => {
                     let found = &builder.checker.tables.module_checks[module].findings[reported..];
-                    holds &= !found.iter().any(|finding| finding.diagnostic.is_error());
+                    holds &= !found.iter().any(Diagnostic::is_error);
                 }
             }
         }

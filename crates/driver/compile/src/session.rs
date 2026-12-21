@@ -183,7 +183,7 @@ impl<'p> Session<'p> {
             "a body is built once a compile"
         );
         let mut checker = Checker::new(modules, tables, self);
-        let signature = checker.copy_type(function, used_at);
+        let signature = checker.body_signature(function, used_at);
         if !checker.check_body(function, signature, used_at, thir) {
             self.loans.unavailable(function);
             self.bodies[module].insert(function, Built::default());

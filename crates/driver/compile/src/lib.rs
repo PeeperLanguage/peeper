@@ -204,27 +204,34 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Vec<Dia
         return shown;
     };
     let checks = results.order.iter().map(|&id| results.checks(id));
-    let mut checked = ModuleChecks::diagnostics(checks, &program.modules, types);
+    let mut checked = ModuleChecks::diagnostics(checks, program, types);
     checked.extend(results.entry_error.clone());
     let map = program.source_map();
-    checked.sort_by_cached_key(|diagnostic| {
-        let places: Vec<(String, u32, u32)> = (diagnostic.labels.iter())
-            .map(|label| {
-                let (file, span) = map.locate(&label.at);
-                (file.path.clone(), span.start, span.end)
+    fn places<'a>(
+        map: &'a SourceMap,
+        diagnostic: &'a Diagnostic,
+    ) -> impl Iterator<Item = (&'a str, u32, u32)> {
+        diagnostic.labels.iter().map(|label| {
+            let (file, span) = map.locate(&label.at);
+            (file.path.as_str(), span.start, span.end)
+        })
+    }
+    checked.sort_by(|a, b| {
+        places(&map, a)
+            .cmp(places(&map, b))
+            .then_with(|| a.code.id.cmp(b.code.id))
+            .then_with(|| a.message.cmp(&b.message))
+            .then_with(|| {
+                a.labels
+                    .iter()
+                    .map(|l| &l.message)
+                    .cmp(b.labels.iter().map(|l| &l.message))
             })
-            .collect();
-        (places, diagnostic.code.id, diagnostic.message.clone())
     });
     // A repeat says what one before it says and only adds places: a copy's
     // check finds again what its generic's own does, with the copy's use
     // added, and sorts after it. Every diagnostic sorted between the two
     // has their first label, so only those are looked at.
-    fn first_place<'d>(map: &'d SourceMap, diagnostic: &'d Diagnostic) -> Option<(&'d str, Span)> {
-        let label = diagnostic.labels.first()?;
-        let (file, span) = map.locate(&label.at);
-        Some((file.path.as_str(), span))
-    }
     let loaded = shown.len();
     for diagnostic in checked {
         let repeats = |earlier: &Diagnostic| {
@@ -235,9 +242,9 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Vec<Dia
                     a.at.owner == b.at.owner && a.at.span == b.at.span && a.message == b.message
                 })
         };
-        let place = first_place(&map, &diagnostic);
+        let place = places(&map, &diagnostic).next();
         let mut same_place = (shown[loaded..].iter().rev())
-            .take_while(|earlier| first_place(&map, earlier) == place);
+            .take_while(|earlier| places(&map, earlier).next() == place);
         if !same_place.any(repeats) {
             shown.push(diagnostic);
         }
@@ -361,13 +368,11 @@ pub fn run_hosted(
 
 fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Option<(DefId, bool)> {
     let entry = program.entry?;
-    let checked = results.modules.iter().flatten().flat_map(|module| {
-        module
-            .checks
-            .findings
-            .iter()
-            .map(|finding| &finding.diagnostic)
-    });
+    let checked = results
+        .modules
+        .iter()
+        .flatten()
+        .flat_map(|module| module.checks.findings());
     if !program.checkable
         || program
             .diagnostics

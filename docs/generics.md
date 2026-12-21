@@ -44,8 +44,14 @@ An open struct, such as `Box<T>` inside a generic body, stays
 The declaration's checked fields or enum payloads are part of its
 fingerprint. Given open arguments, the checker shares the resolved parts
 and their reads for one compile. Each caller inherits those reads. A failed
-check owns its findings, and each use depends on that failure. Gathering
-follows nested parts from the first remaining caller in source order.
+check owns its findings, and each use depends on that failure.
+
+When reporting errors, the checker starts at each declaration's own
+signature and body. It follows uses through live copies, including uses
+that make a method table. Removing the last caller silences a cached
+copy even if it calls itself. A concrete body supplies its own call sites.
+An open field or payload inherits the first live site that required its
+parent. Preparing a body for constant evaluation adds no source use.
 
 ## Finding type arguments
 

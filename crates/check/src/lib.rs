@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use arena::Id;
 use base::found::Declaration;
+use base::reporting::Reports;
 use base::scope;
 use base::stack::Frame;
 use diagnostics::Diagnostic;
@@ -164,22 +165,14 @@ pub struct ModuleChecks {
     results: FxHashMap<Checking, Kept>,
     /// Checked fields or payloads without a layout, in declaration order.
     open_parts: FxHashMap<u32, Arc<[Option<TypeId>]>>,
-    /// What the module's checks found, each with the result it is filed
-    /// under, in the order found.
-    pub findings: Vec<Finding>,
-    /// Gathering labels a shared check's findings at its first use.
-    uses: Vec<generics::uses::Use>,
+    /// Raw diagnostics in emission order, including those kept for reuse.
+    findings: Vec<Diagnostic>,
+    /// Only results with a diagnostic or a use need an entry.
+    reports: FxHashMap<Checking, Reports>,
     /// Each copy whose results the module keeps, with the type its check
     /// found, once that check ends: the module that made it first
     /// (`Copied::kept_in`).
     copies: FxHashMap<DeclarationCopy, TypeId>,
-}
-
-/// A diagnostic, and the result whose check found it.
-#[derive(Clone, Debug)]
-pub struct Finding {
-    by: Checking,
-    pub diagnostic: Diagnostic,
 }
 
 /// What one result read, kept between compiles: it is reused while its
@@ -239,7 +232,7 @@ impl Tables {
                     results: FxHashMap::default(),
                     open_parts: FxHashMap::default(),
                     findings: Vec::new(),
-                    uses: Vec::new(),
+                    reports: FxHashMap::default(),
                     copies: FxHashMap::default(),
                 }
             })
@@ -275,8 +268,8 @@ impl Tables {
         self.records_reads
     }
 
-    /// The module whose findings and kept results hold `result`'s: a
-    /// declaration's own module, and a copy's, the module that made it.
+    /// Declarations and open projections belong to their source module.
+    /// A concrete copy stays with the module that made it.
     pub fn result_module(&self, result: Checking) -> ModuleId {
         let copy = result.copy();
         if copy.arguments == ConstArguments::NONE {
@@ -285,12 +278,11 @@ impl Tables {
         if let Some(copied) = self.copies.get(&copy) {
             return copied.kept_in;
         }
-        // An open check lasts only for the compile that asked for its parts.
         assert!(
             self.types.arguments_open(copy.arguments),
             "a concrete copy has a checking module"
         );
-        self.compiling
+        copy.definition.module
     }
 
     /// The type found for `copy`, or `None` until its check finishes.
