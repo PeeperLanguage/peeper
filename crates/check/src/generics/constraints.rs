@@ -51,14 +51,17 @@ impl Checker<'_, '_> {
         let mut holds = true;
         let mut false_ones = Vec::new();
         for constraint in constraints {
-            let reported = builder.checker.tables.module_checks[module].findings.len();
+            let before = builder.checker.tables.module_checks[module]
+                .emitted_diagnostics()
+                .len();
             match builder.constraint_value(constraint) {
                 Some(true) => {}
                 Some(false) => false_ones.push(constraint),
                 None if known => holds = false, // reported
                 None => {
-                    let found = &builder.checker.tables.module_checks[module].findings[reported..];
-                    holds &= !found.iter().any(Diagnostic::is_error);
+                    let diagnostics =
+                        builder.checker.tables.module_checks[module].emitted_diagnostics();
+                    holds &= !diagnostics[before..].iter().any(Diagnostic::is_error);
                 }
             }
         }

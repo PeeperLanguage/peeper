@@ -34,8 +34,7 @@ pub(crate) struct Copied {
     /// The copy at depth 1 it grew from: itself, or the root of the one
     /// it is made inside.
     root: DeclarationCopy,
-    /// The module whose compile made it: its results and findings are
-    /// kept with that module's (`Tables::result_module`).
+    /// The module that keeps the copy's results and diagnostics.
     pub(crate) kept_in: ModuleId,
     /// Each `where` constraint false for what it is given, in its
     /// declaration's text: an error of each use (`use_copy`).
@@ -273,8 +272,7 @@ impl Checker<'_, '_> {
                 check(checker, copy.definition)
             })
         });
-        // One with an error is kept too: its findings are shown once, at its
-        // first use, and another use is not checked again.
+        // Keep a failed copy too so its first live use can show the error.
         (self.tables.module_checks[kept_in.index()].copies).insert(copy, ty);
         self.use_copy(copy, ty, used_at);
         if has_body && !self.tables.types.signature_failed(ty) {
@@ -350,20 +348,18 @@ impl Checker<'_, '_> {
         if !self.tables.open_part_types.contains_key(&given) {
             self.check_open_parts(given, span);
         }
-        // A completed projection with no findings or nested uses has
-        // nothing to trace. Each reader still inherits its dependencies.
+        // Skip empty projections. Every reader still inherits their dependencies.
         let result = Checking::Declaration(given);
-        let module = self.tables.result_module(result).index();
-        if self.tables.module_checks[module]
-            .reports
-            .contains_key(&result)
+        let checks = &self.tables.module_checks[self.tables.result_module(result).index()];
+        if checks.generic_uses.contains_key(&result)
+            || checks.diagnostics.for_check(result).next().is_some()
         {
             self.record_use(given, span);
         }
         self.tables.read_open_parts(given)
     }
 
-    /// Give findings their own identity until gathering. Only callers
+    /// Give diagnostics their own identity until gathering. Only callers
     /// keep the dependencies between compiles, including on cache hits.
     fn check_open_parts(&mut self, given: DeclarationCopy, span: Span) {
         let parts = self.in_result(Checking::Declaration(given), span, |checker| {
@@ -447,7 +443,7 @@ impl Checker<'_, '_> {
     }
 
     /// Read the callee's text with the call's arguments, but keep reads and
-    /// findings in the caller's result. The signature already owns its facts.
+    /// diagnostics in the caller's result. The signature already owns its facts.
     pub(super) fn in_call_signature(
         &mut self,
         copy: DeclarationCopy,
@@ -481,11 +477,8 @@ impl Checker<'_, '_> {
         })
     }
 
-    /// Records that the result being built uses `copy`, whose checked type
-    /// is `ty`, at `used_at` in the text of the declaration being checked: it
-    /// reads the copy's face, and the use may be the one gathering labels
-    /// the copy's findings at. A `where` constraint false for the copy is
-    /// this use's error, at the use.
+    /// A shared error gets one live use label. A false `where` constraint
+    /// belongs to each call and is reported at that call.
     fn use_copy(&mut self, copy: DeclarationCopy, ty: semantic_types::TypeId, used_at: Span) {
         self.read_copy_type(copy, ty);
         self.record_use(copy, used_at);

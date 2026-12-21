@@ -1,6 +1,6 @@
 //! Active checks. Each frame identifies both the result being built and
 //! the source being read. A call can read another module's signature while
-//! keeping its findings and dependencies with the caller.
+//! keeping its diagnostics and dependencies with the caller.
 
 use diagnostics::Diagnostic;
 use ids::ConstArguments;
@@ -17,7 +17,7 @@ use crate::Tables;
 use crate::generics::copies::SignatureCheck;
 
 pub(crate) struct Frame {
-    /// The stable key that owns findings and dependencies.
+    /// The stable key that owns diagnostics and dependencies.
     pub(crate) result: Checking,
     /// The text and substitutions in use, including a generic's own parameters.
     pub(crate) source: DeclarationCopy,
@@ -161,7 +161,7 @@ impl<'p> Checker<'_, 'p> {
         let by = cycle[0].result;
         let module = self.tables.result_module(by).index();
         if !self.tables.module_checks[module]
-            .findings
+            .emitted_diagnostics()
             .iter()
             .any(same_path)
         {

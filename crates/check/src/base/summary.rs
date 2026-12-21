@@ -284,7 +284,8 @@ impl Checker<'_, '_> {
         for &member in group {
             let kept = &previous.results[&member];
             let cycle = previous
-                .findings_of(member)
+                .diagnostics
+                .for_check(member)
                 .any(|diagnostic| diagnostic.code == diagnostics::CIRCULAR_DEPENDENCY);
             let modules = self.modules;
             let gone = (kept.places.iter()).any(|&(definition, _)| {
@@ -390,34 +391,31 @@ impl Checker<'_, '_> {
             }
             Checking::Body(_) => {}
         }
-        if let Some(reports) = previous.reports.get(&result) {
-            for &index in &reports.finding_indices {
-                let mut diagnostic = previous.findings[index].clone();
-                move_places(&mut diagnostic, &shifts);
-                checks.add_finding(result, diagnostic);
-            }
-            let mut uses = reports.uses.clone();
+        for mut diagnostic in previous.diagnostics.for_check(result).cloned() {
+            move_places(&mut diagnostic, &shifts);
+            checks.diagnostics.push(result, diagnostic);
+        }
+        if let Some(mut uses) = previous.generic_uses.get(&result).cloned() {
             for used in &mut uses {
                 move_span(used.owner, &mut used.span, &shifts);
             }
-            checks.reports.entry(result).or_default().uses = uses;
+            checks.generic_uses.insert(result, uses);
         }
         checks.results.insert(result, kept);
     }
 
-    /// Each declaration a place of `result`'s findings in `module` is owned
-    /// by, with where it begins now.
+    /// Where each declaration owning a source position in this result begins.
     fn found_places(&self, module: ModuleId, result: Checking) -> Vec<(DefId, u32)> {
         let checks = &self.tables.module_checks[module.index()];
         let mut owners = vec![result.definition()]; // its facts are in its own text
-        if let Some(reports) = checks.reports.get(&result) {
-            for &index in &reports.finding_indices {
-                owners.extend(places_of(&checks.findings[index]));
-            }
-            owners.extend(reports.uses.iter().map(|used| used.owner));
-            owners.sort_by_key(|definition| (definition.module.index(), definition.index));
-            owners.dedup();
+        for diagnostic in checks.diagnostics.for_check(result) {
+            owners.extend(places_of(diagnostic));
         }
+        if let Some(uses) = checks.generic_uses.get(&result) {
+            owners.extend(uses.iter().map(|used| used.owner));
+        }
+        owners.sort_by_key(|definition| (definition.module.index(), definition.index));
+        owners.dedup();
         (owners.into_iter())
             .map(|definition| (definition, self.declaration_start(definition)))
             .collect()
@@ -564,7 +562,7 @@ impl Checker<'_, '_> {
             checks.declaration_type(definition.index)
         } else if let Some(open) = self.tables.open_part_types.get(&copy) {
             // A failed projection must be requested again before a user
-            // can reuse its error. Its findings live only for this compile.
+            // can reuse its error. Its diagnostics live only for this compile.
             open.parts.hash(&mut hasher);
             None
         } else {

@@ -21,11 +21,11 @@ use std::sync::Arc;
 
 use arena::Id;
 use base::found::Declaration;
-use base::reporting::Reports;
+use base::reporting::Diagnostics;
 use base::scope;
 use base::stack::Frame;
-use diagnostics::Diagnostic;
 use eval::interpreter;
+use generics::uses::GenericUse;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
@@ -165,10 +165,9 @@ pub struct ModuleChecks {
     results: FxHashMap<Checking, Kept>,
     /// Checked fields or payloads without a layout, in declaration order.
     open_parts: FxHashMap<u32, Arc<[Option<TypeId>]>>,
-    /// Raw diagnostics in emission order, including those kept for reuse.
-    findings: Vec<Diagnostic>,
-    /// Only results with a diagnostic or a use need an entry.
-    reports: FxHashMap<Checking, Reports>,
+    diagnostics: Diagnostics,
+    /// Calls and type applications required by each check, even when it succeeds.
+    generic_uses: FxHashMap<Checking, Vec<GenericUse>>,
     /// Each copy whose results the module keeps, with the type its check
     /// found, once that check ends: the module that made it first
     /// (`Copied::kept_in`).
@@ -180,10 +179,8 @@ pub struct ModuleChecks {
 struct Kept {
     /// A hash of its declaration's text.
     text: u64,
-    /// Its own declaration, and each declaration its findings have a place
-    /// in, with where each began when they were found: a compile that
-    /// reuses it moves each place as its declaration moved since
-    /// (`Checker::reuse_result`).
+    /// Start of each declaration containing a diagnostic, generic use or
+    /// editor fact. Reuse shifts those positions when a declaration moves.
     places: Vec<(DefId, u32)>,
     reads: FxHashMap<Read, u64>,
     /// What an editor is told about its text (`editor_facts`), when facts
@@ -231,8 +228,8 @@ impl Tables {
                     declarations: vec![None; declarations],
                     results: FxHashMap::default(),
                     open_parts: FxHashMap::default(),
-                    findings: Vec::new(),
-                    reports: FxHashMap::default(),
+                    diagnostics: Diagnostics::default(),
+                    generic_uses: FxHashMap::default(),
                     copies: FxHashMap::default(),
                 }
             })

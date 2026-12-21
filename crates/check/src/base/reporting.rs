@@ -6,9 +6,11 @@ use std::cell::RefCell;
 use diagnostics::Code;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
+use ids::DeclarationCopy;
 use ids::DefId;
 use model::semantic_types::Naming;
 use model::semantic_types::TypeId;
+use rustc_hash::FxHashMap;
 use source::Origin;
 use source::Owner;
 use source::Span;
@@ -16,46 +18,76 @@ use source::Span;
 use crate::Checker;
 use crate::Checking;
 use crate::ModuleChecks;
-use crate::generics::uses::Use;
+use crate::Tables;
 
-/// What one check reported and which other checks it required.
+/// Checks can nest. Keep messages in emission order and index each check's own.
 #[derive(Default)]
-pub(crate) struct Reports {
-    pub(crate) finding_indices: Vec<usize>,
-    pub(crate) uses: Vec<Use>,
+pub(crate) struct Diagnostics {
+    emitted: Vec<Diagnostic>,
+    by_check: FxHashMap<Checking, Vec<usize>>,
 }
 
 impl ModuleChecks {
-    /// Raw findings in emission order. Use `diagnostics` to report a program.
-    pub fn findings(&self) -> &[Diagnostic] {
-        &self.findings
+    /// Includes cached diagnostics. Use `live_diagnostics` for the current program.
+    pub fn emitted_diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics.emitted
+    }
+}
+
+impl Tables {
+    /// Attach later diagnostics to their body. An error rules out running its MIR.
+    pub fn record_body_diagnostics(
+        &mut self,
+        copy: DeclarationCopy,
+        diagnostics: Vec<Diagnostic>,
+    ) -> bool {
+        let body = Checking::Body(copy);
+        let module = self.result_module(body).index();
+        let mut failed = false;
+        for diagnostic in diagnostics {
+            failed |= diagnostic.is_error();
+            self.module_checks[module]
+                .diagnostics
+                .push(body, diagnostic);
+        }
+        failed
+    }
+}
+
+impl Diagnostics {
+    pub(crate) fn push(&mut self, check: Checking, diagnostic: Diagnostic) {
+        self.by_check
+            .entry(check)
+            .or_default()
+            .push(self.emitted.len());
+        self.emitted.push(diagnostic);
     }
 
-    /// Checks can nest. Keep emission order while indexing each result separately.
-    pub(crate) fn add_finding(&mut self, by: Checking, diagnostic: Diagnostic) {
-        let reports = self.reports.entry(by).or_default();
-        reports.finding_indices.push(self.findings.len());
-        self.findings.push(diagnostic);
-    }
-
-    pub(crate) fn findings_of(&self, by: Checking) -> impl Iterator<Item = &Diagnostic> {
-        self.reports
-            .get(&by)
+    pub(crate) fn for_check(&self, check: Checking) -> impl Iterator<Item = &Diagnostic> {
+        self.by_check
+            .get(&check)
             .into_iter()
-            .flat_map(|reports| &reports.finding_indices)
-            .map(|&index| &self.findings[index])
+            .flatten()
+            .map(|&index| &self.emitted[index])
     }
 
-    /// Checks started on demand can append their own errors to the same module.
-    pub(crate) fn reported_error(&self, by: Checking, since: usize) -> bool {
-        self.findings.len() != since
-            && self.reports.get(&by).is_some_and(|reports| {
-                reports
-                    .finding_indices
+    pub(crate) fn with_owners(&self) -> impl Iterator<Item = (Checking, &Diagnostic)> {
+        self.by_check.iter().flat_map(move |(&check, indices)| {
+            indices
+                .iter()
+                .map(move |&index| (check, &self.emitted[index]))
+        })
+    }
+
+    /// Errors in nested checks belong to those checks alone.
+    pub(crate) fn has_error_since(&self, check: Checking, since: usize) -> bool {
+        self.emitted.len() != since
+            && self.by_check.get(&check).is_some_and(|indices| {
+                indices
                     .iter()
                     .rev()
                     .take_while(|&&index| index >= since)
-                    .any(|&index| self.findings[index].is_error())
+                    .any(|&index| self.emitted[index].is_error())
             })
     }
 }
@@ -130,7 +162,7 @@ impl Checker<'_, '_> {
             .stack
             .len()
             .checked_sub(1)
-            .expect("a finding belongs to a check");
+            .expect("a diagnostic belongs to a check");
         self.report_at(active, diagnostic);
     }
 
@@ -141,14 +173,17 @@ impl Checker<'_, '_> {
         let module = self.tables.result_module(by).index();
         if frame.call.is_some() {
             if self.tables.module_checks[module]
-                .findings_of(by)
+                .diagnostics
+                .for_check(by)
                 .any(|earlier| earlier.reports_same(&diagnostic))
             {
                 return;
             }
             diagnostic = self.label_calls(index, diagnostic);
         }
-        self.tables.module_checks[module].add_finding(by, diagnostic);
+        self.tables.module_checks[module]
+            .diagnostics
+            .push(by, diagnostic);
     }
 
     /// A fix that writes `new_text` over `span` of the declaration being

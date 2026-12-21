@@ -220,7 +220,7 @@ fn Keep(const n: i32) -> i32 where n: Above(Limit) { n }";
     assert!(checker.tables.declaration_body.is_none());
     checker.finish_module(main);
     let checked = &tables.module_checks[0];
-    assert!(checked.findings.is_empty());
+    assert!(checked.emitted_diagnostics().is_empty());
     let limit = text.rfind("Limit").unwrap() as u32;
     assert!(checked.facts().any(|(_, fact)| fact.span.start == limit));
 }
@@ -266,7 +266,7 @@ import \"app:utils\";";
     let signature = checker.declared_type(function.definition, name);
     assert!(checker.check_body(function, signature, name, &mut thir::Body::default()));
     let reported: Vec<&str> = (checker.tables.module_checks.iter())
-        .flat_map(|module| &module.findings)
+        .flat_map(|module| module.emitted_diagnostics())
         .map(|diagnostic| diagnostic.message.as_str())
         .collect();
     assert!(reported.is_empty(), "{reported:?}");

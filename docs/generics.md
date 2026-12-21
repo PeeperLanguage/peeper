@@ -43,8 +43,10 @@ An open struct, such as `Box<T>` inside a generic body, stays
 
 The declaration's checked fields or enum payloads are part of its
 fingerprint. Given open arguments, the checker shares the resolved parts
-and their reads for one compile. Each caller inherits those reads. A failed
-check owns its findings, and each use depends on that failure.
+and their reads for one compile. Each caller inherits those reads. When
+checking the parts produces a diagnostic or records a nested generic
+use, the caller also records where it used that type. This
+preserves the path to an error inside a nested type.
 
 When reporting errors, the checker starts at each declaration's own
 signature and body. It follows uses through live copies, including uses

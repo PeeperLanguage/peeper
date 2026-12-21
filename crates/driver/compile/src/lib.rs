@@ -204,7 +204,7 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Vec<Dia
         return shown;
     };
     let checks = results.order.iter().map(|&id| results.checks(id));
-    let mut checked = ModuleChecks::diagnostics(checks, program, types);
+    let mut checked = ModuleChecks::live_diagnostics(checks, program, types);
     checked.extend(results.entry_error.clone());
     let map = program.source_map();
     fn places<'a>(
@@ -372,7 +372,7 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
         .modules
         .iter()
         .flatten()
-        .flat_map(|module| module.checks.findings());
+        .flat_map(|module| module.checks.emitted_diagnostics());
     if !program.checkable
         || program
             .diagnostics

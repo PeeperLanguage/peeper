@@ -82,7 +82,9 @@ impl Checker<'_, '_> {
         let (parameters, result) = (parameters.clone(), *result);
         let by = Checking::Body(copy);
         let module = self.tables.result_module(by).index();
-        let reported = self.tables.module_checks[module].findings.len();
+        let before = self.tables.module_checks[module]
+            .emitted_diagnostics()
+            .len();
         let has_body = self.in_result(by, used_at, |checker| {
             // Record the signature's dependencies under the body that uses it.
             checker.read_copy_type(copy, signature);
@@ -139,7 +141,9 @@ impl Checker<'_, '_> {
         // and so was what a call of another function with such a signature
         // leaves here: an invalid expression, with nothing reported again.
         body.has_errors |= invalid_signature
-            || self.tables.module_checks[module].reported_error(by, reported)
+            || self.tables.module_checks[module]
+                .diagnostics
+                .has_error_since(by, before)
             || body.exprs.ids().any(|id| body.exprs[id].is_invalid());
         true
     }

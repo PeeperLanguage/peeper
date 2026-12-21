@@ -35,13 +35,11 @@ whole program.
 
 ### 3.1 Facts are kept with their results
 
-A reusable session (`compile::Results::reusable`) records facts, and each
-result keeps the facts its check recorded, as it keeps its findings
-([reuse-per-declaration.md](reuse-per-declaration.md)): a function's body result keeps its signature's and its body's, a
-type's, constant's or signature's result its own. A reused result's facts
-come back with it, their places moved with their declaration (`Owner`,
-3.1 there). Facts name `TypeId`s of the compile's table, which the
-results keep.
+A reusable session (`compile::Results::reusable`) keeps editor facts with
+the result that recorded them. A function's signature and body have
+separate results. [Reusing a result](reuse-per-declaration.md) moves
+its facts with their declaration. Facts refer to `TypeId`s in the type
+table kept by the session.
 
 ### 3.2 No table of locals
 

@@ -73,7 +73,7 @@ fn lower_main(text: &str, target: &str, debug_info: bool) -> (String, mir::Body,
     let mut body = thir::Body::default();
     assert!(checker.check_body(main, ty, name, &mut body));
     let reported: Vec<String> = (tables.module_checks.iter())
-        .flat_map(|module| module.findings())
+        .flat_map(|module| module.emitted_diagnostics())
         .map(|diagnostic| diagnostic.message.clone())
         .collect();
     assert!(reported.is_empty(), "{reported:?}");

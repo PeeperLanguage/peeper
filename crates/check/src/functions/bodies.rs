@@ -1,4 +1,4 @@
-//! Findings from later phases and expressions the session runs at compile time.
+//! Expressions the session runs at compile time and the bodies they read.
 
 use arena::Id;
 use diagnostics::Diagnostic;
@@ -10,22 +10,8 @@ use model::thir;
 use source::Span;
 
 use crate::Checker;
-use crate::Checking;
 
 impl Checker<'_, '_> {
-    /// Reports `found`, what the phases after checking found in the body
-    /// of the function `copy`, under the body's result. Whether one is an
-    /// error.
-    pub fn report_found(&mut self, copy: DeclarationCopy, found: Vec<Diagnostic>) -> bool {
-        let failed = found.iter().any(Diagnostic::is_error);
-        let by = Checking::Body(copy);
-        let module = self.tables.result_module(by).index();
-        for diagnostic in found {
-            self.tables.module_checks[module].add_finding(by, diagnostic);
-        }
-        failed
-    }
-
     /// Records that a run at compile time of the result being built needed
     /// the bodies of `functions`, so it is checked again when one changes.
     pub fn record_run_bodies(&mut self, functions: impl IntoIterator<Item = DeclarationCopy>) {

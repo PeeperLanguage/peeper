@@ -613,7 +613,7 @@ fn a_tree_with_a_hole_is_checked_but_reports_only_its_syntax_error() {
     let text = "fn Half( {\n}\n\nfn main() {\n    let x: i32 = true;\n}\n";
     let program = load(&[("app:main", text)]);
     let results = run(&program, x86_64(), Results::reusable(), false, None);
-    let mut found = (results.order.iter()).flat_map(|&id| results.checks(id).findings());
+    let mut found = (results.order.iter()).flat_map(|&id| results.checks(id).emitted_diagnostics());
     assert!(found.any(|diagnostic| diagnostic.code.id == "T0001"));
     let reported = reported(&program, &results);
     let codes: Vec<&str> = reported.iter().map(|d| d.code.id).collect();
@@ -1525,7 +1525,10 @@ fn main() { let b: bool = Read(1); }";
         (previous, _) = checked_modules(&program, previous);
         // Reporting merges duplicates. A failed constant must be checked only once.
         assert_eq!(
-            previous.checks(program.entry.unwrap()).findings().len(),
+            previous
+                .checks(program.entry.unwrap())
+                .emitted_diagnostics()
+                .len(),
             errors.len()
         );
         assert_eq!(messages(&program, &previous), errors);
@@ -1823,6 +1826,7 @@ fn an_open_result_tracks_edits_to_its_parts() {
     for declaration in [
         "struct Box<A,B> { x: [4096]A, y: B }",
         "enum Box<A,B> { Empty, X: [4096]A, Y: B }",
+        "struct Inner<A,B> { x: [4096]A, y: B }\nstruct Box<A,B> { x: Inner<A,B> }",
     ] {
         let good = format!("{declaration}\nfn Make<A,B>() -> Box<A,B> {{ panic \"unused\"; }}");
         let bad = good.replace("4096", "4097");
@@ -3218,9 +3222,9 @@ fn generic_copies_do_not_repeat_the_return_hint() {
         }),
     );
     assert_eq!(copies, 2);
-    let findings = results.checks(program.entry.unwrap()).findings();
-    assert_eq!(findings.len(), 1);
-    let diagnostic = &findings[0];
+    let diagnostics = results.checks(program.entry.unwrap()).emitted_diagnostics();
+    assert_eq!(diagnostics.len(), 1);
+    let diagnostic = &diagnostics[0];
     assert_eq!(diagnostic.code.severity, Severity::Hint);
     let [help] = diagnostic.notes.as_slice() else {
         panic!("expected one fix")
@@ -3276,7 +3280,12 @@ fn copies_report_once_to_the_calling_module() {
         "mismatched types: expected `i32`, found `bool`".to_string(),
         vec!["true ".to_string()],
     );
-    let own = found(&mut results.checks(ModuleId::from_index(0)).findings().iter());
+    let own = found(
+        &mut results
+            .checks(ModuleId::from_index(0))
+            .emitted_diagnostics()
+            .iter(),
+    );
     assert_eq!(own, std::slice::from_ref(&wrong_whatever_its_types));
     assert_eq!(
         found(&mut reported(&program, &results).iter()),
@@ -3476,7 +3485,7 @@ fn a_false_constraint_is_reported_at_each_call() {
             )
         };
         module
-            .findings()
+            .emitted_diagnostics()
             .iter()
             .map(|diagnostic| {
                 (

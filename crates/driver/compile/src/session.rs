@@ -176,8 +176,7 @@ impl<'p> Session<'p> {
     ) -> Option<&mut Built> {
         let modules = self.modules;
         let module = builder(tables, function).index();
-        // A reused body comes back with its MIR. Checking it
-        // again would report what its kept findings hold a second time.
+        // Checking a reused body again would duplicate its diagnostics.
         assert!(
             !tables.is_settled(Checking::Body(function)),
             "a body is built once a compile"
@@ -222,7 +221,7 @@ impl<'p> Session<'p> {
             }
             None => self.loans.unavailable(function),
         }
-        let failed = Checker::new(modules, tables, self).report_found(function, found);
+        let failed = tables.record_body_diagnostics(function, found);
         let built = self.bodies[module].entry(function).or_default();
         if tables.records_reads()
             && let Some(mir) = &mir
@@ -247,7 +246,7 @@ impl<'p> Session<'p> {
             has_body(modules, tables, callee)
         });
         for (function, diagnostics) in found {
-            if Checker::new(modules, tables, self).report_found(function, diagnostics) {
+            if tables.record_body_diagnostics(function, diagnostics) {
                 let module = builder(tables, function).index();
                 let built = self.bodies[module]
                     .get_mut(&function)

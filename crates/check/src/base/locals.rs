@@ -143,14 +143,18 @@ impl builder::ThirBuilder<'_, '_, '_> {
             .building()
             .expect("a constant is checked in a result");
         let module = self.checker.tables.result_module(by).index();
-        let reported = self.checker.tables.module_checks[module].findings.len();
+        let before = self.checker.tables.module_checks[module]
+            .emitted_diagnostics()
+            .len();
 
         // A failed binding inside this initializer blocks it. An earlier
         // sibling's failure belongs to the enclosing body alone.
         let outer_errors = std::mem::take(&mut self.body.has_errors);
         let checked = check(self);
         let failed = self.body.has_errors
-            || self.checker.tables.module_checks[module].reported_error(by, reported);
+            || self.checker.tables.module_checks[module]
+                .diagnostics
+                .has_error_since(by, before);
         self.body.has_errors |= outer_errors;
         if failed {
             return thir::Expr::INVALID;

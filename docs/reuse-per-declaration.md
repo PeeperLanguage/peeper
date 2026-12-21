@@ -26,7 +26,7 @@ generic copies are made once per module that uses them.
 - **Each module makes its own copies.** `TableWork::copies`
   (`check/src/lib.rs:104`) and `copies_to_build` are per checking module, so
   `left` and `right` in `test_programs/modules/run_generics_across_modules`
-  each build `Wrap<i32>`. A copy's findings carry where to report them
+  each build `Wrap<i32>`. A copy's diagnostics carry where to report them
   (`Copied::used_in`, `reported_in`, `generics/copies.rs:41`), and a module's
   check hashes the whole text of every generic it reads (`summary.rs:247`),
   because it builds copies from that text.
@@ -92,8 +92,8 @@ Read  Name(owner, name) | Names(owner) | Declaration(DefId) | Loans(DefId) | Bod
   see: its type or signature, a constant's value, a function's loans. A
   generic's face no longer includes its text (3.3). `Body(def)` is a function
   whose body a run used; its fingerprint is the body's text.
-- `checked` is the type, signature or constant; `body` the function's checked
-  findings and its MIR, kept so a run of a reused function needs no new check
+- `checked` is the type, signature or constant. The function's `body` keeps
+  its diagnostics and MIR so a run of a reused function needs no new check
   (3.4). [editor-facts-kept.md](editor-facts-kept.md) covers the editor's facts.
 
 A result is reused when its text and every read's fingerprint are the same.
@@ -119,7 +119,7 @@ starts fresh.
 | `reads`, by module path, of other modules only (`lib.rs:144`) | each result's `reads`, of every module, its own too |
 | `summary`, the fingerprints others read (`summary.rs:179`) | deleted: a read's fingerprint is worked out when asked, a name from the current scope, a declaration's face from its current result |
 | `const_body_dependencies`, module paths (`lib.rs:140`) | `Body(def)` reads |
-| `diagnostics` (`lib.rs:146`) | each result's; a copy's findings stay with the declaration that used it until part 3 |
+| `diagnostics` (`lib.rs:146`) | Each result owns its diagnostics. A copy's diagnostics stay with its caller until part 3. |
 | `ModuleResults::loan_summaries` (`compile/src/lib.rs:100`) | each function's result |
 | `reused` | each result's, until part 4 removes its last reader |
 | `resolution`: the module's imports | stays: a changed import list drops the kept table, as `resolution_changed` does now (`compile/src/lib.rs:228`) |
@@ -131,7 +131,7 @@ checked. `read_declaration`, `read_name` and `read_names` skip that module
 (`summary.rs:61`, `:69`), and so does `read_types` (`found.rs:203`),
 because the module was checked again whole. Lookups of the module's own
 names go through `name_in(self.current_module(), …)` (`scope.rs:62`,
-`:118`). Part 2 drops the skips and files each read, and each finding, under the
+`:118`). Part 2 drops the skips and files each read and diagnostic under the
 result the work belongs to, which a frame records when it is pushed: a
 declaration's own check belongs to it, so one checked on demand inside
 another records its own reads and the asker records `Declaration` of it
@@ -150,7 +150,7 @@ declaration checked on demand (`found.rs:155`); a copy does not switch it.
 
 **Two faces.** `Declaration(def)` is a declaration's signature, type or
 value. `Loans(def)` is a function's loan summary, read only by callers'
-bodies, whose flow findings depend on it. Today `fingerprint` hashes the
+bodies, whose flow diagnostics depend on it. Today `fingerprint` hashes the
 loans into the one face every reader sees (`summary.rs:255`).
 
 **Deciding reuse.** A module's kept results are settled in one pass
@@ -186,15 +186,12 @@ finds and that entry's text; the declaration's face is a `Declaration`
 read, recorded only when the result uses it. `Body(def)` is `def`'s text,
 `Loans(def)` its loan summary.
 
-**Moving places.** Each kept result records `places`: every declaration
-its findings have a place in, and where that declaration began when they
-were found. When a compile reuses the result, each place of its findings
-moves by its own declaration's shift (its start now less its recorded
-start), once, as the findings are taken (`Checker::reuse_result`). A
-result whose findings point into a declaration that is gone is not
-reused. Shifting in the source map was rejected: the map cannot tell a
-reused place, found at the old position, from one a fresh check found at
-the current position in the same declaration, and would move both.
+**Moving places.** Each kept result records where its declaration and
+any declaration containing a label, fix or generic use began. On reuse,
+`Checker::reuse_result` shifts each position by the change in its
+declaration's start. This also moves editor facts. A missing declaration
+prevents reuse. Shifting in the source map would also move positions
+that a fresh check already recorded at their new offsets.
 
 **Tests.** `checked_modules` (`compile/src/tests.rs:813`) lists checked
 modules, and 37 asserts compare such lists; they list declarations
@@ -214,9 +211,9 @@ moved declaration's error is shown at its new line.
 
 A copy is keyed by its `DeclarationCopy`, made once for the program, and
 kept like a declaration: its reads are the generic's text and what its
-arguments' types give. Its own findings belong to it, shown once, labeled at
-its first use in program order (target page, open question 1), picked when
-reports are gathered. `TableWork::copies`, `copies_to_build` and
+arguments' types give. The copy owns its diagnostics. Gathering shows
+each once, labeled at the first live use in program order (target page,
+open question 1). `TableWork::copies`, `copies_to_build` and
 `roots_too_deep` move to the session, once; `Copied::used_in` and
 `reported_in` go, and so does hashing a generic's text into its readers.
 
@@ -228,7 +225,7 @@ first time a module uses it (`copy_type`, `:138`; `function_type_given`,
 its type, its nesting `depth`, `parent` and `root`, `reported_in`,
 `used_by`, `used_at`, `made_for`), `copies_to_build`,
 `deferred_signatures`, `open_part_types` and `roots_too_deep`. Its
-check's findings move to the user's module with a label at the use
+check's diagnostics move to the user's module with a label at the use
 (`report_from_copy`, `:380`), and a repeat in that module is dropped:
 the first reporter wins, so the order of checking decides which shows.
 Each using module builds the copy's body again (`builder`,
@@ -253,8 +250,8 @@ writes it, `linkonce_odr` (`llvm/src/body.rs:110`).
   it in the groups of its reads: a copy and a type it holds that holds the
   copy (`struct Node { next: *Wrap<Node> }`) read each other and are one
   group. Its arguments come from modules before that one, or from it.
-- **Its findings belong to it.** They are filed under the copy's result,
-  with no label at a use. Each use is recorded with the user's result
+- **The copy owns its diagnostics.** They stay with the copy's result
+  without a use label. Each use is recorded with the user's result
   (the copy and where it is used). Gathering adds one label, "in `X`, the
   copy made here", at the first use in program order, so the order of
   checking cannot change it (target page, 4.4 and open question 1).
@@ -285,7 +282,7 @@ the same; the endless-copies fixtures report as now.
 
 **Pieces:** 1. `Checking` and `Read` name copies, with 2, which reads
 them: a respelling alone has no reader. 2. One copy table and copy
-results, findings at the first use. 3. One body per copy, handed to each
+results, diagnostics at the first use. 3. One body per copy, handed to each
 user.
 
 ### 3.4 Bodies kept with their results
@@ -459,8 +456,8 @@ Found while building, and fixed:
   checked, another declaration's checked on the way too, so the order of
   checking decided whether a value ran. It counts the result's own, and a
   value of invalid type is not run.
-- Gathering drops a finding that only adds places to one before it: a
-  copy's error that its generic reports too.
+- Gathering drops a duplicate diagnostic when a copy only adds locations
+  to an error already reported by its generic declaration.
 
 Later, to make recording cheaper for the editor, each measured in editor
 mode:
@@ -496,17 +493,19 @@ Built as planned, with these differences:
   Later callers can reuse their results if the callee summaries still
   agree. A pending callee outside the group prevents reuse. A signature
   alone differs from a body known to borrow nothing.
-- **Reusing a copy does not make its diagnostics visible.** Each result
-  indexes its findings in emission order and owns its outgoing uses.
-  Gathering follows those uses from current declarations through both
-  signatures and bodies. It ranks sites by source module and span, even
-  if the module that first requested the copy no longer uses it. Open
+- **Diagnostics and generic uses serve different purposes.** Each module's
+  `Diagnostics` keeps messages in emission order and indexes them by check.
+  A `GenericUse` records where a check required a copy or an open type,
+  even when it produced no message. Reuse keeps both independently.
+  `ModuleChecks::live_diagnostics` follows uses from current declarations
+  through signatures and bodies. It labels a shared error at the first
+  live site in source order and omits it when no caller remains. Open
   projections live in their declaration's module for one compile.
 - **A false `where` is each caller's error.** The copy's check keeps which
   constraints are false (`Copied::false_constraints`) and reports nothing;
   each use reports them at the call, primary there (`use_copy`). A copy
   with an invalid signature must be made again. A checked body can keep
-  its findings even if it cannot run.
+  its diagnostics even if it cannot run.
 - **A copy reads its arguments' types,** a value argument's too.
 - **The generic's face no longer hashes its whole text**: its copies'
   results do.

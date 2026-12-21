@@ -20,7 +20,7 @@ use crate::base::stack::Frame;
 
 /// A result required a copy or an open type check at this place.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Use {
+pub(crate) struct GenericUse {
     copy: DeclarationCopy,
     pub(crate) owner: DefId,
     pub(crate) span: Span,
@@ -34,7 +34,7 @@ impl Checker<'_, '_> {
         for pair in self.tables.stack[..=index].windows(2).rev() {
             let (caller, frame) = (&pair[0], &pair[1]);
             let Some(check) = frame.call else { break };
-            let usage = Use::at_call(frame.source, caller, frame);
+            let usage = GenericUse::at_call(frame.source, caller, frame);
             let copy = matches!(check, SignatureCheck::Deferred).then_some(frame.source);
             diagnostic = usage.label(diagnostic, self.modules, &self.tables.types, copy);
         }
@@ -46,8 +46,8 @@ impl Checker<'_, '_> {
             return; // settling a check outside any caller
         };
         let usage = match &self.tables.stack[..] {
-            [.., caller, frame] if frame.call.is_some() => Use::at_call(copy, caller, frame),
-            _ => Use {
+            [.., caller, frame] if frame.call.is_some() => GenericUse::at_call(copy, caller, frame),
+            _ => GenericUse {
                 copy,
                 owner: frame.source.definition,
                 span,
@@ -56,48 +56,38 @@ impl Checker<'_, '_> {
         };
         let module = self.tables.result_module(frame.result).index();
         self.tables.module_checks[module]
-            .reports
+            .generic_uses
             .entry(frame.result)
             .or_default()
-            .uses
             .push(usage);
     }
 }
 
 impl ModuleChecks {
-    /// Gather the checks in program order. A reused result can have a new
-    /// first caller, so attach the use label only to the reported diagnostic.
-    pub fn diagnostics<'a>(
+    /// A reused copy can have a different first caller or no callers left.
+    pub fn live_diagnostics<'a>(
         checks: impl Iterator<Item = &'a Self> + Clone,
         program: &Program,
         types: &Types,
     ) -> Vec<Diagnostic> {
-        if checks.clone().all(|module| module.findings.is_empty()) {
+        if checks
+            .clone()
+            .all(|module| module.emitted_diagnostics().is_empty())
+        {
             return Vec::new();
         }
         let first = first_uses(checks.clone(), program, types);
-        let mut found = Vec::new();
-        for module in checks {
-            for (&by, reports) in &module.reports {
-                if reports.finding_indices.is_empty() {
-                    continue;
-                }
-                let copy = by.copy();
-                let used = first.get(&copy);
-                if copy.arguments != ConstArguments::NONE && used.is_none() {
-                    continue;
-                }
+        let mut live = Vec::new();
+        for (check, diagnostic) in checks.flat_map(|module| module.diagnostics.with_owners()) {
+            let copy = check.copy();
+            if let Some(used) = first.get(&copy) {
                 let concrete = (!types.arguments_open(copy.arguments)).then_some(copy);
-                for &index in &reports.finding_indices {
-                    let mut diagnostic = module.findings[index].clone();
-                    if let Some(used) = used {
-                        diagnostic = used.label(diagnostic, &program.modules, types, concrete);
-                    }
-                    found.push(diagnostic);
-                }
+                live.push(used.label(diagnostic.clone(), &program.modules, types, concrete));
+            } else if copy.arguments == ConstArguments::NONE {
+                live.push(diagnostic.clone());
             }
         }
-        found
+        live
     }
 }
 
@@ -107,14 +97,14 @@ fn first_uses<'a>(
     checks: impl Iterator<Item = &'a ModuleChecks>,
     program: &Program,
     types: &Types,
-) -> FxHashMap<DeclarationCopy, &'a Use> {
-    let mut sites: Vec<&Use> = Vec::new();
+) -> FxHashMap<DeclarationCopy, &'a GenericUse> {
+    let mut sites: Vec<&GenericUse> = Vec::new();
     let mut nested = FxHashMap::default();
-    for (&by, reports) in checks.flat_map(|module| &module.reports) {
+    for (&by, uses) in checks.flat_map(|module| &module.generic_uses) {
         if by.copy().arguments == ConstArguments::NONE {
-            sites.extend(&reports.uses);
-        } else if !reports.uses.is_empty() {
-            nested.insert(by, reports.uses.as_slice());
+            sites.extend(uses);
+        } else {
+            nested.insert(by, uses.as_slice());
         }
     }
 
@@ -161,7 +151,7 @@ fn first_uses<'a>(
     first
 }
 
-impl Use {
+impl GenericUse {
     fn at_call(copy: DeclarationCopy, caller: &Frame, frame: &Frame) -> Self {
         Self {
             copy,
