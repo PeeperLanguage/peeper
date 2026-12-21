@@ -53,7 +53,7 @@ impl Lowering<'_> {
         span: Span,
     ) -> Option<()> {
         let thir::Expr { ty, kind } = &self.thir.exprs[value];
-        if self.class(self.types.real(*ty)).is_none()
+        if self.class(*ty).is_none()
             || matches!(kind, thir::ExprKind::Block(_) | thir::ExprKind::If { .. })
         {
             return self.lower_into(value, place);
@@ -66,10 +66,9 @@ impl Lowering<'_> {
     /// Computes `value`, whose value is not used, after the slots up to
     /// `temporaries` in `declared`.
     fn lower_dropped(&mut self, value: Id<thir::Expr>, temporaries: usize) -> Option<()> {
-        let ty = self.types.real(self.thir.exprs[value].ty);
         // A variable's value used by itself still moves out.
         if let Some(Value::Moving(place, read)) = self.lower_branch(value)? {
-            self.mark_moved(place, ty, read);
+            self.mark_moved(place, self.thir.exprs[value].ty, read);
         }
         // One that leaves ended its temporaries where it left.
         if self.thir.never_arrives(value) {

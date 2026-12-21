@@ -243,4 +243,11 @@
 204 |     Nowhere: Holder(Other) //~ error[T0002]: unknown name `Nowhere`
     |                     ^^^^^
 
-Compilation failed with 27 error(s)
+[T0001]: `Point` does not implement `Shape`: it has no method `area`
+    --> src/main.peep:213:5
+    |
+212 | where
+213 |     Point: Required //~ error[T0001]: `Point` does not implement `Shape`: it has no method `area`
+    |     ^^^^^^^^^^^^^^^
+
+Compilation failed with 28 error(s)

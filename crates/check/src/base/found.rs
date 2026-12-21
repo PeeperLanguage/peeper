@@ -152,17 +152,8 @@ impl Checker<'_, '_> {
             if !work.read_types.insert((by, ty)) {
                 continue;
             }
-            let written = self.tables.types.written(ty);
-            let arguments = written.arguments();
-            let definition = match written {
-                &semantic_types::Type::Alias { definition, .. } => Some(definition),
-                written => written.definition(),
-            };
-            if let Some(definition) = definition {
-                self.read_declaration(DeclarationCopy {
-                    definition,
-                    arguments,
-                });
+            if let Some(copy) = self.tables.types.written_declaration(ty) {
+                self.read_declaration(copy);
             }
             pending.extend(self.tables.types.reached(ty));
         }

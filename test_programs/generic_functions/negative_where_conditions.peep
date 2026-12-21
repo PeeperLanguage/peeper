@@ -205,3 +205,10 @@ where
     //~ error[T0006]: `Holder` takes 1 type argument, but 0 were given
     //~ error[T0002]: unknown name `Other`
 {}
+
+type Required = Shape;
+
+fn MissingArea()
+where
+    Point: Required //~ error[T0001]: `Point` does not implement `Shape`: it has no method `area`
+{}

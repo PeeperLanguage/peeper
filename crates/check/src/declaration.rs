@@ -66,13 +66,11 @@ impl Checker<'_, '_> {
         // Another module's type is its declaration's check, which its
         // module's compile finished before this one's (`compile`).
         let target = self.declared_type(definition, used_at);
-        if is_type || target == TypeId::INVALID {
-            return target; // an error was reported
+        if is_type {
+            target
+        } else {
+            self.tables.types.alias(definition, target)
         }
-        self.tables.types.intern(Type::Alias {
-            definition,
-            real: target,
-        })
     }
 
     /// The type the module's type declaration or alias `definition` declares:
@@ -84,18 +82,17 @@ impl Checker<'_, '_> {
     /// its name given nothing (`Type::Named`), which no value has; invalid
     /// when that check reported an error.
     pub(crate) fn check_type_declaration(&mut self, definition: DefId) -> TypeId {
-        let (written, is_alias) = match *self.declaration(definition) {
-            ast::Decl::Type(written) => (written, false),
-            ast::Decl::Alias(written) => (written, true),
+        let written = match *self.declaration(definition) {
+            ast::Decl::Type(written) => written,
+            ast::Decl::Alias(written) => {
+                if !written.type_parameters.is_empty() {
+                    return self.not_supported(written.name.span, "generic aliases");
+                }
+                let target = self.resolve_value_type(written.ty);
+                return self.tables.types.real(target);
+            }
             _ => unreachable!("`{definition:?}` is a type declaration"),
         };
-        if is_alias {
-            if !written.type_parameters.is_empty() {
-                return self.not_supported(written.name.span, "generic aliases");
-            }
-            let target = self.resolve_value_type(written.ty);
-            return self.tables.types.real(target);
-        }
         if !self.frame().is_generic_declaration() {
             return self.declare_written_type(definition, written);
         }

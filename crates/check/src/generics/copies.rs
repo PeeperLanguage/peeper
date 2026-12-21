@@ -129,50 +129,6 @@ impl Checker<'_, '_> {
         ty
     }
 
-    /// The argument for a bare parameter of this declaration.
-    fn bound_type(
-        &self,
-        copy: DeclarationCopy,
-        slot: semantic_types::TypeId,
-    ) -> Option<semantic_types::TypeId> {
-        let semantic_types::Type::Parameter { definition, place } = self.tables.types[slot] else {
-            return None;
-        };
-        if definition != copy.definition {
-            return None;
-        }
-        let semantic_types::ConstArgument::Type(given) =
-            self.tables.types.arguments(copy.arguments)[place as usize]
-        else {
-            unreachable!("a type parameter is given a type")
-        };
-        Some(given)
-    }
-
-    /// A fixed i32 and a T can both be i32. Only T takes the caller's name.
-    pub(super) fn signature_as_written(
-        &self,
-        signature: semantic_types::TypeId,
-        written: DeclarationCopy,
-        slots: impl Iterator<Item = semantic_types::TypeId>,
-    ) -> semantic_types::Type {
-        let mut called = self.tables.types[signature].clone();
-        let semantic_types::Type::Function {
-            parameters, result, ..
-        } = &mut called
-        else {
-            return called;
-        };
-        for (ty, slot) in parameters.iter_mut().chain([result]).zip(slots) {
-            if *ty != semantic_types::TypeId::INVALID
-                && let Some(given) = self.bound_type(written, slot)
-            {
-                *ty = given;
-            }
-        }
-        called
-    }
-
     /// Only dependent slots need another check. The call can still be open
     /// when a slot or one of its parts already needs a checked, current layout.
     /// Keep the own signature's origins until a closed call checks them.
@@ -199,7 +155,7 @@ impl Checker<'_, '_> {
             if !self.tables.types.is_open(*ty) {
                 continue;
             }
-            *ty = if let Some(given) = self.bound_type(copy, *ty) {
+            *ty = if let Some(given) = self.tables.types.bound_type(copy, *ty) {
                 self.value_type_at(given, tree.types.span(slot))
             } else {
                 self.resolve_value_type(slot)

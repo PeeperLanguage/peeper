@@ -83,7 +83,7 @@ impl Lowering<'_> {
         else {
             unreachable!("an array literal makes an array")
         };
-        let (element, length) = (self.types.real(*element), length.laid_out_length());
+        let (element, length) = (*element, length.laid_out_length());
         let (size, _) = layout::layout(self.types, element);
         let parts: Vec<Id<thir::Expr>> = self.thir.children.lists.items(parts).collect();
         // Each part's value, and how many elements it gives: a number when
@@ -100,7 +100,7 @@ impl Lowering<'_> {
         };
         let last_call = parts.iter().rposition(|&part| self.thir.has_call(part));
         for (index, &part) in parts.iter().enumerate() {
-            let part_type = self.types.real(self.thir.exprs[part].ty);
+            let part_type = self.thir.exprs[part].ty;
             // An element may itself be a slice or a range: one part, not a spread.
             let spread = !self.types.same(part_type, element);
             let value = match self.types[part_type] {
@@ -390,10 +390,9 @@ impl Lowering<'_> {
     /// five fields.
     pub(super) fn lower_range(&mut self, range: Id<thir::Expr>, place: mir::Place) -> Option<()> {
         let span = self.thir.exprs.span(range);
-        let ty = self.types.real(self.thir.exprs[range].ty);
         let walk = self.walk_range(range)?;
         for (index, value) in walk.fields() {
-            let (at, field_type) = self.field(place.clone(), ty, index);
+            let (at, field_type) = self.field(place.clone(), self.thir.exprs[range].ty, index);
             let class = self
                 .class(field_type)
                 .expect("a range's fields are registers");
@@ -416,15 +415,13 @@ impl Lowering<'_> {
         else {
             unreachable!("only a written range has parts to lower")
         };
-        let (size, step_span) = (
-            self.types.real(self.thir.exprs[step].ty),
-            self.thir.exprs.span(step),
-        );
+        let step_type = self.thir.exprs[step].ty;
+        let step_span = self.thir.exprs.span(step);
         let start = self.lower_expr(start)?.register();
         let end = self.lower_expr(end)?.register();
         let step = self.lower_expr(step)?.register();
         if !matches!(step, mir::Operand::Constant { .. }) {
-            let semantic_types::Type::Integer(step_integer) = self.types[size] else {
+            let semantic_types::Type::Integer(step_integer) = self.types[step_type] else {
                 unreachable!("a step is an integer")
             };
             let zero = self.integer_constant(step_integer, 0, step_span);
@@ -623,8 +620,7 @@ impl Lowering<'_> {
         let going = self.register_slot(mir::Class::I8, range_span);
         let index_slot = index.map(|index| self.slot_of(index));
         let passes_class = index.map(|index| {
-            let passes_type = self.thir.variables[index].ty;
-            self.class(self.types.real(passes_type))
+            self.class(self.thir.variables[index].ty)
                 .expect("a count is a register")
         });
         let passes = passes_class.map(|class| self.register_slot(class, range_span));
@@ -757,7 +753,6 @@ impl Lowering<'_> {
         else {
             unreachable!("the caller found a slice")
         };
-        let ty = self.types.real(ty);
         let Some(mutable) = self.types[ty].borrows() else {
             unreachable!("a slice's type is a slice")
         };
@@ -769,8 +764,7 @@ impl Lowering<'_> {
             .flatten()
             .any(|end| self.thir.has_call(end));
         let (mut place, mut lent) = self.place_lent(array, ends_call)?;
-        let viewed = self.types.real(self.thir.exprs[array].ty);
-        let (element, length) = match &self.types[viewed] {
+        let (element, length) = match &self.types[self.thir.exprs[array].ty] {
             semantic_types::Type::Array {
                 element, length, ..
             } => (
@@ -792,7 +786,7 @@ impl Lowering<'_> {
             }
             _ => unreachable!("the checker slices only an array or a slice"),
         };
-        let (size, _) = layout::layout(self.types, self.types.real(element));
+        let (size, _) = layout::layout(self.types, element);
         let known_length = match length {
             expression::Length::Known(length) => Some(length),
             expression::Length::Read(_) => None,
@@ -891,11 +885,10 @@ impl Lowering<'_> {
         length: expression::Length,
     ) -> Option<mir::Operand> {
         let span = self.thir.exprs.span(end);
-        let ty = self.types.real(self.thir.exprs[end].ty);
         let value = self.lower_expr(end)?.register();
         Some(self.checked_usize(
             value,
-            ty,
+            self.thir.exprs[end].ty,
             outside,
             length,
             messages::SLICE_BOUNDS_MESSAGE,

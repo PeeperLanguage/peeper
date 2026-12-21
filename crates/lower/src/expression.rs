@@ -50,9 +50,9 @@ impl<'t> Lowering<'t> {
         // A long chain of operators, calls or parentheses is a deep recursion.
         source::grow_stack(|| {
             let span = self.thir.exprs.span(expression);
-            let thir::Expr { ty, kind } = &self.thir.exprs[expression];
-            let ty = self.types.real(*ty);
-            Some(match kind {
+            let expr = &self.thir.exprs[expression];
+            let ty = expr.ty;
+            Some(match &expr.kind {
                 _ if ty == semantic_types::TypeId::INVALID => return None,
                 thir::ExprKind::Invalid => {
                     unreachable!("a body with an invalid value has errors and is not lowered")
@@ -75,8 +75,7 @@ impl<'t> Lowering<'t> {
                     self.lower_part(*value, *place, ty, span)?
                 }
                 thir::ExprKind::IsCase { value, case } => {
-                    let enum_type = self.types.real(self.thir.exprs[*value].ty);
-                    let (tag, _) = layout::enum_placed(self.types, enum_type);
+                    let (tag, _) = layout::enum_placed(self.types, self.thir.exprs[*value].ty);
                     let class = self.class(tag).expect("a tag is an integer");
                     let place = self.place_of(*value)?;
                     let read = self.load(class, place, span);
@@ -103,12 +102,12 @@ impl<'t> Lowering<'t> {
                     op: op @ (operators::BinaryOp::EqualTo | operators::BinaryOp::NotEqualTo),
                     left,
                     right,
-                } if !self.types[self.types.real(self.thir.exprs[*left].ty)].compares_held() => {
+                } if !self.types[self.thir.exprs[*left].ty].compares_held() => {
                     self.lower_equal_in_memory(*op, *left, *right, span)?
                 }
                 thir::ExprKind::Binary { op, left, right } => {
-                    let left_type = self.types.real(self.thir.exprs[*left].ty);
-                    let right_type = self.types.real(self.thir.exprs[*right].ty);
+                    let left_type = self.thir.exprs[*left].ty;
+                    let right_type = self.thir.exprs[*right].ty;
                     let left = self.lower_expr(*left)?.register();
                     let right = self.lower_expr(*right)?.register();
                     Value::Register(self.binary(*op, left_type, right_type, left, right, span))
@@ -125,8 +124,7 @@ impl<'t> Lowering<'t> {
                         unreachable!("a borrow's type is a reference, slice or interface reference")
                     };
                     let place = self.place_of(*borrowed)?;
-                    let borrowed_type = self.types.real(self.thir.exprs[*borrowed].ty);
-                    let (size, _) = layout::layout(self.types, borrowed_type);
+                    let (size, _) = layout::layout(self.types, self.thir.exprs[*borrowed].ty);
                     Value::Register(self.borrow(
                         place,
                         Some(size),
@@ -146,8 +144,7 @@ impl<'t> Lowering<'t> {
                     place: addressed, ..
                 } => {
                     let place = self.place_of(*addressed)?;
-                    let addressed_type = self.types.real(self.thir.exprs[*addressed].ty);
-                    let (size, _) = layout::layout(self.types, addressed_type);
+                    let (size, _) = layout::layout(self.types, self.thir.exprs[*addressed].ty);
                     Value::Register(self.emit(mir::InstructionKind::Address { place, size }, span))
                 }
                 thir::ExprKind::Block(_) | thir::ExprKind::If { .. } if ty.gives_no_value() => {
@@ -188,7 +185,7 @@ impl<'t> Lowering<'t> {
                     else {
                         unreachable!("the checker allows a jump only in a loop")
                     };
-                    let target = if let thir::ExprKind::Break = kind {
+                    let target = if let thir::ExprKind::Break = expr.kind {
                         exit
                     } else {
                         next
@@ -211,8 +208,7 @@ impl<'t> Lowering<'t> {
         ty: semantic_types::TypeId,
         span: Span,
     ) -> Option<Value> {
-        let whole_type = self.types.real(self.thir.exprs[value].ty);
-        let (offset, _) = layout::part_placed(self.types, whole_type, place);
+        let (offset, _) = layout::part_placed(self.types, self.thir.exprs[value].ty, place);
         let part = self.place_of(value)?.then(mir::Step::Offset(offset));
         Some(match self.class(ty) {
             Some(class) => Value::Register(self.load(class, part, span)),
@@ -348,12 +344,12 @@ impl<'t> Lowering<'t> {
     /// `array.len`: a slice's length, read; an array's, its type's, after
     /// computing the array for the call in it.
     fn lower_length(&mut self, value: Id<thir::Expr>, span: Span) -> Option<Value> {
-        let value_type = self.types.real(self.thir.exprs[value].ty);
         // The place, not the value: no element moves out, no large array is
         // copied, and a `&mut []` stays usable.
         let place = self.place_of(value)?;
-        if !self.types[value_type].is_slice_shaped() {
-            let semantic_types::Type::Array { length, .. } = &self.types[value_type] else {
+        let ty = &self.types[self.thir.exprs[value].ty];
+        if !ty.is_slice_shaped() {
+            let semantic_types::Type::Array { length, .. } = ty else {
                 unreachable!("`.len` is the length of an array, slice or `&str`")
             };
             // A register, not a constant: the checker took this length as
@@ -403,14 +399,17 @@ impl<'t> Lowering<'t> {
         let root = loop {
             match &self.thir.exprs[outer].kind {
                 &thir::ExprKind::Field { value, index } => {
-                    let ty = self.types.real(self.thir.exprs[value].ty);
-                    let (offset, _) = layout::part_placed(self.types, ty, u64::from(index));
+                    let (offset, _) = layout::part_placed(
+                        self.types,
+                        self.thir.exprs[value].ty,
+                        u64::from(index),
+                    );
                     steps.push(Ok(mir::Step::Offset(offset)));
                     outer = value;
                 }
                 &thir::ExprKind::Part { value, place } => {
-                    let ty = self.types.real(self.thir.exprs[value].ty);
-                    let (offset, _) = layout::part_placed(self.types, ty, place);
+                    let (offset, _) =
+                        layout::part_placed(self.types, self.thir.exprs[value].ty, place);
                     steps.push(Ok(mir::Step::Offset(offset)));
                     outer = value;
                 }
@@ -422,8 +421,7 @@ impl<'t> Lowering<'t> {
                 &thir::ExprKind::Index { array, .. } => {
                     steps.push(Err(outer));
                     // A slice's elements are behind its first word.
-                    let array_type = self.types.real(self.thir.exprs[array].ty);
-                    if self.types[array_type].is_slice_shaped() {
+                    if self.types[self.thir.exprs[array].ty].is_slice_shaped() {
                         let shared = self.is_shared(array);
                         steps.push(Ok(mir::Step::Through { shared }));
                     }
@@ -434,7 +432,7 @@ impl<'t> Lowering<'t> {
                 }
                 &thir::ExprKind::Temporary { variable, value } => {
                     let span = self.thir.exprs.span(outer);
-                    let ty = self.types.real(self.thir.exprs[value].ty);
+                    let ty = self.thir.exprs[value].ty;
                     let value = self.lower_expr(value)?;
                     let temporary = self.slot_of(variable);
                     self.put(mir::Place::whole(temporary), value, ty, span);
@@ -448,10 +446,9 @@ impl<'t> Lowering<'t> {
                     // A part named by known steps is kept without the rest.
                     let thir::Expr { ty, kind } = &self.thir.exprs[expression];
                     if let Some(part) = self.thir.constant_value(kind, self.types) {
-                        return Some((self.constant_place(part, self.types.real(*ty)), Vec::new()));
+                        return Some((self.constant_place(part, *ty), Vec::new()));
                     }
-                    let ty = self.types.real(self.thir.exprs[outer].ty);
-                    break self.constant_place(value, ty);
+                    break self.constant_place(value, self.thir.exprs[outer].ty);
                 }
                 // A value not in a variable: computed into memory, or a
                 // reference in a register, gone through.
@@ -500,8 +497,7 @@ impl<'t> Lowering<'t> {
     /// Whether `pointer`, a reference, slice or raw pointer, is a shared
     /// one (`mir::Step::Through`).
     pub(super) fn is_shared(&self, pointer: Id<thir::Expr>) -> bool {
-        let ty = self.types.real(self.thir.exprs[pointer].ty);
-        self.types[ty].borrows() == Some(false)
+        self.types[self.thir.exprs[pointer].ty].borrows() == Some(false)
     }
 
     /// The element `indexing` (`thir::ExprKind::Index`) takes of the
@@ -521,9 +517,8 @@ impl<'t> Lowering<'t> {
         let thir::ExprKind::Index { array, index } = self.thir.exprs[indexing].kind else {
             unreachable!("the caller found an index")
         };
-        let viewed = self.types.real(self.thir.exprs[array].ty);
         let mut lent = None;
-        let (element, checked, count) = match &self.types[viewed] {
+        let (element, checked, count) = match &self.types[self.thir.exprs[array].ty] {
             semantic_types::Type::Array {
                 element, length, ..
             } if let Some(at) = self.known_position(index) => {
@@ -536,10 +531,9 @@ impl<'t> Lowering<'t> {
                 let (element, length) = (*element, length.laid_out_length());
                 let value = self.lower_expr(index)?.register();
                 let message = messages::array_index_message(length);
-                let index_type = self.types.real(self.thir.exprs[index].ty);
                 let checked = self.checked_usize(
                     value,
-                    index_type,
+                    self.thir.exprs[index].ty,
                     mir::Comparison::UnsignedLessOrEqual,
                     Length::Known(length),
                     &message,
@@ -559,10 +553,9 @@ impl<'t> Lowering<'t> {
                 }
                 let length = self.second_word(slice);
                 let read = self.load(self.usize, length, span);
-                let index_type = self.types.real(self.thir.exprs[index].ty);
                 let checked = self.checked_usize(
                     value,
-                    index_type,
+                    self.thir.exprs[index].ty,
                     mir::Comparison::UnsignedLessOrEqual,
                     Length::Read(read),
                     messages::SLICE_INDEX_MESSAGE,
@@ -572,7 +565,7 @@ impl<'t> Lowering<'t> {
             }
             _ => unreachable!("the checker indexes only an array or a slice"),
         };
-        let (size, _) = layout::layout(self.types, self.types.real(element));
+        let (size, _) = layout::layout(self.types, element);
         let step = mir::Step::Index {
             index: checked,
             size,
@@ -590,8 +583,7 @@ impl<'t> Lowering<'t> {
         else {
             return None;
         };
-        let semantic_types::Type::Integer(integer) =
-            self.types[self.types.real(self.thir.exprs[position].ty)]
+        let semantic_types::Type::Integer(integer) = self.types[self.thir.exprs[position].ty]
         else {
             unreachable!("a position is an integer")
         };
@@ -627,7 +619,7 @@ impl<'t> Lowering<'t> {
             let failed = self.compare(mir::Comparison::SignedLess, class, value, zero, span);
             self.emit_check(failed, message, span);
         }
-        let compared = if wide || ty == self.types.usize {
+        let compared = if wide || integer == size {
             value
         } else {
             self.convert_integer(value, integer, size, span)
@@ -906,7 +898,7 @@ impl<'t> Lowering<'t> {
         to: semantic_types::TypeId,
         span: Span,
     ) -> Option<Value> {
-        let from = self.types.real(self.thir.exprs[value].ty);
+        let from = self.thir.exprs[value].ty;
         let operand = self.lower_expr(value)?.register();
         let converted = match (&self.types[from], &self.types[to]) {
             (&semantic_types::Type::Integer(from), &semantic_types::Type::Integer(to)) => {
@@ -960,9 +952,9 @@ impl<'t> Lowering<'t> {
         // Literals nest as deep as the source.
         source::grow_stack(|| {
             let span = self.thir.exprs.span(expression);
-            let thir::Expr { ty, kind } = &self.thir.exprs[expression];
-            let ty = self.types.real(*ty);
-            match kind {
+            let expr = &self.thir.exprs[expression];
+            let ty = expr.ty;
+            match &expr.kind {
                 _ if ty == semantic_types::TypeId::INVALID => None,
                 thir::ExprKind::RecordLiteral(fields) => {
                     self.lower_struct_literal(*fields, ty, place)
@@ -1040,11 +1032,7 @@ impl<'t> Lowering<'t> {
         destination: Option<mir::Place>,
         span: Span,
     ) -> Option<Value> {
-        let semantic_types::Type::Function { origins, .. } =
-            &self.types[self.types.real(signature)]
-        else {
-            unreachable!("a call's signature is a function type")
-        };
+        let origins = self.types.origins(signature);
         let mut passed = Vec::with_capacity(arguments.len());
         let mut parameters = Vec::with_capacity(arguments.len());
         let c_symbol = match callee {
@@ -1071,7 +1059,6 @@ impl<'t> Lowering<'t> {
             // address is passed, and its table holds the method at `slot`.
             model::Callee::Method(slot) => {
                 let receiver = pending.next().expect("a method call has its receiver");
-                let receiver_type = self.types.real(self.thir.exprs[receiver].ty);
                 // An owned interface taken by value moves once its words
                 // are read.
                 let (view, moved_at) = match self.lower_expr(receiver)? {
@@ -1082,7 +1069,7 @@ impl<'t> Lowering<'t> {
                 let table_place = self.second_word(view.clone());
                 let table = self.load(mir::Class::Pointer, table_place, span);
                 if let Some(read) = moved_at {
-                    self.mark_moved(view, receiver_type, read);
+                    self.mark_moved(view, self.thir.exprs[receiver].ty, read);
                 }
                 let method_place = mir::Place {
                     root: mir::Root::At(table),
@@ -1100,7 +1087,7 @@ impl<'t> Lowering<'t> {
             }
         };
         for argument in pending {
-            let argument_type = self.types.real(self.thir.exprs[argument].ty);
+            let argument_type = self.thir.exprs[argument].ty;
             // An argument to a parameter whose type has an error, reported
             // where it was written, which may be another module.
             if argument_type == semantic_types::TypeId::INVALID {
@@ -1124,14 +1111,14 @@ impl<'t> Lowering<'t> {
         let c_function = c_symbol.is_some();
         let c = c_symbol.map(|symbol| {
             let argument_types = (self.thir.children.lists.items(arguments))
-                .map(|argument| self.types.real(self.thir.exprs[argument].ty));
+                .map(|argument| self.thir.exprs[argument].ty);
             c_abi::c_signature(self.types, symbol, ty, argument_types)
         });
         self.mir.signatures.push(mir::Signature {
             parameters: parameters.into(),
             result,
             c,
-            origins: origins.clone(),
+            origins: origins.into(),
         });
         let kind = mir::InstructionKind::Call {
             callee,
@@ -1141,9 +1128,7 @@ impl<'t> Lowering<'t> {
         };
         let mut called = self.emit(kind, span);
         // C leaves the bits of a register above a narrow integer unset.
-        if let (true, &semantic_types::Type::Integer(integer)) =
-            (c_function, &self.types[self.types.real(ty)])
-        {
+        if let (true, &semantic_types::Type::Integer(integer)) = (c_function, &self.types[ty]) {
             called = self.narrow(called, integer, span);
         }
         Some(match (result, result_place) {
@@ -1200,7 +1185,7 @@ impl<'t> Lowering<'t> {
             unreachable!("a borrow's type is a reference, slice or interface reference")
         };
         let place = self.place_of(borrowed)?;
-        let borrowed_type = self.types.real(self.thir.exprs[borrowed].ty);
+        let borrowed_type = self.thir.exprs[borrowed].ty;
         match (&self.types[borrowed_type], &self.types[ty]) {
             // A slice of an array's elements, or a slice's elements lent again.
             (_, semantic_types::Type::Slice { .. }) => {
@@ -1441,13 +1426,13 @@ impl<'t> Lowering<'t> {
         value: Id<thir::Expr>,
         span: Span,
     ) -> Option<()> {
-        let right_type = self.types.real(self.thir.exprs[value].ty);
+        let right_type = self.thir.exprs[value].ty;
         let value = self.lower_expr(value)?;
         // The value is read before the target's code runs.
         let value = self.settled(value, right_type, self.thir.has_call(target), span);
         let place = self.place_of(target)?;
         let (ty, value) = if let Some(op) = op {
-            let left_type = self.types.real(self.thir.exprs[target].ty);
+            let left_type = self.thir.exprs[target].ty;
             let left = self.read(place.clone(), left_type, self.thir.exprs.span(target));
             let result = self.binary(
                 op,

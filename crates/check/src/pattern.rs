@@ -242,7 +242,6 @@ fn constant_matches(
     constant: &constant::Value,
     ty: semantic_types::TypeId,
 ) -> Matches {
-    let ty = types.real(ty);
     if let (constant::Value::Reference(pointed), semantic_types::Type::Reference { target, .. }) =
         (constant, &types[ty])
     {

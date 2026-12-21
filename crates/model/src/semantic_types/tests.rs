@@ -508,10 +508,7 @@ fn type_text() {
         definition: declaration(0),
         arguments: ConstArguments::NONE,
     });
-    let place = types.intern(Type::Alias {
-        definition: declaration(1),
-        real: point,
-    });
+    let place = types.alias(declaration(1), point);
     let fields = [TypeId::I32, TypeId::I32];
     let record = layout::record(&types, &fields);
     types.define_struct(point, &fields, record);
@@ -586,13 +583,13 @@ fn arrays_in_arrays_keep_their_base_and_count() {
         [Some(2), Some(3)]
     );
     assert_eq!(types.array_lengths(TypeId::I32).count(), 0);
-    let row_alias = types.intern(Type::Alias {
-        definition: DefId {
+    let row_alias = types.alias(
+        DefId {
             module: ModuleId::from_index(0),
             index: 0,
         },
-        real: row,
-    });
+        row,
+    );
     let through_alias = types.intern(Type::Array {
         element: row_alias,
         length: types.array_length(2),
@@ -797,10 +794,7 @@ fn a_struct_defined_again_lays_out_again_what_holds_it() {
     let point_fields = [TypeId::I32];
     let record = layout::record(&types, &point_fields);
     types.define_struct(point, &point_fields, record);
-    let alias = types.intern(Type::Alias {
-        definition: definition(1),
-        real: point,
-    });
+    let alias = types.alias(definition(1), point);
     let pair = types.intern(Type::Tuple {
         parts: [point, TypeId::U8].into(),
     });
@@ -833,6 +827,8 @@ fn a_struct_defined_again_lays_out_again_what_holds_it() {
         types.undefine(point);
         let record = layout::record(&types, fields);
         types.define_struct(point, fields, record);
+        assert_eq!(types.reached(alias).collect::<Vec<_>>(), [point]);
+        assert_eq!(types.reached(point).collect::<Vec<_>>(), fields);
         assert_eq!(sizes(&types), expected);
     }
 }
@@ -853,17 +849,12 @@ fn an_open_range_has_no_parts() {
 #[test]
 fn alias_parts_are_their_real_types() {
     let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
-    let alias = |types: &mut Types, index, real| {
-        types.intern(Type::Alias {
-            definition: DefId {
-                module: ModuleId::from_index(0),
-                index,
-            },
-            real,
-        })
+    let definition = |index| DefId {
+        module: ModuleId::from_index(0),
+        index,
     };
-    let meters = alias(&mut types, 0, TypeId::I32);
-    let again = alias(&mut types, 1, meters);
+    let meters = types.alias(definition(0), TypeId::I32);
+    let again = types.alias(definition(1), meters);
     assert_eq!(types.real(again), TypeId::I32);
     let maybe = |types: &mut Types, value| types.intern(Type::Optional { value });
     assert_eq!(maybe(&mut types, meters), maybe(&mut types, TypeId::I32));

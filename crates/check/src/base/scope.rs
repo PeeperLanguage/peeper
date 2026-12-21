@@ -313,7 +313,7 @@ impl<'p> Checker<'_, 'p> {
             }
             _ => return None,
         };
-        let owner = self.functions_of(self.tables.types.real(ty))?;
+        let owner = self.functions_of(ty)?;
         Some((owner.module, Owner::Type(owner), Some(ty)))
     }
 

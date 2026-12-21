@@ -124,8 +124,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// call checks each expression once. A failed input leaves the known
     /// parameter types available for diagnostics but produces no copy.
     ///
-    /// The signature id belongs to the shared copy. Only a caller that
-    /// wrote an alias needs a separate signature with its own names.
+    /// The signature id belongs to the shared copy. A caller may also
+    /// need a signature with its own names.
     #[expect(clippy::too_many_arguments, reason = "each is one fact of the call")]
     pub(crate) fn copy_called(
         &mut self,
@@ -144,7 +144,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let function_entry = entry.function();
         let Type::Function {
             parameters,
-            result,
             variadic,
             ..
         } = &self.checker.tables.types[pattern]
@@ -154,7 +153,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // A short call still checks the supplied arguments. The caller reports the count.
         let required = function_entry.parameters.len() - first - usize::from(*variadic);
         let parameters = parameters.clone();
-        let result = *result;
         // In Box<T>::method<U>, T comes before U in the copy key.
         let owner_count = function_entry.owner_parameters;
         let type_parameters = owner_count + function_entry.type_parameters;
@@ -195,12 +193,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         // A failed argument keeps its slot so later parameters still line up.
         let mut given = vec![ConstArgument::Type(TypeId::INVALID); entry.copy_parameters.len()];
-        let mut has_alias = false;
         for (index, found) in types_found.into_iter().enumerate() {
             if let Some(ty) = found {
                 let ty = self.checker.type_argument(ty, span);
                 failed |= ty == TypeId::INVALID;
-                has_alias |= self.checker.tables.types.real(ty) != ty;
                 given[index] = ConstArgument::Type(ty);
             } else if !failed {
                 let function = model::program::declared_path(modules, definition);
@@ -233,77 +229,78 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     .then_some((place, argument, ty))
             },
         );
-        for (index, (place, argument, ty)) in (type_parameters..given.len()).zip(constants) {
-            let Some(mut ty) = ty else {
+        for (index, (place, argument, declared)) in (type_parameters..given.len()).zip(constants) {
+            given[index] = if let Some(mut ty) = declared {
+                if self.checker.tables.types.is_open(ty) {
+                    // Its type can name only parameters before it (`signature_type`).
+                    let prefix = DeclarationCopy {
+                        definition,
+                        arguments: self.checker.tables.types.const_arguments(&given),
+                    };
+                    ty = self.checker.in_call_signature(
+                        prefix,
+                        span,
+                        SignatureCheck::Constant(first + place),
+                    );
+                }
+                let Some(value) = self.const_call_argument(
+                    argument,
+                    ty,
+                    checked_early.get_mut(place).and_then(Option::take),
+                ) else {
+                    failed = true; // reported
+                    continue;
+                };
+                ConstArgument::Value(value)
+            } else {
                 let ty = self.written_type_argument(argument);
                 failed |= ty == TypeId::INVALID;
-                given[index] = ConstArgument::Type(self.checker.tables.types.real(ty));
-                continue;
+                ConstArgument::Type(ty)
             };
-            let dependent = self.checker.tables.types.is_open(ty);
-            if dependent {
-                // Its type can name only parameters before it (`signature_type`).
-                let prefix = DeclarationCopy {
-                    definition,
-                    arguments: self.checker.tables.types.const_arguments(&given),
-                };
-                ty = self.checker.in_call_signature(
-                    prefix,
-                    span,
-                    SignatureCheck::Constant(first + place),
-                );
-            }
-            let value = self.const_call_argument(
-                argument,
-                ty,
-                checked_early.get_mut(place).and_then(Option::take),
-            );
-            // One each copy gives makes the arguments open: no copy is made.
-            let Some(mut constant) = value else {
-                failed = true; // reported
-                continue;
-            };
-            // A `const n: T` contributes T to the key a second time, in n's type.
-            if dependent && let semantic_types::CheckedConstant::Known(value) = &mut constant {
-                value.ty = self.checker.tables.types.real(value.ty);
-            }
-            given[index] = ConstArgument::Value(constant);
+            self.checker
+                .tables
+                .types
+                .bind_constant(&mut given[index], declared);
         }
-        if failed && !self.checker.tables.types.is_open(pattern) {
-            return (None, pattern, None);
-        }
-        let written = DeclarationCopy {
-            definition,
-            arguments: self.checker.tables.types.const_arguments(&given),
-        };
         if failed {
+            if !self.checker.tables.types.is_open(pattern) {
+                return (None, pattern, None);
+            }
+            let written = DeclarationCopy {
+                definition,
+                arguments: self.checker.tables.types.const_arguments(&given),
+            };
             let ty =
                 self.checker
                     .in_call_signature(written, span, SignatureCheck::Project(pattern));
             return (None, ty, None);
         }
-        // Dependent inputs and recovery use the written types. Only the
-        // key for the shared body needs their underlying types.
-        let mut copy = written;
-        if has_alias {
-            let types = &mut self.checker.tables.types;
-            for argument in &mut given[..type_parameters] {
-                if let ConstArgument::Type(ty) = argument {
-                    *ty = types.real(*ty);
-                }
-            }
-            copy.arguments = types.const_arguments(&given);
-        }
+        let explicit = owner_count..owner_count + type_arguments.len();
+        let (shared, written) = self
+            .checker
+            .tables
+            .types
+            .call_arguments(&mut given, explicit);
+        let copy = DeclarationCopy {
+            definition,
+            arguments: shared,
+        };
         let ty = self.checker.function_type_given(
             copy,
             pattern,
             span,
             self.function_use(),
-            written.arguments,
+            written.unwrap_or(shared),
         );
-        let named = has_alias.then(|| {
-            let slots = parameters.into_iter().chain([result]);
-            self.checker.signature_as_written(ty, written, slots)
+        let named = written.map(|names| {
+            let called = DeclarationCopy {
+                arguments: names,
+                ..copy
+            };
+            self.checker
+                .tables
+                .types
+                .signature_as_written(ty, called, pattern)
         });
         (Some(copy), ty, named)
     }

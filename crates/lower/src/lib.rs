@@ -82,9 +82,9 @@ pub fn lower_function(
         debug_types,
     );
     lowering.mir.signature = lowering.signature(declaration, function);
-    lowering.mir.result_debug_type = (lowering.debug_types.is_some()
-        && types.real(result) != semantic_types::TypeId::VOID)
-        .then(|| lowering.debug_type(result, 0));
+    if lowering.debug_types.is_some() && lowering.mir.signature.result.is_some() {
+        lowering.mir.result_debug_type = Some(lowering.debug_type(result, 0));
+    }
     lowering.add_scopes_and_slots()?;
     lowering.block = lowering.new_block(span);
     // A parameter passed in memory is the caller's copy already
@@ -297,7 +297,7 @@ impl<'t> Lowering<'t> {
             let variable = &body.variables[id];
             let mut slot = self.variable_slot(variable)?;
             if self.debug_types.is_some() && variable.name.is_some() {
-                slot.debug_type = Some(self.debug_type(self.types.real(variable.ty), 0));
+                slot.debug_type = Some(self.debug_type(variable.ty, 0));
             }
             slot.debug_scope = Id::from_index(variable.scope.index());
             self.mir.slots.push(slot, body.variables.span(id));
@@ -327,12 +327,11 @@ impl<'t> Lowering<'t> {
         if variable.ty == semantic_types::TypeId::INVALID {
             return None;
         }
-        let ty = self.types.real(variable.ty);
-        let (size, align) = layout::layout(self.types, ty);
+        let (size, align) = layout::layout(self.types, variable.ty);
         Some(mir::Slot {
             size,
             align,
-            holders: self.holders(ty).into(),
+            holders: self.holders(variable.ty).into(),
             debug_type: None,
             debug_scope: self.debug_scope,
             mutable: variable.mutable,
@@ -689,7 +688,6 @@ impl<'t> Lowering<'t> {
 
     /// How a value of the type `ty` is passed to or from a function.
     fn passing(&self, ty: semantic_types::TypeId) -> mir::Passing {
-        let ty = self.types.real(ty);
         if let Some(class) = self.class(ty) {
             return mir::Passing::Register {
                 class,
@@ -748,7 +746,6 @@ impl<'t> Lowering<'t> {
     }
 
     fn add_holders(&self, ty: semantic_types::TypeId, at: u64, holders: &mut Vec<mir::Holder>) {
-        let ty = self.types.real(ty);
         // A struct holding another twice has 2^depth fields, so a type with
         // no holders is not walked.
         if self.types.holders_in(ty) == 0 {
@@ -1059,10 +1056,7 @@ impl<'t> Lowering<'t> {
         index: usize,
     ) -> (mir::Place, semantic_types::TypeId) {
         let (offset, field) = layout::part_placed(self.types, ty, index as u64);
-        (
-            place.then(mir::Step::Offset(offset)),
-            self.types.real(field),
-        )
+        (place.then(mir::Step::Offset(offset)), field)
     }
 
     /// The second word of a two-word value at `place`: a slice's length,

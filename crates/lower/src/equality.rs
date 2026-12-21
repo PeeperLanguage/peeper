@@ -26,7 +26,7 @@ impl Lowering<'_> {
         right: Id<thir::Expr>,
         span: Span,
     ) -> Option<Value> {
-        let ty = self.types.real(self.thir.exprs[left].ty);
+        let ty = self.thir.exprs[left].ty;
         let left_span = self.thir.exprs.span(left);
         let mut left = self.compared_place(left, ty, left_span)?;
         let right_runs_nothing = matches!(
@@ -95,7 +95,6 @@ impl Lowering<'_> {
         right: mir::Place,
         span: Span,
     ) -> mir::Operand {
-        let ty = self.types.real(ty);
         if self.types[ty].compares_held() {
             let class = self
                 .class(ty)
@@ -256,7 +255,6 @@ impl Lowering<'_> {
     /// compares what it points to; an optional leaves a `none`'s payload
     /// unwritten; and the bytes of a gap between parts are never written.
     fn compares_as_bytes(&self, ty: semantic_types::TypeId) -> bool {
-        let ty = self.types.real(ty);
         match &self.types[ty] {
             semantic_types::Type::Float(_) => false,
             held if held.compares_held() => true,

@@ -464,6 +464,20 @@ impl Types {
         &self.argument_lists[arguments.index()]
     }
 
+    /// The argument for a bare type parameter of this declaration.
+    pub fn bound_type(&self, copy: DeclarationCopy, slot: TypeId) -> Option<TypeId> {
+        let Type::Parameter { definition, place } = self[slot] else {
+            return None;
+        };
+        if definition != copy.definition {
+            return None;
+        }
+        let ConstArgument::Type(given) = self.arguments(copy.arguments)[place as usize] else {
+            unreachable!("a type parameter is given a type")
+        };
+        Some(given)
+    }
+
     /// `name<T, 3>`: the function `name` of the copy made for `arguments`,
     /// each type as `name_of` names its declaration or type parameter
     /// (`Naming`), each value as Peeper
@@ -605,12 +619,9 @@ impl Types {
     /// A walk over them that remembers what it met meets each type it can
     /// reach once.
     pub fn reached(&self, id: TypeId) -> impl Iterator<Item = TypeId> + '_ {
-        (self.parts(self.written(id))).chain(
-            self.declared_part_types(&self[id])
-                .iter()
-                .flatten()
-                .copied(),
-        )
+        let written = self.written(id);
+        self.parts(written)
+            .chain(self.declared_part_types(written).iter().flatten().copied())
     }
 
     /// The type of each part of a value of `id`, in order (`part`).
@@ -932,10 +943,7 @@ impl Types {
                     arguments,
                 })
             }
-            Type::Alias { definition, .. } => {
-                let real = next();
-                self.intern(Type::Alias { definition, real })
-            }
+            Type::Alias { definition, .. } => self.alias(definition, next()),
             Type::Array { length, .. } => {
                 let element = next();
                 self.intern(Type::Array { element, length })
@@ -1192,40 +1200,6 @@ impl Types {
         length.into_iter().chain(values)
     }
 
-    /// The type `id` as kept: an alias is not looked through, as indexing
-    /// looks through it.
-    pub fn written(&self, id: TypeId) -> &Type {
-        &self.types[id.0 as usize].ty
-    }
-
-    /// The type `id` stands for: itself, or the type an alias names.
-    pub fn real(&self, id: TypeId) -> TypeId {
-        match self.types[id.0 as usize].ty {
-            Type::Alias { real, .. } => real,
-            _ => id,
-        }
-    }
-
-    /// The type `id` as a program writes it, a declared type or an alias by its name,
-    /// which `name_of` gives for its declaration or type parameter
-    /// (`Naming`): an alias is followed by the
-    /// type itself (`Meters (aka i64)`).
-    pub fn text<N: fmt::Display>(
-        &self,
-        id: TypeId,
-        name_of: impl Fn(Naming) -> N + Copy,
-    ) -> String {
-        let mut text = String::new();
-        if let Type::Alias { definition, real } = self.types[id.0 as usize].ty {
-            _ = write!(text, "{} (aka ", name_of(Naming::Declaration(definition)));
-            self.write_real_text(&mut text, real, name_of);
-            text.push(')');
-        } else {
-            self.write_real_text(&mut text, id, name_of);
-        }
-        text
-    }
-
     /// Writes the type `id` itself to `out`, aliases looked through: `u8`,
     /// `fn(i32) -> bool`, a named type by its name. Into one text, so a type
     /// nested as deep as the source does costs its length, not its square.
@@ -1377,6 +1351,7 @@ impl Index<TypeId> for Types {
     }
 }
 
+mod aliases;
 mod arrays;
 pub mod builtin;
 mod conversions;

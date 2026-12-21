@@ -19,7 +19,6 @@ impl Types {
     /// is looked through), or an open one (`is_open`), which each copy
     /// checks.
     pub fn range_holds(&self, element: TypeId) -> bool {
-        let element = self.real(element);
         matches!(self[element], Type::Integer(_)) || self.is_open(element)
     }
 

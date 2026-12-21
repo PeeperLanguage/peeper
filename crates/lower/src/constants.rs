@@ -47,7 +47,7 @@ impl<'t> Lowering<'t> {
             [value] => Contents::Scalar(value),
             _ => Contents::Shared(values),
         };
-        let key = (ty, contents);
+        let key = (self.types.real(ty), contents);
         if let Some(&known) = self.constants.get(&key) {
             return known;
         }
@@ -115,14 +115,13 @@ impl<'t> Lowering<'t> {
                 let (tag, _, payload) = self.types.case_constant(ty, value);
                 self.write_constant(data, at, tag, tag_type);
                 if let Some((payload, payload_type)) = payload {
-                    let payload_type = self.types.real(payload_type);
                     self.write_constant(data, at + payload_offset, payload, payload_type);
                 }
             }
             constant::Value::Aggregate(parts) => {
                 for (index, part) in parts.iter().enumerate() {
                     let (offset, ty) = layout::part_placed(self.types, ty, index as u64);
-                    self.write_constant(data, at + offset, part, self.types.real(ty));
+                    self.write_constant(data, at + offset, part, ty);
                 }
             }
         }
@@ -152,13 +151,13 @@ impl<'t> Lowering<'t> {
                 let constant::Value::Aggregate(elements) = &**pointed else {
                     unreachable!("a slice refers to its elements")
                 };
-                let data = self.constant_data(elements, self.types.real(*element));
+                let data = self.constant_data(elements, *element);
                 (data, Some(elements.len()))
             }
             (constant::Value::Reference(pointed), ty) => {
                 let target = ty.pointee().expect("a reference has a target");
                 let pointed = std::slice::from_ref(&**pointed);
-                (self.constant_data(pointed, self.types.real(target)), None)
+                (self.constant_data(pointed, target), None)
             }
             _ => unreachable!("only a reference, a slice or a string points to its value"),
         }
