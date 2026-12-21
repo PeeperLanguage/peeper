@@ -7,7 +7,6 @@ mod loops;
 use std::num::NonZeroU32;
 
 use arena::Id;
-use arena::List;
 use diagnostics::Diagnostic;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
@@ -404,7 +403,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 (false, Some(otherwise)) => self.check_way(otherwise, &mut target),
                 (false, None) => Expr {
                     ty: TypeId::VOID,
-                    kind: ExprKind::Block(self.add_block(span, |_| Vec::new())),
+                    kind: ExprKind::Block(self.body.add_empty_block(Some(self.block), span)),
                 },
             };
         }
@@ -476,12 +475,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         span: Span,
         build: impl FnOnce(&mut Self) -> Vec<Id<Stmt>>,
     ) -> Id<Block> {
-        let block = Block {
-            parent: Some(self.block),
-            statements: List::EMPTY,
-            tail: None,
-        };
-        let block = self.body.add(block, span);
+        let block = self.body.add_empty_block(Some(self.block), span);
         let enclosing = std::mem::replace(&mut self.block, block);
         let statements: Vec<NonZeroU32> = build(self).into_iter().map(Id::into).collect();
         self.block = enclosing;
@@ -493,12 +487,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// declared before its statements; gives the enclosing block and where
     /// its names start, for `close_block`.
     pub(crate) fn open_block(&mut self, span: Span) -> (Id<Block>, usize) {
-        let opened = Block {
-            parent: Some(self.block),
-            statements: List::EMPTY,
-            tail: None,
-        };
-        let opened = self.body.add(opened, span);
+        let opened = self.body.add_empty_block(Some(self.block), span);
         let start = std::mem::replace(&mut self.block_start, self.names.len());
         (std::mem::replace(&mut self.block, opened), start)
     }

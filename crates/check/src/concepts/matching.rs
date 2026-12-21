@@ -202,14 +202,7 @@ pub(crate) fn check_match(
     let checked = builder.add_expr(subject, None);
     let subject_span = builder.body.exprs.span(checked);
     let ty = builder.body.exprs[checked].ty;
-    let holder = builder.body.add(
-        thir::Block {
-            parent: Some(builder.block),
-            statements: List::EMPTY,
-            tail: None,
-        },
-        span,
-    );
+    let holder = builder.body.add_empty_block(Some(builder.block), span);
     let outer = std::mem::replace(&mut builder.block, holder);
     let mut statements: Vec<num::NonZeroU32> = Vec::new();
     let subject = destructure::subject(builder, checked, &mut statements);

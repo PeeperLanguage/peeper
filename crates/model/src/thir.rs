@@ -402,7 +402,7 @@ pub enum Stmt {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Block {
-    pub parent: Option<Id<Block>>, // the block it is in; `None` for the function's
+    pub parent: Option<Id<Block>>, // `None` for the body's root
     pub statements: List<Stmt>,
     /// the block's value, computed after its statements; its type is the
     /// block's
@@ -438,6 +438,18 @@ impl Body {
     /// Adds `node` with `span` to its arena.
     pub fn add<T: Node<Container = Body>>(&mut self, node: T, span: Span) -> Id<T> {
         T::arena(self).push(node, span)
+    }
+
+    /// A block needs an ID before its locals and child blocks can refer to it.
+    pub fn add_empty_block(&mut self, parent: Option<Id<Block>>, span: Span) -> Id<Block> {
+        self.add(
+            Block {
+                parent,
+                statements: List::EMPTY,
+                tail: None,
+            },
+            span,
+        )
     }
 
     /// A known value or a field/index read from one, without computing a place.

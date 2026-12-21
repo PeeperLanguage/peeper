@@ -2,7 +2,6 @@
 //! statement and expression checks are methods of.
 
 use arena::Id;
-use arena::List;
 use model::semantic_types::TypeId;
 use model::thir::Block;
 use model::thir::Body;
@@ -72,14 +71,7 @@ impl<'a, 'c, 'p> ThirBuilder<'a, 'c, 'p> {
         outermost: LeaveTarget,
         span: Span,
     ) -> ThirBuilder<'a, 'c, 'p> {
-        let block = body.add(
-            Block {
-                parent: None,
-                statements: List::EMPTY,
-                tail: None,
-            },
-            span,
-        );
+        let block = body.add_empty_block(None, span);
         ThirBuilder {
             checker,
             body,

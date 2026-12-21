@@ -4,7 +4,6 @@
 use std::num::NonZeroU32;
 
 use arena::Id;
-use arena::List;
 use bigint::Limbs;
 use diagnostics::Diagnostic;
 use mir::constant;
@@ -164,14 +163,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // The unnamed `items`, in a block of its own that ends after the loop.
         let body_span = self.checker.module().ast.blocks.span(body);
         let whole = Span::new(span.start as usize, body_span.end as usize);
-        let holder = self.body.add(
-            Block {
-                parent: Some(self.block),
-                statements: List::EMPTY,
-                tail: None,
-            },
-            whole,
-        );
+        let holder = self.body.add_empty_block(Some(self.block), whole);
         let outer = std::mem::replace(&mut self.block, holder);
         let items = self.add_hidden_variable(items_type, false, span);
         self.body.keep_temporaries(iterable, items);
