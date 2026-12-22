@@ -527,41 +527,53 @@ impl Body {
         }
     }
 
-    /// The captures and temporaries reachable from a checked const expression,
-    /// each sorted and deduplicated; a variable declared in one of its blocks
-    /// is a temporary. An open check can exclude conditional operands;
-    /// lowering needs both branches. Arena order cannot identify the slots:
+    /// Whether the constant needs a concrete copy, then its captures and
+    /// temporaries in slot order. Lowering needs even the skipped branches.
+    /// Only an open expression needs a separate walk for required reads.
+    /// Arena order cannot identify the slots:
     /// checking other arguments can allocate slots in between.
     pub fn expression_variables(
         &self,
         expression: &Expr,
         types: &Types,
-        include_conditional: bool,
-    ) -> (Vec<Id<Variable>>, Vec<Id<Variable>>) {
+    ) -> (bool, Vec<Id<Variable>>, Vec<Id<Variable>>) {
         let mut captures = Vec::new();
         let mut temporaries = Vec::new();
-        self.any_evaluation_part(expression, types, include_conditional, |part| {
-            match part {
-                EvaluationPart::Expression(expr) => match expr.kind {
-                    ExprKind::Variable(variable) => captures.push(variable),
-                    ExprKind::Temporary { variable, .. } => temporaries.push(variable),
-                    _ => {}
-                },
-                EvaluationPart::Local(variable) => temporaries.push(variable),
-            }
-            false
-        });
+        let mut collect = |all_slots| {
+            captures.clear();
+            temporaries.clear();
+            self.any_evaluation_part(expression, types, all_slots, |part| {
+                if all_slots && self.needs_specialization(part, types) {
+                    return true;
+                }
+                match part {
+                    EvaluationPart::Expression(expr) => match &expr.kind {
+                        ExprKind::Variable(variable) => captures.push(*variable),
+                        ExprKind::Temporary { variable, .. } => temporaries.push(*variable),
+                        _ => {}
+                    },
+                    EvaluationPart::Local(variable) => temporaries.push(variable),
+                }
+                false
+            })
+        };
+
+        // Extracting the result can follow a reference all the way to its target.
+        let per_copy = types.is_open(expression.ty) || collect(true);
+        if per_copy {
+            collect(false);
+        }
         temporaries.sort_unstable();
         temporaries.dedup();
         captures.sort_unstable();
         captures.dedup();
         captures.retain(|id| temporaries.binary_search(id).is_err());
-        (captures, temporaries)
+        (per_copy, captures, temporaries)
     }
 
     /// Lowering needs every slot and call, even in a branch the interpreter
     /// will skip. A closed result can still depend on an open operand.
-    pub fn needs_specialization(&self, expression: &Expr, types: &Types) -> bool {
+    fn needs_specialization(&self, part: EvaluationPart<'_>, types: &Types) -> bool {
         // Equality can read through a reference. At a raw pointer it stops.
         fn comparison_is_open(types: &Types, ty: TypeId) -> bool {
             if !types.is_open(ty) || types[ty].compares_held() {
@@ -573,11 +585,7 @@ impl Body {
                     .any(|part| source::grow_stack(|| comparison_is_open(types, part)))
         }
 
-        // Extracting the result can follow a reference all the way to its target.
-        if types.is_open(expression.ty) {
-            return true;
-        }
-        self.any_evaluation_part(expression, types, true, |part| match part {
+        match part {
             EvaluationPart::Local(variable) => {
                 layout::depends_on_copy(types, self.variables[variable].ty)
             }
@@ -603,7 +611,7 @@ impl Body {
                 } => types.arguments_open(copy.arguments),
                 _ => false,
             },
-        })
+        }
     }
 
     /// A case test can save its operand in a temporary or read it through
@@ -869,6 +877,7 @@ impl Body {
 }
 
 /// A part of a THIR expression's evaluation, including its nested blocks.
+#[derive(Clone, Copy)]
 enum EvaluationPart<'a> {
     Expression(&'a Expr),
     Local(Id<Variable>),
@@ -1286,7 +1295,8 @@ mod tests {
                 ty: TypeId::BOOL,
                 kind,
             };
-            assert!(body.needs_specialization(&expression, &types));
+            let (per_copy, ..) = body.expression_variables(&expression, &types);
+            assert!(per_copy);
         }
     }
 
@@ -1328,7 +1338,14 @@ mod tests {
             },
             span,
         );
-        let types = Types::new(Machine::named("x86_64-linux").unwrap());
+        let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
+        let open = types.intern(Type::Parameter {
+            definition: DefId {
+                module: ids::ModuleId::from_index(0),
+                index: 0,
+            },
+            place: 0,
+        });
         let choices = [
             (
                 ExprKind::Binary {
@@ -1356,22 +1373,24 @@ mod tests {
             ),
         ];
         for (kind, continues) in choices {
-            let expression = Expr {
+            let mut expression = Expr {
                 ty: TypeId::BOOL,
                 kind,
             };
-            for condition in [
-                ExprKind::Undecided,
-                ExprKind::Constant(constant::Value::Bool(!continues)),
-            ] {
-                body.exprs[left].kind = condition;
-                let (required, _) = body.expression_variables(&expression, &types, false);
-                let (all, _) = body.expression_variables(&expression, &types, true);
-                assert!(required.is_empty());
-                assert_eq!(all, [capture]);
-            }
+            body.exprs[left].kind = ExprKind::Undecided;
+            let (per_copy, required, _) = body.expression_variables(&expression, &types);
+            assert!(per_copy && required.is_empty());
+
+            body.exprs[left].kind = ExprKind::Constant(constant::Value::Bool(!continues));
+            let (per_copy, all, _) = body.expression_variables(&expression, &types);
+            assert!(!per_copy);
+            assert_eq!(all, [capture]);
+
+            expression.ty = open;
+            let (per_copy, required, _) = body.expression_variables(&expression, &types);
+            assert!(per_copy && required.is_empty());
             body.exprs[left].kind = ExprKind::Constant(constant::Value::Bool(continues));
-            let (required, _) = body.expression_variables(&expression, &types, false);
+            let (_, required, _) = body.expression_variables(&expression, &types);
             assert_eq!(required, [capture]);
         }
     }

@@ -173,9 +173,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             value
         } else {
             let types = &self.checker.tables.types;
-            let per_copy = self.body.needs_specialization(&checked, types);
-            let (captures, temporaries) =
-                self.body.expression_variables(&checked, types, !per_copy);
+            let (per_copy, captures, temporaries) = self.body.expression_variables(&checked, types);
             if per_copy {
                 if let Some(&variable) = captures.first() {
                     self.checker

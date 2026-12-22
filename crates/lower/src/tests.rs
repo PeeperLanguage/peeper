@@ -176,7 +176,9 @@ fn a_constant_entry_places_captures_before_its_temporaries() {
         },
         span,
     );
-    let (captures, temporaries) = body.expression_variables(&body.exprs[expression], &types, true);
+    let (per_copy, captures, temporaries) =
+        body.expression_variables(&body.exprs[expression], &types);
+    assert!(!per_copy);
     assert_eq!(captures, [capture]);
     assert_eq!(temporaries, [variable]);
     let mir = super::lower_constant(
