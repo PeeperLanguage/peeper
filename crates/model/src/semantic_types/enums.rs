@@ -21,6 +21,7 @@ impl Types {
         let Type::Named {
             definition,
             arguments,
+            ..
         } = entry.ty
         else {
             unreachable!("only a declared name becomes an enum");
@@ -29,7 +30,7 @@ impl Types {
             definition,
             arguments,
         };
-        self.define_declared(named, payloads, variants);
+        self.define_declared(named, payloads, Some(variants));
     }
 
     /// The parts of `constant`, a value of the type `id` with cases: its tag,

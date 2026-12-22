@@ -78,7 +78,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// `none`, written at `span`: the null raw pointer of the type
     /// `expected`, which must be a raw pointer type.
     pub(crate) fn check_none(&mut self, span: Span, expected: Option<TypeId>) -> Expr {
-        match expected.map(|ty| (ty, &self.checker.tables.types[ty])) {
+        match expected.map(|ty| (ty, self.checker.tables.types.identity(ty))) {
             Some((ty, Type::RawPointer { .. })) => Expr {
                 ty,
                 kind: ExprKind::Constant(constant::Value::Null),

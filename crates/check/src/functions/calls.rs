@@ -20,6 +20,50 @@ use crate::base::builder;
 use crate::base::scope;
 
 impl builder::ThirBuilder<'_, '_, '_> {
+    /// Without a known signature, even `&x` could be a value or a type.
+    /// Resolve names now. The concrete call checks argument roles.
+    pub(crate) fn unbound_argument(&mut self, mut argument: Id<ast::Expr>) -> thir::Expr {
+        let tree = &self.checker.module().ast;
+        while let ast::Expr::Parentheses(inner) | ast::Expr::Reference { value: inner, .. } =
+            tree.exprs[argument]
+        {
+            argument = inner;
+        }
+        match tree.exprs[argument] {
+            ast::Expr::Name => {
+                self.resolve(tree.exprs.span(argument));
+            }
+            ast::Expr::Path(path) => {
+                if let Some((_, _, types)) = self.checker.resolve_path(path) {
+                    for ty in tree.children.lists.items(types) {
+                        self.checker.resolve_type(ty);
+                    }
+                }
+            }
+            ast::Expr::Type(ty) => {
+                self.checker.resolve_type(ty);
+            }
+            ast::Expr::Tuple(parts) => {
+                for part in tree.children.lists.items(parts) {
+                    // Tuples written in tuples are a deep recursion.
+                    source::grow_stack(|| self.unbound_argument(part));
+                }
+            }
+            // A value named `range` can itself be indexed.
+            ast::Expr::Index { value, .. }
+                if let name = tree.file.slice(tree.exprs.span(value))
+                    && name == semantic_types::builtin::RANGE
+                    && !self.innermost.contains_key(name)
+                    && self.checker.resolve_global(name).is_none() =>
+            {
+                self.checker.expression_type(argument);
+            }
+            ast::Expr::Spread(value) => return self.check_expr(value, None),
+            _ => return self.check_expr(argument, None),
+        }
+        thir::Expr::UNDECIDED
+    }
+
     /// `callee(arguments)`, written at `span`; a pipe gives its value as the
     /// first of `arguments`. Only a module's function, by
     /// its name or its path, can be called, or with a dot, `x.name(arguments)`,
@@ -70,15 +114,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 // Each copy finds the function: the arguments are checked
                 // for their own errors only.
                 Some(None) => {
-                    self.call_found(
-                        None,
-                        None,
-                        None,
-                        callee_span,
-                        type_arguments,
-                        arguments,
-                        span,
-                    );
+                    for ty in tree.children.lists.items(type_arguments) {
+                        self.checker.resolve_type(ty);
+                    }
+                    for &argument in arguments {
+                        self.unbound_argument(argument);
+                    }
                     return thir::Expr::UNDECIDED;
                 }
                 None => None,
@@ -227,7 +268,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut checked: Vec<num::NonZeroU32> = Vec::with_capacity(parameters.len());
         if let Some(place) = receiver {
             // `self` takes the value itself; `&self` and `&mut self` borrow it.
-            let argument = match self.checker.tables.types[parameters[0]] {
+            let argument = match *self.checker.tables.types.identity(parameters[0]) {
                 semantic_types::Type::Reference { mutable, .. }
                 | semantic_types::Type::InterfaceReference { mutable, .. } => {
                     let span = self.body.exprs.span(place);
@@ -360,13 +401,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Option<Option<(Id<thir::Expr>, Callee, semantic_types::TypeId)>> {
         let value = self.add_member_owner(value, name);
         let ty = self.body.exprs[value].ty;
-        let interface = match self.checker.tables.types[ty] {
+        let types = &self.checker.tables.types;
+        let target = types.identity(ty).pointee();
+        let interface = match types[ty] {
             semantic_types::Type::InterfaceReference { interface, .. } => Some(interface),
             semantic_types::Type::Interface { .. } => Some(ty),
             _ => None,
         };
         if let Some(interface) = interface
-            && let Some(definition) = self.checker.tables.types[interface].definition()
+            && let Some(definition) = self.checker.functions_of(target.unwrap_or(ty))
             && let text = name.text(&self.checker.module().ast.file)
             && (self.checker)
                 .name_in(definition.module, scope::Owner::Type(definition), text)
@@ -374,9 +417,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
         {
             return self.interface_method(value, interface, name).map(Some);
         }
-        let place = self.through_pointer(value, self.body.exprs.span(value));
+        // Only a reference or pointer passes its target as the receiver.
+        // A type defined over one has its own methods.
+        let place = if target.is_some() {
+            self.through_pointer(value, self.body.exprs.span(value))
+        } else {
+            value
+        };
         let ty = self.body.exprs[place].ty;
-        if self.checker.tables.types[ty].is_decided_per_copy() {
+        if self.checker.tables.types.identity(ty).is_decided_per_copy() {
             return Some(None);
         }
         let Some(definition) = self.checker.functions_of(ty) else {

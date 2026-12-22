@@ -687,8 +687,12 @@ impl<'t> Lowering<'t> {
     }
 
     /// How a value of the type `ty` is passed to or from a function.
-    fn passing(&self, ty: semantic_types::TypeId) -> mir::Passing {
-        if let Some(class) = self.class(ty) {
+    fn passing(&self, ty: semantic_types::TypeId, receiver: bool) -> mir::Passing {
+        // A method table always supplies an address. A by-value receiver
+        // uses the caller's private copy even when it fits in a register.
+        if let Some(class) = self.class(ty)
+            && !(receiver && self.types.identity(ty).definition().is_some())
+        {
             return mir::Passing::Register {
                 class,
                 signed: matches!(
@@ -704,7 +708,8 @@ impl<'t> Lowering<'t> {
     /// How a function's result of the type `result` is given; `None` for
     /// none.
     fn result_passing(&self, result: semantic_types::TypeId) -> Option<mir::Passing> {
-        (self.types.real(result) != semantic_types::TypeId::VOID).then(|| self.passing(result))
+        (self.types.real(result) != semantic_types::TypeId::VOID)
+            .then(|| self.passing(result, false))
     }
 
     /// How a Peeper function of the type `function` is passed its
@@ -723,7 +728,9 @@ impl<'t> Lowering<'t> {
         let parameters = entry
             .typed_parameters(parameters)
             .filter(|&(kind, _)| kind != ParameterKind::Constant)
-            .filter_map(|(_, ty)| ty.map(|ty| self.passing(ty)))
+            .filter_map(|(_, ty)| ty)
+            .enumerate()
+            .map(|(index, ty)| self.passing(ty, index == 0 && entry.takes_self))
             .collect();
         mir::Signature {
             parameters,

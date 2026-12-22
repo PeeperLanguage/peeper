@@ -181,6 +181,10 @@ impl Checker<'_, '_> {
                 self.declared_type(definition, entry.name.span);
             }
         }
+        let pending = std::mem::take(&mut self.tables.work[module.index()].forward_arguments);
+        for (frame, ty, span) in pending {
+            self.in_frame(frame, |checker| checker.type_argument(ty, span));
+        }
     }
 }
 

@@ -28,6 +28,10 @@ pub fn module_entries(tree: &Tree) -> Vec<entries::Entry> {
                 };
                 (kind, type_parameters(tree, written.type_parameters))
             }
+            ast::Decl::Distinct(written) => (
+                entries::EntryKind::Distinct,
+                type_parameters(tree, written.type_parameters),
+            ),
             ast::Decl::Alias(written) => (
                 entries::EntryKind::Alias,
                 type_parameters(tree, written.type_parameters),

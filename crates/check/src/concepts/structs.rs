@@ -352,6 +352,7 @@ fn field_index(
     | semantic_types::Type::Named {
         definition,
         arguments,
+        ..
     }) = builder.checker.tables.types[ty]
     else {
         unreachable!("only a struct has fields")

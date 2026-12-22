@@ -27,12 +27,48 @@ With `type Meters = i32`, `Max::<Meters>` and `Max::<i32>` share one
 copy. The caller reads the alias and keeps its spelling for argument
 errors, hover and the label on a shared error. The copy sees `i32`.
 For `fn F<T>(const n: T)`, the type of `n` in the copy key also uses
-the underlying type. Different values of `n` still make different copies.
+the identity behind the alias. Different values of `n` still make different copies.
 
 An alias can name a whole generic type. With `type Parcel = Box<Meters>`,
 a parameter written as `Parcel` appears as `Parcel (aka Box<i32>)`.
 The inner type uses its underlying name, so `Box<Meters>` and `Box<i32>`
 still share one type.
+
+## Distinct types and aliases
+
+```peeper
+type UserId u64;
+type Account = UserId;
+type OrderId u64;
+
+fn UserId::Next(self) -> UserId { return self + UserId::(1); }
+fn Keep<T>(T: type, x: T) -> T { return x; }
+
+fn main() {
+    let user = Keep(Account, UserId::(42));
+    let next = user.Next();
+    let order = next as OrderId;
+}
+```
+
+`UserId` and `OrderId` occupy the same space as `u64`. Each has its own
+methods and takes its own type for arithmetic. Both `user + 1` and
+`user + order` are errors. Construction takes the declared target as
+input. For example, with `type Customer UserId`, write `Customer::(user)`.
+
+`Account` is another name for `UserId`. Both use the same method and the
+same copy of `Keep`. Passing `OrderId` makes a separate copy. This rule
+also applies inside `Box<Account>` and `Box<OrderId>`.
+
+A constructor or explicit conversion produces a value. Borrowing that
+value borrows a temporary. The usual move and lifetime rules still apply
+to anything inside it.
+
+A raw pointer can name a distinct type before its layout is known. For
+example, `type Link *Link;` is valid. The checker rejects taking the address
+of a value containing a loan or accessing it through a raw pointer. It
+also rejects direct pointer targets such as `*&i32` and pointers to owned
+interfaces, even when the interface is declared later.
 
 ## Open types
 

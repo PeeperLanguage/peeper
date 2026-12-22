@@ -124,7 +124,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         let found = expr.ty;
         let conversion = self.checker.tables.types.conversion(found, to);
-        if !matches!(conversion, Conversion::NeedsCast(_))
+        if !conversion.requires_cast()
             && let Some(converted) = self.convert(expr, span, to, conversion)
         {
             return Ok(converted);
@@ -151,15 +151,32 @@ impl builder::ThirBuilder<'_, '_, '_> {
         to: TypeId,
     ) -> Diagnostic {
         let types = &self.checker.tables.types;
-        if !matches!(types.conversion(found, to), Conversion::NeedsCast(_)) {
+        let conversion = types.conversion(found, to);
+        if !conversion.requires_cast() {
             return mismatch;
         }
         // The type itself, as an alias's text is not a type to write.
         let target = self.checker.type_text(types.real(to));
         let suffix = format!(" as {target}");
         let fixes = self.append_fixes(expression, &suffix, Precedence::Cast);
-        let help = format!("add `as {target}` to convert, which can change the value");
+        let help = match conversion {
+            Conversion::Retype => format!("add `as {target}` to change the type explicitly"),
+            _ => format!("add `as {target}` to convert, which can change the value"),
+        };
         mismatch.guess(help, fixes)
+    }
+
+    /// Construction and explicit conversion produce a value. Keeping the
+    /// original place would let a borrow of the result mutate the input.
+    fn retype(&mut self, expr: Expr, span: Span, to: TypeId) -> Expr {
+        if expr.is_invalid() {
+            return expr;
+        }
+        let kind = match expr.kind {
+            ExprKind::Constant(_) => expr.kind,
+            _ => ExprKind::Convert(self.body.add(expr, span)),
+        };
+        Expr { ty: to, kind }
     }
 
     /// `expr`, written at `span`, as a value of the type `to` by
@@ -175,6 +192,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Option<Expr> {
         let kind = match conversion {
             Conversion::Same => expr.kind,
+            Conversion::Retype => return Some(self.retype(expr, span, to)),
             Conversion::Implicit(cast) | Conversion::NeedsCast(cast) => match expr.kind {
                 ExprKind::Constant(constant) => {
                     let types = &self.checker.tables.types;
@@ -256,15 +274,18 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// Move a struct into the hidden place an owned interface views through
-    /// a `&mut` reference. A binding or assignment can extend that place.
+    /// An owned interface borrows the hidden storage itself. Even when
+    /// the stored value holds an interface, this address is one word.
     fn owned_interface_reference(&mut self, expr: Expr, span: Span) -> Id<Expr> {
         let target = expr.ty;
         let variable = self.add_hidden_variable(target, true, span);
         let value = self.body.add(expr, span);
         let kind = ExprKind::Temporary { variable, value };
         let stored = self.body.add(Expr { ty: target, kind }, span);
-        let ty = self.checker.reference_type(true, target);
+        let ty = self.checker.tables.types.intern(Type::Reference {
+            mutable: true,
+            target,
+        });
         let reference = Expr {
             ty,
             kind: ExprKind::Borrow(stored),
@@ -310,11 +331,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let span = tree.exprs.span(expression);
             // A literal can supply the T in ?T. A choice passes the full
             // target on to its ways, so `none` still sees the optional.
+            let types = &self.checker.tables.types;
             let mut expected = target;
-            while let Some(Type::Optional { value }) =
-                expected.map(|ty| &self.checker.tables.types[ty])
-            {
-                expected = Some(*value);
+            while let Some(ty) = expected {
+                let owner = types.identity(ty);
+                let Type::Optional { value } = *owner else {
+                    // A literal can take the storage type, never the distinct name.
+                    expected = owner.underlying().or(expected);
+                    break;
+                };
+                expected = Some(value);
             }
             match tree.exprs[expression] {
                 ast::Expr::ArrayLiteral(entries) => {
@@ -382,7 +408,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
                 // The path names the literal's type, or an enum case the
                 // literal is the payload of.
-                ast::Expr::TypedLiteral { path, literal } => {
+                ast::Expr::TypedLiteral { path, literal }
+                | ast::Expr::PathValue {
+                    path,
+                    value: literal,
+                } => {
                     let written = tree.types.span(path);
                     let ty = if let ast::Type::Path(_) = tree.types[path] {
                         match self.checker.resolve_path(path) {
@@ -406,10 +436,29 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     } else {
                         self.checker.resolve_value_type(path)
                     };
-                    self.check_expr(literal, Some(ty))
-                }
-                ast::Expr::PathValue { path, value } => {
-                    crate::concepts::enums::check_variant_literal(self, path, value, span)
+                    let types = &self.checker.tables.types;
+                    if let Some(input) = types.distinct_target(ty) {
+                        let checked = self.check_required(literal, input);
+                        return self.retype(checked, tree.exprs.span(literal), ty);
+                    }
+                    if matches!(tree.exprs[expression], ast::Expr::TypedLiteral { .. }) {
+                        return self.check_expr(literal, Some(ty));
+                    }
+                    if types.identity(ty).is_decided_per_copy() {
+                        self.check_expr(literal, None);
+                        return Expr {
+                            ty,
+                            kind: ExprKind::Undecided,
+                        };
+                    }
+                    if ty != TypeId::INVALID {
+                        let text = tree.file.slice(written);
+                        let message = format!("`{text}` is not a distinct type or enum case");
+                        self.checker
+                            .error(diagnostics::INVALID_OPERATION, message, written);
+                    }
+                    self.check_expr(literal, Some(TypeId::INVALID));
+                    Expr::INVALID
                 }
                 ast::Expr::Name => {
                     let symbol = self.resolve(span);

@@ -38,9 +38,8 @@ impl Types {
             methods,
         };
         let representation = layout::represent(self, &interface);
-        let entry = &mut self.types[named.0 as usize];
-        entry.ty = interface;
-        entry.representation = representation;
+        self.types[named.0 as usize].ty = interface;
+        self.define_declared(named, Box::default(), representation);
     }
 
     /// The implementation whose functions are `methods`, in its interface's

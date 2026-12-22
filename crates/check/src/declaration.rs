@@ -11,6 +11,7 @@ use ids::DefId;
 use model::editor_facts::FactKind;
 use model::entries::BUILTIN_ATTRIBUTE;
 use model::entries::EXTERN_ATTRIBUTE;
+use model::entries::EntryKind;
 use model::layout::layout;
 use model::semantic_types;
 use model::semantic_types::CheckedConstant;
@@ -19,7 +20,6 @@ use model::semantic_types::Constant;
 use model::semantic_types::Integer;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
-use model::semantic_types::Types;
 use model::thir::Body;
 use model::thir::Symbol;
 use source::Span;
@@ -44,10 +44,7 @@ impl Checker<'_, '_> {
     pub(crate) fn declared_name(&mut self, definition: DefId) -> TypeId {
         let copy = self.frame().source;
         debug_assert_eq!(copy.definition, definition);
-        self.tables.types.intern(Type::Named {
-            definition,
-            arguments: copy.arguments,
-        })
+        self.tables.types.named(definition, copy.arguments)
     }
 
     /// The type the name of the type declaration or alias `definition` stands
@@ -58,10 +55,7 @@ impl Checker<'_, '_> {
     pub(crate) fn named_type(&mut self, definition: DefId, used_at: Span) -> TypeId {
         let is_type = model::program::entry(self.modules, definition).is_type();
         if is_type && definition.module == self.tables.checking() {
-            return self.tables.types.intern(Type::Named {
-                definition,
-                arguments: ConstArguments::NONE,
-            });
+            return self.tables.types.named(definition, ConstArguments::NONE);
         }
         // Another module's type is its declaration's check, which its
         // module's compile finished before this one's (`compile`).
@@ -74,8 +68,7 @@ impl Checker<'_, '_> {
     }
 
     /// The type the module's type declaration or alias `definition` declares:
-    /// a struct, interface or enum (`declare_written_type`), or the type an
-    /// alias names. One with
+    /// a new type (`declare_written_type`) or the target of an alias. One with
     /// type parameters, `struct Box<T>`, declares a type in each copy
     /// (`copy_type`); its own check, its `T` a type parameter
     /// (`own_arguments`), reports what is wrong whatever `T` is and gives
@@ -83,7 +76,7 @@ impl Checker<'_, '_> {
     /// when that check reported an error.
     pub(crate) fn check_type_declaration(&mut self, definition: DefId) -> TypeId {
         let written = match *self.declaration(definition) {
-            ast::Decl::Type(written) => written,
+            ast::Decl::Type(written) | ast::Decl::Distinct(written) => written,
             ast::Decl::Alias(written) => {
                 if !written.type_parameters.is_empty() {
                     return self.not_supported(written.name.span, "generic aliases");
@@ -105,10 +98,7 @@ impl Checker<'_, '_> {
         {
             return TypeId::INVALID;
         }
-        self.tables.types.intern(Type::Named {
-            definition,
-            arguments: ConstArguments::NONE,
-        })
+        self.tables.types.named(definition, ConstArguments::NONE)
     }
 
     /// Records the member at `place` of the type declaration `definition`
@@ -150,6 +140,17 @@ impl Checker<'_, '_> {
         clippy::match_wildcard_for_single_variants
     )]
     fn declare_written_type(&mut self, definition: DefId, written: ast::TypeDecl) -> TypeId {
+        if matches!(self.declaration(definition), ast::Decl::Distinct(_)) {
+            let named = self.declared_name(definition);
+            let target = self.resolve_distinct_target(named, written.ty);
+            if target == TypeId::INVALID {
+                return target;
+            }
+            if self.frame().is_generic_declaration() {
+                self.tables.keep_open_parts(std::iter::once(Some(target)));
+            }
+            return named;
+        }
         match self.module().ast.types[written.ty] {
             ast::Type::Enum { variants } => {
                 crate::concepts::enums::declare_enum_type(self, variants, definition, written)
@@ -178,6 +179,21 @@ impl Checker<'_, '_> {
                 unreachable!("only `struct`, `iface` and `enum` begin a type declaration")
             }
         }
+    }
+
+    /// The target is the single part of a distinct declaration, including
+    /// when checking it with another declaration's open arguments.
+    pub(crate) fn resolve_distinct_target(
+        &mut self,
+        named: TypeId,
+        written: Id<ast::Type>,
+    ) -> TypeId {
+        self.tables.types.undefine(named);
+        let target = self.resolve_value_type(written);
+        if target != TypeId::INVALID {
+            self.tables.types.define_distinct(named, target);
+        }
+        target
     }
 
     /// Reports each attribute of the declaration `definition` but an
@@ -232,7 +248,7 @@ impl Checker<'_, '_> {
         let resolved = self.resolve_type(ty);
         let tree = &self.module().ast;
         if let ast::Type::Owner = tree.types[ty]
-            && self.is_interface(resolved)
+            && self.is_interface(self.tables.types.identity(resolved))
         {
             return resolved;
         }
@@ -265,15 +281,14 @@ impl Checker<'_, '_> {
         resolved
     }
 
-    /// Whether `ty` is an interface, checked or only named.
-    pub(crate) fn is_interface(&self, ty: TypeId) -> bool {
-        match self.tables.types[ty] {
-            Type::Interface { .. } => true,
-            Type::Named { definition, .. } => model::program::entry(self.modules, definition)
+    /// The declaration determines the kind even before layout, or when
+    /// an editor has kept a layout from an earlier declaration.
+    pub(crate) fn is_interface(&self, ty: &Type) -> bool {
+        ty.definition().is_some_and(|definition| {
+            model::program::entry(self.modules, definition)
                 .methods()
-                .is_some(),
-            _ => false,
-        }
+                .is_some()
+        })
     }
 
     /// `element`, for an array, slice, reference or raw pointer that holds
@@ -283,45 +298,42 @@ impl Checker<'_, '_> {
         (self.tables.types[element] != Type::Invalid).then_some(element)
     }
 
-    /// The target of a raw pointer type `*target` written at `span`: none
-    /// that holds a loan itself (`Types::own_loan`), as nothing follows a
-    /// pointer to say what it points into. A struct or an array holding one
-    /// is refused only where it is reached (`reached_through_pointer`): its
-    /// fields may not be known yet.
+    /// A raw pointer can name a type before its layout is known, including
+    /// in a recursive declaration. Reject direct loans here and check the
+    /// full value at every access (`reached_through_pointer`).
     pub(crate) fn written_pointer_target(&mut self, target: TypeId, span: Span) -> Option<TypeId> {
-        self.pointer_target(target, span, Types::own_loan)
+        let named = self.tables.types.identity(target);
+        let loan = (named.borrows().is_some() || self.is_interface(named))
+            .then(|| self.loan_holder_text(named));
+        self.pointer_target(target, span, loan)
     }
 
-    /// What a raw pointer reaches at `span`, with `.*` or `@`: nothing that
-    /// holds a loan, for the reason `written_pointer_target` gives.
+    /// An access through a raw pointer needs the full value, including
+    /// loans in its fields, elements or payloads.
     pub(crate) fn reached_through_pointer(&mut self, target: TypeId, span: Span) -> Option<TypeId> {
-        self.pointer_target(target, span, Types::holds_loans)
+        let types = &self.tables.types;
+        let loan = types
+            .holds_loans(target)
+            .map(|_| self.loan_holder_text(&types[target]));
+        self.pointer_target(target, span, loan)
     }
 
-    /// `target` through a raw pointer at `span`, refused when `loans` says
-    /// it holds one.
-    fn pointer_target(
-        &mut self,
-        target: TypeId,
-        span: Span,
-        loans: impl Fn(&Types, TypeId) -> Option<bool>,
-    ) -> Option<TypeId> {
-        let target = self.element_type(target)?;
-        if loans(&self.tables.types, target).is_none() {
-            return Some(target);
+    fn pointer_target(&mut self, target: TypeId, span: Span, loan: Option<&str>) -> Option<TypeId> {
+        if let Some(what) = loan {
+            self.not_supported(span, &format!("raw pointers to {what}"));
+            return None;
         }
-        let what = self.loan_holder_text(target);
-        self.not_supported(span, &format!("raw pointers to {what}"));
-        None
+        self.element_type(target)
     }
 
-    /// What `ty`, which holds loans, is, in a message: "slices".
-    pub(crate) fn loan_holder_text(&self, ty: TypeId) -> &'static str {
-        match self.tables.types[ty] {
+    /// Describe the same type on which the loan was found. A forward
+    /// declaration can still have its old representation during an edit.
+    pub(crate) fn loan_holder_text(&self, ty: &Type) -> &'static str {
+        match ty {
             Type::Reference { .. } => "references",
             Type::Slice { .. } => "slices",
             Type::InterfaceReference { .. } => "interface references",
-            Type::Interface { .. } => "owned interfaces",
+            _ if self.is_interface(ty) => "owned interfaces",
             Type::Array { .. } => "arrays holding references",
             _ => "structs holding references",
         }
@@ -330,7 +342,7 @@ impl Checker<'_, '_> {
     /// `&target`, or `&mut target` when `mutable` (`element_type`); an
     /// interface reference to an interface.
     pub(crate) fn reference_type(&mut self, mutable: bool, target: TypeId) -> TypeId {
-        if self.is_interface(target) {
+        if self.is_interface(&self.tables.types[target]) {
             return self.tables.types.intern(Type::InterfaceReference {
                 mutable,
                 interface: target,
@@ -424,6 +436,46 @@ impl Checker<'_, '_> {
         fits
     }
 
+    /// A type argument names its type even if a pointer is the only
+    /// place the parameter occurs. Requiring its layout would invent a
+    /// cycle in `type List Node<Tail>; type Tail List;`.
+    fn named_argument(&mut self, ty: TypeId, span: Span) -> TypeId {
+        let written = self.tables.types.written(ty);
+        let Some(definition) = written.definition().filter(|&id| {
+            matches!(
+                model::program::entry(self.modules, id).kind,
+                EntryKind::Distinct
+            )
+        }) else {
+            return self.type_argument(ty, span);
+        };
+        let declared = if written.arguments() == ConstArguments::NONE {
+            ty
+        } else {
+            let arguments = self.own_arguments(definition);
+            self.tables.types.named(definition, arguments)
+        };
+        // Only the declaration can introduce an owned interface. Any
+        // substituted type was itself checked as an argument.
+        self.tables.read_copy(DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        });
+        let module = definition.module.index();
+        if self.tables.module_checks[module]
+            .declaration_type(definition.index)
+            .is_none()
+        {
+            let frame = *self.frame();
+            self.tables.work[module]
+                .forward_arguments
+                .push((frame, declared, span));
+        } else {
+            self.type_argument(declared, span);
+        }
+        ty
+    }
+
     /// The type `symbol`, written `name` and given the type `arguments`
     /// (none for a bare name), stands for at `span`, however it was reached:
     /// every kind of type declaration is `Symbol::Type`, in this module or
@@ -453,17 +505,14 @@ impl Checker<'_, '_> {
                 for argument in written {
                     let resolved = self.resolve_type(argument);
                     let span = self.module().ast.types.span(argument);
-                    let resolved = self.type_argument(resolved, span);
+                    let resolved = self.named_argument(resolved, span);
                     given.push(ConstArgument::Type(resolved));
                 }
                 if given.contains(&ConstArgument::Type(TypeId::INVALID)) {
                     return TypeId::INVALID; // reported
                 }
                 let arguments = self.tables.types.const_arguments(&given);
-                return self.tables.types.intern(Type::Named {
-                    definition,
-                    arguments,
-                });
+                return self.tables.types.named(definition, arguments);
             }
             _ if !arguments.is_empty() => {
                 let message = format!("`{name}` takes no type arguments");
@@ -583,7 +632,7 @@ impl Checker<'_, '_> {
     /// `target_span`: an interface is referred to as it is, any other type as
     /// a value's type.
     fn reference_to(&mut self, mutable: bool, target: TypeId, target_span: Span) -> TypeId {
-        let target = if self.is_interface(target) {
+        let target = if self.is_interface(self.tables.types.identity(target)) {
             target
         } else {
             self.value_type_at(target, target_span)
@@ -704,12 +753,12 @@ impl Checker<'_, '_> {
                         }) => (owner, signature.owner_parameters.len()),
                         // An interface's method: `self` is the interface.
                         ast::Decl::Type(_) => {
-                            return self.tables.types.intern(Type::Named {
-                                definition,
-                                arguments: ConstArguments::NONE,
-                            });
+                            return self.tables.types.named(definition, ConstArguments::NONE);
                         }
-                        ast::Decl::Function(_) | ast::Decl::Const { .. } | ast::Decl::Alias(_) => {
+                        ast::Decl::Function(_)
+                        | ast::Decl::Const { .. }
+                        | ast::Decl::Alias(_)
+                        | ast::Decl::Distinct(_) => {
                             unreachable!("only a type's function and an interface name `self`")
                         }
                     };
@@ -724,10 +773,7 @@ impl Checker<'_, '_> {
                     // which come first (`copy_parameters`).
                     let given = self.tables.types.arguments(given)[..owner_parameters].to_vec();
                     let arguments = self.tables.types.const_arguments(&given);
-                    return self.tables.types.intern(Type::Named {
-                        definition: owner,
-                        arguments,
-                    });
+                    return self.tables.types.named(owner, arguments);
                 }
                 ast::Type::Name => return self.named_type_at(span),
                 ast::Type::Invalid => return TypeId::INVALID, // the parser reported it

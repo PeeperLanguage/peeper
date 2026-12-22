@@ -27,6 +27,7 @@ where T: is_int
 fn Wide<T>(T: type) -> usize { return size_of(T); }
 //      ^ references
 //         ^ rename Kind
+//            ^ hover
 
 fn main() {
     println(Identity(1), Identity(true), Keep(2), Wide(i32));

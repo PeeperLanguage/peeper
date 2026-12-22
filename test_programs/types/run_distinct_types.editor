@@ -1,0 +1,25 @@
+== ids.peep:1:6 hover
+```peeper
+type UserId u64;
+
+fn UserId::Number(&self) -> u64 { /* ... */ }
+fn UserId::Consume(self) -> u64 { /* ... */ }
+fn UserId::Next(self) -> UserId { /* ... */ }
+```
+
+---
+
+*in* `run_distinct_types:ids` *· line 1*
+== main.peep:40:9 hover
+```peeper
+let user: Account (aka UserId)
+```
+
+---
+
+*in* `run_distinct_types:main` *· line 40*
+== main.peep:46:45 completion
+len Field
+Last Method fn Pair::Last(&self) -> Key
+== main.peep:50:25 definition
+src/ids.peep:10:12

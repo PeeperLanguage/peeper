@@ -15,7 +15,6 @@ use source::Span;
 use crate::entries::Declarations;
 use crate::entries::Entry;
 use crate::entries::Names;
-use crate::entries::Runs;
 use crate::semantic_types::CheckedConstant;
 use crate::semantic_types::ConstArgument;
 use crate::semantic_types::Constant;
@@ -136,28 +135,17 @@ pub fn copy_parameters(
     type_parameters.chain(const_parameters)
 }
 
-/// The C name of the function `definition` of a program the checker
-/// accepted, if it is a C function (`Runs::C`).
-pub fn c_symbol(modules: &[Module], definition: DefId) -> Option<String> {
-    match &entry(modules, definition).function().runs {
-        Runs::C { symbol } => {
-            let symbol = symbol
-                .as_deref()
-                .expect("the checker reported a malformed `extern`");
-            Some(symbol.to_string())
-        }
-        _ => None,
-    }
-}
-
 /// The name the linker knows the function `definition` by: its `#[extern]`
 /// name, else its module's path and its name (`myapp:util.Parse`).
 pub fn symbol(modules: &[Module], definition: DefId) -> String {
-    c_symbol(modules, definition).unwrap_or_else(|| {
-        let path = &modules[definition.module.index()].path;
-        let name = declared_path(modules, definition);
-        format!("{path}.{name}")
-    })
+    entry(modules, definition)
+        .function()
+        .c_symbol()
+        .unwrap_or_else(|| {
+            let path = &modules[definition.module.index()].path;
+            let name = declared_path(modules, definition);
+            format!("{path}.{name}")
+        })
 }
 
 /// The name the linker knows the copy `copy` by: its function's `symbol`,

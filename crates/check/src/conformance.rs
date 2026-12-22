@@ -167,7 +167,7 @@ impl Checker<'_, '_> {
         let arguments = if owner_parameters == 0 {
             ConstArguments::NONE
         } else {
-            self.tables.types[ty].arguments()
+            self.tables.types.identity(ty).arguments()
         };
         let copy = DeclarationCopy {
             definition: function,

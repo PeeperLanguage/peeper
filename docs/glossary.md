@@ -624,6 +624,10 @@ A description of what a value can be and which operations make sense
 for it. `i32` is a signed 32-bit integer type. `&i32` is the type of a
 shared reference to one.
 
+`type UserId u64;` declares a **distinct type**. Construct one with
+`UserId::(42)` or an explicit conversion. `type Key = UserId;` declares
+an **alias**. A `Key` and a `UserId` are the same type.
+
 ## Value
 
 The data an expression gives. Before the assignment in the example,

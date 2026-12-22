@@ -579,6 +579,9 @@ impl Checker<'_, '_> {
             ty.hash(&mut hasher);
             // A struct's fields and an enum's payloads, with where each is
             // laid out, which a type holding it is laid out from.
+            if let Some(target) = self.tables.types.distinct_target(ty) {
+                target.hash(&mut hasher);
+            }
             if let Type::Interface { methods, .. } = &self.tables.types[ty] {
                 methods.hash(&mut hasher);
             } else {

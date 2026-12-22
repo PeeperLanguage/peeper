@@ -1,0 +1,20 @@
+//@ dump: mir
+
+type UserId u64;
+type Other u64;
+type Alias = UserId;
+type Pair [2]i32;
+
+fn Keep<T>(value: T) -> T { return value; }
+fn Raw(id: UserId) -> u64 { return id as u64; }
+fn Make(n: u64) -> UserId { return UserId::(n); }
+
+fn Build(x: i32) -> Pair { return Pair::([x, x]); }
+
+fn main() {
+    let pair = Build(7);
+    let id = Keep(Make(1));
+    Keep(Alias::(2));
+    Keep(Other::(3));
+    Keep(Raw(id));
+}

@@ -1,0 +1,74 @@
+//@ run
+
+import "run_distinct_types:ids";
+
+type Key = ids::UserId;
+type Pair [2]Key;
+type Box<T> T;
+struct Row { user: Key }
+type Player Row;
+type Rate f64;
+type View &Key;
+type Link *Link;
+struct Node<T> { next: *T }
+type List Node<Tail>;
+type Tail List;
+
+iface Consumer { fn Consume(self) -> u64, }
+iface Numbered { fn Number(&self) -> u64, }
+fn Read(id: &Numbered) -> u64 { return id.Number(); }
+fn View::Read(self) -> Key { return self.*; }
+fn Pair::Last(&self) -> Key { return self[1]; }
+fn Box<T>::Get(self) -> T { return self as T; }
+
+fn One<T>(T: type) -> T { return T::(1); }
+
+fn Wrap<T>(value: T) -> Box<T> { return Box::<T>::(value); }
+
+fn Keep<T>(T: type, value: T) -> T {
+    return value;
+}
+
+fn Add<T>(x: T, y: T) -> T {
+    return x + y;
+}
+
+const First: Key = ids::UserId::(40);
+const Second = First.Next();
+
+fn main() {
+    let user: ids::Account = Keep(Key, Second).Next();
+//      ^ hover
+    let order = user as ids::OrderId;
+    println(user, order.Next(), user == Key::(42));
+    println(Add(user, First), user as u64, (1u64 as Key).Next());
+    let pair = Pair::([First, user]);
+    let rows = [Player::(Row::{ user = pair.Last() })];
+//                                          ^ completion
+    println(rows[0].user.Next(), size_of(Pair), align_of(Key), is_int(Key));
+    let boxed = Wrap(First);
+    println(boxed.Get().Next());
+//                      ^ definition
+    let view = View::(&user);
+    println(view.Read(), Read(&user), Rate::(1.5), pair.len);
+    let mut raw = 48u64;
+    let made = &mut Key::(raw);
+    made.* = One(Key);
+    let cast = &mut (raw as Key);
+    cast.* = Key::(6);
+    println(made.*, cast.*, raw);
+    let node = List::(Node::<Tail>::{ next = none });
+    println(node.next == none, Link::(none) == Link::(none));
+    let owned = Number::(user);
+    println(owned.Increment(), NumberView::(&user).Increment());
+    let outer: Incrementer = owned;
+    println(outer.Increment());
+    let consuming: Consumer = user;
+    println(consuming.Consume(), user.Consume(), ids::UserId::Consume(user));
+}
+
+iface Incrementer { fn Increment(&self) -> u64, }
+type Number Numbered;
+type NumberView &Numbered;
+fn Number::Increment(&self) -> u64 { return self.Number() + 1; }
+fn NumberView::Increment(self) -> u64 { return self.Number() + 2; }

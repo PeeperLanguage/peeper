@@ -249,7 +249,10 @@ fn library_call(
             types.same(*result, semantic_types::TypeId::VOID)
                 && parameters.len() == arguments.len()
                 && (parameters.iter().zip(&arguments)).all(|(&parameter, argument)| {
-                    types.conversion(argument.ty, parameter) == semantic_types::Conversion::Same
+                    matches!(
+                        types.conversion(argument.ty, parameter),
+                        semantic_types::Conversion::Same | semantic_types::Conversion::Retype
+                    )
                 })
         }
         _ => false,

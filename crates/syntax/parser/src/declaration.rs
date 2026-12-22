@@ -586,36 +586,37 @@ pub(crate) fn const_decl(p: &mut Parser, metadata: Metadata) -> Id<Decl> {
     )
 }
 
-/// Reads `type Name<T> = Type;`, or a keyword, a name and the rest of the
-/// type the keyword begins: `enum Name<T> { variants }`. A `;` after the
-/// `}` is allowed.
+/// Read a type definition or an alias. Only `type Name = Type` is an alias.
 pub(crate) fn type_decl(p: &mut Parser, metadata: Metadata) -> Id<Decl> {
     let keyword = p.next();
     let name = p.name();
     let type_parameters = p.type_parameters();
-    let start = p.tok().span.start;
-    let ty = if let Some(read) = RULES.type_starts[keyword.kind as usize] {
-        read(p, start)
-    } else {
-        p.expect(TokenKind::Assign);
-        let ty = p.type_expr();
-        p.end();
-        ty
-    };
-    if keyword.kind != TokenKind::Type && p.at(TokenKind::Semicolon) {
-        p.next();
-    }
-    let decl = TypeDecl {
+    let declaration = |ty| TypeDecl {
         metadata,
         name,
         type_parameters,
         ty,
     };
-    let node = match keyword.kind {
-        TokenKind::Type => Decl::Alias(decl),
-        _ => Decl::Type(decl),
+    let decl = if let Some(read) = RULES.type_starts[keyword.kind as usize] {
+        let ty = read(p, p.tok().span.start);
+        if p.at(TokenKind::Semicolon) {
+            p.next();
+        }
+        Decl::Type(declaration(ty))
+    } else {
+        let alias = p.at(TokenKind::Assign);
+        if alias {
+            p.next();
+        }
+        let written = declaration(p.type_expr());
+        p.end();
+        if alias {
+            Decl::Alias(written)
+        } else {
+            Decl::Distinct(written)
+        }
     };
-    p.add(keyword.span.start, node)
+    p.add(keyword.span.start, decl)
 }
 
 #[cfg(test)]
@@ -828,6 +829,7 @@ const Untyped = 1;
 #[extern(rt_exit)]
 fn exit(code: i32);
 type Alias<T> = T;
+type Index usize;
 fn Pair::new() {}
 "#;
         let want = r#"module
@@ -854,6 +856,9 @@ fn Pair::new() {}
     declared name Alias
     declared name T
     type name T
+  type declaration
+    declared name Index
+    type name usize
   function declaration
     owner type Pair
     declared name new
@@ -873,7 +878,7 @@ fn Pair::new() {}
                 "only one attribute is allowed per `#[...]` block",
             ),
             ("fn (p: Point) f() {}", "expected `identifier`, found `(`"),
-            ("type A i32;", "expected `=`, found `identifier`"),
+            ("type A;", "expected type, found `;`"),
         ] {
             one_error(text, message, None);
         }

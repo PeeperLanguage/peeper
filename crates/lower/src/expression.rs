@@ -891,7 +891,8 @@ impl<'t> Lowering<'t> {
         Some(Value::Register(result))
     }
 
-    /// The number, `bool` or raw pointer `value` converted to the type `to`.
+    /// A conversion can change only the type. Keep the value intact until
+    /// a cast actually needs a register, including for aggregate values.
     fn lower_convert(
         &mut self,
         value: Id<thir::Expr>,
@@ -899,24 +900,26 @@ impl<'t> Lowering<'t> {
         span: Span,
     ) -> Option<Value> {
         let from = self.thir.exprs[value].ty;
-        let operand = self.lower_expr(value)?.register();
+        let operand = self.lower_expr(value)?;
         let converted = match (&self.types[from], &self.types[to]) {
             (&semantic_types::Type::Integer(from), &semantic_types::Type::Integer(to)) => {
-                self.convert_integer(operand, from, to, span)
+                self.convert_integer(operand.register(), from, to, span)
             }
             (semantic_types::Type::Bool, &semantic_types::Type::Integer(to)) => {
-                self.convert_integer(operand, semantic_types::Integer::BOOL, to, span)
+                self.convert_integer(operand.register(), semantic_types::Integer::BOOL, to, span)
             }
             _ => {
                 let cast = match self.types.conversion(from, to) {
                     semantic_types::Conversion::Implicit(cast)
                     | semantic_types::Conversion::NeedsCast(cast) => cast,
                     // `p as *u8` used as a `rawptr` is `p` converted to it.
-                    semantic_types::Conversion::Same => return Some(Value::Register(operand)),
+                    semantic_types::Conversion::Same | semantic_types::Conversion::Retype => {
+                        return Some(operand);
+                    }
                     _ => unreachable!("check converts only a pair that converts"),
                 };
                 let class = |ty| self.class(ty).expect("a converted value is a register");
-                self.convert(cast, class(from), class(to), operand, span)
+                self.convert(cast, class(from), class(to), operand.register(), span)
             }
         };
         Some(Value::Register(converted))
@@ -956,6 +959,11 @@ impl<'t> Lowering<'t> {
             let ty = expr.ty;
             match &expr.kind {
                 _ if ty == semantic_types::TypeId::INVALID => None,
+                // A conversion with an aggregate result can only change its
+                // type. Build the value directly in the caller's destination.
+                thir::ExprKind::Convert(value) if self.class(ty).is_none() => {
+                    self.lower_into(*value, place)
+                }
                 thir::ExprKind::RecordLiteral(fields) => {
                     self.lower_struct_literal(*fields, ty, place)
                 }
@@ -1035,11 +1043,13 @@ impl<'t> Lowering<'t> {
         let origins = self.types.origins(signature);
         let mut passed = Vec::with_capacity(arguments.len());
         let mut parameters = Vec::with_capacity(arguments.len());
-        let c_symbol = match callee {
+        let (takes_self, c_symbol) = match callee {
             model::Callee::Function(function) => {
-                model::program::c_symbol(self.modules, function.definition)
+                let entry = model::program::entry(self.modules, function.definition).function();
+                let symbol = entry.c_symbol();
+                (entry.takes_self && symbol.is_none(), symbol)
             }
-            model::Callee::Method(_) => None,
+            model::Callee::Method(_) => (false, None),
         };
         let result = self.result_passing(ty);
         let result_place = match result {
@@ -1093,7 +1103,7 @@ impl<'t> Lowering<'t> {
             if argument_type == semantic_types::TypeId::INVALID {
                 return None;
             }
-            let passing = self.passing(argument_type);
+            let passing = self.passing(argument_type, takes_self && parameters.is_empty());
             parameters.push(passing);
             match passing {
                 mir::Passing::Register { .. } => passed.push(self.lower_expr(argument)?.register()),

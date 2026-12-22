@@ -20,6 +20,7 @@ impl Types {
         let Type::Named {
             definition,
             arguments,
+            ..
         } = entry.ty
         else {
             unreachable!("only a declared name becomes a struct");
@@ -29,7 +30,7 @@ impl Types {
             arguments,
         };
         let parts = fields.iter().copied().map(Some).collect();
-        self.define_declared(named, parts, record);
+        self.define_declared(named, parts, Some(record));
     }
 
     /// What a name after `.` can mean on the type `id`: its fields, for a

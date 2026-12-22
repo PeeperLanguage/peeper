@@ -519,7 +519,7 @@ impl Checker<'_, '_> {
             semantic_types::Type::Reference { target, .. }
                 if self.tables.types.holds_loans(target).is_some() =>
             {
-                let what = self.loan_holder_text(target);
+                let what = self.loan_holder_text(&self.tables.types[target]);
                 self.not_supported(span, &format!("references to {what} in `extern` functions"))
             }
             semantic_types::Type::Integer(integer)

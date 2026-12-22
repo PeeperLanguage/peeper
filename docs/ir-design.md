@@ -135,11 +135,11 @@ body and a MIR body each list their arenas once with it.
 
 - **Types.** `TypeId(u32)` names an interned type: integers and floats by width
   and sign, `bool`, `char`, strings, references, pointers, optionals, arrays,
-  slices, function types, and nominal types (struct, enum, interface) by their
-  `DefId`. A nominal type's fields or variants are not in the type; they are in
-  its declaration's signature, written once by check. Equal types have equal ids,
-  so comparing types is comparing two numbers. Primitive types have fixed ids and
-  need no lookup.
+  slices and function types. Structs, enums, interfaces and distinct types
+  get their identity from the declaration and any type arguments. An alias
+  keeps its spelling for diagnostics. `Types::identity` follows the alias
+  to its declared type. Indexing `types[id]` gives the operations and
+  `types.representation(id)` gives the layout of the underlying value.
 - **Signatures.** What check learns from a declaration's header: a function's
   parameter and result types, a struct's fields, an enum's variants and payloads,
   an interface's methods. Written once per declaration by check; read by check
@@ -486,6 +486,11 @@ the checker's types.
   argument, a global or an earlier instruction's value, never a slot. Every
   instruction keeps the span of the expression it came from: LLVM's `!dbg`
   line, and where an error points.
+- **Method calls.** A call through an interface table passes the receiver
+  by address. A Peeper method taking `self` uses the caller's private copy,
+  including for scalar receivers. A direct call uses the same convention.
+  Borrowed receivers keep their reference representation. Ordinary value
+  arguments, results and C calls keep their existing conventions.
 - **Terminators.** Each block ends in one: `jump`, `branch` (with the span
   of its condition), `return` for a written `return`, `panic` for a written
   `panic "message"` (no successor and no `dead`: a panic does not

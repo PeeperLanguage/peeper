@@ -36,6 +36,14 @@ fn Box<T>::show(&self) -> i32 {
     return 2;
 }
 
+fn Box<T>::keep<U>(&self, U: type, value: U) -> U {
+    return value;
+}
+
+fn Through<B>(box: B) -> i32 {
+    return box.keep(i32, 42);
+}
+
 fn Box<T>::tag() -> i32 {
     return 9;
 }
@@ -67,4 +75,5 @@ fn main() {
     println(Small::tag());
     let made = Small::new(200);
     println(Small::get(&made).*);
+    println(made.keep(bool, true), Through(made));
 }

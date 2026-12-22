@@ -68,7 +68,7 @@ pub(crate) fn declaration_hover(
             let signature = written(crate::head(tree, declaration).end);
             (format!("{signature} {{ {HIDDEN} }}"), None)
         }
-        (ast::Decl::Type(declared), _) => {
+        (ast::Decl::Type(declared) | ast::Decl::Distinct(declared), _) => {
             let mut facts = written(span.end).to_string();
             write_functions(tree, declared.name, from_elsewhere, &mut facts);
             (facts, None)

@@ -377,12 +377,17 @@ impl Checker<'_, '_> {
     fn check_open_parts(&mut self, given: DeclarationCopy, span: Span) {
         let parts = self.in_result(Checking::Declaration(given), span, |checker| {
             let tree = &checker.module().ast;
-            let &ast::Decl::Type(written) = checker.declaration(given.definition) else {
-                unreachable!("only a type declaration is given type arguments");
-            };
-            (tree.part_types(written.ty).into_iter())
-                .map(|part| part.map(|part| checker.resolve_value_type(part)))
-                .collect()
+            match *checker.declaration(given.definition) {
+                ast::Decl::Type(written) => (tree.part_types(written.ty).into_iter())
+                    .map(|part| part.map(|part| checker.resolve_value_type(part)))
+                    .collect(),
+                ast::Decl::Distinct(written) => {
+                    let named = checker.declared_name(given.definition);
+                    let target = checker.resolve_distinct_target(named, written.ty);
+                    Box::<[_]>::from([Some(target)])
+                }
+                _ => unreachable!("only a type declaration is given type arguments"),
+            }
         });
         self.tables.finish_open_parts(given, parts);
     }
@@ -529,8 +534,11 @@ impl Checker<'_, '_> {
         let Some(facts) = self.tables.facts.as_mut().and_then(|all| all.get_mut(&by)) else {
             return; // none are recorded
         };
+        if self.tables.types.signature_failed(signature) {
+            return;
+        }
         // The facts of the call's arguments were recorded after its name's.
-        if !self.tables.types.signature_failed(signature) && let Some(fact) = facts.iter_mut().rfind(|fact| {
+        if let Some(fact) = facts.iter_mut().rfind(|fact| {
             fact.span.end == name_end
                 && matches!(fact.kind, FactKind::Name(Symbol::Function(id)) if id == copy.definition)
         }) {

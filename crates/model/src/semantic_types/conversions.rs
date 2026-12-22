@@ -9,7 +9,19 @@ use super::Type;
 use super::TypeId;
 use super::Types;
 
+impl Conversion {
+    pub fn requires_cast(self) -> bool {
+        matches!(self, Self::NeedsCast(_) | Self::Retype)
+    }
+}
+
 impl Types {
+    /// Types that can supply an interface method table.
+    pub fn can_implement(&self, ty: TypeId) -> bool {
+        let identity = self.identity(ty);
+        matches!(identity, Type::Struct { .. }) || identity.underlying().is_some()
+    }
+
     /// How a value of the type `from` becomes a value of the type `to`. A
     /// pair not named here never converts. A pair that holds a type each
     /// copy decides is `Undecided` when copies differ: one makes the two
@@ -25,6 +37,27 @@ impl Types {
         if self.could_be_same(from, to) {
             return Conversion::Undecided;
         }
+        // A change of distinct type is always explicit, including a
+        // widening. An optional or interface can hold the value itself.
+        let source = self.identity(from);
+        let target = self.identity(to);
+        if source.underlying().is_some() || target.underlying().is_some() {
+            let a = source.underlying().unwrap_or(from);
+            let b = target.underlying().unwrap_or(to);
+            if !matches!(target, Type::Optional { .. } | Type::Interface { .. }) {
+                return match self.conversion(a, b) {
+                    Conversion::Same => Conversion::Retype,
+                    Conversion::Implicit(cast) | Conversion::NeedsCast(cast) => {
+                        Conversion::NeedsCast(cast)
+                    }
+                    Conversion::Undecided => Conversion::Undecided,
+                    _ => Conversion::Refused,
+                };
+            }
+            if self.same(a, b) {
+                return Conversion::Retype;
+            }
+        }
         // `conversion` when the parts `a` and `b` are the same; `Undecided`
         // when they are only in some copy.
         let when_same = |a: TypeId, b: TypeId, conversion: Conversion| {
@@ -39,7 +72,7 @@ impl Types {
         // A struct given an open type has no copy to hold its members, and a
         // type each copy decides may be a struct: in some copy, each has them.
         let to_interface = |ty: TypeId| {
-            if self.members(ty).is_some() {
+            if self.can_implement(ty) {
                 Conversion::ToInterface
             } else if self[ty].is_decided_per_copy()
                 || (self.is_open(ty) && matches!(self[ty], Type::Named { .. }))
@@ -132,7 +165,9 @@ impl Types {
                 Conversion::NeedsCast(mir::Cast::PointerCast)
             }
             (_, &Type::Optional { value }) => match self.conversion(from, value) {
-                Conversion::Refused | Conversion::NeedsCast(_) => Conversion::Refused,
+                Conversion::Refused | Conversion::Retype | Conversion::NeedsCast(_) => {
+                    Conversion::Refused
+                }
                 Conversion::Undecided => Conversion::Undecided,
                 Conversion::Same
                 | Conversion::Implicit(_)

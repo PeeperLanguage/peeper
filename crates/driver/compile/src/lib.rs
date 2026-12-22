@@ -498,7 +498,10 @@ fn compile_declaration<'p>(
             }
         }
         ast::Decl::Function(_) => session.hand_on(tables, function, thir, use_output),
-        ast::Decl::Const { .. } | ast::Decl::Type(_) | ast::Decl::Alias(_) => {
+        ast::Decl::Const { .. }
+        | ast::Decl::Type(_)
+        | ast::Decl::Distinct(_)
+        | ast::Decl::Alias(_) => {
             Checker::new(modules, tables, session).check_declaration(definition);
         }
     }

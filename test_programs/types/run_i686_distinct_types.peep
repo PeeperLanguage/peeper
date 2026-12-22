@@ -1,0 +1,14 @@
+//@ run
+//@ target: i686-linux
+
+type Index usize;
+type Name = Index;
+
+iface Counter { fn Next(self) -> Index, }
+fn Index::Next(self) -> Index { return self + Index::(1); }
+
+fn main() {
+    let values: [2]Index = [Name::(8), 9 as Index];
+    let counter: Counter = values[0];
+    println(counter.Next(), values[0].Next() == values[1], size_of(Index), size_of([2]Name), bits_of(Index));
+}

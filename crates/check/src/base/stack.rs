@@ -16,6 +16,7 @@ use crate::Checking;
 use crate::Tables;
 use crate::generics::copies::SignatureCheck;
 
+#[derive(Clone, Copy)]
 pub(crate) struct Frame {
     /// The stable key that owns diagnostics and dependencies.
     pub(crate) result: Checking,
@@ -112,6 +113,7 @@ impl<'p> Checker<'_, 'p> {
             entries::EntryKind::Struct { .. }
             | entries::EntryKind::Interface { .. }
             | entries::EntryKind::Enum { .. }
+            | entries::EntryKind::Distinct
             | entries::EntryKind::Alias => "holds itself",
         };
         let first_text = model::program::declared_path(modules, first);
@@ -133,6 +135,7 @@ impl<'p> Checker<'_, 'p> {
             let asker = asker.source.definition;
             let verb = match kind(asker) {
                 entries::EntryKind::Alias => "is an alias of",
+                entries::EntryKind::Distinct => "is defined from",
                 entries::EntryKind::Constant | entries::EntryKind::Function(_) => "uses",
                 entries::EntryKind::Struct { .. }
                 | entries::EntryKind::Interface { .. }

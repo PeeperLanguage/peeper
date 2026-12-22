@@ -354,10 +354,7 @@ fn interface_references() {
         module: ModuleId::from_index(0),
         index,
     };
-    let shape = types.intern(Type::Named {
-        definition: declaration(0),
-        arguments: ConstArguments::NONE,
-    });
+    let shape = types.named(declaration(0), ConstArguments::NONE);
     let view = types.intern(Type::InterfaceReference {
         mutable: false,
         interface: shape,
@@ -374,17 +371,8 @@ fn interface_references() {
     });
     types.define_interface(shape, [area].into());
     assert!(matches!(types[shape], Type::Interface { .. }));
-    assert_eq!(
-        types.intern(Type::Named {
-            definition: declaration(0),
-            arguments: ConstArguments::NONE,
-        }),
-        shape
-    );
-    let square = types.intern(Type::Named {
-        definition: declaration(1),
-        arguments: ConstArguments::NONE,
-    });
+    assert_eq!(types.named(declaration(0), ConstArguments::NONE), shape);
+    let square = types.named(declaration(1), ConstArguments::NONE);
     let fields = [TypeId::F64];
     let record = layout::record(&types, &fields);
     types.define_struct(square, &fields, record);
@@ -504,10 +492,7 @@ fn type_text() {
         module: ModuleId::from_index(0),
         index,
     };
-    let point = types.intern(Type::Named {
-        definition: declaration(0),
-        arguments: ConstArguments::NONE,
-    });
+    let point = types.named(declaration(0), ConstArguments::NONE);
     let place = types.alias(declaration(1), point);
     let fields = [TypeId::I32, TypeId::I32];
     let record = layout::record(&types, &fields);
@@ -518,10 +503,7 @@ fn type_text() {
     // A generic struct's copy names what it is given.
     let given = [ConstArgument::Type(TypeId::I32), ConstArgument::Type(point)];
     let arguments = types.const_arguments(&given);
-    let copy = types.intern(Type::Named {
-        definition: declaration(0),
-        arguments,
-    });
+    let copy = types.named(declaration(0), arguments);
     let text = |ty| {
         types.text(ty, |naming| match naming {
             Naming::Declaration(definition) => ["Point", "Place"][definition.index as usize],
@@ -648,13 +630,13 @@ fn arrays_hold_each_elements_holders() {
         mutable: true,
         target: TypeId::I32,
     });
-    let pair = types.intern(Type::Named {
-        definition: DefId {
+    let pair = types.named(
+        DefId {
             module: ModuleId::from_index(0),
             index: 0,
         },
-        arguments: ConstArguments::NONE,
-    });
+        ConstArguments::NONE,
+    );
     let fields = [shared, shared];
     let record = layout::record(&types, &fields);
     types.define_struct(pair, &fields, record);
@@ -715,13 +697,13 @@ fn enums_hold_each_cases_holders() {
         target: TypeId::I32,
     });
     let named = |types: &mut Types, index| {
-        types.intern(Type::Named {
-            definition: DefId {
+        types.named(
+            DefId {
                 module: ModuleId::from_index(0),
                 index,
             },
-            arguments: ConstArguments::NONE,
-        })
+            ConstArguments::NONE,
+        )
     };
     let pair = named(&mut types, 0);
     let fields = [TypeId::I64, shared];
@@ -787,10 +769,7 @@ fn a_struct_defined_again_lays_out_again_what_holds_it() {
         module: ModuleId::from_index(0),
         index,
     };
-    let point = types.intern(Type::Named {
-        definition: definition(0),
-        arguments: ConstArguments::NONE,
-    });
+    let point = types.named(definition(0), ConstArguments::NONE);
     let point_fields = [TypeId::I32];
     let record = layout::record(&types, &point_fields);
     types.define_struct(point, &point_fields, record);

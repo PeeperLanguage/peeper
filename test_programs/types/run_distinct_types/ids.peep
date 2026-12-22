@@ -1,0 +1,16 @@
+type UserId u64;
+//   ^ hover
+type Account = UserId;
+type OrderId u64;
+
+fn UserId::Number(&self) -> u64 { return self.* as u64; }
+
+fn UserId::Consume(self) -> u64 { return self as u64; }
+
+fn UserId::Next(self) -> UserId {
+    return self + UserId::(1);
+}
+
+fn OrderId::Next(self) -> OrderId {
+    return self + OrderId::(2);
+}

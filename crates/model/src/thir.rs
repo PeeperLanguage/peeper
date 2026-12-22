@@ -79,7 +79,7 @@ pub enum Symbol {
     /// A `const` declared at module scope. One declared in a body is
     /// `Local::Constant`.
     Constant(DefId),
-    /// a struct, enum, interface or type alias
+    /// A type declaration or alias.
     Type(DefId),
     /// A name declared in a body.
     Local(Local),
@@ -102,6 +102,7 @@ impl Symbol {
             EntryKind::Struct { .. }
             | EntryKind::Interface { .. }
             | EntryKind::Enum { .. }
+            | EntryKind::Distinct
             | EntryKind::Alias => Symbol::Type(definition),
         }
     }
@@ -211,9 +212,8 @@ pub enum ExprKind {
         signature: TypeId, // the callee's type; a method's as the interface declares it
         arguments: List<Expr>,
     },
-    /// The number, `bool` or raw pointer converted to the type `ty`, without
-    /// `as` or with it, or a value of type `never`, which fits any
-    /// (`Types::conversion`).
+    /// A value converted to `ty`. A change of type alone still takes the
+    /// value out of its place (`Types::conversion`).
     Convert(Id<Expr>),
     /// A value of the struct or tuple type `ty`, each field (a tuple's part)
     /// set once, in the order written, which is the order the values are

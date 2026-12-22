@@ -4416,6 +4416,19 @@ fn a_reused_function_run_by_an_edited_module_reports_once() {
     }
 }
 
+/// A tuple's size follows a part whose type changes kind.
+#[test]
+fn a_tuple_size_follows_a_kind_change() {
+    let text = |declared: &str| {
+        format!(
+            "{declared}\nconst N = size_of((I, i32));\nconst D = 1u64 / (N - 24);\nfn main() {{}}"
+        )
+    };
+    let interface = text("iface I { fn f(&self), }");
+    assert_edits_match_fresh(&text("type I i32;"), &interface);
+    assert_edits_match_fresh(&text("struct I { x: i32, }"), &interface);
+}
+
 /// An edit of `S` from `i32` to `i64` and back lays out again each type
 /// made from it, however the declarations are ordered, and with a compile
 /// in between where `S` is broken: what the compile after the edit reports
@@ -4447,6 +4460,9 @@ fn an_edit_of_a_type_checks_again_what_is_laid_out_from_it() {
             "Opt<S>",
             16,
         ),
+        ("type S W;", "(S, u8)", 16),
+        ("type S [2]A;\nstruct A { x: W }", "(S, u8)", 24),
+        ("type S W;\ntype Cell<T> [2]T;", "(Cell<S>, u8)", 24),
         ("struct S { x: W }", "(S, u8)", 16),
         ("struct S { x: W }", "?S", 16),
         ("struct S { x: W }", "[2](S, u8)", 32),
@@ -4771,6 +4787,65 @@ fn swapping_type_arguments_rechecks_an_imported_call() {
 }
 
 #[test]
+fn a_raw_pointer_reports_the_current_kind_of_its_target() {
+    let number = ("app:main", "type Ptr *N; type N i32; fn main() {}");
+    let interface = (
+        "app:main",
+        "type Ptr *N; iface N { fn F(&self), } fn main() {}",
+    );
+    let errors = messages_kept_as_fresh(&[&[number], &[interface], &[number]]);
+    assert!(errors[0].is_empty());
+    assert_eq!(
+        errors[1],
+        ["raw pointers to owned interfaces are not supported"]
+    );
+    assert!(errors[2].is_empty());
+}
+
+#[test]
+fn a_type_argument_can_point_back_to_its_owner() {
+    let with = |target: &str| {
+        format!(
+            "struct Node<T> {{ next: *T }} type List Node<Tail>; type Tail {target}; iface I {{ fn F(&self), }} fn main() {{}}"
+        )
+    };
+    let list = with("List");
+    let bad = with("I");
+    let good = ("app:main", list.as_str());
+    let owned = ("app:main", bad.as_str());
+    let errors = messages_kept_as_fresh(&[&[good], &[owned], &[good]]);
+    assert!(errors[0].is_empty(), "{:?}", errors[0]);
+    assert_eq!(
+        errors[1],
+        ["owned interfaces as type arguments are not supported"]
+    );
+    assert!(errors[2].is_empty());
+}
+
+#[test]
+fn a_distinct_type_edit_rechecks_its_importers() {
+    let alias = ("app:lib", "type Id = u8;");
+    let byte = ("app:lib", "type Id u8;");
+    let signed = ("app:lib", "type Id i8;");
+    let main = (
+        "app:main",
+        "import \"app:lib\"; fn Take(id: lib::Id) {} fn main() { Take(200); }",
+    );
+    let results = messages_kept_as_fresh(&[
+        &[alias, main],
+        &[byte, main],
+        &[signed, main],
+        &[byte, main],
+        &[alias, main],
+    ]);
+    assert!(results[0].is_empty());
+    assert_eq!(results[1], ["mismatched types: expected `Id`, found `u8`"]);
+    assert_eq!(results[2], ["literal `200` does not fit `i8`"]);
+    assert_eq!(results[3], results[1]);
+    assert!(results[4].is_empty());
+}
+
+#[test]
 fn an_imported_alias_edit_splits_and_rejoins_a_shared_copy() {
     let lib = ("app:lib", "type Meters = i32;");
     let changed = ("app:lib", "type Meters = u32;");
@@ -4989,21 +5064,6 @@ fn a_constant_reads_what_its_function_reads() {
         )
     };
     assert_edits_match_fresh(&text("1"), &text("0"));
-}
-
-/// A tuple's size follows a part whose type changes kind.
-#[test]
-#[ignore = "known bug: a kept tuple layout survives a kind change"]
-fn a_tuple_size_follows_a_kind_change() {
-    let text = |declared: &str| {
-        format!(
-            "{declared}\nconst N = size_of((I, i32));\nconst D = 1u64 / (N - 24);\nfn main() {{}}"
-        )
-    };
-    assert_edits_match_fresh(
-        &text("struct I { x: i32, }"),
-        &text("iface I { fn f(&self), }"),
-    );
 }
 
 #[test]

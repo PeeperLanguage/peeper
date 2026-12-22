@@ -1,0 +1,77 @@
+[T0043]: raw pointers to owned interfaces are not supported
+  --> src/main.peep:6:12
+  |
+5 | type Read<T> &T;
+6 | type Early *Value; //~ error[T0043]: raw pointers to owned interfaces are not supported
+  |            ^^^^^^
+
+[T0043]: owned interfaces as type arguments are not supported
+  --> src/main.peep:8:17
+  |
+7 | struct Holder<T> { value: T }
+8 | type Bad Holder<Face>; //~ error[T0043]: owned interfaces as type arguments are not supported
+  |                 ^^^^
+
+[T0043]: raw pointers to owned interfaces are not supported
+   --> src/main.peep:11:11
+   |
+10 | iface Value { fn Number(&self) -> i32, }
+11 | type Late *Value; //~ error[T0043]: raw pointers to owned interfaces are not supported
+   |           ^^^^^^
+
+[T0043]: owned interfaces as type arguments are not supported
+   --> src/main.peep:12:21
+   |
+11 | type Late *Value; //~ error[T0043]: raw pointers to owned interfaces are not supported
+12 | type AlsoBad Holder<Face>; //~ error[T0043]: owned interfaces as type arguments are not supported
+   |                     ^^^^
+
+[T0043]: raw pointers to references are not supported
+   --> src/main.peep:17:24
+   |
+16 | fn Follow(a: Before, b: After, c: *Read<i32>) {
+17 |     unsafe let first = a.*; //~ error[T0043]: raw pointers to references are not supported
+   |                        ^
+
+[T0043]: raw pointers to references are not supported
+   --> src/main.peep:18:25
+   |
+17 |     unsafe let first = a.*; //~ error[T0043]: raw pointers to references are not supported
+18 |     unsafe let second = b.*; //~ error[T0043]: raw pointers to references are not supported
+   |                         ^
+
+[T0043]: raw pointers to references are not supported
+   --> src/main.peep:19:24
+   |
+18 |     unsafe let second = b.*; //~ error[T0043]: raw pointers to references are not supported
+19 |     unsafe let third = c.*; //~ error[T0043]: raw pointers to references are not supported
+   |                        ^
+
+[T0036]: returns a reference into `x`, which is gone once the function returns
+   --> src/main.peep:26:5
+   |
+25 |     let x = 8;
+26 |     return View::(&x); //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
+   |     ^^^^^^^^^^^^^^^^^
+
+[T0004]: cannot take address of a temporary value
+   --> src/main.peep:31:15
+   |
+30 |     let mut n = 1;
+31 |     let ptr = @Id::(n); //~ error[T0004]: cannot take address of a temporary value
+   |               ^^^^^^^^
+
+[T0034]: `row` is used after it was moved
+   --> src/main.peep:38:13
+   |
+35 |     let row = Row::{ n = 1 };
+36 |     let player = Player::(row);
+   |                           --- `row` is moved here
+37 |     println(Borrow(&player.n).*);
+38 |     println(row.n); //~ error[T0034]: `row` is used after it was moved
+   |             ^^^^^ `row` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `row` again before this use, or stop moving it
+
+Compilation failed with 10 error(s)

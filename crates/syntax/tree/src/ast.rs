@@ -249,6 +249,8 @@ pub enum Decl {
     /// `iface Name<T> { methods }`; its type (`Type::Struct`,
     /// `Type::Interface`, `Type::Enum`) says which
     Type(TypeDecl),
+    /// `type Name<T> Type;`, with its own identity and methods
+    Distinct(TypeDecl),
     /// `type Name<T> = Type;`
     Alias(TypeDecl),
 }
@@ -259,7 +261,9 @@ impl Decl {
         match *self {
             Decl::Function(function) => function.name,
             Decl::Const { name, .. } => name,
-            Decl::Type(declaration) | Decl::Alias(declaration) => declaration.name,
+            Decl::Type(declaration) | Decl::Distinct(declaration) | Decl::Alias(declaration) => {
+                declaration.name
+            }
         }
     }
 
@@ -268,7 +272,9 @@ impl Decl {
         match *self {
             Decl::Function(function) => function.metadata,
             Decl::Const { metadata, .. } => metadata,
-            Decl::Type(declaration) | Decl::Alias(declaration) => declaration.metadata,
+            Decl::Type(declaration) | Decl::Distinct(declaration) | Decl::Alias(declaration) => {
+                declaration.metadata
+            }
         }
     }
 }
@@ -615,7 +621,7 @@ pub enum Expr {
     /// `Path::{ ... }`: the struct literal `literal` given the type `path`
     /// names, or the payload of the enum case it names
     TypedLiteral { path: Id<Type>, literal: Id<Expr> },
-    /// `Path::(value)`: `value` given to what `path` names, an enum case
+    /// `Path::(value)` constructs a distinct type or an enum case.
     PathValue { path: Id<Type>, value: Id<Expr> },
     /// an expression that could not be parsed
     Invalid,

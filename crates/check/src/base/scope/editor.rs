@@ -74,44 +74,44 @@ impl<'p> Checker<'_, 'p> {
         ty: TypeId,
         module: ModuleId,
     ) -> Vec<(Cow<'p, str>, Option<editor_facts::FactKind>)> {
-        let viewed = self.tables.types[ty].pointee().unwrap_or(ty);
-        if self.tables.types[viewed].elements().is_some()
-            || self.tables.types[viewed].is_slice_shaped()
-        {
-            return vec![(Cow::Borrowed("len"), None)];
-        }
-        if let semantic_types::Type::Tuple { parts } = &self.tables.types[viewed] {
-            let part = |place: usize| {
-                let name = Cow::Owned(place.to_string());
+        let types = &self.tables.types;
+        let modules = self.modules;
+        let viewed = types[ty].pointee().unwrap_or(ty);
+        let mut names = Vec::new();
+        if types[viewed].elements().is_some() || types[viewed].is_slice_shaped() {
+            names.push((Cow::Borrowed("len"), None));
+        } else if let semantic_types::Type::Tuple { parts } = &types[viewed] {
+            names.extend((0..parts.len()).map(|place| {
                 let part = editor_facts::FactKind::Part {
                     tuple: viewed,
                     place: place as u32,
                 };
-                (name, Some(part))
+                (Cow::Owned(place.to_string()), Some(part))
+            }));
+        } else if let Some(owner) = types[viewed].definition() {
+            let member = |(place, name)| {
+                let fact = editor_facts::FactKind::Member { owner, place };
+                (Cow::Borrowed(name), Some(fact))
             };
-            return (0..parts.len()).map(part).collect();
-        }
-        let Some(owner) = self.tables.types[viewed].definition() else {
-            return Vec::new();
-        };
-        let modules = self.modules;
-        // Its members, in order.
-        let members: Vec<&'p str> = match model::program::entry(modules, owner).kind {
-            entries::EntryKind::Struct { .. } => {
-                model::program::field_names(modules, owner).collect()
+            match model::program::entry(modules, owner).kind {
+                entries::EntryKind::Struct { .. } => {
+                    names.extend(
+                        (0..)
+                            .zip(model::program::field_names(modules, owner))
+                            .map(member),
+                    );
+                }
+                entries::EntryKind::Interface { .. } => {
+                    let methods = model::program::method_names(modules, owner)
+                        .into_iter()
+                        .flatten();
+                    names.extend((0..).zip(methods).map(member));
+                }
+                _ => {}
             }
-            entries::EntryKind::Interface { .. } => (model::program::method_names(modules, owner)
-                .into_iter()
-                .flatten())
-            .collect(),
-            _ => Vec::new(),
-        };
-        let member = |(place, name)| {
-            let fact = editor_facts::FactKind::Member { owner, place };
-            (Cow::Borrowed(name), Some(fact))
-        };
-        let mut names: Vec<_> = (0..).zip(members).map(member).collect();
-        if let Some(declared_in) = self.functions_of(viewed) {
+        }
+        let receiver = types.identity(ty).pointee().unwrap_or(ty);
+        if let Some(declared_in) = self.functions_of(receiver) {
             let elsewhere = declared_in.module != module;
             let functions = self.names_in(declared_in.module, Owner::Type(declared_in));
             names.extend(

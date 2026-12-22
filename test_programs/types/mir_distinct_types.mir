@@ -1,0 +1,71 @@
+fn Raw:
+  bb0:
+    store i64 id.0, arg0
+    %1 = load i64 id.0
+    dead id.0
+    return %1
+  bb1:
+    dead id.0
+    fall off at `}`
+fn Make:
+  bb0:
+    store i64 n.0, arg0
+    %1 = load i64 n.0
+    dead n.0
+    return %1
+  bb1:
+    dead n.0
+    fall off at `}`
+fn Build:
+  bb0:
+    store i32 x.0, arg0
+    %1 = load i32 x.0
+    %2 = load i32 x.0
+    store i32 result[+0], %1
+    store i32 result[+4], %2
+    dead x.0
+    return
+  bb1:
+    dead x.0
+    fall off at `}`
+fn main:
+  bb0:
+    call Build(7) into 8 pair.0
+    %1 = call Make(1)
+    %2 = call Keep<UserId>(%1)
+    store i64 id.1, %2
+    %4 = call Keep<UserId>(2)
+    %5 = call Keep<Other>(3)
+    %6 = load i64 id.1
+    %7 = call Raw(%6)
+    %8 = call Keep<u64>(%7)
+    dead id.1
+    dead pair.0
+    fall off at `}`
+fn Keep<u64>:
+  bb0:
+    store i64 value.0, arg0
+    %1 = load i64 value.0
+    dead value.0
+    return %1
+  bb1:
+    dead value.0
+    fall off at `}`
+fn Keep<Other>:
+  bb0:
+    store i64 value.0, arg0
+    %1 = load i64 value.0
+    dead value.0
+    return %1
+  bb1:
+    dead value.0
+    fall off at `}`
+fn Keep<UserId>:
+  bb0:
+    store i64 value.0, arg0
+    %1 = load i64 value.0
+    dead value.0
+    return %1
+  bb1:
+    dead value.0
+    fall off at `}`

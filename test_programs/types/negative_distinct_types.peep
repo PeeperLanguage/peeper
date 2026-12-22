@@ -1,0 +1,43 @@
+type UserId u64;
+type Other u64;
+type Key = UserId;
+type Owner Key;
+type Count u8;
+type Data [2]u64;
+type Recursive Recursive; //~ error[T0013]: `Recursive` holds itself
+struct Row { id: Key }
+type Player Row;
+fn Row::Read(&self) -> Key { return self.id; }
+
+fn UserId::Next(self) -> UserId { return self + Key::(1); }
+fn Take(id: UserId) {}
+fn Borrow(id: &UserId) {}
+fn Both<T>(a: T, b: T) {}
+
+fn main() {
+    let good = UserId::(42);
+    let other = Other::(42);
+    Take(good.Next());
+    Owner::(good);
+    Owner::(other); //~ error[T0001]: mismatched types: expected `Key (aka UserId)`, found `Other`
+    Take(Key::(1));
+    Take(42); //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+    Take(42u64); //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+    Take(other); //~ error[T0001]: mismatched types: expected `UserId`, found `Other`
+    let raw: u64 = good; //~ error[T0001]: mismatched types: expected `u64`, found `UserId`
+    let widened: u64 = Count::(1); //~ error[T0001]: mismatched types: expected `u64`, found `Count`
+    let wrong = good + other; //~ error[T0001]: mismatched types: expected `UserId`, found `Other`
+    let more = good + 1; //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+    let mixed = good == 42u64; //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+    Count::(256); //~ error[L0003]: literal `256` does not fit `u8`
+    let values: [2]UserId = [good, other]; //~ error[T0001]: mismatched types: expected `UserId`, found `Other`
+    let raw_id = 1u64;
+    Borrow(&raw_id); //~ error[T0001]: mismatched types: expected `&UserId`, found `&u64`
+    Both(good, other); //~ error[T0001]: mismatched types: expected `UserId`, found `Other`
+    other.Next(); //~ error[T0002]: unknown name `Next` in type `Other`
+    let data: Data = [1, 2]; //~ error[T0001]: mismatched types: expected `Data`, found `[2]u64`
+    let ptr = &raw_id as &UserId; //~ error[T0014]: `&u64` cannot be converted to `&UserId`
+    let opt: ?UserId = other; //~ error[T0001]: mismatched types: expected `?UserId`, found `Other`
+    let player = Player::{ id = good };
+    player.Read(); //~ error[T0002]: unknown name `Read` in type `Player`
+}

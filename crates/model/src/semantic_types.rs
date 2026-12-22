@@ -105,22 +105,18 @@ pub enum Type {
     },
     /// A type alias: the declaration that names it, and the type it names,
     /// never another alias (an alias of an alias names that alias's type).
-    /// Indexing `Types` looks through it to the type itself (`Types::real`);
-    /// only a message names the alias.
+    /// Equality uses the target. Diagnostics can still name the alias.
     Alias {
         definition: DefId,
         real: TypeId,
     },
-    /// The name of a type declaration, such as a struct, before what it
-    /// declares is checked: naming a type checks nothing. No value has it: a
-    /// value's type is the declaration's own (`Type::Struct`), which takes
-    /// over this id (`define_struct`); only a raw pointer's target can stay
-    /// this, when its declaration has an error. `arguments`: the types a
-    /// generic struct is given, `Box<i32>`, which make its own copy;
-    /// `ConstArguments::NONE` for any other.
+    /// A declaration keeps one id from its first mention. Structs, enums
+    /// and interfaces replace this entry once checked. A distinct type
+    /// keeps its name and takes the operations of its underlying type.
     Named {
         definition: DefId,
         arguments: ConstArguments,
+        underlying: Option<TypeId>,
     },
     /// The type a struct declaration makes, or a copy of a generic one for
     /// its `arguments` (`Type::Named`). Its fields' types, in order, are its
@@ -208,6 +204,14 @@ pub enum Type {
 }
 
 impl Type {
+    /// The value type a distinct declaration is built from.
+    pub fn underlying(&self) -> Option<TypeId> {
+        match *self {
+            Type::Named { underlying, .. } => underlying,
+            _ => None,
+        }
+    }
+
     /// The type a `.*` of this type reads: a reference's target, an
     /// interface reference's interface, or a typed raw pointer's target.
     pub fn pointee(&self) -> Option<TypeId> {
@@ -232,6 +236,15 @@ impl Type {
     /// holds one, such as `[2]T` or `Box<T>`, is still an array or a struct.
     pub fn is_decided_per_copy(&self) -> bool {
         matches!(self, Type::Parameter { .. } | Type::Undecided)
+    }
+
+    /// A loan held directly. An owned interface holds an exclusive loan
+    /// on its payload. Composite values count their parts in `Types::holds_loans`.
+    fn own_loan(&self) -> Option<bool> {
+        match self {
+            Type::Interface { .. } => Some(true),
+            other => other.borrows(),
+        }
     }
 
     /// `Some(mutable)` for a type whose values borrow what they view, a
@@ -299,8 +312,8 @@ impl Type {
         self.is_number() || matches!(self, Type::Bool | Type::RawPointer { .. })
     }
 
-    /// The declaration that names the type, for a type with one: a struct,
-    /// an enum, an interface, or a declared name not checked yet.
+    /// The declaration that gives this type its identity, even before
+    /// the declaration has been checked.
     pub fn definition(&self) -> Option<DefId> {
         match *self {
             Type::Named { definition, .. }
@@ -339,6 +352,8 @@ pub enum Conversion {
     /// Nothing to do: one type, perhaps under an alias, or a `*T` used
     /// as a `rawptr`, the same address.
     Same,
+    /// An explicit change of name with no change of representation.
+    Retype,
     /// Every value of the one type is a value of the other, so it converts
     /// without `as`, by the cast: to a wider integer of the same signedness,
     /// from unsigned to a wider signed integer, and from `f32` to `f64`.
@@ -396,13 +411,11 @@ pub struct Types {
     pub usize: TypeId, // as wide as a pointer of the target
     types: Vec<Entry>,
     ids: FxHashMap<Type, TypeId>,
-    /// The layout each struct or enum made a name again (`undefine`) was
-    /// defined with, until it is defined again: what was made from it holds
-    /// that layout (`define_declared`). A check that fails keeps it here.
+    /// Layouts from before `undefine`. Dependent types still use them until
+    /// `define_declared` can compare against a new successful check.
     undefined_layouts: FxHashMap<TypeId, layout::Representation>,
-    /// The type of each part of each defined struct or enum, by its
-    /// declaration and arguments: a struct's fields, an enum's cases'
-    /// payloads, `None` for a case without one (`part_types`). Written when
+    /// The immediate target of a distinct type, a struct's fields or
+    /// an enum's payloads (`None` for a case without one). Written when
     /// it is defined; one made a name again (`undefine`) keeps its parts
     /// until it is defined again, as its layout is kept, to tell whether
     /// they changed (`define_declared`).
@@ -464,7 +477,7 @@ impl Types {
 
     /// The argument for a bare type parameter of this declaration.
     pub fn bound_type(&self, copy: DeclarationCopy, slot: TypeId) -> Option<TypeId> {
-        let Type::Parameter { definition, place } = self[slot] else {
+        let Type::Parameter { definition, place } = *self.identity(slot) else {
             return None;
         };
         if definition != copy.definition {
@@ -541,6 +554,61 @@ impl Types {
         }
     }
 
+    /// Look up a declaration by its name and arguments. Its definition
+    /// can change between compiles without changing this key.
+    pub fn named(&mut self, definition: DefId, arguments: ConstArguments) -> TypeId {
+        self.intern(Type::Named {
+            definition,
+            arguments,
+            underlying: None,
+        })
+    }
+
+    /// The name used for equality, inference and method ownership.
+    pub fn identity(&self, id: TypeId) -> &Type {
+        self.written(self.real(id))
+    }
+
+    /// Aliases bind to an identity. Distinct types bind to a flattened
+    /// base, so at most one of each precedes the actual value.
+    #[inline]
+    fn value_entry(&self, id: TypeId) -> &Entry {
+        let mut entry = &self.types[id.0 as usize];
+        while let Type::Alias { real, .. }
+        | Type::Named {
+            underlying: Some(real),
+            ..
+        } = entry.ty
+        {
+            entry = &self.types[real.0 as usize];
+        }
+        entry
+    }
+
+    /// The type accepted by `Name::(value)`. A second distinct name
+    /// wraps the first name, even if both ultimately hold an integer.
+    pub fn distinct_target(&self, id: TypeId) -> Option<TypeId> {
+        let ty = self.identity(id);
+        ty.underlying()?;
+        let [Some(target)] = self.declared_part_types(ty) else {
+            unreachable!("a distinct declaration has one target")
+        };
+        Some(*target)
+    }
+
+    /// Keep the immediate dependency for incremental checks. Flatten the
+    /// representation so looking up a value never walks a chain of names.
+    pub fn define_distinct(&mut self, named: TypeId, target: TypeId) {
+        let real = self.real(target);
+        let base = self.written(real).underlying().unwrap_or(real);
+        let entry = &mut self.types[named.0 as usize];
+        let Type::Named { underlying, .. } = &mut entry.ty else {
+            unreachable!("only a type name can be defined")
+        };
+        *underlying = Some(base);
+        self.define_declared(named, Box::new([Some(target)]), None);
+    }
+
     /// The id of `ty`, made the first time `ty` is seen. A type's parts are
     /// never aliases: only a whole type names one, for messages, so a type
     /// is one id however its parts were written, and an alias of an alias is
@@ -574,42 +642,18 @@ impl Types {
         id
     }
 
-    /// Makes the declared struct, enum or interface `named`, defined by an
-    /// earlier compile whose table this one keeps, a declared name again, so
-    /// its check defines it afresh (`define_struct`, `define_enum` and
-    /// `define_interface` take a declared name). A struct or enum that fails
-    /// keeps its layout and parts of before only to tell, once defined
-    /// again, whether they changed (`define_declared`).
+    /// Keep the previous layout until the declaration succeeds again.
+    /// The same id can change kind, including to or from an interface.
     pub fn undefine(&mut self, named: TypeId) {
         let entry = &mut self.types[named.0 as usize];
-        if let Some(representation) = entry.representation.take()
-            && matches!(entry.ty, Type::Struct { .. } | Type::Enum { .. })
-        {
+        if let Some(representation) = entry.representation.take() {
             self.undefined_layouts.insert(named, representation);
         }
-        let slot = &mut entry.ty;
-        match *slot {
-            Type::Struct {
-                definition,
-                arguments,
-            }
-            | Type::Enum {
-                definition,
-                arguments,
-            } => {
-                *slot = Type::Named {
-                    definition,
-                    arguments,
-                }
-            }
-            Type::Interface { definition, .. } => {
-                *slot = Type::Named {
-                    definition,
-                    arguments: ConstArguments::NONE,
-                }
-            }
-            _ => {}
-        }
+        entry.ty = Type::Named {
+            definition: entry.ty.definition().expect("a declared type has a name"),
+            arguments: entry.ty.arguments(),
+            underlying: None,
+        };
     }
 
     /// The types a value of `id` holds or names, one level down: its parts,
@@ -649,11 +693,16 @@ impl Types {
         }
     }
 
-    /// The parts of the defined struct or enum `ty`, as `part` gives them,
-    /// kept with its declaration; nothing for another type.
+    /// Parts kept with a declaration. A distinct type names one target,
+    /// a struct names its fields and an enum names its payloads.
     pub fn declared_part_types(&self, ty: &Type) -> &[Option<TypeId>] {
         match *ty {
-            Type::Struct {
+            Type::Named {
+                definition,
+                arguments,
+                underlying: Some(_),
+            }
+            | Type::Struct {
                 definition,
                 arguments,
             }
@@ -670,13 +719,12 @@ impl Types {
         }
     }
 
-    /// How a value of the type `id` is laid out (`layout::represent`),
-    /// aliases looked through.
+    /// Aliases and distinct types share the underlying layout.
     pub fn representation(&self, id: TypeId) -> Option<&layout::Representation> {
-        self.types[self.real(id).0 as usize].representation.as_ref()
+        self.value_entry(id).representation.as_ref()
     }
 
-    /// Gives the declared struct or enum `named` the part types `parts` and
+    /// Gives the declared type `named` the part types `parts` and
     /// the layout `representation`. One defined before with other parts or another
     /// layout, by an earlier compile whose table this one keeps, lays out
     /// again each type made from it, however deep:
@@ -689,7 +737,7 @@ impl Types {
         &mut self,
         named: TypeId,
         parts: Box<[Option<TypeId>]>,
-        representation: layout::Representation,
+        representation: Option<layout::Representation>,
     ) {
         let ty = &self.types[named.0 as usize].ty;
         let copy = DeclarationCopy {
@@ -698,10 +746,14 @@ impl Types {
         };
         let before = self.undefined_layouts.remove(&named);
         let parts_before = self.declared_parts.insert(copy, parts);
-        let same = before.is_none_or(|before| before == representation)
-            && parts_before.is_none_or(|before| before == self.declared_parts[&copy]);
-        self.types[named.0 as usize].representation = Some(representation);
-        if same {
+        // Only a declaration with a layout of its own can prove it did
+        // not change. A forwarded array layout can keep the same element
+        // id and count while its element grows.
+        let unchanged = before.is_some()
+            && before == representation
+            && parts_before.as_ref() == Some(&self.declared_parts[&copy]);
+        self.types[named.0 as usize].representation = representation;
+        if parts_before.is_none() || unchanged || self.is_open(named) {
             return;
         }
         let mut changed = FxHashSet::from_iter([named]);
@@ -735,7 +787,7 @@ impl Types {
                 origins: b_origins,
                 variadic: b_variadic,
             },
-        ) = (&self[a], &self[b])
+        ) = (self.written(a), self.written(b))
         else {
             return false;
         };
@@ -771,7 +823,7 @@ impl Types {
                 | layout::Representation::TwoWords { .. }
                 | layout::Representation::Nothing,
             )
-            | None => self.own_loan(id),
+            | None => self[id].own_loan(),
         }
     }
 
@@ -796,18 +848,7 @@ impl Types {
                 | layout::Representation::TwoWords { .. }
                 | layout::Representation::Nothing,
             )
-            | None => usize::from(self.own_loan(id).is_some()),
-        }
-    }
-
-    /// The loan a value of the type `id` holds itself, not in a field or an
-    /// element, and whether it is mutable: a reference's, a slice's or an
-    /// interface reference's (`Type::borrows`), or an owned interface's, a
-    /// `&mut` on the value it took.
-    pub fn own_loan(&self, id: TypeId) -> Option<bool> {
-        match &self[id] {
-            Type::Interface { .. } => Some(true),
-            other => other.borrows(),
+            | None => usize::from(self[id].own_loan().is_some()),
         }
     }
 
@@ -928,6 +969,7 @@ impl Types {
             Type::Named {
                 definition: named,
                 arguments: given,
+                ..
             } => {
                 let given: Vec<ConstArgument> = (self.arguments(given).iter())
                     .map(|argument| match argument {
@@ -936,10 +978,7 @@ impl Types {
                     })
                     .collect();
                 let arguments = self.const_arguments(&given);
-                self.intern(Type::Named {
-                    definition: named,
-                    arguments,
-                })
+                self.named(named, arguments)
             }
             Type::Alias { definition, .. } => self.alias(definition, next()),
             Type::Array { length, .. } => {
@@ -1018,7 +1057,7 @@ impl Types {
         let mut part = |pattern: TypeId, actual: TypeId| {
             source::grow_stack(|| self.find_parameters(pattern, actual, definition, found));
         };
-        match (&self[pattern], &self[actual]) {
+        match (self.identity(pattern), self.written(actual)) {
             (
                 &Type::Parameter {
                     definition: of,
@@ -1071,13 +1110,14 @@ impl Types {
     /// against `i32` in one place and `bool` in another still could.
     pub fn could_be_same(&self, a: TypeId, b: TypeId) -> bool {
         let (a, b) = (self.real(a), self.real(b));
-        if a == b || self[a].is_decided_per_copy() || self[b].is_decided_per_copy() {
+        if a == b || self.written(a).is_decided_per_copy() || self.written(b).is_decided_per_copy()
+        {
             return true;
         }
         if !self.is_open(a) && !self.is_open(b) {
             return false;
         }
-        let (a, b) = (&self[a], &self[b]);
+        let (a, b) = (self.written(a), self.written(b));
         // All but the parts and values, and their count, must be the same; a
         // kind left out here is compared by its parts and values alone, which
         // can only miss an error a copy then reports, never make one up.
@@ -1213,7 +1253,7 @@ impl Types {
         name_of: impl Fn(Naming) -> N + Copy,
     ) {
         let id = self.real(id);
-        match &self[id] {
+        match self.written(id) {
             Type::Invalid => out.push_str("{invalid}"),
             Type::Void => out.push_str("void"),
             Type::Never => out.push_str("never"),
@@ -1261,6 +1301,7 @@ impl Types {
             Type::Named {
                 definition,
                 arguments,
+                ..
             }
             | Type::Struct {
                 definition,
@@ -1343,9 +1384,9 @@ impl Types {
 impl Index<TypeId> for Types {
     type Output = Type;
 
-    /// The type itself, aliases looked through (`Types::real`).
+    /// The value's shape. Use `identity` to ask which type owns it.
     fn index(&self, id: TypeId) -> &Type {
-        &self.types[self.real(id).0 as usize].ty
+        &self.value_entry(id).ty
     }
 }
 

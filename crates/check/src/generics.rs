@@ -41,14 +41,14 @@ impl Checker<'_, '_> {
     pub(crate) fn resolve_type_argument(&mut self, argument: Id<ast::Expr>) -> TypeId {
         let resolved = self.expression_type(argument);
         let span = self.module().ast.exprs.span(argument);
-        let resolved = self.type_argument(resolved, span);
-        self.value_type_at(resolved, span)
+        let resolved = self.value_type_at(resolved, span);
+        self.type_argument(resolved, span)
     }
 
     /// `ty`, a type argument written or found at `span`, when a copy can be
     /// made for it; an owned interface is reported.
     pub(crate) fn type_argument(&mut self, ty: TypeId, span: Span) -> TypeId {
-        if self.is_interface(ty) {
+        if self.is_interface(&self.tables.types[ty]) {
             return self.not_supported(span, "owned interfaces as type arguments");
         }
         ty
@@ -59,7 +59,7 @@ impl Checker<'_, '_> {
         if let Some(owner_type) = owner_type
             && !found.is_empty()
         {
-            let arguments = self.tables.types[owner_type].arguments();
+            let arguments = self.tables.types.identity(owner_type).arguments();
             for (found, given) in found.iter_mut().zip(self.tables.types.arguments(arguments)) {
                 if let ConstArgument::Type(ty) = *given {
                     *found = Some(ty);

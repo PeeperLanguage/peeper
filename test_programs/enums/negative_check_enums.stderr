@@ -97,17 +97,17 @@
 60 |     let i = Shape::Empty::{ radius = 1 }; //~ error[T0001]: `Shape::Empty` has no payload: write `Shape::Empty`
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-[T0004]: `Point` is not an enum case
+[T0004]: `Point` is not a distinct type or enum case
    --> src/main.peep:62:13
    |
 61 |     // Only an enum case takes `::( )`, in a value, a test or a pattern.
-62 |     let j = Point::(1); //~ error[T0004]: `Point` is not an enum case
+62 |     let j = Point::(1); //~ error[T0004]: `Point` is not a distinct type or enum case
    |             ^^^^^
 
 [T0004]: `Point` is not an enum case
    --> src/main.peep:63:18
    |
-62 |     let j = Point::(1); //~ error[T0004]: `Point` is not an enum case
+62 |     let j = Point::(1); //~ error[T0004]: `Point` is not a distinct type or enum case
 63 |     let k = d is Point; //~ error[T0004]: `Point` is not an enum case
    |                  ^^^^^
 

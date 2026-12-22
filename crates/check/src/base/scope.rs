@@ -173,8 +173,8 @@ impl<'p> Checker<'_, 'p> {
     /// `module::Type::name`; with the type before a type's function given
     /// type arguments, `Box::<i32>::name` or `module::Box::<i32>::name`, or
     /// an alias such as `IntBox`, whose arguments give the owner's
-    /// parameters first (`copy_called`). The type arguments written after
-    /// the last name come back with it: a type's (`resolve_type`). A path
+    /// parameters first (`copy_called`). The caller resolves the type
+    /// arguments on the last name of the path (`resolve_type`). A path
     /// that names nothing or is not supported is reported. Another module's
     /// name is reachable only if it starts with an upper case letter.
     pub(crate) fn resolve_path(
@@ -322,7 +322,7 @@ impl<'p> Checker<'_, 'p> {
     /// through an alias or a type given arguments, and interfaces find a
     /// type's functions through it.
     pub(crate) fn functions_of(&self, ty: semantic_types::TypeId) -> Option<DefId> {
-        (self.tables.types[ty].definition())
+        (self.tables.types.identity(ty).definition())
             .filter(|&owner| model::program::entry(self.modules, owner).is_type())
     }
 

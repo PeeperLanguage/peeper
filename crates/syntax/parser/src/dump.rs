@@ -195,7 +195,7 @@ impl<'t> Dumper<'t> {
                         nested.extend(value.map(Item::Expr));
                         ("const declaration", None, span, nested)
                     }
-                    Decl::Type(d) | Decl::Alias(d) => {
+                    Decl::Type(d) | Decl::Distinct(d) | Decl::Alias(d) => {
                         let kind = if let Decl::Alias(_) = t.decls[id] {
                             "type alias declaration"
                         } else {

@@ -44,8 +44,7 @@ fn enum_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
     p.add(start, ast::Type::Enum { variants })
 }
 
-/// Reads `::(value)` or `::(a, b, ...)`, a tuple, after `path`; what the
-/// path names, an enum case, the checker finds.
+/// The checker resolves `Path::(value)` to a type or an enum case.
 fn path_value(p: &mut Parser, path: Id<ast::Type>) -> Id<ast::Expr> {
     p.next(); // `::`
     let (value, _) = p.parenthesized(

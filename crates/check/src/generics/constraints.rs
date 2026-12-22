@@ -165,14 +165,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
             ),
             _ => None,
         };
-        if let Some(interface) = bound_type.filter(|&ty| self.checker.is_interface(ty)) {
+        if let Some(interface) =
+            bound_type.filter(|&ty| self.checker.is_interface(&self.checker.tables.types[ty]))
+        {
             if arguments.is_empty() {
                 let ty = self.written_type_argument(subject);
                 // Reported, or each copy knows it.
                 if ty == semantic_types::TypeId::INVALID || self.checker.tables.types.is_open(ty) {
                     return None;
                 }
-                if self.checker.tables.types.members(ty).is_none() {
+                if !self.checker.tables.types.can_implement(ty) {
                     return Some(false);
                 }
                 // `None` after reporting what the type lacks.
@@ -190,51 +192,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .error(diagnostics::INVALID_OPERATION, message, bound_span);
         }
         for argument in inputs {
-            self.resolve_constraint_argument(argument);
+            self.check_in_constant(|builder| builder.unbound_argument(argument));
         }
         None
-    }
-
-    /// Without a usable bound, even `&x` could name a type or a value.
-    fn resolve_constraint_argument(&mut self, mut argument: Id<ast::Expr>) {
-        let tree = &self.checker.module().ast;
-        while let ast::Expr::Parentheses(inner) | ast::Expr::Reference { value: inner, .. } =
-            tree.exprs[argument]
-        {
-            argument = inner;
-        }
-        match tree.exprs[argument] {
-            ast::Expr::Name => {
-                self.resolve(tree.exprs.span(argument));
-            }
-            ast::Expr::Path(path) => {
-                if let Some((_, _, types)) = self.checker.resolve_path(path) {
-                    for ty in tree.children.lists.items(types) {
-                        self.checker.resolve_type(ty);
-                    }
-                }
-            }
-            ast::Expr::Type(ty) => {
-                self.checker.resolve_type(ty);
-            }
-            ast::Expr::Tuple(parts) => {
-                for part in tree.children.lists.items(parts) {
-                    // Tuples written in tuples are a deep recursion.
-                    source::grow_stack(|| self.resolve_constraint_argument(part));
-                }
-            }
-            // A value named `range` can itself be indexed.
-            ast::Expr::Index { value, .. }
-                if let name = tree.file.slice(tree.exprs.span(value))
-                    && name == semantic_types::builtin::RANGE
-                    && !self.innermost.contains_key(name)
-                    && self.checker.resolve_global(name).is_none() =>
-            {
-                self.checker.expression_type(argument);
-            }
-            _ => {
-                self.check_in_constant(|builder| builder.check_expr(argument, None));
-            }
-        }
     }
 }

@@ -39,6 +39,7 @@ use model::semantic_types::Types;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 use source::SourceFile;
+use source::Span;
 
 /// The tables a compile's checks fill: what each declaration's check
 /// found, by module, the one type table of every module, which a compile
@@ -103,9 +104,11 @@ pub trait ConstEvaluator {
     ) -> Result<Option<constant::Value>, interpreter::Failure>;
 }
 
-/// Reads collected while checking one module.
+/// Work collected while checking one module.
 #[derive(Default)]
 struct TableWork {
+    /// Check forward type arguments once their declarations have a kind.
+    forward_arguments: Vec<(Frame, TypeId, Span)>,
     /// Each type whose declarations a result has read (`read_types`), so
     /// each is walked once for it.
     read_types: FxHashSet<(Checking, TypeId)>,

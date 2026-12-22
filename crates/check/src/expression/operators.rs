@@ -137,7 +137,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.checker.report(diagnostic);
             return Expr::INVALID;
         }
-        let result = if op == UnaryOp::LogicalNot {
+        let result = if op == UnaryOp::LogicalNot && ty.is_decided_per_copy() {
             TypeId::BOOL
         } else {
             checked.ty
@@ -330,7 +330,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         |&literal| {
                             takes_type(
                                 &literal::numeric::split(literal),
-                                &checker.tables.types[found],
+                                checker.tables.types.identity(found),
                             )
                         },
                     );

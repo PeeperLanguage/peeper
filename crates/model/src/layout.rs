@@ -98,7 +98,6 @@ pub(crate) fn represent(types: &Types, ty: &Type) -> Option<Representation> {
         Type::Array { element, length } => {
             let (base, inner) = match types.representation(*element) {
                 Some(&Representation::Repeat { base, count }) => (base, count),
-                // A declared name never becomes a repeat.
                 _ => (types.real(*element), Some(1)),
             };
             let count = inner.zip(length.known_length());

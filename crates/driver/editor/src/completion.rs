@@ -354,20 +354,14 @@ impl<'p> Found<'p> {
         let separator = if owner { site.separator? } else { "" };
         let mut text = String::new();
         let mut tab = 0;
-        let mut type_list = |text: &mut String, parameters, positions: &[Option<usize>]| {
-            text.push_str("::<");
-            let names = tree
-                .children
-                .lists
-                .items(parameters)
-                .enumerate()
-                .filter(|(i, _)| !matches!(positions.get(*i), Some(Some(_))))
-                .map(|(_, parameter)| tree.file.slice(tree.children.names.span(parameter)));
-            write_placeholders(text, &mut tab, names);
-            text.push('>');
-        };
+        let lists = &tree.children.lists;
         if owner {
-            type_list(&mut text, signature.owner_parameters, &[]);
+            write_type_arguments(
+                &mut text,
+                &mut tab,
+                tree,
+                lists.items(signature.owner_parameters),
+            );
             for ch in separator.chars() {
                 if matches!(ch, '$' | '}' | '\\') {
                     text.push('\\');
@@ -379,7 +373,10 @@ impl<'p> Found<'p> {
         if callable {
             let definition = definition.expect("a generic function has a declaration");
             let entry = model::program::entry(&self.program.modules, definition).function();
-            type_list(&mut text, signature.type_parameters, &entry.type_positions);
+            let names = entry
+                .angle_parameters()
+                .map(|i| lists.get(signature.type_parameters, i));
+            write_type_arguments(&mut text, &mut tab, tree, names);
         }
         let arguments = tree
             .children
@@ -580,6 +577,18 @@ fn declaration_nodes<T>(arena: &Arena<T>, declared: Span) -> impl Iterator<Item 
     (first..arena.len())
         .map(Id::from_index)
         .take_while(move |&id| arena.span(id).end <= declared.end)
+}
+
+fn write_type_arguments(
+    text: &mut String,
+    tab: &mut usize,
+    tree: &ast::Tree,
+    parameters: impl Iterator<Item = Id<ast::Name>>,
+) {
+    let names = parameters.map(|parameter| tree.file.slice(tree.children.names.span(parameter)));
+    text.push_str("::<");
+    write_placeholders(text, tab, names);
+    text.push('>');
 }
 
 fn write_placeholders<'a>(

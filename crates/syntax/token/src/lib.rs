@@ -504,10 +504,14 @@ tokens! {
         /// let origin = Point::{ x = 0, y = 0 };
         /// ```
         Struct = "struct",
-        /// Gives another name to a type. The two names stand for the same type.
+        /// Declares a distinct type. With `=`, gives an existing type another name.
+        ///
+        /// In `fn F<T>(T: type)`, the caller supplies `T` at that position, as in `F(i32)`.
         ///
         /// ```peeper
-        /// type Meters = i64;
+        /// type UserId u64;
+        /// type Key = UserId;
+        /// const KeyOne: Key = UserId::(1);
         /// ```
         Type = "type",
         /// Marks code the compiler cannot check.

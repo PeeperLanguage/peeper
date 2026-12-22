@@ -46,6 +46,7 @@ pub enum EntryKind {
     Enum {
         cases: Box<[Ident]>,
     },
+    Distinct,
     Alias,
     Constant,
 }
@@ -101,6 +102,19 @@ impl FunctionEntry {
             });
             (kind, ty)
         })
+    }
+
+    /// The link name of an accepted `extern` function.
+    pub fn c_symbol(&self) -> Option<String> {
+        let Runs::C { symbol } = &self.runs else {
+            return None;
+        };
+        Some(
+            symbol
+                .as_deref()
+                .expect("the checker reported a malformed `extern`")
+                .to_owned(),
+        )
     }
 
     /// Whether a call of it is `unsafe` code: it is an `unsafe fn`,
@@ -323,7 +337,10 @@ impl Entry {
     pub fn is_type(&self) -> bool {
         matches!(
             self.kind,
-            EntryKind::Struct { .. } | EntryKind::Interface { .. } | EntryKind::Enum { .. }
+            EntryKind::Struct { .. }
+                | EntryKind::Interface { .. }
+                | EntryKind::Enum { .. }
+                | EntryKind::Distinct
         )
     }
 
@@ -334,7 +351,10 @@ impl Entry {
             EntryKind::Struct { fields } => fields,
             EntryKind::Interface { methods } => methods,
             EntryKind::Enum { cases } => cases,
-            EntryKind::Alias | EntryKind::Constant | EntryKind::Function(_) => &[],
+            EntryKind::Distinct
+            | EntryKind::Alias
+            | EntryKind::Constant
+            | EntryKind::Function(_) => &[],
         }
     }
 
@@ -388,7 +408,7 @@ impl Entry {
             EntryKind::Struct { fields } => text(fields, hasher),
             EntryKind::Interface { methods } => text(methods, hasher),
             EntryKind::Enum { cases } => text(cases, hasher),
-            EntryKind::Alias | EntryKind::Constant => {}
+            EntryKind::Distinct | EntryKind::Alias | EntryKind::Constant => {}
         }
     }
 }

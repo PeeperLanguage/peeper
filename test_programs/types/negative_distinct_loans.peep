@@ -1,0 +1,39 @@
+type Id i32;
+type Before *View;
+type View &i32;
+type After *View;
+type Read<T> &T;
+type Early *Value; //~ error[T0043]: raw pointers to owned interfaces are not supported
+struct Holder<T> { value: T }
+type Bad Holder<Face>; //~ error[T0043]: owned interfaces as type arguments are not supported
+type Face Value;
+iface Value { fn Number(&self) -> i32, }
+type Late *Value; //~ error[T0043]: raw pointers to owned interfaces are not supported
+type AlsoBad Holder<Face>; //~ error[T0043]: owned interfaces as type arguments are not supported
+struct Row { n: i32 }
+type Player Row;
+
+fn Follow(a: Before, b: After, c: *Read<i32>) {
+    unsafe let first = a.*; //~ error[T0043]: raw pointers to references are not supported
+    unsafe let second = b.*; //~ error[T0043]: raw pointers to references are not supported
+    unsafe let third = c.*; //~ error[T0043]: raw pointers to references are not supported
+}
+
+fn Borrow(v: &i32) -> View in v { return View::(v); }
+
+fn Escape() -> View {
+    let x = 8;
+    return View::(&x); //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
+}
+
+fn Temporary() {
+    let mut n = 1;
+    let ptr = @Id::(n); //~ error[T0004]: cannot take address of a temporary value
+}
+
+fn main() {
+    let row = Row::{ n = 1 };
+    let player = Player::(row);
+    println(Borrow(&player.n).*);
+    println(row.n); //~ error[T0034]: `row` is used after it was moved
+}

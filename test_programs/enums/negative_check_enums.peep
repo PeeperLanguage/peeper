@@ -59,7 +59,7 @@ fn main() {
     let h = Shape::Circle::{ radius = 1 }; //~ error[T0001]: `i32` is not a struct
     let i = Shape::Empty::{ radius = 1 }; //~ error[T0001]: `Shape::Empty` has no payload: write `Shape::Empty`
     // Only an enum case takes `::( )`, in a value, a test or a pattern.
-    let j = Point::(1); //~ error[T0004]: `Point` is not an enum case
+    let j = Point::(1); //~ error[T0004]: `Point` is not a distinct type or enum case
     let k = d is Point; //~ error[T0004]: `Point` is not an enum case
     let l = Shape::Circle::<i32>::{ radius = 1 }; //~ error[T0043]: paths with type arguments are not supported
     // One mistake in an arm is one error: no case is then said to be missing.

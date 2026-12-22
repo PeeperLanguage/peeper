@@ -89,6 +89,7 @@ fn payloads_of<'c>(
         semantic_types::Type::Named {
             definition,
             arguments,
+            ..
         } if model::program::entry(checker.modules, definition)
             .cases()
             .is_some() =>
@@ -204,20 +205,7 @@ pub(crate) fn check_case_value(
     variant(case, None)
 }
 
-/// `Enum::Case::(payload)`, written at `span`: the case `path` names, with
-/// `payload`.
-pub(crate) fn check_variant_literal(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    path: Id<ast::Type>,
-    payload: Id<ast::Expr>,
-    span: Span,
-) -> thir::Expr {
-    let case = case_named(builder, path);
-    check_payload(builder, case, payload, span)
-}
-
-/// `Enum::Case::{ fields }`, written at `span`: the case at `place` of the
-/// enum `owner`, named at `written`, with the struct literal `payload`.
+/// The case at `place` of `owner`, with a parenthesized or struct payload.
 pub(crate) fn check_case_payload(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     owner: semantic_types::TypeId,
@@ -226,19 +214,7 @@ pub(crate) fn check_case_payload(
     payload: Id<ast::Expr>,
     span: Span,
 ) -> thir::Expr {
-    let case = case_of(builder.checker, owner, place, written);
-    check_payload(builder, case, payload, span)
-}
-
-/// The value of `case` (`None` when it was reported) with `payload`,
-/// written at `span`.
-fn check_payload(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    case: Option<Case>,
-    payload: Id<ast::Expr>,
-    span: Span,
-) -> thir::Expr {
-    let Some(case) = case else {
+    let Some(case) = case_of(builder.checker, owner, place, written) else {
         builder.add_expr(payload, Some(semantic_types::TypeId::INVALID)); // for its own errors
         return thir::Expr::INVALID;
     };

@@ -283,6 +283,7 @@ pub fn rename<'p>(
             EntryKind::Struct { .. }
             | EntryKind::Interface { .. }
             | EntryKind::Function(_)
+            | EntryKind::Distinct
             | EntryKind::Alias
             | EntryKind::Constant => None,
         },
@@ -348,7 +349,7 @@ pub fn name_classes(
         EntryKind::Struct { .. } => NameClass::Struct,
         EntryKind::Interface { .. } => NameClass::Interface,
         EntryKind::Enum { .. } => NameClass::Enum,
-        EntryKind::Alias => NameClass::Type,
+        EntryKind::Alias | EntryKind::Distinct => NameClass::Type,
     };
     let written = &modules[module.index()].ast.file;
     let is_word = |span: Span| {
@@ -644,7 +645,7 @@ impl<'p> Found<'p> {
                         checker.check_declaration(definition);
                         checker.declaration_facts(&mut body)
                     }
-                    ast::Decl::Type(_) | ast::Decl::Alias(_) => {
+                    ast::Decl::Type(_) | ast::Decl::Distinct(_) | ast::Decl::Alias(_) => {
                         checker.check_declaration(definition);
                         checker.other_facts(module)
                     }
