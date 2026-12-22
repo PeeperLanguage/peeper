@@ -254,7 +254,7 @@ fn a_place_answers_hover_and_definition() {
     let main = "import \"playground:other\";\nimport \"core:memory\";\n\
         fn Positive<T>(const n: T) -> bool {\n    return n > 0;\n}\n\
         fn main() {\n    println(Positive(5), other::Value());\n    let mut x = 1;\n    \
-        memory::Replace(i32, &mut x, 2);\n}\n";
+        memory::Replace(&mut x, 2);\n}\n";
     let other = "fn Value() -> i32 {\n    return 1;\n}\n";
     open(&files(&[("other.peep", other), ("main.peep", main)]));
     let hover = |line, character| {
@@ -284,7 +284,13 @@ fn a_place_answers_hover_and_definition() {
     // declared in the bundled core library.
     assert!(hover(6, 4).is_string());
     assert_eq!(definition(6, 4), Value::Null);
-    assert!(hover(8, 12).is_string());
+    let replace = hover(8, 12);
+    assert!(
+        replace
+            .as_str()
+            .is_some_and(|text| text.contains("fn Replace(place: &mut i32, value: i32) -> i32")),
+        "{replace}"
+    );
     // The libraries are under `LIBRARY_ROOT`, `/`, as in the page's wasm;
     // on Windows that has no drive, so no URI names them.
     if cfg!(unix) {

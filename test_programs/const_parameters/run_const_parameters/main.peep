@@ -89,13 +89,13 @@ fn main() {
 
     // `memory::Replace` puts a value in a place and gives back the old one.
     let mut number: i64 = 5;
-    let old = memory::Replace(i64, &mut number, 9);
+    let old = memory::Replace(&mut number, 9);
     println(old, number);
     let mut pair = points;
-    let first = memory::Replace(Point, &mut pair[0], Point::{ x = 0, y = 0 });
+    let first = memory::Replace(&mut pair[0], Point::{ x = 0, y = 0 });
     println(first.x, pair[0].x, pair[1].x);
     let mut word = "old";
-    let was = memory::Replace(&str, &mut word, "new");
+    let was = memory::Replace(&mut word, "new");
     println(was, word, Referred(&str));
 
     // `memory::New` takes room for one value from an allocator.

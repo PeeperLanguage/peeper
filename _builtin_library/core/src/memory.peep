@@ -33,7 +33,7 @@ fn New(const T: type, allocator: &mut Allocator) -> *T {
 /// Puts `value` in `place` and gives back the value that was there: a way to
 /// take a value out of a place behind a reference, which cannot be moved
 /// from.
-fn Replace(const T: type, place: &mut T, value: T) -> T {
+fn Replace<T>(place: &mut T, value: T) -> T {
     let mut old = value;
     // `old` and `place` trade their bytes.
     let a = @old as rawptr;
