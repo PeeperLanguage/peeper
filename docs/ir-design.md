@@ -564,9 +564,11 @@ Lowering decides what copies (`Type::is_copy`: numbers, `bool`, `&cstr`,
 of that place. So the check never looks at types to tell a copy from a
 move.
 
-Discarding a value still uses it. For an array `a` of two `i32`s, the
-statement `a;` becomes `read 8 a.0`. Flow checks initialization and loans.
-The interpreter checks the memory range without copying the bytes.
+The checker resolves a standalone variable name such as `item;` for
+diagnostics and editor references. It produces no instruction, takes
+no ownership and keeps no loan alive. A binding such as `let y = item;`
+still takes the value.
+
 When destructuring moves a value, THIR records the whole move separately
 from the selected field reads. Ignored fields stay unread.
 

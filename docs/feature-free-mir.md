@@ -189,7 +189,7 @@ LLVM writer reads the table and never sees a language type.
 | --- | --- |
 | `Load(place)` of a register type | `Load { class }` |
 | `Move(place)` of a register type (`&mut T`) | `Load { class }`, then `Moved` |
-| `Load`/`Move(place)` of a memory type | the place itself is the value. Storing it emits `Copy`, discarding it emits `Read`, and a move adds `Moved`. |
+| `Load`/`Move(place)` of a memory type | Storing the value emits `Copy`. A discarded projection still emits `Read`. A move adds `Moved`. A standalone name emits nothing. |
 | `Length(place)` | `Load { Pointer-wide, place + Offset(pointer_bytes) }` |
 | `Store { place, value }` | `Store` or `Copy` |
 | `Borrow { place, mutable }` of a reference | `Borrow { words: REFERENCE_WORDS }`; its value is the address |

@@ -645,7 +645,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         Some(symbol)
     }
 
-    /// The THIR of `statement`, or `None` for a `const` with
+    /// The THIR of `statement`, or `None` for a bare name, a `const` with
     /// no remaining uses, or a statement with an error. A destructuring
     /// `let` adds all but its last binding to the current block's `checked`.
     #[deny(
@@ -706,6 +706,14 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 }
                 ast::Stmt::Expression(value) => {
                     let checked = self.check_may_leave(value, None);
+                    // Resolution records the name for the editor. An identity
+                    // cast can also yield a Variable, but takes its value.
+                    if matches!(checked.kind, ExprKind::Variable(_))
+                        && !checked.is_invalid()
+                        && matches!(tree.exprs[tree.unwrapped(value)], ast::Expr::Name)
+                    {
+                        return None;
+                    }
                     Stmt::Expression(self.body.add(checked, tree.exprs.span(value)))
                 }
                 // `let .{ a, b } = value;`: a `let` for each name, in this

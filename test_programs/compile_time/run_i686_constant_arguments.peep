@@ -6,6 +6,7 @@ struct Pair { first: usize, second: i64 }
 fn Set(pair: &mut Pair) { pair.second = 12; }
 
 fn Take(pair: Pair, unused: usize, known: usize) -> [2]i64 {
+    pair;
     return [pair.second, known as i64];
 }
 

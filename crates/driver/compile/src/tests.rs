@@ -4674,9 +4674,9 @@ fn a_constant_does_not_read_what_runs_after_break() {
         let found = diagnostics(&[prelude, ("app:main", text)]);
         found.into_iter().map(|(_, message, _)| message).collect()
     };
-    let after = constant("for {\n            break;\n            seen;\n        }");
+    let after = constant("for {\n            break;\n            let copy = seen;\n        }");
     assert_eq!(messages(&after), Vec::<String>::new(), "{after}");
-    let before = constant("for {\n            seen;\n            break;\n        }");
+    let before = constant("for {\n            let copy = seen;\n            break;\n        }");
     assert_eq!(
         messages(&before),
         ["the value of a constant must be known at compile time"],

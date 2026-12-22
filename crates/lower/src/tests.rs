@@ -657,16 +657,16 @@ fn main() {
 }
 
 #[test]
-fn discarded_memory_values_are_read_in_place() {
-    let text = lowered(
-        "struct Item { n: i32 }
-fn main(pair: [2]i32, item: Item) { pair; item; }",
+fn standalone_names_leave_no_instructions() {
+    let program = |body: &str| {
+        lowered(&format!(
+            "struct Item {{ n: i32 }}\nfn main(x: i32, pair: [2]i32, item: Item) {{ {body} }}"
+        ))
+    };
+    assert_eq!(
+        program("x; pair; (item); let taken = item; item;"),
+        program("let taken = item;")
     );
-    assert!(
-        text.contains("    read 8 pair.0\n    read 4 item.1\n    moved 4 item.1\n"),
-        "{text}"
-    );
-    assert!(!text.contains("copy"), "{text}");
 }
 
 /// Only a debug build makes debug types: without the compile's table, no

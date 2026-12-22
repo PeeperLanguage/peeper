@@ -2,13 +2,15 @@ struct Item { n: i32 }
 
 fn main() {
     let pair: [2]i32;
-    pair; //~ error[T0039]: `pair` is used before it is set
+    pair;
+    let copy = pair; //~ error[T0039]: `pair` is used before it is set
     pair = [1, 2];
     pair;
 
     let item = Item::{ n = 3 };
-    item; //~ label: `item` is moved here
-    item; //~ error[T0034]: `item` is used after it was moved
+    let taken = item; //~ label: `item` is moved here
+    item;
+    let again = item; //~ error[T0034]: `item` is used after it was moved
 
     let mut rows = [[1, 2], [3, 4]];
     let first = &mut rows[0];
@@ -24,17 +26,18 @@ fn main() {
 
     let mut borrowed = Item::{ n = 5 };
     let edit = &mut borrowed;
-    borrowed; //~ error[T0037]: `borrowed` is moved while a `&mut` reference to it is still in use
+    borrowed;
+    let owned = borrowed; //~ error[T0037]: `borrowed` is moved while a `&mut` reference to it is still in use
     println(edit.n);
 }
 
 fn Captured(pair: [2]i32) { //~ label: `pair` gets its value only when the program runs
-    const K = { pair; 7 }; //~ error[T0004]: the value of a constant must be known at compile time
+    const K = { let copy = pair; 7 }; //~ error[T0004]: the value of a constant must be known at compile time
 }
 
 const Unset = {
     let values: [2]i32;
-    values; //~ error[T0039]: `values` is used before it is set
+    let copy = values; //~ error[T0039]: `values` is used before it is set
     7
 };
 

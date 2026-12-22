@@ -5,7 +5,7 @@ fn Width<T>(seen: bool) -> usize { //~ label: `seen` gets its value only when th
     //~ label: `seen` gets its value only when the program runs
     const BEFORE_BREAK: usize = { //~ error[T0004]: the value of a constant must be known at compile time
         for {
-            seen;
+            let copy = seen;
             break;
         }
         size_of(T)
@@ -15,7 +15,7 @@ fn Width<T>(seen: bool) -> usize { //~ label: `seen` gets its value only when th
             if size_of(T) == 3 {
                 break;
             }
-            seen;
+            let copy = seen;
             break;
         }
         size_of(T)

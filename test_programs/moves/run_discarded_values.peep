@@ -2,9 +2,15 @@
 
 struct Item { n: i32 }
 
+fn Ignore(item: Item) -> i32 {
+    item;
+    return 7;
+}
+
 fn main() {
     let pair: [2]i32;
-    const K = { if false { pair; } 7 };
+    pair;
+    const K = { pair; if false { let skipped = pair; } 7 };
     pair = [K, 3];
     let view = &pair;
     pair;
@@ -16,4 +22,16 @@ fn main() {
     n = 2;
     let (item, _) = both;
     println(n, item.n);
+
+    item;
+    (item);
+    const Answer = Ignore(item);
+    item;
+    let x: i32;
+    x;
+    x = Answer;
+    let old = &n;
+    n = 3;
+    old;
+    println(x, n);
 }
