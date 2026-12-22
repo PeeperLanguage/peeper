@@ -167,4 +167,12 @@
 110 |     const Read = Take::<T>(y + x); //~ error[T0004]: the value of a constant must be known at compile time
     |                  ^^^^^^^^^^^^^^^^
 
-Compilation failed with 16 error(s)
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:114:18
+    |
+113 | fn UncalledNegation<T>(x: T) { //~ label: `x` gets its value only when the program runs
+    |                        - `x` gets its value only when the program runs
+114 |     const Read = !x; //~ error[T0004]: the value of a constant must be known at compile time
+    |                  ^^
+
+Compilation failed with 17 error(s)

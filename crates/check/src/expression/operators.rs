@@ -125,7 +125,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if checked.ty == TypeId::INVALID {
             return Expr::INVALID;
         }
-        let ty = self.checker.tables.types[checked.ty].clone();
+        let ty = &self.checker.tables.types[checked.ty];
         let fits = |types: &Types, ty: TypeId| match op {
             UnaryOp::Negate => types[ty].is_number(),
             UnaryOp::LogicalNot => types[ty] == Type::Bool,
@@ -144,11 +144,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         let kind = match checked.kind {
             ExprKind::Constant(constant) => {
-                ExprKind::Constant(crate::fold::operators::unary(op, &ty, &constant))
+                ExprKind::Constant(crate::fold::operators::unary(op, ty, &constant))
             }
-            kind => ExprKind::Unary {
+            _ => ExprKind::Unary {
                 op,
-                value: self.body.add(Expr { ty: result, kind }, operand_span),
+                value: self.body.add(checked, operand_span),
             },
         };
         Expr { ty: result, kind }

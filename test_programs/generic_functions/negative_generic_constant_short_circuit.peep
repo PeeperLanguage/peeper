@@ -109,3 +109,7 @@ fn UncalledSpread<T>(x: T) {
 fn Reversed<T>(x: i32, y: i32) { //~ label: `x` gets its value only when the program runs
     const Read = Take::<T>(y + x); //~ error[T0004]: the value of a constant must be known at compile time
 }
+
+fn UncalledNegation<T>(x: T) { //~ label: `x` gets its value only when the program runs
+    const Read = !x; //~ error[T0004]: the value of a constant must be known at compile time
+}
