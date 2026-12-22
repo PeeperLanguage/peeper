@@ -354,18 +354,20 @@ impl<'p> Found<'p> {
         let separator = if owner { site.separator? } else { "" };
         let mut text = String::new();
         let mut tab = 0;
-        let mut type_list = |text: &mut String, parameters| {
+        let mut type_list = |text: &mut String, parameters, positions: &[Option<usize>]| {
             text.push_str("::<");
             let names = tree
                 .children
                 .lists
                 .items(parameters)
-                .map(|parameter| tree.file.slice(tree.children.names.span(parameter)));
+                .enumerate()
+                .filter(|(i, _)| !matches!(positions.get(*i), Some(Some(_))))
+                .map(|(_, parameter)| tree.file.slice(tree.children.names.span(parameter)));
             write_placeholders(text, &mut tab, names);
             text.push('>');
         };
         if owner {
-            type_list(&mut text, signature.owner_parameters);
+            type_list(&mut text, signature.owner_parameters, &[]);
             for ch in separator.chars() {
                 if matches!(ch, '$' | '}' | '\\') {
                     text.push('\\');
@@ -375,7 +377,9 @@ impl<'p> Found<'p> {
         }
         text.push_str(name);
         if callable {
-            type_list(&mut text, signature.type_parameters);
+            let definition = definition.expect("a generic function has a declaration");
+            let entry = model::program::entry(&self.program.modules, definition).function();
+            type_list(&mut text, signature.type_parameters, &entry.type_positions);
         }
         let arguments = tree
             .children

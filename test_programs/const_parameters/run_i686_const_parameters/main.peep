@@ -9,17 +9,17 @@ import "run_i686_const_parameters:other";
 struct Point { x: i32, y: i32 }
 
 // A function of a type takes them too, after `self`.
-fn Point::Plus(&self, const T: type) -> usize {
+fn Point::Plus<T>(&self, T: type) -> usize {
     return self.x as usize + size_of(T);
 }
 
 // Two type parameters, between values.
-fn Sizes(first: usize, const A: type, const B: type) -> usize {
+fn Sizes<A, B>(first: usize, A: type, B: type) -> usize {
     return first + size_of(A) * 10 + size_of(B) * 100;
 }
 
 // Given `&str`, `T` is the text view, so `&T` refers to the view.
-fn Referred(const T: type) -> usize {
+fn Referred<T>(T: type) -> usize {
     return size_of(&T);
 }
 

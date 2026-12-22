@@ -265,10 +265,7 @@ fn write_line(out: &mut String, line: &str) {
     write_line(out, &format!("{lead}{}", &line[start..]));
 }
 
-/// The signature of `copy`, a function of `modules` whose function type is
-/// `ty` of `types`, as its declaration writes it, but each parameter with
-/// the type the copy takes, a `const` one with what it is given, and no
-/// type parameters.
+/// Show the call's bound types and constant values in parameter order.
 pub(crate) fn copy_signature(
     modules: &[model::program::Module],
     copy: DeclarationCopy,
@@ -290,7 +287,9 @@ pub(crate) fn copy_signature(
     // The types its type parameters, its type's (`fn Box<T>::name`) and
     // its own (`<T>`), are given come first (`copy_parameters`).
     let type_parameters = function.signature.type_parameter_count();
-    let mut given = types.arguments(copy.arguments)[type_parameters..].iter();
+    let entry = model::program::entry(modules, copy.definition).function();
+    let arguments = types.arguments(copy.arguments);
+    let mut given = arguments[type_parameters..].iter();
     let mut taken = parameters.iter();
     let mut signature = String::from("fn ");
     if let Some(owner) = function.owner {
@@ -310,19 +309,18 @@ pub(crate) fn copy_signature(
         let written = tree.file.slice(tree.children.params.span(parameter));
         let parameter = tree.children.params[parameter];
         let name = parameter.name.map_or("_", |name| name.text(&tree.file));
-        let argument = parameter.constant.then(|| {
-            given
-                .next()
-                .expect("a copy is given each `const` parameter")
-        });
-        if let Some(semantic_types::ConstArgument::Type(ty)) = argument {
-            _ = write!(signature, "const {name}: type = {}", text(*ty));
+        if let Some(slot) = entry.type_parameter_at(place) {
+            let semantic_types::ConstArgument::Type(ty) = arguments[slot] else {
+                unreachable!("a type parameter is given a type")
+            };
+            _ = write!(signature, "{name}: type = {}", text(ty));
             continue;
         }
         let ty = *taken
             .next()
             .expect("a copy's type has each value parameter");
-        if let Some(argument) = argument {
+        if parameter.constant {
+            let argument = given.next().expect("a copy is given each constant value");
             let value = types.argument_text(argument, |naming| {
                 model::program::named_text(modules, naming)
             });

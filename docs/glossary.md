@@ -265,8 +265,8 @@ a result. The function `pair` takes no inputs and returns an array.
 ## Generic
 
 A definition that works with different types or compile-time values.
-For example, `const T: type` lets a function receive a type at compile
-time. A **specialization** is a version for particular arguments.
+In `fn Size<T>(T: type)`, `<T>` declares the type and `Size(i32)`
+supplies it. A **specialization** is a version for particular arguments.
 
 ## Global
 

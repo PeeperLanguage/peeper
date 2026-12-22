@@ -1,7 +1,7 @@
 [T0043]: generic expansion exceeds the compiler limit of 64 copies of `Grow` on one branch
   --> src/main.peep:5:5
   |
-4 | fn Grow(const T: type) {
+4 | fn Grow<T>(T: type) {
 5 |     Grow(*T); //~ error[T0043]: generic expansion exceeds the compiler limit of 64 copies of `Grow` on one branch
   |     ^^^^^^^^
 6 |     Grow([1]T);

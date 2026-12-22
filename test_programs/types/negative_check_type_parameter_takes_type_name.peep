@@ -15,7 +15,7 @@ fn Box<Point>::get(&self) -> Point { //~ error[T0003]: `Point` is a type; a type
     return self.value;
 }
 
-fn Read(const str: type, x: &str) -> str { //~ error[T0003]: `str` is a type; a type parameter can't take its name
+fn Read<str>(str: type, x: &str) -> str { //~ error[T0003]: `str` is a type; a type parameter can't take its name
     return x.*;
 }
 

@@ -1,4 +1,4 @@
-fn g(const T: type, const n: i32) -> i32 {
+fn g<T>(T: type, const n: i32) -> i32 {
     if n == 1 {
         let small: T = 300; //~ error[L0003]: literal `300` does not fit `u8`
         return 0;

@@ -102,7 +102,7 @@
 [T0013]: `Loop` depends on itself
     --> src/main.peep:156:4
     |
-152 | fn CallsBack(const T: type) -> bool {
+152 | fn CallsBack<T>(T: type) -> bool {
 153 |     return Loop(1) == 1;
     |            ------- `CallsBack` uses `Loop`, closing the cycle
 ...

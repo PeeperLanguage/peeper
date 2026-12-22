@@ -1,21 +1,23 @@
-// What a `const` parameter refuses.
-fn Size(const T: type) -> usize {
+// Type arguments and compile-time values have different rules.
+fn Size<T>(T: type) -> usize {
     return size_of(T);
 }
 
-// `type` is only for a `const` parameter, which is one value.
-fn Plain(t: type) {} //~ error[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+fn Old<T>(const T: type) {} //~ error[P0005]: write `T: type` without `const` or `mut`
+fn Mutable<Item>(mut Item: type) {} //~ error[P0005]: write `Item: type` without `const` or `mut`
 
-// Nor is it the type of anything else, wherever a type is written.
-struct Kinds { kind: type } //~ error[P0011]: `type` is the type of a `const` parameter only: `const T: type`
-fn Kind() -> type { } //~ error[P0011]: `type` is the type of a `const` parameter only: `const T: type`
-fn Nested(kinds: &[2]type) { //~ error[P0011]: `type` is the type of a `const` parameter only: `const T: type`
-    let kind: type; //~ error[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+// Only a positional type argument can use the keyword as its type.
+struct Kinds { kind: type } //~ error[P0011]: `type` can only mark a type argument, as in `fn F<T>(T: type)`
+fn Kind() -> type { } //~ error[P0011]: `type` can only mark a type argument, as in `fn F<T>(T: type)`
+fn Nested(kinds: &[2]type) { //~ error[P0011]: `type` can only mark a type argument, as in `fn F<T>(T: type)`
+    let kind: type; //~ error[P0011]: `type` can only mark a type argument, as in `fn F<T>(T: type)`
 }
 fn Changed(const mut n: i32) {} //~ error[P0005]: a `const` parameter is one value known when compiling, so it takes no `mut` or `...`
 fn Many(const n: ...i32) {} //~ error[P0005]: a `const` parameter is one value known when compiling, so it takes no `mut` or `...`
-// A call gives a value's type the parameters before it.
-fn Typed(const value: T, const T: type) {} //~ error[P0005]: a `const` value's type names only the type parameters before it
+// Only the function's angle list declares these types.
+fn Undeclared(T: type) {} //~ error[P0005]: `T: type` must name a type parameter of this function
+fn Blank<T>(_: type) {} //~ error[P0005]: a type argument must name a type parameter of this function
+fn Typed<T>(const value: T, U: type) {} //~ error[P0005]: `U: type` must name a type parameter of this function
 
 struct Point { x: i32 }
 fn Scaled(const factor: i64, x: i64) -> i64 { return x * factor; }
@@ -23,29 +25,32 @@ fn Pointed(const p: Point) {}
 
 // A C function is one function: it has no copies.
 #[extern("abs")]
-fn Abs(const T: type, x: i32) -> i32; //~ error[P0005]: an `extern` function takes no type or `const` parameter: C gives one function for every call
+fn Abs<T>(T: type, x: i32) -> i32; //~ error[P0005]: an `extern` function takes no type or `const` parameter: C gives one function for every call
 
 // A call through an interface reference runs one function of a table.
 iface Shape {
-    fn Area(&self, const T: type) -> i32 //~ error[P0005]: an interface method takes no type or `const` parameter: each type that implements it gives one function for every call
+    fn Area<T>(&self, T: type) -> i32 //~ error[P0005]: an interface method takes no type or `const` parameter: each type that implements it gives one function for every call
+}
+iface MissingAngleList {
+    fn Read(&self, T: type) //~ error[P0005]: an interface method takes no type or `const` parameter: each type that implements it gives one function for every call
 }
 iface Named {
     fn Name(&self) -> i32
 }
 struct Box { x: i32 }
-fn Box::Name(&self, const T: type) -> i32 { return 1; }
+fn Box::Name<T>(&self, T: type) -> i32 { return 1; }
 
 // A copy checks its body for its own type.
-fn Double(const T: type, value: T) -> T {
+fn Double<T>(T: type, value: T) -> T {
     return value + value; //~ error[T0004]: operator `+` cannot be applied to `bool`
 }
 
-fn Value(const T: type) -> i32 {
+fn Value<T>(T: type) -> i32 {
     return T; //~ error[T0004]: `T` is a type, not a value
 }
 
 // Code after a written `return` is checked in a copy too.
-fn Dead(const T: type) -> i32 {
+fn Dead<T>(T: type) -> i32 {
     return 1;
     let wrong: i32 = true; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 }

@@ -18,11 +18,11 @@ fn Circle::area(&self) -> f64 {
 const Limit: i32 = 3;
 const Nothing: i32 = 0;
 
-fn Number(const T: type) -> bool {
+fn Number<T>(T: type) -> bool {
     return is_int(T) || is_float(T);
 }
 
-fn Sized(const T: type, const N: usize) -> bool {
+fn Sized<T>(T: type, const N: usize) -> bool {
     return size_of(T) == N;
 }
 
@@ -30,7 +30,7 @@ fn Positive(const N: i32) -> bool {
     return N > 0;
 }
 
-fn Count(const T: type) -> i32 {
+fn Count<T>(T: type) -> i32 {
     return 1;
 }
 
@@ -82,7 +82,7 @@ where
 {}
 
 // A bound is an interface or a function giving a `bool`, known when
-// compiling: a parameter that is not `const` is known only when the
+// compiling: a value parameter without `const` is known only when the
 // program runs. What a function gives may hang on `T`, so it is known at
 // a call.
 fn Unknown<T>(value: T)
@@ -149,7 +149,7 @@ where
 }
 
 // A constraint that calls the copy it is asked for closes a cycle.
-fn CallsBack(const T: type) -> bool {
+fn CallsBack<T>(T: type) -> bool {
     return Loop(1) == 1;
 }
 

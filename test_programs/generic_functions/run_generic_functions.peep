@@ -115,7 +115,7 @@ const SEVEN: i32 = Twice(Id(7));
 // A generic body's constants: one of a known type is worked out once, in
 // its own check, which makes the copy it runs; one of `T`, and arithmetic on
 // it, each copy works out.
-fn SizeTwice(const T: type) -> usize {
+fn SizeTwice<T>(T: type) -> usize {
     return size_of(T) * 2;
 }
 

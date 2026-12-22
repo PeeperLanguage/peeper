@@ -27,27 +27,27 @@ Sized Function fn Sized(const N: u8) -> u8
 Keep Function fn Keep<T>(kept: T) -> T
 Point Struct struct Point
 main Function fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot)
-align_of Function fn align_of(const T: type) -> usize
+align_of Function fn align_of<T>(T: type) -> usize
 Stderr Constant const Stderr: i32
 Flush Function fn Flush()
 Write Function fn Write(fd: i32, buf: &cstr, n: i32) -> i32
 PrintText Function fn PrintText(text: &cstr)
 PrintBytes Function fn PrintBytes(bytes: rawptr, length: usize)
-is_float Function fn is_float(const T: type) -> bool
-is_int Function fn is_int(const T: type) -> bool
-is_pointer Function fn is_pointer(const T: type) -> bool
+is_float Function fn is_float<T>(T: type) -> bool
+is_int Function fn is_int<T>(T: type) -> bool
+is_pointer Function fn is_pointer<T>(T: type) -> bool
 PrintFloat Function fn PrintFloat(value: f64, bits: i32)
-is_bool Function fn is_bool(const T: type) -> bool
+is_bool Function fn is_bool<T>(T: type) -> bool
 Stdout Constant const Stdout: i32
 Stdin Constant const Stdin: i32
-bits_of Function fn bits_of(const T: type) -> usize
-is_text Function fn is_text(const T: type) -> bool
+bits_of Function fn bits_of<T>(T: type) -> usize
+is_text Function fn is_text<T>(T: type) -> bool
 PrintPointer Function fn PrintPointer(pointer: rawptr)
-is_signed Function fn is_signed(const T: type) -> bool
+is_signed Function fn is_signed<T>(T: type) -> bool
 Exit Function fn Exit(code: i32)
 PrintInt Function fn PrintInt(signed: i32, limbs: i32, number: rawptr)
 Read Function fn Read(fd: i32, buf: *u8, n: i32) -> i32
-size_of Function fn size_of(const T: type) -> usize
+size_of Function fn size_of<T>(T: type) -> usize
 == main.peep:25:12 completion
 M Constant const M: u8
 N Constant const N: u8
@@ -75,27 +75,27 @@ Sized Function fn Sized(const N: u8) -> u8
 Keep Function fn Keep<T>(kept: T) -> T
 Point Struct struct Point
 main Function fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot)
-align_of Function fn align_of(const T: type) -> usize
+align_of Function fn align_of<T>(T: type) -> usize
 Stderr Constant const Stderr: i32
 Flush Function fn Flush()
 Write Function fn Write(fd: i32, buf: &cstr, n: i32) -> i32
 PrintText Function fn PrintText(text: &cstr)
 PrintBytes Function fn PrintBytes(bytes: rawptr, length: usize)
-is_float Function fn is_float(const T: type) -> bool
-is_int Function fn is_int(const T: type) -> bool
-is_pointer Function fn is_pointer(const T: type) -> bool
+is_float Function fn is_float<T>(T: type) -> bool
+is_int Function fn is_int<T>(T: type) -> bool
+is_pointer Function fn is_pointer<T>(T: type) -> bool
 PrintFloat Function fn PrintFloat(value: f64, bits: i32)
-is_bool Function fn is_bool(const T: type) -> bool
+is_bool Function fn is_bool<T>(T: type) -> bool
 Stdout Constant const Stdout: i32
 Stdin Constant const Stdin: i32
-bits_of Function fn bits_of(const T: type) -> usize
-is_text Function fn is_text(const T: type) -> bool
+bits_of Function fn bits_of<T>(T: type) -> usize
+is_text Function fn is_text<T>(T: type) -> bool
 PrintPointer Function fn PrintPointer(pointer: rawptr)
-is_signed Function fn is_signed(const T: type) -> bool
+is_signed Function fn is_signed<T>(T: type) -> bool
 Exit Function fn Exit(code: i32)
 PrintInt Function fn PrintInt(signed: i32, limbs: i32, number: rawptr)
 Read Function fn Read(fd: i32, buf: *u8, n: i32) -> i32
-size_of Function fn size_of(const T: type) -> usize
+size_of Function fn size_of<T>(T: type) -> usize
 == main.peep:36:15 completion
 nothing
 == main.peep:38:18 completion
@@ -130,27 +130,27 @@ Sized Function fn Sized(const N: u8) -> u8
 Keep Function fn Keep<T>(kept: T) -> T
 Point Struct struct Point
 main Function fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot)
-align_of Function fn align_of(const T: type) -> usize
+align_of Function fn align_of<T>(T: type) -> usize
 Stderr Constant const Stderr: i32
 Flush Function fn Flush()
 Write Function fn Write(fd: i32, buf: &cstr, n: i32) -> i32
 PrintText Function fn PrintText(text: &cstr)
 PrintBytes Function fn PrintBytes(bytes: rawptr, length: usize)
-is_float Function fn is_float(const T: type) -> bool
-is_int Function fn is_int(const T: type) -> bool
-is_pointer Function fn is_pointer(const T: type) -> bool
+is_float Function fn is_float<T>(T: type) -> bool
+is_int Function fn is_int<T>(T: type) -> bool
+is_pointer Function fn is_pointer<T>(T: type) -> bool
 PrintFloat Function fn PrintFloat(value: f64, bits: i32)
-is_bool Function fn is_bool(const T: type) -> bool
+is_bool Function fn is_bool<T>(T: type) -> bool
 Stdout Constant const Stdout: i32
 Stdin Constant const Stdin: i32
-bits_of Function fn bits_of(const T: type) -> usize
-is_text Function fn is_text(const T: type) -> bool
+bits_of Function fn bits_of<T>(T: type) -> usize
+is_text Function fn is_text<T>(T: type) -> bool
 PrintPointer Function fn PrintPointer(pointer: rawptr)
-is_signed Function fn is_signed(const T: type) -> bool
+is_signed Function fn is_signed<T>(T: type) -> bool
 Exit Function fn Exit(code: i32)
 PrintInt Function fn PrintInt(signed: i32, limbs: i32, number: rawptr)
 Read Function fn Read(fd: i32, buf: *u8, n: i32) -> i32
-size_of Function fn size_of(const T: type) -> usize
+size_of Function fn size_of<T>(T: type) -> usize
 == main.peep:40:15 completion
 x Field x: i32
 y Field y: i32

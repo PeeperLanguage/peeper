@@ -5,6 +5,16 @@ fn main:
     %2 = call Pick<i32, i32, 1>(2, 3)
     %3 = call Pick<i32, i32, 1>(2, 3)
     %4 = call Pick<i32, i32, 4>(2, 3)
+    %5 = call Take<i32, bool, 1>(1)
+    %6 = call Take<i32, bool, 1>(0)
+    fall off at `}`
+fn Take<i32, bool, 1>:
+  bb0:
+    store i8 x.0, arg0
+    dead x.0
+    return 1
+  bb1:
+    dead x.0
     fall off at `}`
 fn Pick<i32, i32, 4>:
   bb0:

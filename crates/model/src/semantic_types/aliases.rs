@@ -52,14 +52,11 @@ impl Types {
 
     /// Keep a fixed parameter's declared name. A type supplied by the
     /// caller, including the type of a `const n: T`, binds by identity.
-    pub fn bind_constant(&self, argument: &mut ConstArgument, declared: Option<TypeId>) {
-        let ty = match argument {
-            ConstArgument::Type(ty) => ty,
-            ConstArgument::Value(CheckedConstant::Known(value)) => &mut value.ty,
-            ConstArgument::Value(CheckedConstant::PerCopy(_)) => return,
-        };
-        if Some(*ty) != declared {
-            *ty = self.real(*ty);
+    pub fn bind_constant(&self, argument: &mut CheckedConstant, declared: TypeId) {
+        if let CheckedConstant::Known(value) = argument
+            && value.ty != declared
+        {
+            value.ty = self.real(value.ty);
         }
     }
 

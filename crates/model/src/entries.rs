@@ -62,13 +62,30 @@ pub struct FunctionEntry {
     /// How many of its owner's type parameters it names: the `T` of
     /// `fn Box<T>::name`.
     pub owner_parameters: usize,
-    /// How many `<T>` it declares, its owner's not counted.
-    pub type_parameters: usize,
+    /// For each of the function's own type parameters, the position of
+    /// its `T: type` argument, or `None` for an inferred or angle argument.
+    pub type_positions: Box<[Option<usize>]>,
     /// Written `unsafe fn`.
     pub marked_unsafe: bool,
 }
 
 impl FunctionEntry {
+    /// The copy slot referred to by the marker at `position`.
+    pub fn type_parameter_at(&self, position: usize) -> Option<usize> {
+        self.type_positions
+            .iter()
+            .position(|&at| at == Some(position))
+            .map(|index| self.owner_parameters + index)
+    }
+
+    /// The indices in `<T, U>` a caller can give after `::`, in order.
+    pub fn angle_parameters(&self) -> impl Iterator<Item = usize> + '_ {
+        self.type_positions
+            .iter()
+            .enumerate()
+            .filter_map(|(i, at)| at.is_none().then_some(i))
+    }
+
     /// Pair written parameters with the checked signature. Only a type
     /// argument has no value type, so it consumes no slot.
     pub fn typed_parameters<'a>(
@@ -100,7 +117,7 @@ pub enum ParameterKind {
     Value,
     /// `...T`: the rest of the arguments.
     Variadic,
-    /// `const T: type`: a type.
+    /// `T: type`: an explicit type argument in parentheses.
     Type,
     /// A `const` value.
     Constant,
@@ -353,7 +370,7 @@ impl Entry {
                 takes_self,
                 parameters,
                 owner_parameters,
-                type_parameters,
+                type_positions,
                 marked_unsafe,
             }) => {
                 owner.map(|ident| ident.text(file)).hash(hasher);
@@ -365,7 +382,7 @@ impl Entry {
                 takes_self.hash(hasher);
                 parameters.hash(hasher);
                 owner_parameters.hash(hasher);
-                type_parameters.hash(hasher);
+                type_positions.hash(hasher);
                 marked_unsafe.hash(hasher);
             }
             EntryKind::Struct { fields } => text(fields, hasher),

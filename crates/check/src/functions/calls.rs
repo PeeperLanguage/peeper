@@ -134,7 +134,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut type_arguments = type_arguments;
         if !type_arguments.is_empty()
             && found.is_some()
-            && function.is_none_or(|f| f.type_parameters == 0)
+            && function.is_none_or(|f| f.type_positions.is_empty())
         {
             let message = format!("`{text}` takes no type arguments");
             self.checker
@@ -158,6 +158,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     owner_type,
                     &mut missing_type,
                     &mut checked_early,
+                    callee_span.end,
                     span,
                 );
                 (copy.map(Callee::Function), ty, named)
@@ -166,12 +167,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
             None => (None, semantic_types::TypeId::INVALID, None),
         };
         let mut callee = callee.filter(|_| !self.checker.tables.types.signature_failed(signature));
-        if let Some(Callee::Function(copy)) = callee
-            && copy.arguments != ConstArguments::NONE
-        {
-            self.checker
-                .record_copy(callee_span.end, copy, signature, named.as_ref());
-        }
         let semantic_types::Type::Function {
             parameters,
             result,

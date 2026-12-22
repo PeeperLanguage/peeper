@@ -192,12 +192,12 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         let visible_from = Some(self.body.blocks.span(self.block).start);
         for parameter in tree.children.lists.items(signature.parameters) {
             let parameter = tree.children.params[parameter];
+            if tree.is_type_parameter(parameter) {
+                continue;
+            }
             let given = if parameter.constant {
                 let argument = &self.checker.tables.types.arguments(arguments)[copy_place];
                 copy_place += 1;
-                if tree.is_type_parameter(parameter) {
-                    continue;
-                }
                 Some(argument)
             } else {
                 None

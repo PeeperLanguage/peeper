@@ -273,8 +273,8 @@ fn print_needs_what_the_prelude_declares() {
 /// of the name hides it.
 #[test]
 fn builtin_functions_are_declared_as_the_compiler_answers_them() {
-    let declared = "#[builtin] fn bits_of(const T: type) -> usize;
-#[builtin] fn is_signed(const T: type) -> bool;";
+    let declared = "#[builtin] fn bits_of<T>(T: type) -> usize;
+#[builtin] fn is_signed<T>(T: type) -> bool;";
     let uses = "const BITS: usize = bits_of(u7);\nfn main() { let signed: bool = is_signed(i8); }";
     assert_eq!(
         diagnostics(&[("core:global", declared), ("app:main", uses)]),
@@ -287,37 +287,37 @@ fn builtin_functions_are_declared_as_the_compiler_answers_them() {
     );
     for (prelude, message, label) in [
         (
-            "#[builtin] fn kind_of(const T: type) -> usize;",
+            "#[builtin] fn kind_of<T>(T: type) -> usize;",
             "the compiler has no built-in function `kind_of`",
             "kind_of",
         ),
         (
-            "#[builtin] fn bits_of(const T: type) -> bool;",
-            "the compiler's `bits_of` is `fn bits_of(const T: type) -> usize`",
+            "#[builtin] fn bits_of<T>(T: type) -> bool;",
+            "the compiler's `bits_of` is `fn bits_of<T>(T: type) -> usize`",
             "bits_of",
         ),
         (
-            "#[builtin] fn is_signed(const T: type) -> usize;",
-            "the compiler's `is_signed` is `fn is_signed(const T: type) -> bool`",
+            "#[builtin] fn is_signed<T>(T: type) -> usize;",
+            "the compiler's `is_signed` is `fn is_signed<T>(T: type) -> bool`",
             "is_signed",
         ),
         (
-            "#[builtin] fn is_int(const T: type) -> usize;",
-            "the compiler's `is_int` is `fn is_int(const T: type) -> bool`",
+            "#[builtin] fn is_int<T>(T: type) -> usize;",
+            "the compiler's `is_int` is `fn is_int<T>(T: type) -> bool`",
             "is_int",
         ),
         (
             "#[builtin] fn size_of(value: i32) -> usize;",
-            "the compiler's `size_of` is `fn size_of(const T: type) -> usize`",
+            "the compiler's `size_of` is `fn size_of<T>(T: type) -> usize`",
             "size_of",
         ),
         (
-            "#[builtin] fn size_of(const T: type, const U: type) -> usize;",
-            "the compiler's `size_of` is `fn size_of(const T: type) -> usize`",
+            "#[builtin] fn size_of<T, U>(T: type, U: type) -> usize;",
+            "the compiler's `size_of` is `fn size_of<T>(T: type) -> usize`",
             "size_of",
         ),
         (
-            "#[builtin] fn align_of(const T: type) -> usize { return 1; }",
+            "#[builtin] fn align_of<T>(T: type) -> usize { return 1; }",
             "a `#[builtin]` function has no body: the compiler gives its code",
             "align_of",
         ),
@@ -837,7 +837,7 @@ fn a_cycle_is_reported_once_with_its_path() {
 
 #[test]
 fn two_copies_closing_the_same_cycle_report_it_once() {
-    let text = "fn CallsBack(const T: type) -> bool { return Loop::<T>() == 1; }
+    let text = "fn CallsBack<T>(T: type) -> bool { return Loop::<T>() == 1; }
 fn Loop<T>() -> i32 where T: CallsBack { return 0; }
 fn main() { Loop::<i32>(); Loop::<bool>(); }";
     assert_eq!(messages_of(text), ["`Loop` depends on itself"]);
@@ -1636,7 +1636,7 @@ fn a_part_edit_keeping_the_layout_checks_its_readers() {
 fn assert_sizes_of_c(compiles: &[(&str, Option<u64>)]) {
     let core = (
         "core:global",
-        "#[builtin]\nfn size_of(const T: type) -> usize;",
+        "#[builtin]\nfn size_of<T>(T: type) -> usize;",
     );
     let mut results = Results::reusable();
     for &(declarations, size) in compiles {
@@ -2057,7 +2057,7 @@ fn a_conversion_copy_is_labeled_at_its_concrete_use() {
 fn a_false_where_of_a_conversion_is_reported_once() {
     let program = |first: &str, second: &str| {
         format!(
-            "fn No(const T: type) -> bool {{\n    return false;\n}}\nstruct B<T> {{ x: T }}\niface I {{ fn m(&self) -> i32, }}\nfn B<T>::m(&self) -> i32\nwhere\n    T: No\n{{\n    return 1;\n}}\n{first}{second}fn main() {{}}"
+            "fn No<T>(T: type) -> bool {{\n    return false;\n}}\nstruct B<T> {{ x: T }}\niface I {{ fn m(&self) -> i32, }}\nfn B<T>::m(&self) -> i32\nwhere\n    T: No\n{{\n    return 1;\n}}\n{first}{second}fn main() {{}}"
         )
     };
     let concrete = "fn c(x: &B<bool>) {\n    let i: &I = x;\n}\n";
@@ -2233,7 +2233,7 @@ fn a_failed_const_argument_keeps_independent_types_across_imports_and_edits() {
 
 #[test]
 fn failed_calls_check_the_supplied_arguments_in_their_written_roles() {
-    let text = "fn Bound(const T: type) where T: Missing {}
+    let text = "fn Bound<T>(T: type) where T: Missing {}
         unsafe fn Take(const x: i32, y: i32) -> bool { return false; }
         fn main() { Bound(i32); let n: i32 = Take(absent); }";
     assert_eq!(
@@ -2304,7 +2304,7 @@ fn a_cached_signature_reads_its_types() {
 /// an edit would find changed: the `where` error stays one, at its call.
 #[test]
 fn a_cached_signature_keeps_an_unchanged_compile_unchanged() {
-    let program = "fn No(const T: type) -> bool { return false; }
+    let program = "fn No<T>(T: type) -> bool { return false; }
 fn F<T>(x: T) where T: No {}
 fn A<U>() { F::<bool>(true); }
 fn Z() { F::<bool>(true); }
@@ -2320,7 +2320,7 @@ fn main() {}";
 fn a_false_constraint_edit_reaches_each_use() {
     let program = |bound: &str| {
         format!(
-            "fn NoA(const T: type) -> bool {{\n    return false;\n}}\nfn NoB(const T: type) -> bool {{\n    return false;\n}}\nfn F<T>(x: T)\nwhere\n    T: {bound}\n{{}}\nfn A() {{\n    F::<bool>(true);\n}}\nfn B() {{\n    F::<bool>(false);\n}}\nfn main() {{}}"
+            "fn NoA<T>(T: type) -> bool {{\n    return false;\n}}\nfn NoB<T>(T: type) -> bool {{\n    return false;\n}}\nfn F<T>(x: T)\nwhere\n    T: {bound}\n{{}}\nfn A() {{\n    F::<bool>(true);\n}}\nfn B() {{\n    F::<bool>(false);\n}}\nfn main() {{}}"
         )
     };
     let (first, edited) = (program("NoA"), program("NoB"));
@@ -3190,12 +3190,12 @@ fn a_module_added_before_a_reused_one_reports_nothing_again() {
 /// `#[builtin]`, so marking it checks again a module that missed it.
 #[test]
 fn a_prelude_function_made_builtin_checks_its_callers() {
-    let plain = ("core:global", "fn size_of(const T: type) -> usize;");
+    let plain = ("core:global", "fn size_of<T>(T: type) -> usize;");
     let main = ("app:main", "fn main() { let size = size_of(i32); }");
     let (first, _) = recompile(&[plain, main], Results::reusable());
     let builtin = (
         "core:global",
-        "#[builtin]\nfn size_of(const T: type) -> usize;",
+        "#[builtin]\nfn size_of<T>(T: type) -> usize;",
     );
     let (second, checked) = recompile(&[builtin, main], first);
     // A prelude without bodies puts out no function of its own.
@@ -3255,8 +3255,8 @@ fn copies_report_once_to_the_calling_module() {
     let program = load(&[
         (
             "app:list",
-            "fn Twice(const T: type, x: T) -> T { let wrong: i32 = true; return add(T, x); }
-            fn add(const T: type, x: T) -> T { return x + x; }",
+            "fn Twice<T>(T: type, x: T) -> T { let wrong: i32 = true; return add(T, x); }
+            fn add<T>(T: type, x: T) -> T { return x + x; }",
         ),
         (
             "app:main",
@@ -3319,7 +3319,7 @@ fn copies_report_once_to_the_calling_module() {
 fn a_copy_error_stays_when_its_first_caller_stops_calling() {
     let list = (
         "app:list",
-        "fn Add(const T: type, x: T) -> T { return x + x; }",
+        "fn Add<T>(T: type, x: T) -> T { return x + x; }",
     );
     let first_caller = (
         "app:a",
@@ -3468,7 +3468,7 @@ fn copies_report_each_invalid_constant_once() {
 fn a_copy_repeats_no_error_of_a_reused_function() {
     let list = (
         "app:list",
-        "fn Add(const T: type, x: T) -> T { let wrong: i32 = true; return x; }",
+        "fn Add<T>(T: type, x: T) -> T { let wrong: i32 = true; return x; }",
     );
     let main = (
         "app:main",
@@ -3496,8 +3496,8 @@ fn a_false_constraint_is_reported_at_each_call() {
         (
             "app:list",
             "#[builtin]
-            fn is_int(const T: type) -> bool;
-            fn Number(const T: type) -> bool { return is_int(T); }
+            fn is_int<T>(T: type) -> bool;
+            fn Number<T>(T: type) -> bool { return is_int(T); }
             fn Largest<T>(a: T, b: T) -> T where T: Number { return a; }",
         ),
         (
@@ -3557,11 +3557,11 @@ fn a_false_constraint_is_reported_at_each_call() {
     assert_eq!(shown, [at("true, false"), at("false, true")]);
 }
 
-/// An importer's call builds a copy of a function with `const T: type`
-/// parameters, so an edit of its body checks the importer again.
+/// A call with a positional type argument builds a copy in the importer.
+/// A change to the copied body must recheck that importer.
 #[test]
 fn a_type_parameter_body_edit_checks_its_importers() {
-    let utils = |body: &str| format!("fn Size(const T: type) -> usize {{ return {body}; }}");
+    let utils = |body: &str| format!("fn Size<T>(T: type) -> usize {{ return {body}; }}");
     let main = (
         "app:main",
         "import \"app:utils\";\nfn main() { utils::Size(i32); }",
@@ -3580,8 +3580,8 @@ fn a_type_parameter_body_edit_checks_its_importers() {
 /// is in the copy alone. It is not built: only `main` is.
 #[test]
 fn an_own_body_reports_what_no_type_changes_and_makes_no_copy() {
-    let utils = "fn Half(const T: type) -> T { return 1.5; }
-fn Unused(const T: type, given: T) -> i32 { return Half(i32) + missing + given; }";
+    let utils = "fn Half<T>(T: type) -> T { return 1.5; }
+fn Unused<T>(T: type, given: T) -> i32 { return Half(i32) + missing + given; }";
     let main = "import \"app:utils\";\nfn main() {}";
     let program = load(&[("app:utils", utils), ("app:main", main)]);
     let mut built = Vec::new();
@@ -3685,7 +3685,7 @@ fn a_stopped_expansion_cannot_hide_a_shared_body() {
 fn a_stopped_expansion_keeps_one_limit_per_independent_caller() {
     let files = [(
         "app:main",
-        "fn Grow(const T: type) -> i32 { Grow(*T); Grow([1]T); return 0; }
+        "fn Grow<T>(T: type) -> i32 { Grow(*T); Grow([1]T); return 0; }
          const K = Grow(i32);
          fn main() { Grow([1]i32); }",
     )];
@@ -3700,7 +3700,7 @@ fn a_stopped_expansion_keeps_one_limit_per_independent_caller() {
 #[test]
 fn a_stopped_expansion_keeps_the_order_of_pending_bodies() {
     let lib = "fn Leaf<T>(x: T) { let bad: bool = x; }
-        fn Grow(const T: type) { Grow(*T); }
+        fn Grow<T>(T: type) { Grow(*T); }
         fn Wrap<T>(x: T) { Grow(i32); Leaf(x); }
         fn Down(const n: i32) -> i32 {
             if n == 0 { return 1; }
@@ -4425,7 +4425,7 @@ fn a_reused_function_run_by_an_edited_module_reports_once() {
 fn an_edit_of_a_type_checks_again_what_is_laid_out_from_it() {
     let core = (
         "core:global",
-        "#[builtin]\nfn size_of(const T: type) -> usize;",
+        "#[builtin]\nfn size_of<T>(T: type) -> usize;",
     );
     let shapes = [
         ("struct S { x: W }\nstruct T { s: S }", "T", 8),
@@ -4574,10 +4574,7 @@ fn messages_of(text: &str) -> Vec<String> {
 /// edit, report what a fresh compile reports. The prelude declares
 /// `size_of`.
 fn assert_edits_match_fresh(before: &str, after: &str) {
-    let prelude = (
-        "core:global",
-        "#[builtin] fn size_of(const T: type) -> usize;",
-    );
+    let prelude = ("core:global", "#[builtin] fn size_of<T>(T: type) -> usize;");
     for (from, to) in [(before, after), (after, before)] {
         let first = load(&[prelude, ("app:main", from)]);
         let (kept, _) = checked_modules(&first, Results::reusable());
@@ -4636,10 +4633,7 @@ fn a_constant_does_not_read_what_runs_after_break() {
             "fn Example<T>(seen: bool) -> usize {{\n    const K: usize = {{\n        {block}\n        size_of(T)\n    }};\n    return K;\n}}\nfn main() {{\n    Example::<u16>(true);\n}}"
         )
     };
-    let prelude = (
-        "core:global",
-        "#[builtin] fn size_of(const T: type) -> usize;",
-    );
+    let prelude = ("core:global", "#[builtin] fn size_of<T>(T: type) -> usize;");
     let messages = |text: &str| -> Vec<String> {
         let found = diagnostics(&[prelude, ("app:main", text)]);
         found.into_iter().map(|(_, message, _)| message).collect()
@@ -4757,6 +4751,23 @@ fn an_alias_argument_makes_the_same_copy() {
     );
     assert_eq!(messages(&program, &results), Vec::<String>::new());
     assert_eq!(copies, 1);
+}
+
+#[test]
+fn swapping_type_arguments_rechecks_an_imported_call() {
+    let first = ("app:lib", "fn Take<T, U>(T: type, U: type, x: T) {}");
+    let swapped = ("app:lib", "fn Take<T, U>(U: type, T: type, x: T) {}");
+    let main = (
+        "app:main",
+        "import \"app:lib\"; fn main() { lib::Take(i32, bool, 1); }",
+    );
+    let errors = messages_kept_as_fresh(&[&[first, main], &[swapped, main], &[first, main]]);
+    assert!(errors[0].is_empty());
+    assert_eq!(
+        errors[1],
+        ["mismatched types: expected `bool`, found `i32`"]
+    );
+    assert!(errors[2].is_empty());
 }
 
 #[test]
@@ -4998,7 +5009,7 @@ fn a_tuple_size_follows_a_kind_change() {
 #[test]
 fn call_origins_count_only_runtime_parameters() {
     let (_, main) = main_mir(
-        "fn Pick(const T: type, a: &T, flip: bool, const first: bool, b: &T) -> &T in (a, b) {
+        "fn Pick<T>(T: type, a: &T, flip: bool, const first: bool, b: &T) -> &T in (a, b) {
             if flip == first { return a; }
             return b;
         }

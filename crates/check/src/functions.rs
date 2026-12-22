@@ -202,10 +202,10 @@ impl Checker<'_, '_> {
                     semantic_types::Type::Function { result, .. } => *result,
                     _ => unreachable!("a function's type is a function type"),
                 };
-                if takes_a_type && result == gives {
+                if takes_a_type && signature.type_parameter_count() == 1 && result == gives {
                     return true;
                 }
-                format!("the compiler's `{text}` is `fn {text}(const T: type) -> {written}`")
+                format!("the compiler's `{text}` is `fn {text}<T>(T: type) -> {written}`")
             }
         };
         self.error(diagnostics::INVALID_DECLARATION, message, name.span);
@@ -218,7 +218,7 @@ impl Checker<'_, '_> {
     /// Invalid when the signature is reported; a parameter or result whose
     /// type is reported is invalid inside it. The signature holds every
     /// value parameter's type in written order, including `const` values.
-    /// A `const T: type` parameter takes a type argument instead.
+    /// A `T: type` marker has no value slot.
     pub(crate) fn signature_type(
         &mut self,
         name: ast::Ident,
@@ -246,7 +246,7 @@ impl Checker<'_, '_> {
             self.error(diagnostics::INVALID_DECLARATION, message, span);
             return Signature::Invalid;
         }
-        // Each name that stands for a type, `<T>` or `const T: type`, once.
+        // Only the owner and function angle lists declare types.
         let type_names: Vec<Span> = (model::program::copy_parameters(tree, signature))
             .flatten()
             .collect();
@@ -267,15 +267,45 @@ impl Checker<'_, '_> {
         let tree = &self.module().ast;
         let mut parameters = Vec::with_capacity(signature.parameters.len());
         let mut variadic = false;
-        // Where the next `const` parameter is among those a copy is made for.
-        let mut copy_place = signature.type_parameter_count();
-        for (position, parameter) in tree.children.lists.items(signature.parameters).enumerate() {
-            let parameter = tree.children.params[parameter];
+        for (position, id) in tree.children.lists.items(signature.parameters).enumerate() {
+            let parameter = tree.children.params[id];
             if let Some(default) = parameter.default {
                 self.not_supported(tree.exprs.span(default), "default parameters");
                 return Signature::Invalid;
             }
             let span = tree.types.span(parameter.ty);
+            if tree.is_type_parameter(parameter) {
+                let Some(name) = parameter.name else {
+                    let message = "a type argument must name a type parameter of this function";
+                    self.error(diagnostics::INVALID_DECLARATION, message, span);
+                    return Signature::Invalid;
+                };
+                if parameter.constant || parameter.mutable {
+                    let text = name.text(&tree.file);
+                    let message = format!("write `{text}: type` without `const` or `mut`");
+                    self.error(
+                        diagnostics::INVALID_DECLARATION,
+                        message,
+                        tree.children.params.span(id),
+                    );
+                    return Signature::Invalid;
+                }
+                let entry =
+                    model::program::entry(self.modules, self.current_declaration()).function();
+                if entry.type_parameter_at(position).is_none() {
+                    let text = name.text(&tree.file);
+                    let own = &type_names[entry.owner_parameters..];
+                    let message = if own.iter().any(|&span| tree.file.slice(span) == text) {
+                        format!("`{text}: type` repeats a type argument")
+                    } else {
+                        format!("`{text}: type` must name a type parameter of this function")
+                    };
+                    self.error(diagnostics::INVALID_DECLARATION, message, name.span);
+                    return Signature::Invalid;
+                }
+                self.named_type_at(name.span);
+                continue;
+            }
             let is_variadic = matches!(tree.types[parameter.ty], ast::Type::Variadic { .. });
             if parameter.constant {
                 if parameter.mutable || is_variadic {
@@ -283,27 +313,7 @@ impl Checker<'_, '_> {
                     self.error(diagnostics::INVALID_DECLARATION, message, span);
                     return Signature::Invalid;
                 }
-                copy_place += 1;
-                if tree.is_type_parameter(parameter) {
-                    continue;
-                }
-                let ty = self.resolve_value_type(parameter.ty);
-                parameters.push(ty);
-                if !self.tables.types.is_open(ty) {
-                    continue;
-                }
-                // A call gives the value's type its parameters before the
-                // value's own (`copy_called`): a type it names comes first.
-                let definition = self.current_declaration();
-                let count = model::program::entry(self.modules, definition)
-                    .copy_parameters
-                    .len();
-                let named = self.tables.types.parameters_named(ty, definition, count);
-                if named[copy_place - 1..].contains(&true) {
-                    let message = "a `const` value's type names only the type parameters before it";
-                    self.error(diagnostics::INVALID_DECLARATION, message, span);
-                    return Signature::Invalid;
-                }
+                parameters.push(self.resolve_value_type(parameter.ty));
                 continue;
             }
             if is_variadic && !kind.takes_variadic {

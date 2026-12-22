@@ -108,10 +108,7 @@ Item: type
 *in* `const_parameter_names:utils` *· line 27*
 == utils.peep:29:11 hover
 ```peeper
-fn Sized(
-    const T: type,
-    const N: usize,
-) -> bool { /* ... */ }
+fn Sized<T>(T: type, const N: usize) -> bool { /* ... */ }
 ```
 
 ---

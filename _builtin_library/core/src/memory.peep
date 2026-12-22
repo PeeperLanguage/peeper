@@ -26,7 +26,7 @@ iface Allocator {
 }
 
 /// A new `T` from `allocator`, not set yet: `none` when it has no room.
-fn New(const T: type, allocator: &mut Allocator) -> *T {
+fn New<T>(T: type, allocator: &mut Allocator) -> *T {
     return allocator.Allocate(size_of(T), align_of(T)) as *T;
 }
 

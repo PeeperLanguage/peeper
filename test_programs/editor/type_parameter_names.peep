@@ -24,8 +24,9 @@ where T: is_int
     return copy;
 }
 
-fn Wide(const T: type) -> usize { return size_of(T); }
-//            ^ rename Kind
+fn Wide<T>(T: type) -> usize { return size_of(T); }
+//      ^ references
+//         ^ rename Kind
 
 fn main() {
     println(Identity(1), Identity(true), Keep(2), Wide(i32));

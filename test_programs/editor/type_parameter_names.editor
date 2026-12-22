@@ -38,6 +38,11 @@ src/main.peep:18:19
 src/main.peep:18:25
 src/main.peep:19:7
 src/main.peep:22:15
-== main.peep:27:15 rename Kind
-src/main.peep:27:15
-src/main.peep:27:50
+== main.peep:27:9 references
+src/main.peep:27:9
+src/main.peep:27:12
+src/main.peep:27:47
+== main.peep:27:12 rename Kind
+src/main.peep:27:9
+src/main.peep:27:12
+src/main.peep:27:47

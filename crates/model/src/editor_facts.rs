@@ -38,8 +38,7 @@ pub enum FactKind {
     /// a `...` of the pattern holding it.
     Matched(TypeId),
     /// The name of a function with type or `const` parameters, where it is
-    /// called. `function` identifies the shared copy. `ty` keeps any aliases
-    /// in the signature at this call.
+    /// called. The arguments and signature keep the caller's aliases.
     Copy {
         function: DeclarationCopy,
         ty: TypeId,

@@ -324,7 +324,7 @@ impl Parser {
 
     /// Reads a function's parameter: `mut name: Type = default`, where `mut`,
     /// the name and the default may be left out, and the type may be `...T`
-    /// or `...mut T`; `const name: type`, which takes a type; or `self`,
+    /// or `...mut T`; `const n: T` for a value; `T: type` for a type; or `self`,
     /// `mut self`, `&self` or `&mut self`, the parameter `self` of the type
     /// the function belongs to.
     fn parameter(&mut self) -> Id<Param> {
@@ -647,23 +647,23 @@ mod tests {
         assert_eq!(dump_of(text), want);
     }
 
-    /// `const T: type` takes a type; `type` is a type only there, which the
-    /// checker decides, so the parser reads it in any parameter.
+    /// The angle list declares T. The positional marker refers to it.
     #[test]
     fn parses_type_parameters() {
-        let text = "fn f(x: i32, const T: type, t: type);\n";
+        let text = "fn f<T>(x: i32, T: type, const n: T);\n";
         let want = "module
   function declaration
     declared name f
+    declared name T
     parameter
       declared name x
       type name i32
-    const parameter
-      declared name T
-      type of a type type
     parameter
-      declared name t
+      name reference T
       type of a type type
+    const parameter
+      declared name n
+      type name T
 ";
         assert!(testing::messages(text).is_empty());
         assert_eq!(dump_of(text), want);

@@ -314,9 +314,7 @@ mod tests {
         );
     }
 
-    /// A `const` value's type may name a type parameter through an array:
-    /// each call gives it the type. Only one before the value, as a call
-    /// gives those first.
+    /// The angle list declares T even if the call supplies it after the array.
     #[test]
     fn const_array_of_a_type_parameter() {
         let check = |text| {
@@ -326,14 +324,7 @@ mod tests {
             });
             reported
         };
-        assert_eq!(check("fn Typed(const T: type, const a: [2]T) {}"), []);
-        assert_eq!(
-            check("fn Typed(const a: [2]T, const T: type) {}"),
-            [(
-                "P0005",
-                "a `const` value's type names only the type parameters before it".to_string(),
-                "[2]T".to_string()
-            )]
-        );
+        assert_eq!(check("fn Typed<T>(T: type, const a: [2]T) {}"), []);
+        assert_eq!(check("fn Typed<T>(const a: [2]T, T: type) {}"), []);
     }
 }

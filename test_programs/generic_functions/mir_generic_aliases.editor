@@ -1,4 +1,4 @@
-== main.peep:11:5 hover
+== main.peep:15:5 hover
 ```peeper
 fn Pick(
     const n: Meters (aka i32) = 1,
@@ -20,7 +20,7 @@ fn Pick<
 ---
 
 *in* `mir_generic_aliases:main` *· line 6*
-== main.peep:13:5 hover
+== main.peep:17:5 hover
 ```peeper
 fn Pick(const n: i32 = 1, other: i32, fixed: i32) -> i32
 
@@ -38,7 +38,7 @@ fn Pick<
 ---
 
 *in* `mir_generic_aliases:main` *· line 6*
-== main.peep:15:5 hover
+== main.peep:19:5 hover
 ```peeper
 fn Pick(
     const n: Length (aka i32) = 1,
@@ -60,3 +60,18 @@ fn Pick<
 ---
 
 *in* `mir_generic_aliases:main` *· line 6*
+== main.peep:23:5 hover
+```peeper
+fn Take(
+    const n: Length (aka i32) = 1,
+    T: type = Length (aka i32),
+    x: bool,
+) -> Length (aka i32)
+
+// from
+fn Take<T, U>(const n: T, T: type, x: U) -> T { /* ... */ }
+```
+
+---
+
+*in* `mir_generic_aliases:main` *· line 10*

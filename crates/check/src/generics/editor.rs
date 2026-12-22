@@ -4,7 +4,7 @@ use ids::DefId;
 use model::semantic_types;
 use source::Span;
 
-use super::inference_inputs;
+use super::fixed_values;
 use crate::Checker;
 
 impl Checker<'_, '_> {
@@ -19,10 +19,10 @@ impl Checker<'_, '_> {
     ) -> Option<[bool; 2]> {
         let function = model::program::entry(self.modules, definition).function();
         let owner_count = function.owner_parameters;
-        let mut found = vec![None; owner_count + function.type_parameters];
+        let mut found = vec![None; owner_count + function.type_positions.len()];
         self.find_owner_arguments(owner_type, &mut found[..owner_count]);
         let owner_supplied = found[..owner_count].iter().all(Option::is_some);
-        if owner_supplied && function.type_parameters == 0 {
+        if owner_supplied && function.angle_parameters().next().is_none() {
             return Some([false, false]);
         }
         let parameters = &function.parameters[first..];
@@ -35,7 +35,7 @@ impl Checker<'_, '_> {
             else {
                 unreachable!("a checked signature is a function type")
             };
-            for (_, _, pattern) in inference_inputs(function, parameters, first) {
+            for (_, _, pattern) in fixed_values(function, parameters, first) {
                 self.tables
                     .types
                     .find_parameters(pattern, pattern, definition, &mut found);
@@ -45,7 +45,7 @@ impl Checker<'_, '_> {
             }
         }
         let (owner, callable) = found.split_at(owner_count);
-        let callable = callable.iter().any(Option::is_none);
+        let callable = function.angle_parameters().any(|i| callable[i].is_none());
         // Writing the callable's list disables inference for the owner too.
         Some([
             !owner_supplied && (callable || owner.iter().any(Option::is_none)),

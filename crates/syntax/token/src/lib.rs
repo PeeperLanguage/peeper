@@ -529,7 +529,7 @@ tokens! {
         /// Written after the result, before the body: a list of `name: Bound`, each checked when compiling, for each set of types and values the function is called with. A `Bound` that is an interface must be implemented by the type; one that is a function must give `true` when called with the name first, then any arguments written after it. A call for which one does not hold is an error.
         ///
         /// ```peeper
-        /// fn Sized(const T: type, const N: usize) -> bool {
+        /// fn Sized<T>(T: type, const N: usize) -> bool {
         ///     return size_of(T) == N;
         /// }
         ///

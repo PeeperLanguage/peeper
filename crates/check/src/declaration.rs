@@ -480,7 +480,7 @@ impl Checker<'_, '_> {
 
     /// The type the name written at `span` stands for, its name recorded: a
     /// built-in type or a top-level declaration (`resolve_type`).
-    fn named_type_at(&mut self, span: Span) -> TypeId {
+    pub(crate) fn named_type_at(&mut self, span: Span) -> TypeId {
         let tree = &self.module().ast;
         let name = tree.file.slice(span);
         let symbol = self.resolve_global(name);
@@ -489,7 +489,7 @@ impl Checker<'_, '_> {
         }
         match symbol {
             // Text alone has no fixed size: only a reference to it is a
-            // value (`text_view`). A `const` type parameter given `&str`
+            // value (`text_view`). A type parameter given `&str`
             // stands for the reference, which is the same type.
             Some(Symbol::Builtin(text))
                 if matches!(self.tables.types[text], Type::Str | Type::CString) =>
@@ -732,7 +732,7 @@ impl Checker<'_, '_> {
                 ast::Type::Name => return self.named_type_at(span),
                 ast::Type::Invalid => return TypeId::INVALID, // the parser reported it
                 ast::Type::Type => {
-                    let message = "`type` is the type of a `const` parameter only: `const T: type`";
+                    let message = "`type` can only mark a type argument, as in `fn F<T>(T: type)`";
                     return self.error(diagnostics::INVALID_TYPE, message, span);
                 }
                 // `module::Box<i32>`: what the last name, given its type

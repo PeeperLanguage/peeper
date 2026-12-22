@@ -28,7 +28,7 @@
 [P0011]: `?[9223372036854775807]u8` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
    --> src/main.peep:32:16
    |
-31 | fn Maybe(const T: type) {
+31 | fn Maybe<T>(T: type) {
 32 |     let empty: ?T = none; //~ error[P0011]: `?[9223372036854775807]u8` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
    |                ^^
 ...

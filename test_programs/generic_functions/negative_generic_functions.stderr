@@ -179,17 +179,17 @@
 118 |     Square::{ side = 1 }.Area::<i32>(); //~ error[T0006]: `Square::{ side = 1 }.Area` takes no type arguments
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-[T0006]: `Width` takes no type arguments
+[T0006]: `Width` takes its type arguments in parentheses
     --> src/main.peep:120:5
     |
-119 |     // A `const T: type` is given as an argument, not after `::`.
-120 |     Width::<i32>(i32); //~ error[T0006]: `Width` takes no type arguments
-    |     ^^^^^
+119 |     // A positional type is supplied once, in parentheses.
+120 |     Width::<i32>(i32); //~ error[T0006]: `Width` takes its type arguments in parentheses
+    |     ^^^^^^^^^^^^^^^^^
 
 [T0001]: mismatched types: expected `bool`, found `i32`
     --> src/main.peep:121:16
     |
-120 |     Width::<i32>(i32); //~ error[T0006]: `Width` takes no type arguments
+120 |     Width::<i32>(i32); //~ error[T0006]: `Width` takes its type arguments in parentheses
 121 |     Id::<bool>(1); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     |                ^
 
@@ -307,14 +307,12 @@
     |          |
     |          first declared here
 
-[T0003]: `T` is already declared in this function
-    --> src/main.peep:156:19
+[P0005]: `T: type` repeats a type argument
+    --> src/main.peep:156:22
     |
-155 | // A `const T: type` is a type of the function too.
-156 | fn Named<T>(const T: type, value: T) -> T { //~ error[T0003]: `T` is already declared in this function
-    |          -        ^ declared again here
-    |          |
-    |          first declared here
+155 | // A type parameter has only one place in the call.
+156 | fn Named<T>(T: type, T: type, value: T) -> T { //~ error[P0005]: `T: type` repeats a type argument
+    |                      ^
 
 [T0002]: unknown name `absent`
     --> src/main.peep:174:5

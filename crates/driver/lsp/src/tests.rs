@@ -696,14 +696,14 @@ fn Pick(const N: usize, value: i32) -> i32 {
     let kept = value;
     if N == 0 { return Small() + kept; } else { return Large() + Limit; }
 }
-fn Unused(const T: type, given: T) -> T {
+fn Unused<T>(T: type, given: T) -> T {
     let mut held = given;
     return Pick(0, Small()) as T;
 }
 fn Keep<T>(kept: &T, rest: ...i32) -> &T in kept { return kept; }
 fn Caller() -> i32 { let one = Pick(0, 1); return Keep(&one, 2).*; }
 fn Positive(const N: usize) -> bool { return N > 0; }
-fn Sized(const T: type, const N: usize) -> bool { return true; }
+fn Sized<T>(T: type, const N: usize) -> bool { return true; }
 fn Fits<Item>(value: Item, const COUNT: usize) -> Item
 where
     Item: Sized(8),
@@ -1053,6 +1053,8 @@ fn completes_generic_calls_with_what_they_cannot_infer() {
             fn Box<T>::Inferred<U>(&self, x: U) -> T {{ return self.value; }}\n\
             fn Box<T>::Explicit<U>(&self, x: i32) -> T {{ return self.value; }}\n\
             fn Tail<T>(items: ...T) -> i32 {{ return 0; }}\n\
+            fn Pos<T, U>(T: type, x: U) -> U {{ return x; }}\n\
+            fn Need<T, U>(T: type, x: T) -> T {{ return x; }}\n\
             fn Const<T>(const x: T) -> T {{ return x; }}\n"
         );
         let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -1094,6 +1096,8 @@ fn completes_generic_calls_with_what_they_cannot_infer() {
         ("7 |> Ke", "Keep", Some("Keep()$0")),
         ("Ta", "Tail", Some("Tail::<${1:T}>()$0")),
         ("Co", "Const", Some("Const(${1:x})$0")),
+        ("Po", "Pos", Some("Pos(${1:T}, ${2:x})$0")),
+        ("Ne", "Need", Some("Need::<${1:U}>(${2:T}, ${3:x})$0")),
         (
             "let b = Small::New(7); b.In",
             "Inferred",

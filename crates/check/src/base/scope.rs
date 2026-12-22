@@ -90,7 +90,7 @@ impl<'p> Checker<'_, 'p> {
     }
 
     /// What `name` stands for at the top level: a type parameter of the
-    /// function or struct being checked, `<T>` or `const T: type`, the type
+    /// declaration being checked, `<T>`, the type
     /// it is given in the current frame. A `const` value is a body local.
     /// Other names resolve around the declaration (`resolve_around`).
     pub(crate) fn resolve_global(&mut self, name: &str) -> Option<Symbol> {

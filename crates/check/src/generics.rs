@@ -69,9 +69,8 @@ impl Checker<'_, '_> {
     }
 }
 
-/// Written value arguments a call can use for inference. Variadic arguments
-/// are checked separately and don't participate.
-fn inference_inputs<'a>(
+/// Written positions of fixed values, for inference and constant evaluation.
+fn fixed_values<'a>(
     function: &'a entries::FunctionEntry,
     types: &'a [TypeId],
     first: usize,
@@ -97,9 +96,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// The type `argument`, written in the body for a type (a `const T:
-    /// type` argument, a constraint's subject), names. A local of its name
-    /// is a value, reported; a type of its name elsewhere is still the type.
+    /// Resolve a positional type argument or a constraint's subject.
+    /// A local value cannot supply a type, even if its name looks like one.
     pub(crate) fn written_type_argument(&mut self, argument: Id<ast::Expr>) -> TypeId {
         let tree = &self.checker.module().ast;
         let written = tree.exprs.span(argument);
@@ -137,6 +135,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         owner_type: Option<TypeId>,
         missing_type: &mut Option<String>,
         checked_early: &mut Vec<Option<thir::Expr>>,
+        name_end: u32,
         span: Span,
     ) -> (Option<DeclarationCopy>, TypeId, Option<Type>) {
         let modules = self.checker.modules;
@@ -153,40 +152,58 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // A short call still checks the supplied arguments. The caller reports the count.
         let required = function_entry.parameters.len() - first - usize::from(*variadic);
         let parameters = parameters.clone();
+        let values = || {
+            fixed_values(function_entry, &parameters, first)
+                .take_while(|&(place, ..)| place < arguments.len())
+        };
         // In Box<T>::method<U>, T comes before U in the copy key.
         let owner_count = function_entry.owner_parameters;
-        let type_parameters = owner_count + function_entry.type_parameters;
+        let type_parameters = owner_count + function_entry.type_positions.len();
         let mut failed = arguments.len() < required;
         let mut types_found = vec![None; type_parameters];
         self.checker
             .find_owner_arguments(owner_type, &mut types_found[..owner_count]);
+        // Bind all positional types before inferring or checking any value.
+        let own = &mut types_found[owner_count..];
+        for (slot, &position) in own.iter_mut().zip(&function_entry.type_positions) {
+            if let Some(position) = position {
+                let ty = arguments
+                    .get(position - first)
+                    .map_or(TypeId::INVALID, |&argument| {
+                        self.written_type_argument(argument)
+                    });
+                *slot = Some(ty);
+            }
+        }
         if !type_arguments.is_empty() {
-            let own = &mut types_found[owner_count..];
-            if type_arguments.len() == own.len() {
+            let count = function_entry.angle_parameters().count();
+            if type_arguments.len() == count {
                 let tree = &self.checker.module().ast;
                 let written_types = tree.children.lists.items(type_arguments);
-                for (found, written) in own.iter_mut().zip(written_types) {
-                    *found = Some(self.checker.resolve_value_type(written));
+                for (index, written) in function_entry.angle_parameters().zip(written_types) {
+                    own[index] = Some(self.checker.resolve_value_type(written));
                 }
             } else {
                 let function = model::program::declared_path(modules, definition);
-                let message = crate::base::reporting::argument_count_message(
-                    &function,
-                    "type argument",
-                    own.len(),
-                    false,
-                    type_arguments.len(),
-                );
-                self.checker
-                    .error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
+                if count == 0 {
+                    let message = format!("`{function}` takes its type arguments in parentheses");
+                    self.checker
+                        .error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
+                } else {
+                    self.checker.report_type_argument_count(
+                        &function,
+                        count,
+                        type_arguments.len(),
+                        span,
+                    );
+                }
                 failed = true;
             }
-        } else if !types_found.is_empty() {
+        } else if types_found.contains(&None) {
             failed |= self.infer_type_arguments(
                 definition,
                 arguments,
-                inference_inputs(function_entry, &parameters, first)
-                    .take_while(|&(place, ..)| place < arguments.len()),
+                values(),
                 &mut types_found,
                 checked_early,
             );
@@ -222,45 +239,33 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 failed = true;
             }
         }
-        let declared = function_entry.typed_parameters(&parameters).skip(first);
-        let constants = arguments.iter().enumerate().zip(declared).filter_map(
-            |((place, &argument), (kind, ty))| {
-                matches!(kind, ParameterKind::Type | ParameterKind::Constant)
-                    .then_some((place, argument, ty))
-            },
-        );
-        for (index, (place, argument, declared)) in (type_parameters..given.len()).zip(constants) {
-            given[index] = if let Some(mut ty) = declared {
-                if self.checker.tables.types.is_open(ty) {
-                    // Its type can name only parameters before it (`signature_type`).
-                    let prefix = DeclarationCopy {
-                        definition,
-                        arguments: self.checker.tables.types.const_arguments(&given),
-                    };
-                    ty = self.checker.in_call_signature(
-                        prefix,
-                        span,
-                        SignatureCheck::Constant(first + place),
-                    );
-                }
-                let Some(value) = self.const_call_argument(
-                    argument,
-                    ty,
-                    checked_early.get_mut(place).and_then(Option::take),
-                ) else {
-                    failed = true; // reported
-                    continue;
+        let constants = values().filter(|&(_, kind, _)| kind == ParameterKind::Constant);
+        for (index, (place, _, declared)) in (type_parameters..given.len()).zip(constants) {
+            let mut ty = declared;
+            if self.checker.tables.types.is_open(ty) {
+                let prefix = DeclarationCopy {
+                    definition,
+                    arguments: self.checker.tables.types.const_arguments(&given),
                 };
-                ConstArgument::Value(value)
-            } else {
-                let ty = self.written_type_argument(argument);
-                failed |= ty == TypeId::INVALID;
-                ConstArgument::Type(ty)
+                ty = self.checker.in_call_signature(
+                    prefix,
+                    span,
+                    SignatureCheck::Constant(first + place),
+                );
+            }
+            let Some(mut value) = self.const_call_argument(
+                arguments[place],
+                ty,
+                checked_early.get_mut(place).and_then(Option::take),
+            ) else {
+                failed = true; // reported
+                continue;
             };
             self.checker
                 .tables
                 .types
-                .bind_constant(&mut given[index], declared);
+                .bind_constant(&mut value, declared);
+            given[index] = ConstArgument::Value(value);
         }
         if failed {
             if !self.checker.tables.types.is_open(pattern) {
@@ -275,33 +280,34 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     .in_call_signature(written, span, SignatureCheck::Project(pattern));
             return (None, ty, None);
         }
-        let explicit = owner_count..owner_count + type_arguments.len();
         let (shared, written) = self
             .checker
             .tables
             .types
-            .call_arguments(&mut given, explicit);
+            .call_arguments(&mut given, owner_count..type_parameters);
         let copy = DeclarationCopy {
             definition,
             arguments: shared,
+        };
+        let called = DeclarationCopy {
+            definition,
+            arguments: written.unwrap_or(shared),
         };
         let ty = self.checker.function_type_given(
             copy,
             pattern,
             span,
             self.function_use(),
-            written.unwrap_or(shared),
+            called.arguments,
         );
-        let named = written.map(|names| {
-            let called = DeclarationCopy {
-                arguments: names,
-                ..copy
-            };
+        let named = written.map(|_| {
             self.checker
                 .tables
                 .types
                 .signature_as_written(ty, called, pattern)
         });
+        self.checker
+            .record_copy(name_end, called, ty, named.as_ref());
         (Some(copy), ty, named)
     }
 
@@ -413,10 +419,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 }
 
-/// Where the first parameter of `signature`, in `tree`, that a copy is
-/// made for is written, if it has one: a type parameter, its owner's
-/// (`fn Box<T>::name`) or its own (`<T>`), or a `const` parameter.
-pub fn first_copy_parameter(tree: &ast::Tree, signature: ast::Signature) -> Option<Span> {
+/// Where to report a forbidden type or constant parameter. A positional
+/// marker is forbidden even when its angle declaration is missing.
+pub(crate) fn first_copy_parameter(tree: &ast::Tree, signature: ast::Signature) -> Option<Span> {
     let lists = &tree.children.lists;
     let mut type_parameters =
         (lists.items(signature.owner_parameters)).chain(lists.items(signature.type_parameters));
@@ -424,6 +429,9 @@ pub fn first_copy_parameter(tree: &ast::Tree, signature: ast::Signature) -> Opti
         return Some(tree.children.names.span(parameter));
     }
     let mut parameters = tree.children.lists.items(signature.parameters);
-    let parameter = parameters.find(|&parameter| tree.children.params[parameter].constant)?;
+    let parameter = parameters.find(|&id| {
+        let parameter = tree.children.params[id];
+        parameter.constant || tree.is_type_parameter(parameter)
+    })?;
     Some(tree.children.params.span(parameter))
 }

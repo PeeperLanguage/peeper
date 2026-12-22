@@ -2,7 +2,7 @@ struct Node {
     value: i32,
 }
 
-fn Bits(const T: type) -> usize {
+fn Bits<T>(T: type) -> usize {
     return bits_of(T); //~ error[T0004]: `bits_of` takes an integer or a float type, found `Node`
 }
 
@@ -23,7 +23,7 @@ fn main() {
 
 // Only the `core` library's prelude declares what the compiler answers.
 #[builtin]
-fn sign_of(const T: type) -> bool; //~ error[P0005]: only the `core` library's prelude declares a `#[builtin]` function
+fn sign_of<T>(T: type) -> bool; //~ error[P0005]: only the `core` library's prelude declares a `#[builtin]` function
 
 #[builtin] //~ error[P0005]: `builtin` marks a function the compiler answers, so only a function has it
 const LIMIT: i32 = 1;

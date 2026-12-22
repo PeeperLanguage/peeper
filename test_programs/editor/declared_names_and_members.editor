@@ -56,7 +56,7 @@ let left: &T
 *in* `declared_names_and_members:main` *· line 21*
 == main.peep:21:43 definition
 src/main.peep:21:13
-== main.peep:28:15 hover
+== main.peep:28:9 hover
 ```peeper
 T: type
 ```
@@ -64,29 +64,37 @@ T: type
 ---
 
 *in* `declared_names_and_members:main` *· line 28*
-== main.peep:28:15 definition
-src/main.peep:28:15
-== main.peep:34:8 hover
+== main.peep:28:12 hover
+```peeper
+T: type
+```
+
+---
+
+*in* `declared_names_and_members:main` *· line 28*
+== main.peep:28:12 definition
+src/main.peep:28:9
+== main.peep:35:8 hover
 ```peeper
 fn area(&self, scale: i32) -> i32
 ```
 
 ---
 
-*in* `declared_names_and_members:main` *· line 34*
-== main.peep:34:8 definition
-src/main.peep:34:8
-== main.peep:34:20 hover
+*in* `declared_names_and_members:main` *· line 35*
+== main.peep:35:8 definition
+src/main.peep:35:8
+== main.peep:35:20 hover
 ```peeper
 let scale: i32
 ```
 
 ---
 
-*in* `declared_names_and_members:main` *· line 34*
-== main.peep:34:20 definition
-src/main.peep:34:20
-== main.peep:34:14 hover
+*in* `declared_names_and_members:main` *· line 35*
+== main.peep:35:20 definition
+src/main.peep:35:20
+== main.peep:35:14 hover
 ```peeper
 let self: &Shape
 ```
@@ -102,7 +110,7 @@ let self: &Shape
      return self.x + self.y;
  }
  ```
-== main.peep:41:17 hover
+== main.peep:42:17 hover
 ```peeper
 struct Square {
     side: i32,
@@ -111,10 +119,10 @@ struct Square {
 
 ---
 
-*in* `declared_names_and_members:main` *· line 41*
-== main.peep:41:17 definition
-src/main.peep:41:17
-== main.peep:45:17 hover
+*in* `declared_names_and_members:main` *· line 42*
+== main.peep:42:17 definition
+src/main.peep:42:17
+== main.peep:46:17 hover
 ```peeper
 struct Square {
     side: i32,
@@ -123,30 +131,30 @@ struct Square {
 
 ---
 
-*in* `declared_names_and_members:main` *· line 41*
-== main.peep:45:17 definition
-src/main.peep:41:17
-== main.peep:49:25 hover
+*in* `declared_names_and_members:main` *· line 42*
+== main.peep:46:17 definition
+src/main.peep:42:17
+== main.peep:50:25 hover
 ```peeper
 let value: i32
 ```
 
 ---
 
-*in* `declared_names_and_members:main` *· line 49*
-== main.peep:49:25 definition
-src/main.peep:49:25
-== main.peep:53:18 hover
+*in* `declared_names_and_members:main` *· line 50*
+== main.peep:50:25 definition
+src/main.peep:50:25
+== main.peep:54:18 hover
 ```peeper
 fn area(&self, scale: i32) -> i32
 ```
 
 ---
 
-*in* `declared_names_and_members:main` *· line 34*
-== main.peep:53:18 definition
-src/main.peep:34:8
-== main.peep:58:17 hover
+*in* `declared_names_and_members:main` *· line 35*
+== main.peep:54:18 definition
+src/main.peep:35:8
+== main.peep:59:17 hover
 ```peeper
 struct Spot {
     x: i32,
@@ -156,9 +164,9 @@ struct Spot {
 ---
 
 *in* `declared_names_and_members:utils` *· line 2*
-== main.peep:58:17 definition
+== main.peep:59:17 definition
 src/utils.peep:2:15
-== main.peep:63:18 hover
+== main.peep:64:18 hover
 ```peeper
 struct Box<T> {
     value: T,
@@ -168,7 +176,7 @@ struct Box<T> {
 ---
 
 *in* `declared_names_and_members:main` *· line 11*
-== main.peep:67:28 hover
+== main.peep:68:28 hover
 ```peeper
 struct Square {
     side: i32,
@@ -177,10 +185,10 @@ struct Square {
 
 ---
 
-*in* `declared_names_and_members:main` *· line 41*
-== main.peep:67:28 definition
-src/main.peep:41:17
-== main.peep:71:31 hover
+*in* `declared_names_and_members:main` *· line 42*
+== main.peep:68:28 definition
+src/main.peep:42:17
+== main.peep:72:31 hover
 ```peeper
 struct Box<i64> {
     value: i64,
@@ -190,7 +198,7 @@ struct Box<i64> {
 ---
 
 *in* `declared_names_and_members:main` *· line 11*
-== main.peep:74:18 hover
+== main.peep:75:18 hover
 ```peeper
 struct Box<i64> {
     value: i64,

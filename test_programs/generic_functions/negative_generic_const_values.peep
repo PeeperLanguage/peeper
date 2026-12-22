@@ -9,14 +9,18 @@ fn Same<T>(const a: T, const b: T) -> T {
     return a;
 }
 
-// Each value's type is read with what the call gives the places before
-// it, even after one of them has an error.
-fn Two(const T: type, const a: T, const U: type, const b: U) -> i32 {
+// Keep checking the other values after one has an error.
+fn Two<T, U>(T: type, const a: T, U: type, const b: U) -> i32 {
     return 1;
 }
 
+fn Later<T, U>(const n: T, T: type, x: U) -> T { return n; }
+
 fn main() {
     let runtime = 3;
+    Later(300, u8, true); //~ error[L0003]: literal `300` does not fit `u8`
+    Later::<u8, bool>(1, u8, true); //~ error[T0006]: `Later` takes 1 type argument, but 2 were given
+    Later(1, runtime, true); //~ error[T0021]: `runtime` is a value, not a type
     Positive::<u8>(300); //~ error[L0003]: literal `300` does not fit `u8`
     Positive::<bool>(1); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     Positive(runtime); //~ error[T0004]: the value of a constant must be known at compile time
@@ -26,7 +30,7 @@ fn main() {
     Choose(i32, &runtime, true, &runtime); //~ label: in `Choose<i32, true>`, the copy made here
 }
 
-fn Choose(const T: type, first: &T, const take_first: bool, second: &T) -> &T in second {
+fn Choose<T>(T: type, first: &T, const take_first: bool, second: &T) -> &T in second {
     if take_first {
         return first; //~ error[T0016]: returns a reference into `first`, which `in` does not name
     }

@@ -1,7 +1,7 @@
 [T0004]: `bits_of` takes an integer or a float type, found `Node`
    --> src/main.peep:6:12
    |
- 5 | fn Bits(const T: type) -> usize {
+ 5 | fn Bits<T>(T: type) -> usize {
  6 |     return bits_of(T); //~ error[T0004]: `bits_of` takes an integer or a float type, found `Node`
    |            ^^^^^^^^^^
 ...
@@ -83,7 +83,7 @@
    --> src/main.peep:26:4
    |
 25 | #[builtin]
-26 | fn sign_of(const T: type) -> bool; //~ error[P0005]: only the `core` library's prelude declares a `#[builtin]` function
+26 | fn sign_of<T>(T: type) -> bool; //~ error[P0005]: only the `core` library's prelude declares a `#[builtin]` function
    |    ^^^^^^^
 
 [P0005]: `builtin` marks a function the compiler answers, so only a function has it

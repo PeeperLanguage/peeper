@@ -29,9 +29,7 @@ impl TypeId {
     }
 }
 
-/// What one `const` parameter is given: a type for `const T: type`, else a
-/// value known when compiling, or in a generic declaration's own check one
-/// each copy gives.
+/// A type from the angle list or a `const` value in a copy's key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ConstArgument {
     Type(TypeId),
@@ -63,7 +61,7 @@ pub enum Type {
     /// report nothing more.
     Invalid,
     /// The `place`-th parameter a copy of the declaration `definition` is
-    /// made for that stands for a type, `<T>` or `const T: type`
+    /// made for that stands for a type declared in the angle list
     /// (`entries::Entry::copy_parameters`), in the declaration's own
     /// check, where no copy has given it one. A type that holds it is open
     /// (`Types::is_open`).
@@ -94,7 +92,7 @@ pub enum Type {
     /// this type stands for the reference.
     Str,
     /// `parameters`: every value type in written order, including `const`
-    /// values. A `const T: type` has no value slot.
+    /// values. A `T: type` has no value slot.
     /// `origins`: positions among the runtime parameters a returned reference
     /// may point into. A result borrowing only constants has none.
     /// `variadic`: the last parameter, a slice, takes all the arguments past

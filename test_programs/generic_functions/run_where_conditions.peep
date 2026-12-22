@@ -17,12 +17,12 @@ fn Square::area(&self) -> i32 {
     return self.side * self.side;
 }
 
-fn Number(const T: type) -> bool {
+fn Number<T>(T: type) -> bool {
     return is_int(T) || is_float(T);
 }
 
 // As wide as an address on the machine the program is built for.
-fn AddressWide(const T: type) -> bool {
+fn AddressWide<T>(T: type) -> bool {
     return size_of(T) == size_of(usize);
 }
 
@@ -61,7 +61,7 @@ where
 }
 
 // A function asked may take more than the type, written after it.
-fn Sized(const T: type, const N: usize) -> bool {
+fn Sized<T>(T: type, const N: usize) -> bool {
     return size_of(T) == N;
 }
 

@@ -9,7 +9,7 @@ fn Pick(const N: usize, value: i32) -> i32 {
     //                                                           ^ hover
     //                           ^ hover
 }
-fn Unused(const T: type, given: T) -> T {
+fn Unused<T>(T: type, given: T) -> T {
     let mut held = given;
     //             ^ hover
     //      ^ hover
@@ -23,7 +23,7 @@ fn Caller() -> i32 { let one = Pick(0, 1); return Keep(&one, 2).*; }
 //                             ^ hover
 //                                                ^ hover
 fn Positive(const N: usize) -> bool { return N > 0; }
-fn Sized(const T: type, const N: usize) -> bool { return true; }
+fn Sized<T>(T: type, const N: usize) -> bool { return true; }
 fn Fits<Item>(value: Item, const COUNT: usize) -> Item
 where
     Item: Sized(8),

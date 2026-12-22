@@ -31,7 +31,7 @@ fn Wrong(o: ?i32) -> i32 {
 // the function or loop it is written in.
 const X: i32 = return; //~ error[T0016]: `return` never produces a value
 
-fn Sized(const T: type, const N: usize) -> bool {
+fn Sized<T>(T: type, const N: usize) -> bool {
     return size_of(T) == N;
 }
 

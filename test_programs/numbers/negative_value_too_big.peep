@@ -28,11 +28,11 @@ fn maybe(value: ?[9223372036854775807]u8) {} //~ error[P0011]: `?[92233720368547
 fn maybe_fits(value: ?[9223372036854775806]u8) {}
 
 // A copy lays out its types again, and is checked as written.
-fn Maybe(const T: type) {
+fn Maybe<T>(T: type) {
     let empty: ?T = none; //~ error[P0011]: `?[9223372036854775807]u8` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
 }
 
-fn MaybeFits(const T: type) {
+fn MaybeFits<T>(T: type) {
     let empty: ?T = none;
 }
 

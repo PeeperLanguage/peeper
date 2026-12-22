@@ -81,12 +81,12 @@ fn a_declaration_gives_its_own_facts() {
 fn a_function_with_const_parameters_gives_its_signature_once() {
     let checks = facts_by_declaration(
         "fn main() { let x = Pick(i32, 2, 3); let y = Pick(i32, 4, 5); }
-            fn Pick(const T: type, const n: i64, x: T) -> T { return x; }",
+            fn Pick<T>(T: type, const n: i64, x: T) -> T { return x; }",
     );
     let main = ["Pick", "i32", "2", "3", "x", "Pick", "i32", "4", "5", "y"];
     // `T` where it is declared, then each parameter's type before its name,
     // and the result's; then the body.
-    let pick = ["T", "i64", "T", "x", "T", "n", "x"];
+    let pick = ["T", "T", "i64", "T", "x", "T", "n", "x"];
     let expected = [("main", &main[..]), ("Pick", &pick[..])];
     let expected = expected.map(|(name, facts)| {
         let facts = facts.iter().map(|fact| fact.to_string());
@@ -98,12 +98,12 @@ fn a_function_with_const_parameters_gives_its_signature_once() {
 #[test]
 fn hover_keeps_value_parameters_in_order() {
     let text = "fn main() { G(i64, 2, 3); }
-fn G(const T: type, const n: i32, x: T) -> T { return x; }";
+fn G<T>(T: type, const n: i32, x: T) -> T { return x; }";
     let program = load(text, &[]);
     let target = Machine::named("x86_64-linux").unwrap();
     let hover = super::hover(&[&program], Path::new(MAIN), 1, 13, target).unwrap();
     assert!(
-        hover.contains("fn G(const T: type = i64, const n: i32 = 2, x: i64) -> i64"),
+        hover.contains("fn G(T: type = i64, const n: i32 = 2, x: i64) -> i64"),
         "{hover}"
     );
 }

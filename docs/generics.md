@@ -1,7 +1,18 @@
 # Generics: open types and copies
 
-A generic declaration (`fn Max<T>`, `struct Box<T>`, a `const T: type`
-parameter) is checked twice over:
+Only the angle list declares type parameters. In
+`fn New<T>(T: type, value: T) -> T` the caller supplies `T` in
+parentheses, as in `New(i32, 42)`. Both occurrences name one type. There
+is one slot in the copy and no runtime argument for it. A type argument
+takes no modifier. Use `const` on a value parameter such as `const n: T`
+to require a value known at compile time.
+
+In `fn F<T, U>(T: type, x: U)` the caller must supply `T` there.
+It can leave `U` to inference with `F(i32, true)` or spell it out with
+`F::<bool>(i32, true)`. All types bind before constant values are checked,
+even if a value appears first.
+
+A generic declaration such as `fn Max<T>` or `struct Box<T>` has two checks.
 
 1. **Its own check**, once, with no call: each type parameter stands for
    itself, `Type::Parameter { definition, place }`. It reports what is
@@ -79,8 +90,8 @@ the function's own type is the pattern, the argument's type the actual
 
 An open call makes no function copy. It checks dependent parameter and
 result types in the callee's scope. A bare type parameter takes its bound
-value type directly; composite types are read as written. A `const` value's
-expected type uses the arguments before it. For example, if
+value type directly. Composite types are read as written. A `const` value's
+expected type includes all explicitly supplied types, even later ones. For example, if
 `Make<T, U>` returns `?[1]Box<T>`, `Make::<i32, V>()` needs a checked
 `Box<i32>` before the optional can be laid out, even while `V` is open.
 The function's `where` and body still wait for a concrete call.

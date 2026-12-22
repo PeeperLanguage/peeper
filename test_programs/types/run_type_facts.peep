@@ -11,12 +11,12 @@ const WORD_BITS: usize = bits_of(usize);
 const SIGNED: bool = is_signed(i8);
 
 // The facts of the type each copy is made for.
-fn Facts(const T: type) {
+fn Facts<T>(T: type) {
     println(bits_of(T), is_signed(T), size_of(T), align_of(T));
 }
 
 // A copy picks its work by a fact of its type.
-fn Lowest(const T: type) -> i64 {
+fn Lowest<T>(T: type) -> i64 {
     if is_signed(T) {
         return -1;
     }
@@ -29,7 +29,7 @@ struct Node {
 
 // One body for every kind: a copy keeps the branch of its type's kind, and
 // the others, which its type could not do, are not checked for it.
-fn Put(const T: type, value: T) {
+fn Put<T>(T: type, value: T) {
     if is_int(T) {
         println("int", bits_of(T), is_signed(T), value as i64);
     } else if is_float(T) {

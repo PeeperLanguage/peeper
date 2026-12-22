@@ -100,7 +100,7 @@ fn WrongForEvery<T>(pair: [2]T, value: T, pointer: *T, list: &[]T, values: range
 #[extern("outside")]
 fn Outside<T>(value: T); //~ error[P0005]: an `extern` function takes no type or `const` parameter: C gives one function for every call
 
-fn Width(const T: type) -> usize {
+fn Width<T>(T: type) -> usize {
     return size_of(T);
 }
 
@@ -116,8 +116,8 @@ fn main() {
     Id::<i32, f64>(1); //~ error[T0006]: `Id` takes 1 type argument, but 2 were given
     Square::Area::<i32>(&Square::{ side = 1 }); //~ error[T0006]: `Square::Area` takes no type arguments
     Square::{ side = 1 }.Area::<i32>(); //~ error[T0006]: `Square::{ side = 1 }.Area` takes no type arguments
-    // A `const T: type` is given as an argument, not after `::`.
-    Width::<i32>(i32); //~ error[T0006]: `Width` takes no type arguments
+    // A positional type is supplied once, in parentheses.
+    Width::<i32>(i32); //~ error[T0006]: `Width` takes its type arguments in parentheses
     Id::<bool>(1); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     Read(5); //~ error[T0004]: the arguments of `Read` do not say what its `T` is
     Both(1, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
@@ -152,8 +152,8 @@ fn Twice<T, T>(value: T) -> T { //~ error[T0003]: `T` is already declared in thi
     return value;
 }
 
-// A `const T: type` is a type of the function too.
-fn Named<T>(const T: type, value: T) -> T { //~ error[T0003]: `T` is already declared in this function
+// A type parameter has only one place in the call.
+fn Named<T>(T: type, T: type, value: T) -> T { //~ error[P0005]: `T: type` repeats a type argument
     return value;
 }
 

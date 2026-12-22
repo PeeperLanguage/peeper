@@ -217,7 +217,14 @@ impl<'t> Dumper<'t> {
             }
             Item::Param(id) => {
                 let p = t.children.params[id];
-                let mut nested: Vec<Item> = p.name.map(declared).into_iter().collect();
+                let mut nested = Vec::new();
+                if let Some(name) = p.name {
+                    nested.push(if t.is_type_parameter(p) {
+                        Item::Leaf("name reference", name.span)
+                    } else {
+                        declared(name)
+                    });
+                }
                 nested.push(Item::Type(p.ty));
                 nested.extend(p.default.map(Item::Expr));
                 (

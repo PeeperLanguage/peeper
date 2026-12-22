@@ -88,10 +88,8 @@ pub enum Symbol {
     /// The case at `place`, in declaration order, of the enum declaration
     /// `owner`: `Shape::Circle`.
     Case { owner: DefId, place: u32 },
-    /// A type parameter, `<T>` or `const T: type`, of the function being
-    /// checked: the type its copy is given, invalid in the function's own
-    /// check, and its name where declared. No type's name is one
-    /// (`Checker::report_type_named_parameters`).
+    /// A parameter declared in `<T>`. Its type is open in the declaration's
+    /// own check. In a copy it holds the type supplied by the caller.
     TypeArgument { ty: TypeId, declared: Span },
 }
 

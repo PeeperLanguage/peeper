@@ -25,9 +25,10 @@ fn first<T>(left: &T, right: &T) -> &T in left {
 //                                        ^ definition
     return left;
 }
-fn size(const T: type) -> i32 {
-//            ^ hover
-//            ^ definition
+fn size<T>(T: type) -> i32 {
+//      ^ hover
+//         ^ hover
+//         ^ definition
     return u::One();
 }
 iface Shape {

@@ -12,8 +12,8 @@ fn Fill<T>(const value: T) -> [3]T {
     return [value, value, value];
 }
 
-// The type is a `const` parameter before the value.
-fn Scale(const T: type, const factor: T, x: T) -> T {
+// The call gives the type in parentheses.
+fn Scale<T>(T: type, const factor: T, x: T) -> T {
     return factor * x;
 }
 
@@ -38,6 +38,11 @@ fn Three<U>(x: U) -> U {
     return THREE * x;
 }
 
+// Bind V and T in written positions. Infer U or give it after `::`.
+fn Take<T, U, V>(V: type, const n: T, T: type, value: U) -> (T, U, usize) {
+    return (n, value, size_of(V));
+}
+
 fn main() {
     println(Positive(5));
     println(Positive(-2));
@@ -51,4 +56,7 @@ fn main() {
     println(Inner(-1));
     println(Outer(1.5));
     println(Three(7));
+    let a = Take([2]u16, 250, u8, true);
+    let b = Take::<u16>(usize, 1, i8, 300);
+    println(a.0, a.1, a.2, b.0, b.1, b.2);
 }

@@ -15,7 +15,7 @@ iface Shape {
 const NODE_BYTES = size_of(Node);
 const MASK: i32 = 3;
 
-fn Size(const T: type) -> usize {
+fn Size<T>(T: type) -> usize {
     return size_of(T);
 }
 

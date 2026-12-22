@@ -153,7 +153,7 @@ iface Allocator {
     fn Free(&self, memory: rawptr)
 }
 
-fn New(const T: type, allocator: &Allocator, value: T) -> ?&mut T in allocator {
+fn New<T>(T: type, allocator: &Allocator, value: T) -> ?&mut T in allocator {
     let memory = allocator.Allocate(size_of(T), align_of(T));
     if memory == none {
         return none;
@@ -175,7 +175,7 @@ import "core:memory";
 
 struct Vec<T> { alloc: &memory::Allocator, items: rawptr, count: usize, capacity: usize }
 
-fn New(const T: type, alloc: &memory::Allocator) -> Vec<T> {
+fn New<T>(T: type, alloc: &memory::Allocator) -> Vec<T> {
     return Vec::<T>::{ alloc = alloc, items = none, count = 0, capacity = 0 };
 }
 

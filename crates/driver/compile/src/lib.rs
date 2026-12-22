@@ -99,9 +99,7 @@ struct ModuleResults {
     bodies: FxHashMap<DeclarationCopy, session::Built>,
 }
 
-/// A function with a body, or a copy of one with `const T: type`
-/// parameters, as a compile hands it on (`run`): built, used once, and
-/// dropped after.
+/// A function body or one of its copies, ready for `run` to hand on.
 pub struct CheckedFunction<'c> {
     pub function: DeclarationCopy,
     /// The module whose output it goes in: its own, or, for a copy, the one
@@ -394,7 +392,7 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
                         index: slot,
                     },
                     function.name.span,
-                    // A type or `const T: type` parameter is not among its type's.
+                    // Type arguments take no value slot in the checked signature.
                     function.signature.parameters.is_empty()
                         && function.signature.type_parameters.is_empty(),
                 ))
@@ -490,9 +488,7 @@ fn compile_declaration<'p>(
         // where what each copy decides reports nothing: what the body has
         // wrong whatever its types are is reported here, once, though no
         // call copies it.
-        ast::Decl::Function(declared)
-            if check::generics::first_copy_parameter(tree, declared.signature).is_some() =>
-        {
+        ast::Decl::Function(declared) if !entry.copy_parameters.is_empty() => {
             let name = declared.name.span;
             let settled = tables.is_settled(Checking::Body(function));
             let mut checker = Checker::new(modules, tables, session);

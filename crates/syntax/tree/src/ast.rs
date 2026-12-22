@@ -120,9 +120,9 @@ impl Tree {
         matches!(self.types[taken], Type::Owner)
     }
 
-    /// Only `const T: type` takes a type in place of a value.
+    /// `T: type` refers to a type parameter declared in the angle list.
     pub fn is_type_parameter(&self, parameter: Param) -> bool {
-        parameter.constant && matches!(self.types[parameter.ty], Type::Type)
+        matches!(self.types[parameter.ty], Type::Type)
     }
 
     /// The module's own declarations, in source order (`top_level`).
@@ -339,7 +339,7 @@ pub struct TypeDecl {
 /// parameter written `_: Type` has no name.
 #[derive(Clone, Copy, Debug)]
 pub struct Param {
-    /// `const name: type`: the call gives a type, known when compiling.
+    /// A written `const` makes a value argument compile-time only.
     pub constant: bool,
     pub mutable: bool,
     pub name: Option<Ident>,

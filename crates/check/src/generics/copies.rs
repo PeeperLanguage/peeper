@@ -389,7 +389,7 @@ impl Checker<'_, '_> {
 
     /// What the declaration `definition` is checked with outside any copy
     /// (`Entry::copy_parameters`): each parameter that stands for a
-    /// type, `<T>` or `const T: type`, is itself (`Type::Parameter`), so
+    /// type, `<T>`, is itself (`Type::Parameter`), so
     /// what depends on it each copy decides. A `const` value's place holds
     /// no value yet. Its type belongs to the checked signature.
     pub(crate) fn own_arguments(&mut self, definition: DefId) -> ConstArguments {
@@ -512,9 +512,9 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Keep the shared function and its signature as seen at this call.
+    /// Keep the arguments and signature as written at this call.
     /// Only editor facts need a separate id for a signature with aliases.
-    pub(crate) fn record_copy(
+    pub(super) fn record_copy(
         &mut self,
         name_end: u32,
         copy: DeclarationCopy,
@@ -530,7 +530,7 @@ impl Checker<'_, '_> {
             return; // none are recorded
         };
         // The facts of the call's arguments were recorded after its name's.
-        if let Some(fact) = facts.iter_mut().rfind(|fact| {
+        if !self.tables.types.signature_failed(signature) && let Some(fact) = facts.iter_mut().rfind(|fact| {
             fact.span.end == name_end
                 && matches!(fact.kind, FactKind::Name(Symbol::Function(id)) if id == copy.definition)
         }) {

@@ -15,10 +15,10 @@
    |        ^^^^^ declared here
 
 [T0003]: `str` is a type; a type parameter can't take its name
-   --> src/main.peep:18:15
+   --> src/main.peep:18:9
    |
-18 | fn Read(const str: type, x: &str) -> str { //~ error[T0003]: `str` is a type; a type parameter can't take its name
-   |               ^^^ declared here
+18 | fn Read<str>(str: type, x: &str) -> str { //~ error[T0003]: `str` is a type; a type parameter can't take its name
+   |         ^^^ declared here
 
 [T0003]: `Point` is a type; a type parameter can't take its name
    --> src/main.peep:22:11

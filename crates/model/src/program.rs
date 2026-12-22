@@ -120,8 +120,8 @@ pub fn declared_name(modules: &[Module], definition: DefId) -> (Ident, &Arc<Sour
 /// What a copy of the function with `signature`, in `tree`, is made for, in
 /// the order its `ConstArguments` hold them: each type parameter of its
 /// owner (`fn Box<T>::name`), each of its own, `<T>`, then each `const`
-/// parameter. `Some` is where one that stands for a type
-/// is named, `<T>` or `const T: type`; `None` is a `const` value.
+/// value. `Some` is the type's declaration in the angle list. A marker
+/// refers to that slot and contributes no argument of its own.
 pub fn copy_parameters(
     tree: &ast::Tree,
     signature: ast::Signature,
@@ -131,11 +131,8 @@ pub fn copy_parameters(
         .map(|parameter| Some(tree.children.names.span(parameter)));
     let const_parameters = (tree.children.lists.items(signature.parameters))
         .map(|parameter| tree.children.params[parameter])
-        .filter(|parameter| parameter.constant)
-        .map(|parameter| {
-            tree.is_type_parameter(parameter)
-                .then_some(parameter.name.unwrap_or_default().span)
-        });
+        .filter(|&parameter| parameter.constant && !tree.is_type_parameter(parameter))
+        .map(|_| None);
     type_parameters.chain(const_parameters)
 }
 

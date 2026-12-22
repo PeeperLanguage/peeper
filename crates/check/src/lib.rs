@@ -10,7 +10,7 @@ mod destructure;
 mod expression;
 pub mod fold;
 mod functions;
-pub mod generics;
+mod generics;
 mod pattern;
 mod statement;
 
