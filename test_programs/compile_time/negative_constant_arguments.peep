@@ -1,0 +1,122 @@
+fn Pick(const take: bool, x: i32) -> i32 {
+    if take { return x; }
+    return 7;
+}
+
+fn Marked(const n: i32) -> i32 { return 1; }
+
+struct Item { n: i32 }
+fn Ignore(item: Item) -> i32 { return 7; }
+
+fn Unset(b: bool) {
+    let x: i32;
+    if b { x = 3; }
+    const K = Pick(false, x); //~ error[T0039]: `x` is used before it is set
+}
+
+fn Moved() {
+    let item = Item::{ n = 3 };
+    const K = Ignore(item); //~ label: `item` is moved here
+    println(item.n); //~ error[T0034]: `item` is used after it was moved
+}
+
+fn AlreadyMoved() {
+    let item = Item::{ n = 4 };
+    let other = item;
+    Marked(Ignore(item)); //~ error[T0034]: `item` is used after it was moved
+}
+
+fn Borrowed() {
+    let mut x = 1;
+    let r = &mut x;
+    const K = Pick(false, x); //~ error[T0037]: `x` is read while a `&mut` reference to it is still in use
+    println(r.*);
+}
+
+fn Required(ignored: i32, needed: i32) { //~ label: `needed` gets its value only when the program runs
+    const K = Pick(false, ignored) + Pick(true, needed); //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn Other(mut pair: [2]i32) -> i32 {
+    pair[0] = 8;
+    return pair[1];
+}
+
+fn See(r: &Item) -> i32 { return 1; }
+fn Both(r: &Item, n: i32) -> i32 { return n; }
+
+fn HeldUntilCall() {
+    let item = Item::{ n = 1 };
+    let r = &item;
+    const K = Both(r, Ignore(item)); //~ error[T0037]: `item` is moved while a reference to it is still in use
+}
+
+fn ReadAgain() {
+    let item = Item::{ n = 2 };
+    let r = &item;
+    const K = See(r) + Ignore(item) + See(r); //~ error[T0037]: `item` is moved while a reference to it is still in use
+}
+
+struct Bag { r: &Item }
+fn Take(b: Bag, item: Item) -> i32 { return 1; }
+
+fn NestedCall() {
+    let item = Item::{ n = 3 };
+    let bag = Bag::{ r = &item };
+    const K = {
+        const A = Take(bag, item); //~ error[T0037]: `item` is moved while a reference to it is still in use
+        A
+    };
+}
+
+fn Yes(x: i32) -> bool { return true; }
+fn Where(x: i32) //~ label: `x` gets its value only when the program runs
+    where x: Yes {} //~ error[T0004]: the value of a constant must be known at compile time
+
+fn Spread() {
+    let item = Item::{ n = 3 };
+    const A = [(0..Ignore(item))...]; //~ label: `item` is moved here
+    println(A.len, item.n); //~ error[T0034]: `item` is used after it was moved
+}
+
+fn Repeated() {
+    let item = Item::{ n = 4 };
+    const K = {
+        for 0..2 { Marked(Ignore(item)); } //~ error[T0034]: `item` is used after it was moved
+        1
+    };
+}
+
+fn MarkedInput(n: i32) { //~ label: `n` gets its value only when the program runs
+    const K = Pick(false, Marked(n)); //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn Stop() -> i32 {
+    panic "argument"; //~ label: argument
+}
+
+fn Eager(x: i32) {
+    const K = Pick(false, x) + Pick(false, Stop()); //~ error[T0044]: this expression cannot be evaluated at compile time
+}
+
+fn main() {
+    let pair = [1, 2]; //~ label: `pair` gets its value only when the program runs
+    const K = Other(pair); //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+type Count i32;
+fn Count::Read(self) -> i32 { return self as i32; }
+
+fn ReadReceiver(n: Count) { //~ label: `n` gets its value only when the program runs
+    const K = n.Read(); //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn NoValue() {}
+fn Takes<T>(const a: T, b: i32) {}
+
+fn Recover(x: i32) {
+    Takes::<i32>(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
+    //~ error[T0001]: mismatched types: expected `i32`, found `void`
+    Takes(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
+    //~ error[T0004]: this expression has no value to pass
+}

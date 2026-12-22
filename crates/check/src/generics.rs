@@ -119,7 +119,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// the receiver when matching the written arguments to parameters.
     ///
     /// Keep arguments checked during inference in `checked_early` so the
-    /// call checks each expression once. A failed input leaves the known
+    /// call checks each expression once. `folded_uses` keeps the effects
+    /// of constant arguments in source order. A failed input leaves the known
     /// parameter types available for diagnostics but produces no copy.
     ///
     /// The signature id belongs to the shared copy. A caller may also
@@ -135,6 +136,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         owner_type: Option<TypeId>,
         missing_type: &mut Option<String>,
         checked_early: &mut Vec<Option<thir::Expr>>,
+        folded_uses: &mut Vec<(usize, Id<thir::Expr>)>,
         name_end: u32,
         span: Span,
     ) -> (Option<DeclarationCopy>, TypeId, Option<Type>) {
@@ -253,7 +255,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     SignatureCheck::Constant(first + place),
                 );
             }
-            let Some(mut value) = self.const_call_argument(
+            let Some((mut value, uses)) = self.const_call_argument(
                 arguments[place],
                 ty,
                 checked_early.get_mut(place).and_then(Option::take),
@@ -266,6 +268,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .types
                 .bind_constant(&mut value, declared);
             given[index] = ConstArgument::Value(value);
+            if let Some(uses) = uses {
+                folded_uses.push((place, uses));
+            }
         }
         if failed {
             if !self.checker.tables.types.is_open(pattern) {
@@ -391,30 +396,31 @@ impl builder::ThirBuilder<'_, '_, '_> {
         argument: Id<ast::Expr>,
         ty: TypeId,
         checked_early: Option<thir::Expr>,
-    ) -> Option<semantic_types::CheckedConstant> {
+    ) -> Option<(semantic_types::CheckedConstant, Option<Id<thir::Expr>>)> {
         let checked = self.check_in_constant(|builder| match checked_early {
             Some(checked) => builder.require(checked, argument, ty),
             None => builder.check_required(argument, ty),
         });
         let written = self.checker.module().ast.exprs.span(argument);
-        match self.known_constant(checked, written) {
-            Some(semantic_types::CheckedConstant::Known(semantic_types::Constant {
+        let (constant, uses) = self.known_constant(checked, written)?;
+        match constant {
+            semantic_types::CheckedConstant::Known(semantic_types::Constant {
                 value: constant::Value::Aggregate(_),
                 ..
-            })) => {
+            }) => {
                 self.checker
                     .not_supported(written, "aggregate values as `const` arguments");
                 None
             }
-            Some(semantic_types::CheckedConstant::Known(semantic_types::Constant {
+            semantic_types::CheckedConstant::Known(semantic_types::Constant {
                 value: constant::Value::Reference(_),
                 ..
-            })) => {
+            }) => {
                 self.checker
                     .not_supported(written, "references as `const` arguments");
                 None
             }
-            value => value,
+            value => Some((value, uses)),
         }
     }
 }

@@ -163,6 +163,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let first = usize::from(receiver.is_some());
         // The written arguments checked to find a type parameter, by place.
         let mut checked_early = Vec::new();
+        let mut folded_uses = Vec::new();
         let mut missing_type = None;
         let entry = match found {
             Some((Callee::Function(function), _)) => Some(model::program::entry(
@@ -199,6 +200,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     owner_type,
                     &mut missing_type,
                     &mut checked_early,
+                    &mut folded_uses,
                     callee_span.end,
                     span,
                 );
@@ -288,11 +290,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
             checked.push(argument.into());
         };
         let mut declared = function.map(|f| f.typed_parameters(&parameters).skip(first));
+        let mut uses = folded_uses.into_iter().peekable();
         let (fixed, rest) = arguments.split_at(all.min(arguments.len()));
         for (place, &argument) in fixed.iter().enumerate() {
             let parameter = if let Some(declared) = &mut declared {
                 let (kind, ty) = declared.next().expect("a fixed argument has a parameter");
                 if kind != ParameterKind::Value {
+                    if let Some((_, effect)) = uses.next_if(|&(at, _)| at == place) {
+                        pass(self, effect);
+                    }
                     continue;
                 }
                 ty.expect("a value parameter has a type")

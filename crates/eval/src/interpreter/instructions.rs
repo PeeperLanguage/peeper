@@ -9,9 +9,12 @@ use bigint::Limbs;
 use crate::operations;
 
 use super::ADDRESS_NOT_KNOWN;
+use super::Failure;
 use super::Halt;
 use super::INVALID_ACCESS;
 use super::Interpreter;
+use super::memory::ReadError;
+use super::word;
 
 impl Interpreter<'_, '_> {
     /// Runs the instruction `id`, giving its value, if it has one.
@@ -25,7 +28,8 @@ impl Interpreter<'_, '_> {
     ) -> Result<Option<u128>, Halt> {
         let body = self.frame().body;
         let at = self.first_value + id.index();
-        let value = match &body.instructions[id].kind {
+        let instruction = &body.instructions[id];
+        let value = match &instruction.kind {
             &mir::InstructionKind::Integer {
                 operation,
                 class,
@@ -88,13 +92,33 @@ impl Interpreter<'_, '_> {
                 self.hold(at, value)
             }
             mir::InstructionKind::Load { class, place } => {
-                let address = self.address(place, id)?;
+                let read = if instruction.deferred_read
+                    && let Some(slot) = self.record_capture_read(place, id)
+                {
+                    Err(ReadError::Runtime(slot))
+                } else {
+                    let address = self.address(place, id)?;
+                    let size = class.value_bytes(self.target.pointer_bytes());
+                    self.memory.bytes(address, size)
+                };
+                let bytes = match read {
+                    Err(ReadError::Runtime(slot)) if instruction.deferred_read => {
+                        self.argument_sources.resize(self.registers.len(), None);
+                        self.argument_sources[at] = Some(slot);
+                        return Ok(None);
+                    }
+                    Err(error) => return Err(self.read_failure(error, id)),
+                    Ok(bytes) => bytes,
+                };
+                // A loop can reuse the register after an earlier call was skipped.
+                if instruction.deferred_read && !self.argument_sources.is_empty() {
+                    self.argument_sources[at] = None;
+                }
                 if let mir::Class::Wide(bits) = *class {
-                    let size = u64::from(bits.div_ceil(8)); // as `store` keeps it
-                    let value = Limbs::from_le_bytes(bits, self.read_bytes(address, size, id)?);
+                    let value = Limbs::from_le_bytes(bits, bytes);
                     self.hold(at, operations::RegisterValue::Wide(Cow::Owned(value)))
                 } else {
-                    self.load(*class, address, id)?
+                    word(bytes)
                 }
             }
             mir::InstructionKind::Store {
@@ -104,27 +128,37 @@ impl Interpreter<'_, '_> {
                 ..
             } => {
                 let address = self.address(place, id)?;
+                if let Some(slot) = self.take_argument_source(*value) {
+                    let size = class.bytes(self.target.pointer_bytes());
+                    self.memory
+                        .pass_capture(address, size, slot, &self.captures);
+                    return Ok(None);
+                }
                 let value = self.operand(*value);
                 self.store(*class, address, value, id)?;
                 return Ok(None);
             }
             mir::InstructionKind::Copy { to, from, size, .. } => {
-                let (to, from) = (self.address(to, id)?, self.address(from, id)?);
+                let to = self.address(to, id)?;
                 self.count_bytes(*size, id)?;
-                let copied = self.memory.copy(from, to, *size);
-                copied.ok_or_else(|| self.fail(INVALID_ACCESS, self.span_of(id)))?;
+                if instruction.deferred_read
+                    && let Some(slot) = self.record_capture_read(from, id)
+                {
+                    self.memory.pass_capture(to, *size, slot, &self.captures);
+                    return Ok(None);
+                }
+                let from = self.address(from, id)?;
+                self.memory
+                    .copy(from, to, *size, instruction.deferred_read)
+                    .map_err(|error| self.read_failure(error, id))?;
                 return Ok(None);
             }
             mir::InstructionKind::CompareBytes { left, right, size } => {
                 let (left, right) = (self.address(left, id)?, self.address(right, id)?);
                 let size = self.operand(*size) as u64;
                 self.count_bytes(size, id)?;
-                let (Some(left), Some(right)) = (
-                    self.memory.bytes(left, size),
-                    self.memory.bytes(right, size),
-                ) else {
-                    return Err(self.fail(INVALID_ACCESS, self.span_of(id)));
-                };
+                let left = self.read_bytes(left, size, id)?;
+                let right = self.read_bytes(right, size, id)?;
                 u128::from(left == right)
             }
             mir::InstructionKind::Address { place, .. }
@@ -137,8 +171,18 @@ impl Interpreter<'_, '_> {
                 return Ok(None);
             }
             mir::InstructionKind::Read { place, size } => {
+                if instruction.deferred_read {
+                    self.record_capture_read(place, id);
+                    return Ok(None);
+                }
                 let address = self.address(place, id)?;
                 self.read_bytes(address, *size, id)?;
+                return Ok(None);
+            }
+            mir::InstructionKind::HoldSlot(slot) => {
+                if self.is_capture(*slot) {
+                    self.hold_capture(*slot, id);
+                }
                 return Ok(None);
             }
             mir::InstructionKind::Moved { .. } | mir::InstructionKind::Hold(_) => {
@@ -154,6 +198,45 @@ impl Interpreter<'_, '_> {
             }
         };
         Ok(Some(value))
+    }
+
+    /// Only the entry frame can read an enclosing variable directly.
+    fn record_capture_read(
+        &mut self,
+        place: &mir::Place,
+        id: Id<mir::Instruction>,
+    ) -> Option<Id<mir::Slot>> {
+        if self.captures.slots.is_empty() {
+            return None;
+        }
+        let slot = place
+            .as_place_ref()
+            .whole_slot()
+            .expect("only a whole variable can defer a read");
+        if !self.is_capture(slot) {
+            return None;
+        }
+        let index = slot.index();
+        let state = &mut self.captures.slots[index];
+        if state.remaining_reads != 0 {
+            state.remaining_reads -= 1;
+            self.capture_uses
+                .insert(self.steps, (index, self.span_of(id), mir::CaptureUse::Read));
+        } else if !self.frame().body.slots[slot].holders.is_empty() {
+            self.hold_capture(slot, id);
+        }
+        Some(slot)
+    }
+
+    // No operation in the constant can replace a capture's loans. Only
+    // their last use matters, in order with the other arguments' moves.
+    fn hold_capture(&mut self, slot: Id<mir::Slot>, id: Id<mir::Instruction>) {
+        let index = slot.index();
+        if let Some(earlier) = self.captures.slots[index].last_hold.replace(self.steps) {
+            self.capture_uses.remove(&earlier);
+        }
+        self.capture_uses
+            .insert(self.steps, (index, self.span_of(id), mir::CaptureUse::Hold));
     }
 
     /// What `operand`, of `class`, holds.
@@ -199,7 +282,9 @@ impl Interpreter<'_, '_> {
         for &step in &place.steps {
             address = match step {
                 mir::Step::Offset(bytes) => address.wrapping_add(bytes) & wrap,
-                mir::Step::Through { .. } => self.load(mir::Class::Pointer, address, id)? as u64,
+                mir::Step::Through { .. } => {
+                    word(self.read_bytes(address, self.target.pointer_bytes(), id)?) as u64
+                }
                 mir::Step::Index { index, size, .. } => {
                     let offset = (self.operand(index) as u64).wrapping_mul(size);
                     address.wrapping_add(offset) & wrap
@@ -216,22 +301,18 @@ impl Interpreter<'_, '_> {
         length: u64,
         id: Id<mir::Instruction>,
     ) -> Result<&[u8], Halt> {
-        let bytes = self.memory.bytes(address, length);
-        bytes.ok_or_else(|| self.fail(INVALID_ACCESS, self.span_of(id)))
+        self.memory
+            .bytes(address, length)
+            .map_err(|error| self.read_failure(error, id))
     }
 
-    /// The register of `class`, not `Wide`, kept at `address`.
-    fn load(
-        &self,
-        class: mir::Class,
-        address: u64,
-        id: Id<mir::Instruction>,
-    ) -> Result<u128, Halt> {
-        let size = class.bytes(self.target.pointer_bytes());
-        let bytes = self.read_bytes(address, size, id)?;
-        let mut word = [0; 16];
-        word[..size as usize].copy_from_slice(bytes);
-        Ok(u128::from_le_bytes(word))
+    fn read_failure(&self, error: ReadError, id: Id<mir::Instruction>) -> Halt {
+        match error {
+            ReadError::Runtime(slot) => Halt::Failed(Failure::RuntimeVariable {
+                index: slot.index(),
+            }),
+            ReadError::Invalid => self.fail(INVALID_ACCESS, self.span_of(id)),
+        }
     }
 
     /// Keeps `value`, a register of `class`, at `address`.
@@ -242,11 +323,7 @@ impl Interpreter<'_, '_> {
         value: u128,
         id: Id<mir::Instruction>,
     ) -> Result<(), Halt> {
-        // A wide integer covers its own bytes, not the padding of its slot.
-        let size = match class {
-            mir::Class::Wide(bits) => u64::from(bits.div_ceil(8)),
-            _ => class.bytes(self.target.pointer_bytes()),
-        };
+        let size = class.value_bytes(self.target.pointer_bytes());
         let Some(bytes) = self.memory.bytes_mut(address, size) else {
             return Err(self.fail(INVALID_ACCESS, self.span_of(id)));
         };

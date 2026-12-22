@@ -42,9 +42,9 @@ enum Numbering<'a> {
     /// block `i`'s (`add_scopes_and_slots`).
     Function,
     /// A constant's: the sorted groups from
-    /// `thir::Body::expression_variables`. Captures come before temporaries
-    /// so the interpreter can reject an executed capture access. Its code
-    /// is all in its one debug scope.
+    /// `thir::Body::expression_variables`. Captures come first so the
+    /// interpreter can record uses and reject reads that need their bytes.
+    /// A constant has one debug scope.
     Constant {
         captures: &'a [Id<thir::Variable>],
         temporaries: &'a [Id<thir::Variable>],
@@ -140,7 +140,7 @@ pub fn lower_constant(
         .push(mir::DebugScope { parent: None }, span);
     for (index, &id) in captures.iter().chain(temporaries).enumerate() {
         let mut slot = lowering.variable_slot(&body.variables[id])?;
-        // Evaluation rejects capture access only if it actually executes.
+        // The enclosing body checks availability for the uses that ran.
         slot.initialized |= index < captures.len();
         lowering.mir.slots.push(slot, body.variables.span(id));
     }
@@ -402,6 +402,7 @@ impl<'t> Lowering<'t> {
         let instruction = self.mir.instructions.push(
             mir::Instruction {
                 kind,
+                deferred_read: false,
                 debug_scope: self.debug_scope,
             },
             span,
@@ -512,7 +513,14 @@ impl<'t> Lowering<'t> {
     /// Puts `value`, of the type `ty`, at `place`: a store, or a copy of
     /// the bytes of a value kept in memory. A value copied to where it is
     /// (`a = a`) is still read and written, and moves nothing: it stays.
-    fn put(&mut self, place: mir::Place, value: Value, ty: semantic_types::TypeId, span: Span) {
+    /// Returns the source register or the instruction that read the bytes.
+    fn put(
+        &mut self,
+        place: mir::Place,
+        value: Value,
+        ty: semantic_types::TypeId,
+        span: Span,
+    ) -> mir::Operand {
         let (from, moved_at) = match value {
             Value::Register(value) => {
                 if self.types.holds_loans(ty).is_some() {
@@ -521,7 +529,7 @@ impl<'t> Lowering<'t> {
                     let class = self.class(ty).expect("a register has a class");
                     self.store(class, place, value, span);
                 }
-                return;
+                return value;
             }
             Value::Memory(from) => (from, None),
             Value::Moving(from, read) => (from, Some(read)),
@@ -535,12 +543,13 @@ impl<'t> Lowering<'t> {
             size,
             holds_loans: self.types.holds_loans(ty).is_some(),
         };
-        self.emit(kind, span);
+        let copy = self.emit(kind, span);
         if let Some(read) = moved_at
             && !stays
         {
             self.mark_moved(from, ty, read);
         }
+        copy
     }
 
     /// `value`, of the type `ty`, as it is now: one in memory, or moving out
@@ -600,9 +609,19 @@ impl<'t> Lowering<'t> {
         matches!(place.root, mir::Root::Slot(slot) if slot.index() >= self.variable_slots)
     }
 
+    fn is_capture(&self, slot: Id<mir::Slot>) -> bool {
+        matches!(self.numbering, Numbering::Constant { captures, .. } if slot.index() < captures.len())
+    }
+
     /// `Moved` for the value of the type `ty`, which moves, just read at
     /// `place` at `span`.
     fn mark_moved(&mut self, place: mir::Place, ty: semantic_types::TypeId, span: Span) {
+        // The enclosing body owns a capture's move, only on executed paths.
+        if let Some(slot) = place.as_place_ref().whole_slot()
+            && self.is_capture(slot)
+        {
+            return;
+        }
         // As the checker lends one again (`ThirBuilder::reborrow`).
         let lent_again = (self.types[ty].borrows() == Some(true)).then(|| {
             if self.types[ty].is_slice_shaped() {

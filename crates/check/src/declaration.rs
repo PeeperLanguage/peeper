@@ -232,7 +232,8 @@ impl Checker<'_, '_> {
             builder::ThirBuilder::new(self, &mut body, builder::LeaveTarget::ConstantValue, span);
         let checked = builder.check_const_statement(declaration);
         self.record_declaration_body(span, body);
-        match checked? {
+        let (constant, _) = checked?;
+        match constant {
             CheckedConstant::Known(constant) => Some(constant),
             CheckedConstant::PerCopy(_) => {
                 unreachable!("a module's constant is in no generic declaration's own check")

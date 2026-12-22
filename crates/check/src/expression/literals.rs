@@ -13,6 +13,7 @@ use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Expr;
 use model::thir::ExprKind;
+use model::thir::Stmt;
 use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
@@ -503,6 +504,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         // Keep static counts cheap. If typing needs an inferred length, retain the
         // evaluated value in THIR so lowering doesn't execute the spread twice.
+        let mut capture_uses = None;
         let count = if let ExprKind::Range {
             start,
             end,
@@ -518,7 +520,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 if !demand {
                     return Some((spread, EntryCount::later(entry, uncounted)));
                 }
-                let value = self.known_constant(self.body.exprs[spread].clone(), span)?;
+                let (value, uses) = self.known_constant(self.body.exprs[spread].clone(), span)?;
+                capture_uses = uses;
                 let CheckedConstant::Known(value) = value else {
                     return Some((spread, EntryCount::per_copy()));
                 };
@@ -547,6 +550,21 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if !self.checker.length_fits(count.as_slice(), span) {
             return None;
         }
+        let spread = if let Some(uses) = capture_uses {
+            let block = self.add_block(span, |builder| {
+                vec![builder.body.add(Stmt::Expression(uses), span)]
+            });
+            self.body.blocks[block].tail = Some(spread);
+            self.body.add(
+                Expr {
+                    ty,
+                    kind: ExprKind::Block(block),
+                },
+                span,
+            )
+        } else {
+            spread
+        };
         Some((spread, EntryCount::known(count.as_slice()[0]))) // it fits a `usize`
     }
 

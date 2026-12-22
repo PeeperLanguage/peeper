@@ -2607,6 +2607,26 @@ fn a_body_edit_checks_the_modules_whose_constants_ran_it() {
     );
 }
 
+#[test]
+fn a_callee_edit_can_make_a_constant_need_a_runtime_argument() {
+    let main = (
+        "app:main",
+        "import \"app:lib\";
+        fn Forward(x: i32) -> i32 { return lib::Pick(x); }
+        fn Run(x: i32) -> i32 { const K = Forward(x); return K; }
+        fn main() { Run(4); }",
+    );
+    let ignores = ("app:lib", "fn Pick(x: i32) -> i32 { return 7; }");
+    let reads = ("app:lib", "fn Pick(x: i32) -> i32 { return x; }");
+    let errors = messages_kept_as_fresh(&[&[ignores, main], &[reads, main], &[ignores, main]]);
+    assert!(errors[0].is_empty(), "{errors:?}");
+    assert_eq!(
+        errors[1],
+        ["the value of a constant must be known at compile time"]
+    );
+    assert!(errors[2].is_empty(), "{errors:?}");
+}
+
 /// The same through a function of another module that the call reaches.
 #[test]
 fn a_body_edit_checks_constants_that_reach_it_through_others() {

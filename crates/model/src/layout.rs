@@ -275,6 +275,43 @@ pub fn layout(types: &Types, ty: TypeId) -> (u64, u64) {
     }
 }
 
+/// Mark the bytes occupied by a value, leaving alignment gaps clear.
+/// A repeat has the same gaps in every element.
+pub fn mark_value_bytes(types: &Types, ty: TypeId, bytes: &mut [bool]) {
+    if bytes.is_empty() {
+        return;
+    }
+    let mut field = |offset: u64, ty| {
+        let size = layout(types, ty).0 as usize;
+        let start = offset as usize;
+        source::grow_stack(|| mark_value_bytes(types, ty, &mut bytes[start..start + size]));
+        size
+    };
+    match types.representation(ty) {
+        Some(&Representation::Register(class)) => {
+            let size = class.value_bytes(types.target.pointer_bytes());
+            bytes[..size as usize].fill(true);
+        }
+        Some(Representation::TwoWords { .. }) => bytes.fill(true),
+        Some(Representation::Record { offsets, .. }) => {
+            for (&offset, ty) in offsets.iter().zip(types.field_types(ty)) {
+                field(offset, ty);
+            }
+        }
+        Some(&Representation::Repeat { base, .. }) => {
+            let mut filled = field(0, base);
+            while filled < bytes.len() {
+                let count = filled.min(bytes.len() - filled);
+                bytes.copy_within(..count, filled);
+                filled += count;
+            }
+        }
+        // Until the tag is known, the payload may hold any case.
+        Some(Representation::Variants { .. }) => bytes.fill(true),
+        Some(Representation::Nothing) | None => unreachable!("only a laid-out value has bytes"),
+    }
+}
+
 /// Part `index` of a value of the type `ty`: a record's field, an array's
 /// element, one of two words, or the payload of an enum's case `index`;
 /// where it is from the value's start, in bytes, and its type. The second of

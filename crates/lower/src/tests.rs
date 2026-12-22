@@ -13,7 +13,6 @@ use ids::ModuleId;
 use machine::Machine;
 use mir::DebugType;
 use mir::DebugTypes;
-use mir::constant;
 use model::semantic_types::TypeId;
 use model::semantic_types::Types;
 use model::thir;
@@ -104,7 +103,7 @@ impl check::ConstEvaluator for NoRuns {
         _: Id<thir::Expr>,
         _: &[Id<thir::Variable>],
         _: &[Id<thir::Variable>],
-    ) -> Result<Option<constant::Value>, eval::interpreter::Failure> {
+    ) -> Result<Option<eval::interpreter::Evaluation>, eval::interpreter::Failure> {
         unreachable!("a lowering test runs nothing at compile time")
     }
 }
@@ -342,6 +341,21 @@ fn main() -> i64 { let p = Point::{ x = 1, y = 2 }; return sum(p); }",
     assert!(
         text.contains(
             "    copy 16 .1, p.0\n    moved 16 p.0\n    %4 = address 16 .1\n    %5 = call sum(%4)\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_scalar_receiver_is_stored_by_value_in_its_private_slot() {
+    let text = lowered(
+        "type Count u137;
+fn Count::Read(self) -> u137 { return self as u137; }
+fn main(n: Count) -> u137 { return n.Read(); }",
+    );
+    assert!(
+        text.contains(
+            "%1 = load i137 n.0\n    store i137 .1, %1\n    %3 = address 32 .1\n    %4 = call Count::Read(%3)\n"
         ),
         "{text}"
     );

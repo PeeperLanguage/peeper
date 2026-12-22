@@ -17,7 +17,6 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
-use mir::constant;
 
 /// The module `path`, written as `text`, with `imports`; its text must parse
 /// without errors.
@@ -55,7 +54,7 @@ impl crate::ConstEvaluator for NoRuns {
         _: arena::Id<thir::Expr>,
         _: &[arena::Id<thir::Variable>],
         _: &[arena::Id<thir::Variable>],
-    ) -> Result<Option<constant::Value>, eval::interpreter::Failure> {
+    ) -> Result<Option<eval::interpreter::Evaluation>, eval::interpreter::Failure> {
         unreachable!("a checking test runs nothing at compile time")
     }
 }

@@ -196,6 +196,9 @@ pub enum ExprKind {
     /// on them, folded.
     Constant(constant::Value),
     Variable(Id<Variable>),
+    /// The enclosing body's reads, moves and loan uses after a constant
+    /// is evaluated, in execution order.
+    CaptureUses(Box<[(Id<Variable>, Span, mir::CaptureUse)]>),
     Binary {
         op: BinaryOp,
         left: Id<Expr>,
@@ -549,6 +552,9 @@ impl Body {
                 match part {
                     EvaluationPart::Expression(expr) => match &expr.kind {
                         ExprKind::Variable(variable) => captures.push(*variable),
+                        ExprKind::CaptureUses(uses) if all_slots => {
+                            captures.extend(uses.iter().map(|&(variable, ..)| variable));
+                        }
                         ExprKind::Temporary { variable, .. } => temporaries.push(*variable),
                         _ => {}
                     },
@@ -798,6 +804,7 @@ impl Body {
             ExprKind::Assign { target, value, .. } => pending.extend([value, target]),
             ExprKind::Constant(_)
             | ExprKind::Variable(_)
+            | ExprKind::CaptureUses(_)
             | ExprKind::Block(_)
             | ExprKind::Break
             | ExprKind::Continue
@@ -1039,6 +1046,19 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 }
             }
             ExprKind::Variable(variable) => self.write_variable(*variable),
+            ExprKind::CaptureUses(uses) => {
+                self.out.push_str("uses(");
+                for (index, &(variable, _, usage)) in uses.iter().enumerate() {
+                    if index != 0 {
+                        self.out.push_str(", ");
+                    }
+                    if matches!(usage, mir::CaptureUse::Hold) {
+                        self.out.push_str("hold ");
+                    }
+                    self.write_variable(variable);
+                }
+                self.out.push(')');
+            }
             ExprKind::Binary { op, left, right } => {
                 self.out.push('(');
                 self.write_expr(*left);

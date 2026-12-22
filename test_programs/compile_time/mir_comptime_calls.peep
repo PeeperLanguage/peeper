@@ -1,6 +1,6 @@
 //@ dump: mir
 
-// A constant's call runs while compiling: MIR holds only its value.
+// A call in a module constant runs while compiling.
 fn cube(n: i64) -> i64 {
     return n * n * n;
 }
@@ -13,6 +13,16 @@ fn text() -> &str {
 }
 
 const TEXT = text();
+
+struct Item { n: i32 }
+
+fn ignore(item: Item, n: i32) -> i32 { return 7; }
+
+// The call folds away. The argument uses stay for flow.
+fn folded(item: Item, n: i32) -> i32 {
+    const K = ignore(item, n);
+    return K;
+}
 
 fn main() {
     println(BIG, TEXT);

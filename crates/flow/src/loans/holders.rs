@@ -417,6 +417,7 @@ impl<'b> Holders<'b> {
                     use_range(self.argument_holders(argument));
                 }
             }
+            mir::InstructionKind::HoldSlot(slot) => use_range(self.holders_of_slot(*slot)),
             _ => kind.operands(|operand| use_range(self.operand_holders(operand))),
         }
     }

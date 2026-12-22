@@ -645,10 +645,9 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         Some(symbol)
     }
 
-    /// The THIR of `statement`; `None` for a `const`, which only declares a
-    /// name, and for a statement with an error. A destructuring `let` is a
-    /// `let` for each name it gives: those before the last are added to
-    /// `checked`, the current block's statements.
+    /// The THIR of `statement`, or `None` for a `const` with
+    /// no remaining uses, or a statement with an error. A destructuring
+    /// `let` adds all but its last binding to the current block's `checked`.
     #[deny(
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
@@ -682,7 +681,10 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     value,
                 } => self.check_let_statement(mutable, name, ty, value, visible_after(value)),
                 ast::Stmt::Const(declaration) => {
-                    let value = self.check_const_statement(declaration);
+                    let (value, uses) = match self.check_const_statement(declaration) {
+                        Some((value, uses)) => (Some(value), uses),
+                        None => (None, None),
+                    };
                     // An unused constant leaves no expression to reject at lowering.
                     self.body.has_errors |= value.is_none();
                     let ast::Decl::Const {
@@ -700,7 +702,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     };
                     let constant = self.body.constants.push(constant, name.span);
                     self.declare(name, Local::Constant(constant), visible_after(written));
-                    return None;
+                    Stmt::Expression(uses?)
                 }
                 ast::Stmt::Expression(value) => {
                     let checked = self.check_may_leave(value, None);

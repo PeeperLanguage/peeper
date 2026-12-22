@@ -30,7 +30,6 @@ use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
 use ids::ModuleId;
-use mir::constant;
 use model::thir;
 
 use model::editor_facts::Fact;
@@ -101,7 +100,7 @@ pub trait ConstEvaluator {
         expression: Id<thir::Expr>,
         captures: &[Id<thir::Variable>],
         temporaries: &[Id<thir::Variable>],
-    ) -> Result<Option<constant::Value>, interpreter::Failure>;
+    ) -> Result<Option<interpreter::Evaluation>, interpreter::Failure>;
 }
 
 /// Work collected while checking one module.

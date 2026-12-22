@@ -19,6 +19,29 @@ fn text:
   bb1:
     fall off at `}`
   global 0 = "ab\x00cd"
+fn ignore:
+  bb0:
+    store i32 n.1, arg1
+    dead n.1
+    dead item.0
+    return 7
+  bb1:
+    dead n.1
+    dead item.0
+    fall off at `}`
+fn folded:
+  bb0:
+    store i32 n.1, arg1
+    read 4 item.0
+    moved 4 item.0
+    read 4 n.1
+    dead n.1
+    dead item.0
+    return 7
+  bb1:
+    dead n.1
+    dead item.0
+    fall off at `}`
 fn main:
   bb0:
     store i64 .0, 1000000001

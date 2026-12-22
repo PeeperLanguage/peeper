@@ -95,7 +95,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn check_const_statement(
         &mut self,
         declaration: Id<ast::Decl>,
-    ) -> Option<semantic_types::CheckedConstant> {
+    ) -> Option<(semantic_types::CheckedConstant, Option<Id<thir::Expr>>)> {
         let ast::Decl::Const {
             name, ty, value, ..
         } = self.checker.module().ast.decls[declaration]
@@ -164,38 +164,60 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         checked: thir::Expr,
         span: Span,
-    ) -> Option<semantic_types::CheckedConstant> {
+    ) -> Option<(semantic_types::CheckedConstant, Option<Id<thir::Expr>>)> {
         if checked.is_invalid() {
             return None; // reported
         }
         let ty = checked.ty;
-        let value = if let thir::ExprKind::Constant(value) = checked.kind {
-            value
-        } else {
-            let types = &self.checker.tables.types;
-            let (per_copy, captures, temporaries) = self.body.expression_variables(&checked, types);
-            if per_copy {
-                if let Some(&variable) = captures.first() {
-                    self.checker
-                        .report_runtime_constant_read(self.body.variables.span(variable), span);
-                    return None;
-                }
-                return Some(semantic_types::CheckedConstant::PerCopy(ty));
-            }
-            if ty == semantic_types::TypeId::VOID {
-                self.checker.error(
-                    diagnostics::INVALID_OPERATION,
-                    "this value cannot be worked out at compile time",
-                    span,
-                );
+        let known =
+            |value| semantic_types::CheckedConstant::Known(semantic_types::Constant { ty, value });
+        if let thir::ExprKind::Constant(value) = checked.kind {
+            return Some((known(value), None));
+        }
+        let types = &self.checker.tables.types;
+        let (per_copy, captures, temporaries) = self.body.expression_variables(&checked, types);
+        if per_copy {
+            if let Some(&variable) = captures.first() {
+                self.checker
+                    .report_runtime_constant_read(self.body.variables.span(variable), span);
                 return None;
             }
-            let expression = self.body.add(checked, span);
-            self.checker
-                .evaluate_constant(self.body, expression, &captures, &temporaries)?
+            return Some((semantic_types::CheckedConstant::PerCopy(ty), None));
+        }
+        if ty == semantic_types::TypeId::VOID {
+            self.checker.error(
+                diagnostics::INVALID_OPERATION,
+                "this value cannot be worked out at compile time",
+                span,
+            );
+            return None;
+        }
+        let expression = self.body.add(checked, span);
+        let run = self
+            .checker
+            .evaluate_constant(self.body, expression, &captures, &temporaries)?;
+        let constant = known(run.value);
+        let Some(&(first, ..)) = run.capture_uses.first() else {
+            return Some((constant, None));
         };
-        Some(semantic_types::CheckedConstant::Known(
-            semantic_types::Constant { ty, value },
-        ))
+        // A standalone constraint has no enclosing body to check these uses.
+        if matches!(
+            self.leave_targets[..],
+            [builder::LeaveTarget::ConstantValue]
+        ) {
+            self.checker
+                .report_runtime_constant_read(self.body.variables.span(captures[first]), span);
+            return None;
+        }
+        let uses = run
+            .capture_uses
+            .into_iter()
+            .map(|(index, at, usage)| (captures[index], at, usage))
+            .collect();
+        let effects = thir::Expr {
+            ty: semantic_types::TypeId::VOID,
+            kind: thir::ExprKind::CaptureUses(uses),
+        };
+        Some((constant, Some(self.body.add(effects, span))))
     }
 }

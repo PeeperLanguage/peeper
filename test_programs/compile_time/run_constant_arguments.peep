@@ -1,0 +1,66 @@
+//@ run
+
+fn Pick(const take: bool, x: i32) -> i32 {
+    if take { return x; }
+    return 7;
+}
+
+fn Marked(const n: i32) -> i32 { return n; }
+
+fn First<T>(a: T, b: T) -> T { return a; }
+
+fn Forward(pair: [2]i32) -> i32 {
+    return First([4, 5], pair)[1];
+}
+
+fn Replace(mut pair: [2]i32) -> i32 {
+    pair[0] = 8;
+    return pair[0];
+}
+
+struct Padded { a: u8, b: i64 }
+fn Fill(mut item: Padded) -> Padded {
+    item.a = 1;
+    item.b = 12;
+    return item;
+}
+
+fn Overwrite(mut n: u137) -> u137 {
+    n = 23;
+    return First(n, 0);
+}
+
+type Count u137;
+fn Count::Or(self, use_count: bool) -> u137 {
+    if use_count { return self as u137; }
+    return First(Count::(7), self) as u137;
+}
+
+fn CheckCopies(item: Padded, n: u137) {
+    const A = {
+        if false { Fill(item); }
+        Fill(item)
+    };
+    const B = Overwrite(n);
+    let count = Count::(n);
+    const C = count.Or(false);
+    println(A.a, A.b, B, n, C, count.Or(true));
+}
+
+fn Run(b: bool, pair: [2]i32) {
+    let x: i32;
+    if b { x = 2; } else { x = 3; }
+    const K = Pick(false, x);
+    const Nested = { const Value = Pick(false, x); Value };
+    const A = Forward(pair);
+    const B = Replace(pair);
+    println(K, Nested, Marked(Pick(false, x)), Pick(true, x), A, B, pair[0]);
+}
+
+fn main() {
+    let unset: i32;
+    const Skipped = if false { Pick(false, unset) } else { 9 };
+    println(Skipped);
+    Run(false, [1, 2]);
+    CheckCopies(Padded::{ a = 4, b = 5 }, 6);
+}

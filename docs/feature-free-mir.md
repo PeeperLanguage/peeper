@@ -150,9 +150,11 @@ The path checks use these events.
 | Event | Meaning |
 | --- | --- |
 | `Borrow { place, size, mutable, words }` | a loan of `size` bytes from `place` (`None`: all there are, a slice's elements); its value is the address. `words` are the `LoanWords` the message uses (a reference's or a slice's: noun, `&mut` form, "to"/"of"), chosen by lowering from the type |
-| `Read { place, size }` | a discarded value uses `size` bytes at `place`. The interpreter checks the range and LLVM emits no code. |
+| `Read { place, size }` | Flow checks a use of `size` bytes at `place`. The interpreter checks memory accesses, while a deferred whole-variable read needs only availability. LLVM emits no code. |
 | `Moved { place, size, lent_again }` | the value of `size` bytes just read at `place` is moved out; `lent_again` is the step a message adds to lend it again instead (`.*`, `[..]`), for a `&mut` value |
 | `Dead(slot)` | the slot's storage ends |
+| `Hold(value)` | Keeps a temporary borrow alive until this point, for example while an index is evaluated. |
+| `HoldSlot(slot)` | Keeps loans carried by an argument alive until this point, even after the argument moved. This lets flow check a folded call without reading the variable twice. |
 
 Terminators: `Jump`, `Branch { condition, span, then, otherwise }`,
 `Return { value, span }`, `FallOff(span)`, `Panic { message: GlobalId,

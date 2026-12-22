@@ -172,7 +172,10 @@ functions, on top of `bigint` for integer arithmetic. Two paths reuse them:
   value (`Checker::evaluate_constant`). Expressions lower to the same MIR as in
   runtime code (`docs/feature-free-mir.md`), entered without runtime arguments.
   An expression entry takes only its reachable temporaries and enclosing
-  variables; an enclosing variable is unavailable if execution touches it.
+  variables. A use that needs an enclosing variable's bytes fails. A
+  whole variable can reach an ignored parameter without supplying those
+  bytes. The interpreter records the uses that ran so flow can check them
+  at the constant's position.
   A closed result can still have open operands. For example, `x == x`
   returns `bool` even when `x` has type `T`. Lowering needs a known
   layout for each slot, a decided operation for each expression and

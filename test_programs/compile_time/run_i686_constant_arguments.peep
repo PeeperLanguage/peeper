@@ -1,0 +1,30 @@
+//@ run
+//@ target: i686-linux
+
+struct Pair { first: usize, second: i64 }
+
+fn Set(pair: &mut Pair) { pair.second = 12; }
+
+fn Take(pair: Pair, unused: usize, known: usize) -> [2]i64 {
+    return [pair.second, known as i64];
+}
+
+fn Forward(mut pair: Pair, x: usize) -> [2]i64 {
+    Set(&mut pair);
+    return Take(pair, x, 7);
+}
+
+type Counter usize;
+fn Counter::Replace(mut self, value: usize) -> usize {
+    self = Counter::(value);
+    return self as usize;
+}
+
+fn main() {
+    let pair = Pair::{ first = 1, second = 2 };
+    let x: usize = 3;
+    const A = Forward(pair, x);
+    let count = Counter::(x);
+    const B = count.Replace(17);
+    println(A[0], A[1], B, count as usize);
+}

@@ -694,7 +694,9 @@ impl Writer<'_, '_, '_> {
     )]
     fn write_instruction(&mut self, out: &mut String, id: Id<mir::Instruction>) {
         let body = self.body;
-        let mir::Instruction { kind, debug_scope } = &body.instructions[id];
+        let mir::Instruction {
+            kind, debug_scope, ..
+        } = &body.instructions[id];
         if !kind.runs() {
             return; // for the path checks only
         }
@@ -925,7 +927,8 @@ impl Writer<'_, '_, '_> {
             mir::InstructionKind::Read { .. }
             | mir::InstructionKind::Moved { .. }
             | mir::InstructionKind::Dead(_)
-            | mir::InstructionKind::Hold(_) => {
+            | mir::InstructionKind::Hold(_)
+            | mir::InstructionKind::HoldSlot(_) => {
                 unreachable!("returned above")
             }
         }

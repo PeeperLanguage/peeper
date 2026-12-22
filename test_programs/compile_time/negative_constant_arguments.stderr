@@ -1,0 +1,187 @@
+[T0039]: `x` is used before it is set
+   --> src/main.peep:14:27
+   |
+11 | fn Unset(b: bool) {
+12 |     let x: i32;
+   |         - declared here without a value
+13 |     if b { x = 3; }
+14 |     const K = Pick(false, x); //~ error[T0039]: `x` is used before it is set
+   |                           ^ `x` is not set on every path to here
+   |
+   = help: set `x` on every path before this use, or give it a value where it is declared
+
+[T0034]: `item` is used after it was moved
+   --> src/main.peep:20:13
+   |
+18 |     let item = Item::{ n = 3 };
+19 |     const K = Ignore(item); //~ label: `item` is moved here
+   |                      ---- `item` is moved here
+20 |     println(item.n); //~ error[T0034]: `item` is used after it was moved
+   |             ^^^^^^ `item` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `item` again before this use, or stop moving it
+
+[T0034]: `item` is used after it was moved
+   --> src/main.peep:26:19
+   |
+24 |     let item = Item::{ n = 4 };
+25 |     let other = item;
+   |                 ---- `item` is moved here
+26 |     Marked(Ignore(item)); //~ error[T0034]: `item` is used after it was moved
+   |                   ^^^^ `item` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `item` again before this use, or stop moving it
+
+[T0037]: `x` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:32:27
+   |
+30 |     let mut x = 1;
+31 |     let r = &mut x;
+   |             ------ reference made here
+32 |     const K = Pick(false, x); //~ error[T0037]: `x` is read while a `&mut` reference to it is still in use
+   |                           ^ read here
+33 |     println(r.*);
+   |             --- reference used later here
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:37:15
+   |
+36 | fn Required(ignored: i32, needed: i32) { //~ label: `needed` gets its value only when the program runs
+   |                           ------ `needed` gets its value only when the program runs
+37 |     const K = Pick(false, ignored) + Pick(true, needed); //~ error[T0004]: the value of a constant must be known at compile time
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0037]: `item` is moved while a reference to it is still in use
+   --> src/main.peep:51:30
+   |
+49 |     let item = Item::{ n = 1 };
+50 |     let r = &item;
+   |             ----- reference made here
+51 |     const K = Both(r, Ignore(item)); //~ error[T0037]: `item` is moved while a reference to it is still in use
+   |               ~~~~~~~~~~~~~~~^^^^~~ reference used later here
+   |                              |
+   |                              moved here
+
+[T0037]: `item` is moved while a reference to it is still in use
+   --> src/main.peep:57:31
+   |
+55 |     let item = Item::{ n = 2 };
+56 |     let r = &item;
+   |             ----- reference made here
+57 |     const K = See(r) + Ignore(item) + See(r); //~ error[T0037]: `item` is moved while a reference to it is still in use
+   |                               ^^^^    ------ reference used later here
+   |                               |
+   |                               moved here
+
+[T0037]: `item` is moved while a reference to it is still in use
+   --> src/main.peep:67:29
+   |
+64 |     let item = Item::{ n = 3 };
+65 |     let bag = Bag::{ r = &item };
+   |                          ----- reference made here
+66 |     const K = {
+67 |         const A = Take(bag, item); //~ error[T0037]: `item` is moved while a reference to it is still in use
+   |                   ~~~~~~~~~~^^^^~ reference used later here
+   |                             |
+   |                             moved here
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:74:11
+   |
+72 | fn Yes(x: i32) -> bool { return true; }
+73 | fn Where(x: i32) //~ label: `x` gets its value only when the program runs
+   |          - `x` gets its value only when the program runs
+74 |     where x: Yes {} //~ error[T0004]: the value of a constant must be known at compile time
+   |           ^^^^^^
+
+[T0034]: `item` is used after it was moved
+   --> src/main.peep:79:20
+   |
+77 |     let item = Item::{ n = 3 };
+78 |     const A = [(0..Ignore(item))...]; //~ label: `item` is moved here
+   |                           ---- `item` is moved here
+79 |     println(A.len, item.n); //~ error[T0034]: `item` is used after it was moved
+   |                    ^^^^^^ `item` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `item` again before this use, or stop moving it
+
+[T0034]: `item` is used after it was moved
+   --> src/main.peep:85:34
+   |
+84 |     const K = {
+85 |         for 0..2 { Marked(Ignore(item)); } //~ error[T0034]: `item` is used after it was moved
+   |                                  ^^^^ `item` is used here
+   |                                       `item` is moved here
+   |
+   = note: it was moved in an earlier pass of the loop
+   = note: a value moves when used by value, unless its type copies
+   = help: set `item` again before this use, or stop moving it
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:91:34
+   |
+90 | fn MarkedInput(n: i32) { //~ label: `n` gets its value only when the program runs
+   |                - `n` gets its value only when the program runs
+91 |     const K = Pick(false, Marked(n)); //~ error[T0004]: the value of a constant must be known at compile time
+   |                                  ^
+
+[T0044]: this expression cannot be evaluated at compile time
+   --> src/main.peep:99:15
+   |
+94 | fn Stop() -> i32 {
+95 |     panic "argument"; //~ label: argument
+   |     ---------------- argument
+...
+98 | fn Eager(x: i32) {
+99 |     const K = Pick(false, x) + Pick(false, Stop()); //~ error[T0044]: this expression cannot be evaluated at compile time
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:104:15
+    |
+102 | fn main() {
+103 |     let pair = [1, 2]; //~ label: `pair` gets its value only when the program runs
+    |         ---- `pair` gets its value only when the program runs
+104 |     const K = Other(pair); //~ error[T0004]: the value of a constant must be known at compile time
+    |               ^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:111:15
+    |
+110 | fn ReadReceiver(n: Count) { //~ label: `n` gets its value only when the program runs
+    |                 - `n` gets its value only when the program runs
+111 |     const K = n.Read(); //~ error[T0004]: the value of a constant must be known at compile time
+    |               ^^^^^^^^
+
+[T0006]: `Takes` takes 2 arguments, but 3 were given
+    --> src/main.peep:118:5
+    |
+117 | fn Recover(x: i32) {
+118 |     Takes::<i32>(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `void`
+    --> src/main.peep:118:34
+    |
+117 | fn Recover(x: i32) {
+118 |     Takes::<i32>(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
+    |                                  ^^^^^^^^^
+
+[T0006]: `Takes` takes 2 arguments, but 3 were given
+    --> src/main.peep:120:5
+    |
+119 |     //~ error[T0001]: mismatched types: expected `i32`, found `void`
+120 |     Takes(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: this expression has no value to pass
+    --> src/main.peep:120:27
+    |
+119 |     //~ error[T0001]: mismatched types: expected `i32`, found `void`
+120 |     Takes(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
+    |                           ^^^^^^^^^
+
+Compilation failed with 19 error(s)

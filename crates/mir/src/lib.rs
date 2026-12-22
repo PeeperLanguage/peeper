@@ -52,14 +52,19 @@ impl Class {
     /// whose pointers are `pointer_bytes` wide: a wide integer is rounded
     /// up to whole 128-bit words, as `layout` aligns it.
     pub fn bytes(self, pointer_bytes: u64) -> u64 {
+        let size = self.value_bytes(pointer_bytes);
+        if matches!(self, Class::Wide(_)) {
+            size.next_multiple_of(16)
+        } else {
+            size
+        }
+    }
+
+    /// How many bytes a load or store uses, excluding slot padding.
+    pub fn value_bytes(self, pointer_bytes: u64) -> u64 {
         match self {
-            Class::I8 => 1,
-            Class::I16 => 2,
-            Class::I32 | Class::F32 => 4,
-            Class::I64 | Class::F64 => 8,
-            Class::I128 => 16,
-            Class::Wide(bits) => u64::from(bits.div_ceil(8)).next_multiple_of(16),
             Class::Pointer => pointer_bytes,
+            _ => u64::from(self.bits().div_ceil(8)),
         }
     }
 
@@ -450,7 +455,17 @@ pub struct Block {
 #[derive(Clone)]
 pub struct Instruction {
     pub kind: InstructionKind,
+    /// Check availability now. Only a callee inspecting the value needs
+    /// the bytes of a whole variable passed this way.
+    pub deferred_read: bool,
     pub debug_scope: Id<DebugScope>, // the block of the source it is written in
+}
+
+/// What flow must check in the enclosing body after a constant is folded.
+#[derive(Clone, Copy, Debug)]
+pub enum CaptureUse {
+    Read,
+    Hold,
 }
 
 /// A value an instruction reads.
@@ -787,6 +802,9 @@ pub enum InstructionKind {
     /// whose length was checked before a call stays lent until its element
     /// or part is taken, so the call cannot change it.
     Hold(Operand),
+    /// Keep the loans passed from this slot live until here. Unlike a
+    /// second read, this also works after the argument has moved.
+    HoldSlot(Id<Slot>),
 }
 
 /// Who a `Call` calls.
@@ -904,7 +922,8 @@ impl InstructionKind {
             | InstructionKind::Convert { .. }
             | InstructionKind::Call { .. }
             | InstructionKind::Check { .. }
-            | InstructionKind::Hold(_) => {}
+            | InstructionKind::Hold(_)
+            | InstructionKind::HoldSlot(_) => {}
             InstructionKind::Dead(slot) => each(PlaceAccess {
                 place: PlaceRef {
                     root: Root::Slot(*slot),
@@ -950,6 +969,7 @@ impl InstructionKind {
             | InstructionKind::Borrow { .. }
             | InstructionKind::Read { .. }
             | InstructionKind::Moved { .. }
+            | InstructionKind::HoldSlot(_)
             | InstructionKind::Dead(_) => {}
         }
     }
@@ -962,6 +982,7 @@ impl InstructionKind {
                 | InstructionKind::Moved { .. }
                 | InstructionKind::Dead(_)
                 | InstructionKind::Hold(_)
+                | InstructionKind::HoldSlot(_)
         )
     }
 }
@@ -1095,7 +1116,8 @@ impl Body {
                 | InstructionKind::Read { .. }
                 | InstructionKind::Moved { .. }
                 | InstructionKind::Dead(_)
-                | InstructionKind::Hold(_) => None,
+                | InstructionKind::Hold(_)
+                | InstructionKind::HoldSlot(_) => None,
             },
             Operand::Constant { class, .. } => Some(class),
             Operand::Parameter(index) => {
@@ -1358,6 +1380,10 @@ impl Printer<'_> {
             InstructionKind::Hold(value) => {
                 self.out.push_str("hold ");
                 self.write_operand(value);
+            }
+            InstructionKind::HoldSlot(slot) => {
+                self.out.push_str("hold ");
+                self.write_slot(*slot);
             }
         }
     }

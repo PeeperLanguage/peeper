@@ -16,6 +16,7 @@ mod memory;
 pub mod program;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::rc::Rc;
 
@@ -186,12 +187,17 @@ impl<'a> ConstantLocation<'a> {
             ConstantLocation::Register(bits) => Ok(bits),
             ConstantLocation::Memory(bytes) => {
                 let size = class.bytes(pointer) as usize;
-                let mut word = [0; 16];
-                word[..size].copy_from_slice(bytes.get(..size).ok_or(INVALID_ACCESS)?);
-                Ok(u128::from_le_bytes(word))
+                Ok(word(bytes.get(..size).ok_or(INVALID_ACCESS)?))
             }
         }
     }
+}
+
+/// A register-sized value read from its little-endian bytes.
+fn word(bytes: &[u8]) -> u128 {
+    let mut value = [0; 16];
+    value[..bytes.len()].copy_from_slice(bytes);
+    u128::from_le_bytes(value)
 }
 
 /// Why a run stopped before producing a value.
@@ -228,21 +234,67 @@ const FUNCTIONS_START: u64 = 1 << 31;
 /// How far apart two functions' addresses are.
 const FUNCTION_STRIDE: u64 = 16;
 
+/// Runtime variables at the start of a constant's frame. The layout
+/// owner identifies value bytes only when a private copy is needed.
+pub struct Captures<'a> {
+    slots: Vec<CaptureState>,
+    mark_bytes: &'a dyn Fn(usize, &mut [bool]),
+}
+
+struct CaptureState {
+    remaining_reads: u8,
+    last_hold: Option<u64>,
+}
+
+impl<'a> Captures<'a> {
+    pub fn new(
+        copies: impl Iterator<Item = bool>,
+        mark_bytes: &'a dyn Fn(usize, &mut [bool]),
+    ) -> Self {
+        // A run cannot write or borrow an outer slot. Its first use checks
+        // availability and a second use catches a move, even in a long loop.
+        let slots = copies
+            .map(|copies| CaptureState {
+                remaining_reads: if copies { 1 } else { 2 },
+                last_hold: None,
+            })
+            .collect();
+        Self { slots, mark_bytes }
+    }
+}
+
+impl Default for Captures<'_> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            mark_bytes: &|_, _| unreachable!("no captures"),
+        }
+    }
+}
+
+/// The computed value and the uses of outer variables in execution order.
+/// Indices refer to the entry frame's capture slots.
+#[derive(Debug)]
+pub struct Evaluation {
+    pub value: constant::Value,
+    pub capture_uses: Vec<(usize, Span, mir::CaptureUse)>,
+}
+
 /// Run the argument-free constant expression in `body` on `target` and
 /// extract its result using `result`, or `None` for a body without a result.
-/// The first `unavailable` slots stand for outer runtime variables and have
+/// The first slots stand for `captures`, outer runtime variables with
 /// no storage. Callees use the ordinary MIR ABI and are resolved by `mir_of`.
 pub fn run_function<'b>(
     function: DefId,
     body: &'b Body,
     result: &ConstantShape,
-    unavailable: usize,
+    captures: Captures<'_>,
     target: &Machine,
     mir_of: MirOf<'_, 'b>,
-) -> Result<Option<constant::Value>, Failure> {
+) -> Result<Option<Evaluation>, Failure> {
     debug_assert!(body.signature.parameters.is_empty());
     let mut run = Interpreter::new(target, mir_of, Memory::for_constant());
-    run.unavailable = unavailable;
+    run.captures = captures;
     // A result kept in memory is written where the hidden first argument
     // points.
     let kept_at = match body.signature.result {
@@ -274,7 +326,7 @@ pub fn run_function<'b>(
         (_, Some((at, size))) => ConstantLocation::Memory(
             run.memory
                 .bytes(at, size)
-                .ok_or_else(|| failed(INVALID_ACCESS))?,
+                .map_err(|_| failed(INVALID_ACCESS))?,
         ),
         (Some(bits), None) => ConstantLocation::Register(bits),
         (None, None) => return Ok(None),
@@ -295,9 +347,13 @@ pub fn run_function<'b>(
             .ok_or_else(|| failed(AGGREGATE_LIMIT))?;
         remaining = limit - fixed;
     }
-    run.constant_of(result, location, &mut remaining)
-        .map(Some)
-        .map_err(failed)
+    let constant = run
+        .constant_of(result, location, &mut remaining)
+        .map_err(failed)?;
+    Ok(Some(Evaluation {
+        value: constant,
+        capture_uses: run.capture_uses.into_values().collect(),
+    }))
 }
 
 /// Where a body keeps its slots, from the start of its frame, and where its
@@ -341,7 +397,10 @@ struct Interpreter<'b, 'f> {
     steps: u64, // run so far, by every call; past the limit the run stops, so it cannot wrap
     host: Host, // what a program printed; a constant's call prints nothing
     memory: Memory,
-    unavailable: usize, // index after the entry frame's runtime variable slots
+    captures: Captures<'f>,
+    capture_uses: BTreeMap<u64, (usize, Span, mir::CaptureUse)>,
+    // The capture behind each pending argument register, until it reaches its private slot.
+    argument_sources: Vec<Option<Id<Slot>>>,
     /// Each function called so far: its body and layout, or `None` when
     /// `mir_of` gives it no body; asked once each.
     called: FxHashMap<DeclarationCopy, Option<Called<'b>>>,
@@ -368,7 +427,9 @@ impl<'b, 'f> Interpreter<'b, 'f> {
             mir_of,
             steps: 0,
             memory,
-            unavailable: 0,
+            captures: Captures::default(),
+            capture_uses: BTreeMap::new(),
+            argument_sources: Vec::new(),
             host: Host::default(),
             called: FxHashMap::default(),
             functions: Vec::new(),
@@ -385,7 +446,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
     fn run_from(&mut self, function: DefId, body: &'b Body) -> Result<(Option<u128>, Span), Halt> {
         let span = body.blocks.span(Id::from_index(0));
         let start = memory::STACK_START;
-        let layout = Rc::new(self.layout_of(body, self.unavailable));
+        let layout = Rc::new(self.layout_of(body, self.captures.slots.len()));
         let called = Called { body, layout };
         self.push_frame(function, called, None, start, 0, span)?;
         self.run_frames()
@@ -550,6 +611,9 @@ impl<'b, 'f> Interpreter<'b, 'f> {
             }));
         };
         self.registers.resize(used, 0);
+        if !self.argument_sources.is_empty() {
+            self.argument_sources.resize(used, None);
+        }
         let slots = if self.memory.is_constant() {
             vec![None; body.slots.len()]
         } else {
@@ -674,7 +738,14 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         };
         let first_register = self.registers.len();
         self.registers.extend(result_at.map(u128::from));
+        if !self.argument_sources.is_empty() {
+            self.argument_sources.resize(self.registers.len(), None);
+        }
         for &argument in arguments {
+            if !self.argument_sources.is_empty() {
+                let source = self.take_argument_source(argument);
+                self.argument_sources.push(source);
+            }
             let register = self.operand(argument);
             self.registers.push(register);
         }
@@ -729,6 +800,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         }
         self.memory.leave_call(frame.start);
         self.registers.truncate(first_register);
+        self.argument_sources.truncate(first_register);
         if let Some(mut value) = value {
             // A wide value moves to the caller's register, as the callee's
             // index may be taken by the next call.
@@ -755,13 +827,32 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         match operand {
             Operand::Value(id) => self.registers[self.first_value + id.index()],
             Operand::Constant { bits, .. } => constant_value(bits),
-            Operand::Parameter(index) => {
-                // After the address of a result kept in memory (`Root::Result`).
-                let hidden = self.frame().body.signature.hidden_parameters() as usize;
-                self.registers[self.first_register + hidden + index as usize]
-            }
+            Operand::Parameter(index) => self.registers[self.parameter_register(index)],
             Operand::Global(index) => u128::from(self.frame().layout.globals[index as usize]),
         }
+    }
+
+    /// An argument reaches its slot through a parameter or a store in the caller.
+    fn take_argument_source(&mut self, operand: Operand) -> Option<Id<Slot>> {
+        if self.argument_sources.is_empty() {
+            return None;
+        }
+        let register = match operand {
+            Operand::Value(id) => self.first_value + id.index(),
+            Operand::Parameter(index) => self.parameter_register(index),
+            Operand::Constant { .. } | Operand::Global(_) => return None,
+        };
+        self.argument_sources[register].take()
+    }
+
+    /// A parameter follows the result address, if one was passed.
+    fn parameter_register(&self, index: u32) -> usize {
+        let hidden = self.frame().body.signature.hidden_parameters() as usize;
+        self.first_register + hidden + index as usize
+    }
+
+    fn is_capture(&self, slot: Id<Slot>) -> bool {
+        slot.index() < self.captures.slots.len() && self.frames.len() == 1
     }
 
     /// Where `slot` of the running call is. In a constant's run it gets a
@@ -769,7 +860,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
     /// an earlier pass of a loop, cannot reach this one.
     fn slot_address(&mut self, slot: Id<Slot>, id: Id<Instruction>) -> Result<u64, Halt> {
         let index = slot.index();
-        if index < self.unavailable && self.frames.len() == 1 {
+        if self.is_capture(slot) {
             return Err(Halt::Failed(Failure::RuntimeVariable { index }));
         }
         let frame = self.frame();
@@ -842,13 +933,15 @@ impl<'b, 'f> Interpreter<'b, 'f> {
                 // The terminator must be in the same live block as the text.
                 self.memory
                     .bytes(address, text.len() as u64 + 1)
-                    .ok_or(INVALID_ACCESS)?;
+                    .map_err(|_| INVALID_ACCESS)?;
                 text
             }
             ConstantShape::Str => {
                 let address = location.bits(Class::Pointer, pointer)? as u64;
                 let length = location.offset(pointer)?.bits(Class::Pointer, pointer)? as u64;
-                self.memory.bytes(address, length).ok_or(INVALID_ACCESS)?
+                self.memory
+                    .bytes(address, length)
+                    .map_err(|_| INVALID_ACCESS)?
             }
             ConstantShape::Array {
                 length,
@@ -857,7 +950,10 @@ impl<'b, 'f> Interpreter<'b, 'f> {
             } => return self.constant_elements(element, *length, *stride, location, remaining),
             ConstantShape::Reference { target, size } => {
                 let address = location.bits(Class::Pointer, pointer)? as u64;
-                let pointed = self.memory.bytes(address, *size).ok_or(INVALID_ACCESS)?;
+                let pointed = self
+                    .memory
+                    .bytes(address, *size)
+                    .map_err(|_| INVALID_ACCESS)?;
                 let pointed = ConstantLocation::Memory(pointed);
                 let value = self.constant_of(target, pointed, remaining)?;
                 return Ok(constant::Value::Reference(value.into()));
@@ -869,7 +965,10 @@ impl<'b, 'f> Interpreter<'b, 'f> {
                     .elements_cost(length, constant::MAX_AGGREGATE_DEPTH, *remaining)
                     .ok_or(AGGREGATE_LIMIT)?;
                 let size = length.checked_mul(*stride).ok_or(INVALID_ACCESS)?;
-                let elements = self.memory.bytes(address, size).ok_or(INVALID_ACCESS)?;
+                let elements = self
+                    .memory
+                    .bytes(address, size)
+                    .map_err(|_| INVALID_ACCESS)?;
                 let elements = ConstantLocation::Memory(elements);
                 let value =
                     self.constant_elements(element, length, *stride, elements, remaining)?;
@@ -975,7 +1074,14 @@ mod tests {
             .into_iter()
             .map(|kind| {
                 body.instructions
-                    .push(Instruction { kind, debug_scope }, span)
+                    .push(
+                        Instruction {
+                            kind,
+                            debug_scope,
+                            deferred_read: false,
+                        },
+                        span,
+                    )
                     .into()
             })
             .collect();
@@ -1066,9 +1172,14 @@ mod tests {
             );
             entry.signatures.push(called.signature.clone());
             let run = |shape: &ConstantShape| {
-                run_function(function, &entry, shape, 0, target, &|copy| {
-                    (copy == callee).then_some(&called)
-                })
+                run_function(
+                    function,
+                    &entry,
+                    shape,
+                    Captures::default(),
+                    target,
+                    &|copy| (copy == callee).then_some(&called),
+                )
             };
             let shape = ConstantShape::Record(Box::new([
                 (0, ConstantShape::Bool),
@@ -1089,7 +1200,7 @@ mod tests {
                 (88, ConstantShape::RawPointer),
             ]));
             assert_eq!(
-                run(&shape).unwrap(),
+                run(&shape).unwrap().map(|run| run.value),
                 Some(constant::Value::Aggregate(
                     [
                         constant::Value::Bool(true),
@@ -1259,12 +1370,19 @@ mod tests {
                 then,
                 otherwise,
             };
-            let outcome =
-                run_function(function, &entry, &ConstantShape::Bool, 1, target, &|copy| {
-                    (copy == callee).then_some(&guard)
-                });
+            let outcome = run_function(
+                function,
+                &entry,
+                &ConstantShape::Bool,
+                Captures::new(std::iter::once(true), &|_, bytes| bytes.fill(true)),
+                target,
+                &|copy| (copy == callee).then_some(&guard),
+            );
             if flag == 0 {
-                assert_eq!(outcome.unwrap(), Some(constant::Value::Bool(false)));
+                assert_eq!(
+                    outcome.unwrap().map(|run| run.value),
+                    Some(constant::Value::Bool(false))
+                );
             } else {
                 assert!(
                     matches!(outcome, Err(Failure::RuntimeVariable { index: 0 })),
@@ -1281,8 +1399,11 @@ mod tests {
         let span = Span::new(10, 16);
         let body = returning(0, [], span);
         let target = Machine::named("x86_64-linux").unwrap();
-        let run =
-            |shape: &ConstantShape| run_function(function, &body, shape, 0, target, &|_| None);
+        let run = |shape: &ConstantShape| {
+            run_function(function, &body, shape, Captures::default(), target, &|_| {
+                None
+            })
+        };
         let array = |length, element| ConstantShape::Array {
             length,
             stride: 0,
@@ -1294,11 +1415,13 @@ mod tests {
             deepest = array(1, deepest);
         }
         assert!(matches!(
-            run(&deepest),
+            run(&deepest).map(|value| value.map(|run| run.value)),
             Ok(Some(constant::Value::Aggregate(_)))
         ));
         assert_eq!(
-            run(&array(0, ConstantShape::RawPointer)).unwrap(),
+            run(&array(0, ConstantShape::RawPointer))
+                .unwrap()
+                .map(|run| run.value),
             Some(constant::Value::Aggregate([].into()))
         );
         let full = array(

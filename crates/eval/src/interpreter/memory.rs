@@ -12,6 +12,9 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::ops::Range;
 
+use arena::Id;
+use mir::Slot;
+
 /// Where the stack starts: above 0, the null address.
 pub(super) const STACK_START: u64 = 16;
 /// How many bytes of frames a run may use, as much as a usual native stack.
@@ -42,9 +45,18 @@ enum Run {
     Program,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ReadError {
+    Invalid,
+    Runtime(Id<Slot>),
+}
+
 pub(super) struct Memory {
     run: Run,
     stack: Vec<u8>,
+    // Only argument copies with runtime bytes, by their actual address.
+    // A store through any alias can make part of a copy known.
+    runtime_bytes: BTreeMap<u64, (Id<Slot>, Box<[bool]>)>,
     data: Vec<u8>,
     strings: HashMap<Box<[u8]>, u64>, // each one in `data`, by its text
     blocks: HashMap<u64, u64>,        // the size of each block in use, by its address
@@ -66,6 +78,7 @@ impl Memory {
         Memory {
             run,
             stack: Vec::new(),
+            runtime_bytes: BTreeMap::new(),
             data: Vec::new(),
             strings: HashMap::new(),
             blocks: HashMap::new(),
@@ -121,6 +134,9 @@ impl Memory {
             unreachable!("only a constant's run opens blocks")
         };
         blocks.remove(&start).expect("the block is open");
+        if !self.runtime_bytes.is_empty() {
+            self.runtime_bytes.remove(&start);
+        }
     }
 
     /// The call whose frame starts at `start` returned: a constant's frame
@@ -153,19 +169,63 @@ impl Memory {
         }
     }
 
-    /// The `length` bytes at `address`.
-    pub(super) fn bytes(&self, address: u64, length: u64) -> Option<&[u8]> {
-        if !self.usable(address, length) {
+    /// Start a private parameter copy whose bytes come from a capture.
+    pub(super) fn pass_capture(
+        &mut self,
+        address: u64,
+        size: u64,
+        slot: Id<Slot>,
+        captures: &super::Captures,
+    ) {
+        debug_assert!(self.is_constant() && self.usable(address, size));
+        let mut missing = vec![false; size as usize].into_boxed_slice();
+        (captures.mark_bytes)(slot.index(), &mut missing);
+        self.runtime_bytes.insert(address, (slot, missing));
+    }
+
+    /// The source capture and the missing bytes in this range, if any.
+    fn unknown_bytes(&self, address: u64, length: u64) -> Option<(Id<Slot>, &[bool])> {
+        if self.runtime_bytes.is_empty() {
             return None;
         }
-        let (region, start) = self.region_at(address)?;
-        region.get(host_range(start, length)?)
+        let (&start, (slot, missing)) = self.runtime_bytes.range(..=address).next_back()?;
+        let bytes = missing.get(host_range(address - start, length)?)?;
+        bytes.contains(&true).then_some((*slot, bytes))
+    }
+
+    fn written(&mut self, address: u64, length: u64) {
+        if let Some((&start, (_, missing))) = self.runtime_bytes.range_mut(..=address).next_back()
+            && let Some(bytes) =
+                host_range(address - start, length).and_then(|range| missing.get_mut(range))
+        {
+            bytes.fill(false);
+        }
+    }
+
+    /// The `length` bytes at `address`, if their contents are known.
+    pub(super) fn bytes(&self, address: u64, length: u64) -> Result<&[u8], ReadError> {
+        if let Some((slot, _)) = self.unknown_bytes(address, length) {
+            return Err(ReadError::Runtime(slot));
+        }
+        self.storage(address, length)
+    }
+
+    fn storage(&self, address: u64, length: u64) -> Result<&[u8], ReadError> {
+        if !self.usable(address, length) {
+            return Err(ReadError::Invalid);
+        }
+        let (region, start) = self.region_at(address).ok_or(ReadError::Invalid)?;
+        let range = host_range(start, length).ok_or(ReadError::Invalid)?;
+        region.get(range).ok_or(ReadError::Invalid)
     }
 
     /// The `length` bytes at `address`, to write.
     pub(super) fn bytes_mut(&mut self, address: u64, length: u64) -> Option<&mut [u8]> {
         if !self.usable(address, length) {
             return None;
+        }
+        if !self.runtime_bytes.is_empty() {
+            self.written(address, length);
         }
         let (region, start) = if address >= DATA_START {
             (&mut self.data, address - DATA_START)
@@ -176,22 +236,42 @@ impl Memory {
     }
 
     /// Copies `length` bytes from `from` to `to`, which may overlap, as a
-    /// value of a place assigned to itself does.
-    pub(super) fn copy(&mut self, from: u64, to: u64, length: u64) -> Option<()> {
-        self.bytes(from, length)?;
-        self.bytes(to, length)?;
-        let (region, start) = match (from >= DATA_START, to >= DATA_START) {
-            (false, false) => (&mut self.stack, STACK_START),
-            (true, true) => (&mut self.data, DATA_START),
-            _ => {
-                let source = self.bytes(from, length)?.to_vec();
-                self.bytes_mut(to, length)?.copy_from_slice(&source);
-                return Some(());
+    /// value of a place assigned to itself does. Only passing a whole
+    /// argument can defer reading its remaining runtime bytes.
+    pub(super) fn copy(
+        &mut self,
+        from: u64,
+        to: u64,
+        length: u64,
+        defer: bool,
+    ) -> Result<(), ReadError> {
+        if (from >= DATA_START) != (to >= DATA_START) {
+            let source = self.bytes(from, length)?.to_vec();
+            self.bytes_mut(to, length)
+                .ok_or(ReadError::Invalid)?
+                .copy_from_slice(&source);
+            return Ok(());
+        }
+        self.storage(from, length)?;
+        self.storage(to, length)?;
+        if !self.runtime_bytes.is_empty() {
+            if let Some((slot, missing)) = self.unknown_bytes(from, length) {
+                if !defer {
+                    return Err(ReadError::Runtime(slot));
+                }
+                self.runtime_bytes.insert(to, (slot, missing.into()));
+            } else {
+                self.written(to, length);
             }
+        }
+        let (region, start) = if from >= DATA_START {
+            (&mut self.data, DATA_START)
+        } else {
+            (&mut self.stack, STACK_START)
         };
         let (from, to) = ((from - start) as usize, (to - start) as usize);
         region.copy_within(from..from + length as usize, to);
-        Some(())
+        Ok(())
     }
 
     /// The address of the string `text`, kept with the zero byte that ends a
@@ -233,7 +313,8 @@ impl Memory {
         let Some(moved) = self.allocate(size) else {
             return Some(None);
         };
-        self.copy(address, moved, old.min(self.blocks[&moved]))?;
+        self.copy(address, moved, old.min(self.blocks[&moved]), false)
+            .ok()?;
         self.free(address)?;
         Some(Some(moved))
     }
@@ -278,17 +359,28 @@ mod tests {
             .bytes_mut(STACK_START, 4)
             .unwrap()
             .copy_from_slice(&[1, 2, 3, 4]);
-        memory.copy(STACK_START, STACK_START + 1, 3).unwrap();
-        assert_eq!(memory.bytes(STACK_START, 4), Some(&[1, 1, 2, 3][..]));
+        memory.copy(STACK_START, STACK_START + 1, 3, false).unwrap();
+        assert_eq!(memory.bytes(STACK_START, 4), Ok(&[1, 1, 2, 3][..]));
 
-        assert_eq!(memory.bytes(0, 1), None, "the null address");
-        assert_eq!(memory.bytes(STACK_START + 3, 2), None, "past the stack");
+        assert_eq!(
+            memory.bytes(0, 1),
+            Err(ReadError::Invalid),
+            "the null address"
+        );
+        assert_eq!(
+            memory.bytes(STACK_START + 3, 2),
+            Err(ReadError::Invalid),
+            "past the stack"
+        );
         assert_eq!(
             memory.bytes(STACK_START, u64::MAX),
-            None,
+            Err(ReadError::Invalid),
             "an overflowing length"
         );
-        assert_eq!(memory.copy(STACK_START, STACK_START + 3, 2), None);
+        assert_eq!(
+            memory.copy(STACK_START, STACK_START + 3, 2, false),
+            Err(ReadError::Invalid)
+        );
         assert_eq!(memory.enter_call(STACK_START, STACK_LIMIT + 1), None);
     }
 
@@ -298,20 +390,32 @@ mod tests {
         let frame = memory.enter_call(STACK_START, 32).unwrap();
         let ended = memory.open_block(4).unwrap();
         let beside = memory.open_block(4).unwrap();
-        assert!(memory.bytes(ended, 4).is_some(), "while it is open");
-        assert_eq!(memory.bytes(ended, 5), None, "past its end");
-        assert_eq!(memory.bytes(ended, 32), None, "as far as its neighbour");
+        assert!(memory.bytes(ended, 4).is_ok(), "while it is open");
+        assert_eq!(
+            memory.bytes(ended, 5),
+            Err(ReadError::Invalid),
+            "past its end"
+        );
+        assert_eq!(
+            memory.bytes(ended, 32),
+            Err(ReadError::Invalid),
+            "as far as its neighbour"
+        );
 
         memory.close_block(ended);
-        assert_eq!(memory.bytes(ended, 4), None, "once it ended");
+        assert_eq!(
+            memory.bytes(ended, 4),
+            Err(ReadError::Invalid),
+            "once it ended"
+        );
         assert_eq!(memory.bytes_mut(ended, 4), None);
         assert_eq!(memory.c_text(ended), None);
-        assert!(memory.bytes(beside, 4).is_some(), "its neighbour stays");
-        assert!(memory.bytes(frame, 32).is_some(), "and so does the frame");
+        assert!(memory.bytes(beside, 4).is_ok(), "its neighbour stays");
+        assert!(memory.bytes(frame, 32).is_ok(), "and so does the frame");
 
         let newer = memory.open_block(4).unwrap();
         assert!(newer > beside, "new memory");
-        assert_eq!(memory.bytes(ended, 4), None);
+        assert_eq!(memory.bytes(ended, 4), Err(ReadError::Invalid));
     }
 
     #[test]
@@ -339,7 +443,7 @@ mod tests {
         let first = memory.enter_call(STACK_START, 32).unwrap();
         let second = memory.enter_call(first + 32, 32).unwrap();
         memory.leave_call(second);
-        assert!(memory.bytes(second, 32).is_some());
+        assert!(memory.bytes(second, 32).is_ok());
         assert_eq!(memory.enter_call(first + 32, 32), Some(second));
     }
 
@@ -363,7 +467,7 @@ mod tests {
         let mut memory = Memory::for_program();
         let address = memory.string_address(b"ab\0cd");
         assert_eq!(memory.string_address(b"ab\0cd"), address);
-        assert_eq!(memory.bytes(address, 5), Some(&b"ab\0cd"[..]));
-        assert_eq!(memory.bytes(address + 5, 1), Some(&[0][..]), "C's end");
+        assert_eq!(memory.bytes(address, 5), Ok(&b"ab\0cd"[..]));
+        assert_eq!(memory.bytes(address + 5, 1), Ok(&[0][..]), "C's end");
     }
 }

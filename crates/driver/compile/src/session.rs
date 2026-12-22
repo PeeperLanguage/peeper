@@ -285,7 +285,7 @@ impl check::ConstEvaluator for Session<'_> {
         expression: Id<thir::Expr>,
         captures: &[Id<thir::Variable>],
         temporaries: &[Id<thir::Variable>],
-    ) -> Result<Option<constant::Value>, interpreter::Failure> {
+    ) -> Result<Option<interpreter::Evaluation>, interpreter::Failure> {
         let modules = self.modules;
         let span = body.exprs.span(expression);
         let ty = body.exprs[expression].ty;
@@ -370,7 +370,22 @@ impl check::ConstEvaluator for Session<'_> {
             built.mir.as_deref()
         };
         let target = tables.types.target;
-        interpreter::run_function(definition, &mir, &result, captures.len(), target, &mir_of)
+        let mark_bytes = |index: usize, bytes: &mut [bool]| {
+            let ty = body.variables[captures[index]].ty;
+            layout::mark_value_bytes(&tables.types, ty, bytes);
+        };
+        let copies = captures
+            .iter()
+            .map(|&id| tables.types.is_copy(body.variables[id].ty));
+        let runtime_variables = interpreter::Captures::new(copies, &mark_bytes);
+        interpreter::run_function(
+            definition,
+            &mir,
+            &result,
+            runtime_variables,
+            target,
+            &mir_of,
+        )
     }
 }
 

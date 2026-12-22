@@ -4,7 +4,6 @@ use arena::Id;
 use diagnostics::Diagnostic;
 use eval::interpreter;
 use ids::DeclarationCopy;
-use mir::constant;
 use model::entries;
 use model::thir;
 use source::Span;
@@ -28,7 +27,7 @@ impl Checker<'_, '_> {
         expression: Id<thir::Expr>,
         captures: &[Id<thir::Variable>],
         temporaries: &[Id<thir::Variable>],
-    ) -> Option<constant::Value> {
+    ) -> Option<interpreter::Evaluation> {
         let definition = self.current_declaration();
         let ran = self.evaluator.evaluate(
             self.tables,
