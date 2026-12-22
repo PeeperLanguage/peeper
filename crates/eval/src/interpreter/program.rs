@@ -72,11 +72,12 @@ pub struct Outcome {
 /// by its call's C signature.
 pub fn run<'b>(main: DefId, body: &'b Body, target: &Machine, mir_of: MirOf<'_, 'b>) -> Outcome {
     let mut run = Interpreter::new(target, mir_of, Memory::for_program());
-    let ending = match run.run_from(main, body) {
+    let ending = match run.run_frames(main, body, None) {
         Ok((Some(code), _)) => Ok(code as u32 as i32),
         Ok(_) => Ok(0),
         Err(Halt::Exited(code)) => Ok(code),
         Err(Halt::Failed(failure)) => Err(failure),
+        Err(Halt::Rejected) => unreachable!("programs have no entry check"),
     };
     Outcome {
         output: run.host.output,

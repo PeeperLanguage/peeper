@@ -224,6 +224,8 @@ pub enum Failure {
 /// Why a run left its calls before the first returned.
 enum Halt {
     Failed(Failure),
+    /// The entry check already diagnosed this instruction.
+    Rejected,
     /// A program ended itself with this exit code (`program::run`).
     Exited(i32),
 }
@@ -241,25 +243,18 @@ pub struct Captures<'a> {
     mark_bytes: &'a dyn Fn(usize, &mut [bool]),
 }
 
+#[derive(Clone, Default)]
 struct CaptureState {
-    remaining_reads: u8,
+    read: bool,
     last_hold: Option<u64>,
 }
 
 impl<'a> Captures<'a> {
-    pub fn new(
-        copies: impl Iterator<Item = bool>,
-        mark_bytes: &'a dyn Fn(usize, &mut [bool]),
-    ) -> Self {
-        // A run cannot write or borrow an outer slot. Its first use checks
-        // availability and a second use catches a move, even in a long loop.
-        let slots = copies
-            .map(|copies| CaptureState {
-                remaining_reads: if copies { 1 } else { 2 },
-                last_hold: None,
-            })
-            .collect();
-        Self { slots, mark_bytes }
+    pub fn new(count: usize, mark_bytes: &'a dyn Fn(usize, &mut [bool])) -> Self {
+        Self {
+            slots: vec![CaptureState::default(); count],
+            mark_bytes,
+        }
     }
 }
 
@@ -284,6 +279,7 @@ pub struct Evaluation {
 /// extract its result using `result`, or `None` for a body without a result.
 /// The first slots stand for `captures`, outer runtime variables with
 /// no storage. Callees use the ordinary MIR ABI and are resolved by `mir_of`.
+/// `check` sees selected entry instructions and the return before extraction.
 pub fn run_function<'b>(
     function: DefId,
     body: &'b Body,
@@ -291,6 +287,7 @@ pub fn run_function<'b>(
     captures: Captures<'_>,
     target: &Machine,
     mir_of: MirOf<'_, 'b>,
+    check: Option<mir::EntryCheck<'_>>,
 ) -> Result<Option<Evaluation>, Failure> {
     debug_assert!(body.signature.parameters.is_empty());
     let mut run = Interpreter::new(target, mir_of, Memory::for_constant());
@@ -313,10 +310,12 @@ pub fn run_function<'b>(
         _ => None,
     };
 
-    let (value, returned_at) = run.run_from(function, body).map_err(|halt| match halt {
-        Halt::Failed(failure) => failure,
-        Halt::Exited(_) => unreachable!("only a program's C call exits"),
-    })?;
+    let (value, returned_at) = match run.run_frames(function, body, check) {
+        Ok(returned) => returned,
+        Err(Halt::Rejected) => return Ok(None),
+        Err(Halt::Failed(failure)) => return Err(failure),
+        Err(Halt::Exited(_)) => unreachable!("only a program's C call exits"),
+    };
     let failed = |message: &str| Failure::Stopped {
         message: message.to_owned(),
         function,
@@ -439,17 +438,6 @@ impl<'b, 'f> Interpreter<'b, 'f> {
             first_register: 0,
             first_value: 0,
         }
-    }
-
-    /// Runs `function`, whose arguments are the registers so far, until it
-    /// returns: what it returned, and the `return` or `}` it returned at.
-    fn run_from(&mut self, function: DefId, body: &'b Body) -> Result<(Option<u128>, Span), Halt> {
-        let span = body.blocks.span(Id::from_index(0));
-        let start = memory::STACK_START;
-        let layout = Rc::new(self.layout_of(body, self.captures.slots.len()));
-        let called = Called { body, layout };
-        self.push_frame(function, called, None, start, 0, span)?;
-        self.run_frames()
     }
 
     fn frame(&self) -> &Frame<'b> {
@@ -636,17 +624,42 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         Ok(())
     }
 
-    /// Runs until the first frame returns, giving what it returned and
-    /// where.
-    fn run_frames(&mut self) -> Result<(Option<u128>, Span), Halt> {
+    /// Runs `function`, whose arguments are the registers so far, until it
+    /// returns, giving what it returned and where.
+    fn run_frames(
+        &mut self,
+        function: DefId,
+        body: &'b Body,
+        mut check: Option<mir::EntryCheck<'_>>,
+    ) -> Result<(Option<u128>, Span), Halt> {
+        let span = body.blocks.span(Id::from_index(0));
+        let layout = Rc::new(self.layout_of(body, self.captures.slots.len()));
+        let called = Called { body, layout };
+        self.push_frame(function, called, None, memory::STACK_START, 0, span)?;
         'frames: loop {
             let frame = self.frame();
             let (body, block_id, done) = (frame.body, frame.block, frame.next);
             let block = &body.blocks[block_id];
             let instructions = body.lists.items(block.instructions);
+            let mut entry = check.as_mut().filter(|_| self.frames.len() == 1);
             for (index, id) in instructions.enumerate().skip(done) {
                 let counted = self.count_steps(1);
                 counted.map_err(|message| self.fail(message, self.span_of(id)))?;
+                let rejected = entry
+                    .as_mut()
+                    .is_some_and(|check| check.watched[id.index()] && !(check.visit)(id));
+                let mut stopped = |error| {
+                    if let Some(check) = &mut entry {
+                        *check.exit = Some(mir::EntryExit::Failed {
+                            block: block_id,
+                            position: index,
+                        });
+                    }
+                    error
+                };
+                if rejected {
+                    return Err(stopped(Halt::Rejected));
+                }
                 if let InstructionKind::Call {
                     callee,
                     signature,
@@ -659,7 +672,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
                     self.call(id, *callee, *signature, result, arguments)?;
                     continue 'frames;
                 }
-                if let Some(value) = self.run_instruction(id)? {
+                if let Some(value) = self.run_instruction(id).map_err(stopped)? {
                     self.set_value(id, value);
                 }
             }
@@ -684,6 +697,9 @@ impl<'b, 'f> Interpreter<'b, 'f> {
                     _ => then,
                 },
                 &Terminator::Return { value, .. } => {
+                    if let Some(check) = entry {
+                        *check.exit = Some(mir::EntryExit::Returned(block_id));
+                    }
                     let value = value.map(|value| self.operand(value));
                     match self.finish_call(value) {
                         Some(returned) => return Ok((returned, span)),
@@ -1179,6 +1195,7 @@ mod tests {
                     Captures::default(),
                     target,
                     &|copy| (copy == callee).then_some(&called),
+                    None,
                 )
             };
             let shape = ConstantShape::Record(Box::new([
@@ -1374,9 +1391,10 @@ mod tests {
                 function,
                 &entry,
                 &ConstantShape::Bool,
-                Captures::new(std::iter::once(true), &|_, bytes| bytes.fill(true)),
+                Captures::new(1, &|_, bytes| bytes.fill(true)),
                 target,
                 &|copy| (copy == callee).then_some(&guard),
+                None,
             );
             if flag == 0 {
                 assert_eq!(
@@ -1400,9 +1418,15 @@ mod tests {
         let body = returning(0, [], span);
         let target = Machine::named("x86_64-linux").unwrap();
         let run = |shape: &ConstantShape| {
-            run_function(function, &body, shape, Captures::default(), target, &|_| {
-                None
-            })
+            run_function(
+                function,
+                &body,
+                shape,
+                Captures::default(),
+                target,
+                &|_| None,
+                None,
+            )
         };
         let array = |length, element| ConstantShape::Array {
             length,

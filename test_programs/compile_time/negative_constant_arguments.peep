@@ -120,3 +120,40 @@ fn Recover(x: i32) {
     Takes(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
     //~ error[T0004]: this expression has no value to pass
 }
+
+fn On() -> bool { return true; }
+
+fn MoveCapturedTwice() {
+    let item = Item::{ n = 1 };
+    const K = {
+        if On() { Ignore(item); } //~ label: `item` is moved here
+        Ignore(item) //~ error[T0034]: `item` is used after it was moved
+    };
+}
+
+fn MoveLocalTwice() {
+    const K = {
+        let item = Item::{ n = 1 };
+        if On() { Ignore(item); } //~ label: `item` is moved here
+        Ignore(item) //~ error[T0034]: `item` is used after it was moved
+    };
+}
+
+fn MoveOnTwoIterations() {
+    const K = {
+        let item = Item::{ n = 1 };
+        for i in 0..3 {
+            if i < 2 { Ignore(item); } //~ error[T0034]: `item` is used after it was moved
+        }
+        7
+    };
+}
+
+fn ReadAfterWrite() {
+    const K = {
+        let mut x = 1;
+        let r = &x;
+        x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+        if On() { r.* } else { x } //~ label: reference used later here
+    };
+}

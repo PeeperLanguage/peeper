@@ -57,10 +57,41 @@ fn Run(b: bool, pair: [2]i32) {
     println(K, Nested, Marked(Pick(false, x)), Pick(true, x), A, B, pair[0]);
 }
 
+fn Off() -> bool { return false; }
+
+fn CheckPaths() {
+    let outer = Padded::{ a = 4, b = 5 };
+    const Outside = {
+        if Off() { Fill(outer); }
+        Fill(outer)
+    };
+    const Inside = {
+        let inner = Padded::{ a = 4, b = 5 };
+        if Off() { Fill(inner); }
+        Fill(inner)
+    };
+    const Once = {
+        let item = Padded::{ a = 4, b = 5 };
+        let mut result: i64 = 0;
+        for i in 0..3 {
+            if i == 0 { result = Fill(item).b; }
+        }
+        result
+    };
+    const SkippedRead = {
+        let mut x = 1;
+        let r = &x;
+        x = 2;
+        if Off() { r.* } else { x }
+    };
+    println(Outside.a, Inside.a, Once, SkippedRead);
+}
+
 fn main() {
     let unset: i32;
     const Skipped = if false { Pick(false, unset) } else { 9 };
     println(Skipped);
     Run(false, [1, 2]);
     CheckCopies(Padded::{ a = 4, b = 5 }, 6);
+    CheckPaths();
 }

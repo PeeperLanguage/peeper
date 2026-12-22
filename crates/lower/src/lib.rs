@@ -616,12 +616,6 @@ impl<'t> Lowering<'t> {
     /// `Moved` for the value of the type `ty`, which moves, just read at
     /// `place` at `span`.
     fn mark_moved(&mut self, place: mir::Place, ty: semantic_types::TypeId, span: Span) {
-        // The enclosing body owns a capture's move, only on executed paths.
-        if let Some(slot) = place.as_place_ref().whole_slot()
-            && self.is_capture(slot)
-        {
-            return;
-        }
         // As the checker lends one again (`ThirBuilder::reborrow`).
         let lent_again = (self.types[ty].borrows() == Some(true)).then(|| {
             if self.types[ty].is_slice_shaped() {

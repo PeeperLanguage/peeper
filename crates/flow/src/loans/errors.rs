@@ -16,6 +16,7 @@ use crate::loans::LoanSummary;
 use crate::loans::Loans;
 use crate::loans::ParameterLoan;
 use crate::loans::ParameterStore;
+use crate::loans::Path;
 use crate::loans::holder_ids;
 use crate::loans::holders::Held;
 use crate::loans::holders::HolderOf;
@@ -95,23 +96,21 @@ pub(super) struct Access<'p> {
 
 impl<'b> Loans<'b> {
     /// `error` with a label where `holder`, whose loan it breaks, is next used
-    /// after the instruction at `position` of `block`, on the nearest path
-    /// that does not set it again: searched only for an error. A reference
+    /// along the nearest path that does not set it again. A reference
     /// used only by the call has no later use to show.
     pub(super) fn label_later_use(
         &self,
         error: Diagnostic,
         holder: Id<Holder>,
-        block: Id<mir::Block>,
-        position: usize,
+        after: Path<'_>,
     ) -> Diagnostic {
         let owner = self.holders.body.declaration;
         let body = self.holders.body;
         let mut seen = vec![false; body.blocks.len()];
-        let mut pending = VecDeque::from([(block, position + 1)]);
+        let mut pending = VecDeque::from([after]);
         let later = 'search: {
-            'paths: while let Some((block, from)) = pending.pop_front() {
-                for &id in self.lines[block.index()].iter().skip(from) {
+            'paths: while let Some(path) = pending.pop_front() {
+                for &id in path.ids {
                     let mut used = false;
                     self.holders
                         .uses(id, |used_holder| used |= used_holder == holder);
@@ -122,6 +121,7 @@ impl<'b> Loans<'b> {
                         continue 'paths; // set again: this path does not use it
                     }
                 }
+                let Some(block) = path.end else { continue };
                 if let Some((returned, span)) = self.holders.returned_holders(block)
                     && returned.contains(&holder.index())
                 {
@@ -129,7 +129,10 @@ impl<'b> Loans<'b> {
                 }
                 for target in body.blocks[block].terminator.targets() {
                     if !std::mem::replace(&mut seen[target.index()], true) {
-                        pending.push_back((target, 0));
+                        pending.push_back(Path {
+                            ids: &self.lines[target.index()],
+                            end: Some(target),
+                        });
                     }
                 }
             }
@@ -331,37 +334,6 @@ impl<'b> Loans<'b> {
                 .expect("an instruction touches at most two places") = Some(found);
         });
         accesses
-    }
-
-    /// The move of what the instruction `id` reads, if a `Moved` marks it
-    /// among the instructions `after` it. A move forbids more than a read,
-    /// so the read is checked as the move.
-    pub(super) fn move_of_read(
-        &self,
-        id: Id<mir::Instruction>,
-        after: &[Id<mir::Instruction>],
-    ) -> Option<Access<'b>> {
-        let instructions = &self.holders.body.instructions;
-        // Several loads or copies can take parts of one value. A standalone
-        // read can only belong to the move immediately after it.
-        let source = |id| match &instructions[id].kind {
-            mir::InstructionKind::Load { place, .. }
-            | mir::InstructionKind::Copy { from: place, .. } => Some(place.root),
-            _ => None,
-        };
-        let (root, &next) = match &instructions[id].kind {
-            mir::InstructionKind::Read { place, .. } => (place.root, after.first()?),
-            _ => (source(id)?, after.iter().find(|&&id| source(id).is_none())?),
-        };
-        match &instructions[next].kind {
-            mir::InstructionKind::Moved { place, .. } if place.root == root => {
-                let [moved, None] = self.accesses(next) else {
-                    unreachable!("a move accesses one place")
-                };
-                moved
-            }
-            _ => None,
-        }
     }
 
     /// The first loan not yet `reported` that `access` breaks, held in

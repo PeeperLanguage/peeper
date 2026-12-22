@@ -10,7 +10,6 @@ use arena::Id;
 use check::Checker;
 use check::Checking;
 use check::Tables;
-use diagnostics::Diagnostic;
 use eval::interpreter;
 use flow::loans;
 use ids::ConstArguments;
@@ -355,16 +354,6 @@ impl check::ConstEvaluator for Session<'_> {
             }
         }
         Checker::new(modules, tables, self).record_run_bodies(reached);
-        let mut found = Vec::new();
-        flow::variable_state::report_variable_state_errors(&mir, &mut found);
-        self.loans
-            .check_now(&mir, tables.types.target.pointer_bytes(), &mut found);
-        let failed = found.iter().any(Diagnostic::is_error);
-        let mut checker = Checker::new(modules, tables, self);
-        found.into_iter().for_each(|found| checker.report(found));
-        if failed {
-            return Ok(None);
-        }
         let mir_of = |copy| {
             let built = self.bodies[builder(tables, copy).index()].get(&copy)?;
             built.mir.as_deref()
@@ -374,18 +363,28 @@ impl check::ConstEvaluator for Session<'_> {
             let ty = body.variables[captures[index]].ty;
             layout::mark_value_bytes(&tables.types, ty, bytes);
         };
-        let copies = captures
-            .iter()
-            .map(|&id| tables.types.is_copy(body.variables[id].ty));
-        let runtime_variables = interpreter::Captures::new(copies, &mark_bytes);
-        interpreter::run_function(
-            definition,
+        let runtime_variables = interpreter::Captures::new(captures.len(), &mark_bytes);
+        let mut found = Vec::new();
+        let evaluated = flow::check_constant(
             &mir,
-            &result,
-            runtime_variables,
-            target,
-            &mir_of,
-        )
+            &self.loans,
+            target.pointer_bytes(),
+            &mut found,
+            |check| {
+                interpreter::run_function(
+                    definition,
+                    &mir,
+                    &result,
+                    runtime_variables,
+                    target,
+                    &mir_of,
+                    check,
+                )
+            },
+        );
+        let mut checker = Checker::new(modules, tables, self);
+        found.into_iter().for_each(|found| checker.report(found));
+        evaluated
     }
 }
 

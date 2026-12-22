@@ -39,9 +39,8 @@
 //!   is not lowered at all (`lower::lower_function`), so these checks never
 //!   repeat or follow from an earlier error.
 //! - No changes to the MIR, and no fixes: they only report.
-//! - No use of constant values to decide which paths exist. `if false { ... }`
-//!   still has two sides, so whether code compiles never depends on a
-//!   constant's value; a label only says which side the constant takes.
+//! - No branch evaluation. Functions keep both sides of every branch.
+//!   For a constant expression the interpreter supplies the executed path.
 //! - No errors from blocks that cannot be reached: the unreachable-code
 //!   check warns about them once, and the other checks skip them.
 //! - No warning that a condition is always true or false: `if DEBUG` with a
@@ -53,12 +52,79 @@
 use std::marker::PhantomData;
 
 use arena::Id;
+use diagnostics::Diagnostic;
 
 pub mod loans;
 pub mod missing_return;
 pub mod returned_addresses;
 pub mod unreachable;
 pub mod variable_state;
+
+/// Check the entry expression on the path taken by the interpreter.
+/// Callees already have their own checks over all paths. Keep only the
+/// instructions needed by the backward loan check, including repeats.
+pub fn check_constant<T, E>(
+    body: &mir::Body,
+    analysis: &loans::Analysis,
+    pointer_bytes: u64,
+    diagnostics: &mut Vec<Diagnostic>,
+    run: impl FnOnce(Option<mir::EntryCheck<'_>>) -> Result<Option<T>, E>,
+) -> Result<Option<T>, E> {
+    let first = diagnostics.len();
+    let failed = |errors: &[Diagnostic]| errors[first..].iter().any(Diagnostic::is_error);
+    let mut watched = Vec::new();
+    let mut variables = variable_state::constant(body, diagnostics, &mut watched);
+    let summary = |callee| analysis.summary(callee);
+    let loans = loans::Loans::constant(body, pointer_bytes, &summary, diagnostics, &mut watched);
+    if failed(diagnostics) {
+        return Ok(None);
+    }
+    if variables.is_none() && loans.is_none() {
+        return run(None);
+    }
+    let mut path = Vec::new();
+    let mut exit = None;
+    let result = run(Some(mir::EntryCheck {
+        watched: &watched,
+        visit: &mut |id| {
+            if let Some(check) = &mut variables
+                && !check(id, diagnostics)
+            {
+                return false;
+            }
+            if loans.is_some() {
+                path.push(id);
+            }
+            true
+        },
+        exit: &mut exit,
+    }));
+    if let Some(mir::EntryExit::Failed { block, position }) = exit
+        && failed(diagnostics)
+        && let Some(check) = &mut variables
+    {
+        variable_state::check_other_reads(body, block, position, check, diagnostics);
+    }
+    if let Some(loans) = loans {
+        loans.report_run(path, exit, diagnostics);
+    }
+    if failed(diagnostics) {
+        Ok(None)
+    } else {
+        result
+    }
+}
+
+/// A successful graph check covers all iterations without keeping history.
+/// With one block, checking the executed instructions directly costs less.
+fn proven_safe(body: &mir::Body, check: impl FnOnce(&mut Vec<Diagnostic>)) -> bool {
+    if body.blocks.len() == 1 {
+        return false;
+    }
+    let mut possible = Vec::new();
+    check(&mut possible);
+    possible.is_empty()
+}
 
 /// Facts carried along a function's edges until nothing changes, which also
 /// works once loops add edges back: forward from the entry, or backward from

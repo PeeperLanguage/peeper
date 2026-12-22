@@ -2627,6 +2627,71 @@ fn a_callee_edit_can_make_a_constant_need_a_runtime_argument() {
     assert!(errors[2].is_empty(), "{errors:?}");
 }
 
+#[test]
+fn a_constant_checks_only_the_path_selected_by_an_edited_callee() {
+    let main = (
+        "app:main",
+        "import \"app:lib\";
+        fn main() {
+            const K = {
+                let x: i32;
+                if lib::Set() { x = 1; }
+                x = 2;
+                x
+            };
+        }",
+    );
+    let off = ("app:lib", "fn Set() -> bool { return false; }");
+    let on = ("app:lib", "fn Set() -> bool { return true; }");
+    let errors = messages_kept_as_fresh(&[&[off, main], &[on, main], &[off, main]]);
+    assert!(errors[0].is_empty(), "{errors:?}");
+    assert_eq!(errors[1], ["cannot assign twice to immutable `x`"]);
+    assert!(errors[2].is_empty(), "{errors:?}");
+}
+
+#[test]
+fn a_constant_checks_uses_in_execution_order() {
+    for (body, expected) in [
+        ("Take(item); Take(item); Stop()", &["T0034"][..]),
+        ("Stop(); Take(item); Take(item); 7", &["T0044"]),
+        ("let a: i32; let b: i32; a + b; Stop()", &["T0039", "T0039"]),
+        ("let a: i32; let b: i32; a + b", &["T0039", "T0039"]),
+        ("let a: i32; Stop(); a", &["T0044"]),
+        ("let k = 1; Both(&mut x, k, &x)", &["T0037"]),
+        ("Stop(); Both(&mut x, 1, &x)", &["T0044"]),
+        ("Both(&mut x, 1, &y)", &["T0004"]),
+        ("let mut n = 0; Both(&mut n, y + 1, &n)", &["T0004"]),
+        ("let mut n = 0; Both(&mut n, 1, &n)", &["T0037"]),
+        (
+            "let v = Item::{ n = 1 }; let r = &v; if Off() { Take(v); }
+             if v.n == 1 && r.n == 1 { Take(v); } 7",
+            &[],
+        ),
+        (
+            "let v = Item::{ n = 1 }; let r = &v; if Off() { Take(v); }
+             if v.n == 1 && r.n == 1 { Take(v); } r.n",
+            &["T0037"],
+        ),
+    ] {
+        let text = format!(
+            "struct Item {{ n: i32 }}
+            fn Take(item: Item) -> i32 {{ return 1; }}
+            fn Off() -> bool {{ return false; }}
+            fn Stop() -> i32 {{ panic \"stopped\"; }}
+            fn Both(a: &mut i32, k: i32, b: &i32) -> i32 {{ return k; }}
+            fn main() {{
+                let item = Item::{{ n = 1 }};
+                let mut x = 0;
+                let y = 1;
+                const K = {{ {body} }};
+            }}"
+        );
+        let errors = diagnostics(&[("app:main", &text)]);
+        let codes: Vec<_> = errors.iter().map(|error| error.0).collect();
+        assert_eq!(codes, expected, "{body}: {errors:?}");
+    }
+}
+
 /// The same through a function of another module that the call reaches.
 #[test]
 fn a_body_edit_checks_constants_that_reach_it_through_others() {

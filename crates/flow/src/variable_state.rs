@@ -39,19 +39,19 @@ enum Tracked {}
 /// at each block's start; the loop walks each block again from them and
 /// reports at each use and whole write.
 pub fn report_variable_state_errors(body: &mir::Body, diagnostics: &mut Vec<Diagnostic>) {
-    let starts_set = |slot| body.slots[slot].initialized;
-    let moves = |id| matches!(body.instructions[id].kind, InstructionKind::Moved { .. });
-    if body.slots.ids().all(starts_set) && !body.instructions.ids().any(moves) {
-        return;
+    let first = diagnostics.len();
+    if let Some((tracked, entry)) = tracked_slots(body, diagnostics) {
+        report_paths(body, &tracked, entry, diagnostics);
     }
-    let (tracked, tracked_count) = tracked_slots(body);
-    let tracked = |slot: Id<Slot>| tracked[slot.index()];
-    let mut entry = Facts::new(tracked_count);
-    for slot in body.slots.ids().filter(|&slot| starts_set(slot)) {
-        if let Some(followed) = tracked(slot) {
-            entry.declare(followed, true);
-        }
-    }
+    diagnostics[first..].sort_by_key(|error| error.labels[0].at.span.start);
+}
+
+fn report_paths(
+    body: &mir::Body,
+    tracked: &[Option<Id<Tracked>>],
+    entry: Facts,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     let instructions = |block: Id<mir::Block>| body.lists.items(body.blocks[block].instructions);
     let starts = dataflow(
         body.blocks.len(),
@@ -65,93 +65,146 @@ pub fn report_variable_state_errors(body: &mir::Body, diagnostics: &mut Vec<Diag
         Facts::join,
     );
     let mut reported = vec![false; body.slots.len()];
-    let mut errors = Vec::new();
     for (block, start) in body.blocks.ids().zip(starts) {
         let Some(mut facts) = start else {
             continue;
         };
         for (position, instruction) in instructions(block).enumerate() {
-            let span = body.instructions.span(instruction);
-            let kind = &body.instructions[instruction].kind;
-            if let InstructionKind::Moved {
-                place, lent_again, ..
-            } = kind
-                && place.as_place_ref().whole_slot().is_none()
-            {
-                let place = place.as_place_ref();
-                errors.push((span.start, partial_move(body, span, place, *lent_again)));
-            }
-            kind.accesses(|access| {
-                let writes = match access.kind {
-                    AccessKind::Write => true,
-                    AccessKind::Read | AccessKind::Borrow { .. } | AccessKind::Address => false,
-                    AccessKind::Move => return, // the read before it is the use
-                    AccessKind::End => return,
-                };
-                let Root::Slot(slot) = access.place.root else {
-                    return;
-                };
-                let Some(followed) = tracked(slot) else {
-                    return;
-                };
-                let error = if writes && access.place.whole_slot().is_some() {
-                    // A slot declared with a value: the checker refuses a
-                    // second assignment to one without `mut`.
-                    let declared = &body.slots[slot];
-                    let assigned =
-                        facts.maybe.has(followed) && !declared.mutable && !declared.initialized;
-                    assigned.then(|| {
-                        let set = if facts.always.has(followed) {
-                            "is already set here"
-                        } else {
-                            "may already be set here"
-                        };
-                        second_assignment(body, slot, span, set)
-                    })
-                } else if !facts.always.has(followed) || facts.moved.has(followed) {
-                    // Writing through a reference only reads the variable.
-                    let writes_part = writes && !access.place.is_behind_pointer();
-                    let written = writes_part.then(|| part_and_holder(access.place)[0]);
-                    Some(if facts.moved.has(followed) {
-                        let moves = move_sites(body, slot, block, position);
-                        moved_use(body, slot, span, &moves, written)
-                    } else {
-                        let state = if facts.maybe.has(followed) {
-                            "is not set on every path to here"
-                        } else {
-                            "is not set yet here"
-                        };
-                        unset_use(body, slot, span, state, written)
-                    })
-                } else {
-                    None
-                };
-                if let Some(error) = error
-                    && !std::mem::replace(&mut reported[slot.index()], true)
-                {
-                    errors.push((span.start, error));
-                }
-            });
-            facts.step(body, kind, tracked);
+            facts.check(
+                body,
+                instruction,
+                tracked,
+                &mut reported,
+                |slot| move_sites(body, slot, block, position),
+                diagnostics,
+            );
         }
     }
-    errors.sort_by_key(|&(start, _)| start);
-    diagnostics.extend(errors.into_iter().map(|(_, error)| error));
 }
 
-/// Each slot's number if the check follows it: its `let` has no value, or a
-/// `Moved` takes it whole somewhere. Also how many are followed.
-fn tracked_slots(body: &mir::Body) -> (Vec<Option<Id<Tracked>>>, usize) {
-    let mut moved = vec![false; body.slots.len()];
+/// The entry expression has one path. Remember only the last move of each
+/// slot, so a repeated instruction can point to its previous execution.
+pub(super) fn constant<'a>(
+    body: &'a mir::Body,
+    diagnostics: &mut Vec<Diagnostic>,
+    watched: &mut Vec<bool>,
+) -> Option<impl FnMut(Id<mir::Instruction>, &mut Vec<Diagnostic>) -> bool + use<'a>> {
+    let (tracked, mut facts) = tracked_slots(body, diagnostics)?;
+    if crate::proven_safe(body, |errors| {
+        report_paths(body, &tracked, facts.clone(), errors);
+    }) {
+        return None;
+    }
+    // A loop can execute many instructions between two uses of a tracked slot.
+    watched.resize(body.instructions.len(), false);
     for id in body.instructions.ids() {
         body.instructions[id].kind.accesses(|access| {
-            if let (AccessKind::Move, Some(slot)) = (access.kind, access.place.whole_slot()) {
-                moved[slot.index()] = true;
+            if let Root::Slot(slot) = access.place.root
+                && tracked[slot.index()].is_some()
+            {
+                watched[id.index()] = true;
             }
         });
     }
+    let mut reported = vec![false; tracked.len()];
+    let mut moved = vec![None; tracked.len()];
+    Some(move |id, errors: &mut Vec<Diagnostic>| {
+        let before = errors.len();
+        facts.check(
+            body,
+            id,
+            &tracked,
+            &mut reported,
+            |slot| moved[slot.index()].into_iter().collect(),
+            errors,
+        );
+        if let InstructionKind::Moved { place, .. } = &body.instructions[id].kind
+            && let Some(slot) = place.as_place_ref().whole_slot()
+        {
+            moved[slot.index()] = Some(body.instructions.span(id));
+        }
+        errors.len() == before
+    })
+}
+
+/// Keep independent unset operands of the same calculation together.
+/// No operand past a call, write or branch is known to be reached.
+pub(super) fn check_other_reads(
+    body: &mir::Body,
+    block: Id<mir::Block>,
+    position: usize,
+    check: &mut dyn FnMut(Id<mir::Instruction>, &mut Vec<Diagnostic>) -> bool,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let reads = |id| {
+        matches!(
+            body.instructions[id].kind,
+            InstructionKind::Read { .. } | InstructionKind::Load { .. }
+        )
+    };
+    let lines = body.blocks[block].instructions;
+    let operands = body
+        .lists
+        .items(lines)
+        .skip(position)
+        .take_while(|&id| reads(id));
+    for id in operands.skip(1) {
+        check(id, diagnostics);
+    }
+}
+
+/// Only unset declarations and moved slots need tracking. Moving part
+/// of a place is illegal on any reachable path, even in a constant.
+fn tracked_slots(
+    body: &mir::Body,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<(Vec<Option<Id<Tracked>>>, Facts)> {
+    let starts_set = |slot| body.slots[slot].initialized;
+    let moves = |id| matches!(body.instructions[id].kind, InstructionKind::Moved { .. });
+    let mut needs_tracking = !body.slots.ids().all(starts_set);
+    if !needs_tracking && !body.instructions.ids().any(moves) {
+        return None;
+    }
+    let mut moved = vec![false; body.slots.len()];
+    let mut reachable = None;
+    for block in body.blocks.ids() {
+        // In straight-line code a move at the last use cannot cause an error.
+        needs_tracking |= body.blocks[block].terminator.targets().next().is_some();
+        for id in body.lists.items(body.blocks[block].instructions) {
+            let kind = &body.instructions[id].kind;
+            if !needs_tracking {
+                kind.accesses(|access| {
+                    if let Root::Slot(slot) = access.place.root
+                        && !matches!(access.kind, AccessKind::End)
+                    {
+                        needs_tracking |= moved[slot.index()];
+                    }
+                });
+            }
+            let InstructionKind::Moved {
+                place, lent_again, ..
+            } = kind
+            else {
+                continue;
+            };
+            let place = place.as_place_ref();
+            if let Some(slot) = place.whole_slot() {
+                moved[slot.index()] = true;
+            } else if reachable.get_or_insert_with(|| body.reachable())[block.index()] {
+                diagnostics.push(partial_move(
+                    body,
+                    body.instructions.span(id),
+                    place,
+                    *lent_again,
+                ));
+            }
+        }
+    }
+    if !needs_tracking {
+        return None;
+    }
     let mut count = 0;
-    let tracked = (body.slots.ids())
+    let tracked: Vec<_> = (body.slots.ids())
         .map(|slot| {
             let follows = !body.slots[slot].initialized || moved[slot.index()];
             follows.then(|| {
@@ -160,7 +213,13 @@ fn tracked_slots(body: &mir::Body) -> (Vec<Option<Id<Tracked>>>, usize) {
             })
         })
         .collect();
-    (tracked, count)
+    let mut entry = Facts::new(count);
+    for slot in body.slots.ids().filter(|&slot| starts_set(slot)) {
+        if let Some(followed) = tracked[slot.index()] {
+            entry.declare(followed, true);
+        }
+    }
+    Some((tracked, entry))
 }
 
 /// What is known about each tracked slot at one point of a function, one bit
@@ -196,21 +255,84 @@ impl Facts {
         self.moved.clear(followed);
     }
 
+    /// Check before applying writes. A copy reads one place and writes another.
+    fn check(
+        &mut self,
+        body: &mir::Body,
+        id: Id<mir::Instruction>,
+        tracked: &[Option<Id<Tracked>>],
+        reported: &mut [bool],
+        moves: impl Fn(Id<Slot>) -> Vec<Span>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let span = body.instructions.span(id);
+        let kind = &body.instructions[id].kind;
+        kind.accesses(|access| {
+            let writes = match access.kind {
+                AccessKind::Write => true,
+                AccessKind::Read | AccessKind::Borrow { .. } | AccessKind::Address => false,
+                AccessKind::Move => return, // the read before it is the use
+                AccessKind::End => return,
+            };
+            let Root::Slot(slot) = access.place.root else {
+                return;
+            };
+            let Some(followed) = tracked[slot.index()] else {
+                return;
+            };
+            if reported[slot.index()] {
+                return;
+            }
+            let error = if writes && access.place.whole_slot().is_some() {
+                // A slot declared with a value: the checker refuses a
+                // second assignment to one without `mut`.
+                let declared = &body.slots[slot];
+                let assigned =
+                    self.maybe.has(followed) && !declared.mutable && !declared.initialized;
+                assigned.then(|| {
+                    let set = if self.always.has(followed) {
+                        "is already set here"
+                    } else {
+                        "may already be set here"
+                    };
+                    second_assignment(body, slot, span, set)
+                })
+            } else if !self.always.has(followed) || self.moved.has(followed) {
+                // Writing through a reference only reads the variable.
+                let writes_part = writes && !access.place.is_behind_pointer();
+                let written = writes_part.then(|| part_and_holder(access.place)[0]);
+                Some(if self.moved.has(followed) {
+                    let moves = moves(slot);
+                    moved_use(body, slot, span, &moves, written)
+                } else {
+                    let state = if self.maybe.has(followed) {
+                        "is not set on every path to here"
+                    } else {
+                        "is not set yet here"
+                    };
+                    unset_use(body, slot, span, state, written)
+                })
+            } else {
+                None
+            };
+            if let Some(error) = error {
+                reported[slot.index()] = true;
+                errors.push(error);
+            }
+        });
+        self.step(body, kind, tracked);
+    }
+
     /// The facts after `kind` runs in `body`, `tracked` giving each slot's
     /// number if it is tracked: a whole write sets it, a `Moved` of all of it
     /// marks it moved, and the end of its storage declares it anew for the
     /// next pass of a loop.
-    fn step(
-        &mut self,
-        body: &mir::Body,
-        kind: &InstructionKind,
-        tracked: impl Fn(Id<Slot>) -> Option<Id<Tracked>>,
-    ) {
+    fn step(&mut self, body: &mir::Body, kind: &InstructionKind, tracked: &[Option<Id<Tracked>>]) {
         kind.accesses(|access| {
             let Some(slot) = access.place.whole_slot() else {
                 return;
             };
-            let Some(followed) = tracked(slot) else {
+            let Some(followed) = tracked[slot.index()] else {
                 return;
             };
             match access.kind {

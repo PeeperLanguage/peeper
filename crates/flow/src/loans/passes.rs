@@ -111,50 +111,84 @@ pub(super) struct Reached {
 }
 
 impl<'b> Holders<'b> {
-    /// By block, in order, the lines that can give, use or break a loan:
-    /// each that defines or uses a holder, writes a place with one, or
-    /// accesses a borrowed slot, and each borrow and call. Any other changes nothing
-    /// the walks track, and most do not: they read and write slots no
-    /// loan reaches, such as a loop's count. A loan is broken only by an
-    /// access to its own slot.
-    pub(super) fn lines_that_matter(&self) -> Vec<Box<[Id<mir::Instruction>]>> {
+    /// Keep instructions that can give, use or break a loan, in block order.
+    pub(super) fn lines_that_matter(
+        &self,
+        moved_by: &mut Vec<Option<Id<mir::Instruction>>>,
+    ) -> Vec<Box<[Id<mir::Instruction>]>> {
         let body = self.body;
         let mut borrowed = Bits::new(body.slots.len());
-        for &borrow in &self.borrows {
-            if let mir::InstructionKind::Borrow { place, .. } = &body.instructions[borrow].kind
-                && let mir::Root::Slot(slot) = place.root
-            {
+        for &id in &self.borrows {
+            if let mir::Root::Slot(slot) = self.borrowed(id).place.root {
                 borrowed.set(slot);
             }
         }
-        let matters = |id: Id<mir::Instruction>| {
-            let kind = &body.instructions[id].kind;
-            let gives_or_breaks = match kind {
-                mir::InstructionKind::Borrow { .. } | mir::InstructionKind::Call { .. } => true,
-                _ => {
-                    let mut found = false;
-                    kind.accesses(|access| {
-                        let width = access.width(self.pointer_bytes);
-                        found |= matches!(access.place.root, mir::Root::Slot(slot) if borrowed.has(slot))
-                            || (matches!(access.kind, mir::AccessKind::Write)
-                                && !self.place_holders(access.place, width).is_empty());
-                    });
-                    found
+
+        let mut blocks = Vec::with_capacity(body.blocks.len());
+        for block in body.blocks.ids() {
+            let lines = body.blocks[block].instructions;
+            let mut kept = Vec::new();
+            for (position, id) in body.lists.items(lines).enumerate() {
+                if !self.affects_loans(id, &borrowed) {
+                    continue;
                 }
-            };
-            let mut uses_holder = false;
-            if !gives_or_breaks {
-                self.uses(id, |_| uses_holder = true);
+                kept.push(id);
+                self.pair_move_reads(lines, position, id, moved_by);
             }
-            gives_or_breaks || uses_holder || !self.defines(id).is_empty()
+            blocks.push(kept.into_boxed_slice());
+        }
+        blocks
+    }
+
+    fn affects_loans(&self, id: Id<mir::Instruction>, borrowed: &Bits<mir::Slot>) -> bool {
+        let kind = &self.body.instructions[id].kind;
+        // Borrows and pointer loads have holders. A call can store a loan even without a result.
+        if matches!(kind, mir::InstructionKind::Call { .. }) || !self.value_holders(id).is_empty() {
+            return true;
+        }
+        let mut relevant = false;
+        kind.accesses(|access| {
+            let width = access.width(self.pointer_bytes);
+            relevant |= matches!(access.place.root, mir::Root::Slot(slot) if borrowed.has(slot))
+                || (matches!(access.kind, mir::AccessKind::Write)
+                    && !self.place_holders(access.place, width).is_empty());
+        });
+        if !relevant {
+            self.uses(id, |_| relevant = true);
+        }
+        relevant
+    }
+
+    /// Use the original block. Filtering can bring unrelated reads next to a move.
+    /// Several loads can read one value, but a copy or read stands alone.
+    fn pair_move_reads(
+        &self,
+        lines: arena::List<mir::Instruction>,
+        position: usize,
+        id: Id<mir::Instruction>,
+        moved_by: &mut Vec<Option<Id<mir::Instruction>>>,
+    ) {
+        let body = self.body;
+        let mir::InstructionKind::Moved { place, .. } = &body.instructions[id].kind else {
+            return;
         };
-        (body.blocks.ids())
-            .map(|block| {
-                (body.lists.items(body.blocks[block].instructions))
-                    .filter(|&id| matters(id))
-                    .collect()
-            })
-            .collect()
+        for previous in (0..position).rev() {
+            let read = body.lists.get(lines, previous);
+            let from = match (position - previous, &body.instructions[read].kind) {
+                (_, mir::InstructionKind::Load { place, .. }) => place,
+                (1, mir::InstructionKind::Copy { from, .. }) => from,
+                (1, mir::InstructionKind::Read { place, .. }) => place,
+                _ => break,
+            };
+            if from.root != place.root {
+                break;
+            }
+            moved_by.resize(body.instructions.len(), None);
+            moved_by[read.index()] = Some(id);
+            if from == place {
+                break;
+            }
+        }
     }
 
     /// `held`, the loans of each holder, after the instruction `id`. What

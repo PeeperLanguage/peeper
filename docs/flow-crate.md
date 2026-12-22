@@ -19,6 +19,18 @@ summaries of the functions it calls and gives the function's own
 loan pass decides which bodies can run now. `Session::settle_loans`
 collects delayed diagnostics before constant evaluation and at module end.
 
+For a constant, `Session::evaluate` asks `flow::check_constant` to check the
+entry expression. The interpreter runs it once. If a graph check proves a
+loop safe, flow can skip tracking that check during the run. Otherwise,
+flow checks variable uses before each relevant instruction and keeps the
+order of loan operations so it can see which references are used later.
+
+For example, `if Off() { Take(item); } Take(item)` moves `item` once when
+`Off()` returns false. This holds whether `item` is local to the constant or
+comes from the enclosing function. That function still checks availability
+at the first use and any uses after the constant. Called functions still
+have to work on every path.
+
 ```mermaid
 flowchart LR
     subgraph session["compile crate · Session::build"]
@@ -128,15 +140,18 @@ classDiagram
 
 ```mermaid
 flowchart TD
-    REP["report_variable_state_errors(body, file, diagnostics)"] --> TS["tracked_slots(body)<br/>→ (Vec&lt;Option&lt;Id&lt;Tracked&gt;&gt;&gt;, count)<br/>only slots with a `let` without value, or a Move"]
-    TS -->|count == 0| STOP[not walked]
-    TS --> DF["dataflow forward from the entry<br/>seed: Facts::new<br/>run: Facts::step per line<br/>join: Facts::join"]
-    DF --> WALK["walk each block again from its start Facts;<br/>each line: kind.accesses(...)"]
-    WALK -->|move of a part of a place| PM["partial_move(file, span, place: PlaceRef, lent_again)<br/>uses part_and_holder(place) → [&str; 2]"]
-    WALK -->|whole write, maybe already set, no mut| SA["second_assignment(body, file, slot, span, set)<br/>T0007"]
-    WALK -->|use, maybe moved| MS["move_sites(body, slot, block, position) → Vec&lt;Span&gt;<br/>searched back only when there is an error"]
-    MS --> MU["moved_use(...)<br/>T0034"]
-    WALK -->|use, maybe unset| UU["unset_use(...)<br/>T0039"]
+    REP["report_variable_state_errors"] --> TS["tracked_slots<br/>Find unset or moved variables and their initial state"]
+    CONST["variable_state::constant"] --> TS
+    TS -->|no later use to check| STOP[Skip tracking]
+    TS -->|partial move on a reachable path| PM["partial_move · T0035"]
+    TS -->|function or proof over all paths| DF["Forward dataflow with Facts::step and Facts::join"]
+    TS -->|constant requiring checks| RUN["Visit each executed use, including repeats"]
+    DF --> WALK["Facts::check"]
+    RUN --> WALK
+    WALK -->|immutable variable already set| SA["second_assignment · T0007"]
+    WALK -->|use after move| MS["Find earlier moves on incoming paths<br/>or the last move in this run"]
+    MS --> MU["moved_use · T0034"]
+    WALK -->|use, maybe unset| UU["unset_use · T0039"]
     WALK --> STEP["Facts::step, then the next line"]
 ```
 
@@ -167,12 +182,12 @@ Which file holds what. `Loans` is defined in `mod.rs`, `Holders` in
 
 | File | Holds |
 | --- | --- |
-| `mod.rs` | `Holder`, `Loan`, `ParameterHolder`, `ParameterLoan`, `ParameterStore`, `LoanSummary`, `Analysis`, `holder_ids`, `Loans` and its walk `Loans::report` |
+| `mod.rs` | `Holder`, `Loan`, `ParameterHolder`, `ParameterLoan`, `ParameterStore`, `LoanSummary`, `Analysis`, `holder_ids`, `Loans`, `Path`, `report_graph`, `report_run` and the shared `Loans::report` |
 | `places.rs` | `Bytes`, `Holders::levels`, `Holders::first_level`, `known_until_through`, `exactly_named_slot`, the `Bytes` tests |
 | `holders.rs` | `Holders`, its numbering (`Holders::new`, `holder_of`, `holders_of_slot` ... `lent`, `borrowed`), `summary`, `argument_holder`, `kept_holders` (which argument loans a call keeps), `uses`, `defines`, `Held`, `Lent`, `Borrowed` |
 | `two_phase.rs` | `Reservation`, `Holders::reserved_loans` |
 | `passes.rs` | `sorted_union`, `lines_that_matter`, `stores_behind_pointers` (each store an instruction makes behind a pointer, its own or its callee's), `stored_through`, `step_held`, `step_write`, `keep_used`, `step_live`, `Loans::live_at_ends`, `Loans::held_at_starts` |
-| `errors.rs` | `function_value_errors`, `Access`, `accesses`, `broken_loan`, `move_of_read`, `activation_error`, `return_errors`, `check_stores`, `label_later_use`, `slot_name` |
+| `errors.rs` | `function_value_errors`, `Access`, `accesses`, `broken_loan`, `activation_error`, `return_errors`, `check_stores`, `label_later_use`, `slot_name` |
 
 ```mermaid
 classDiagram
@@ -188,6 +203,7 @@ classDiagram
         holders: Holders
         reserved: Vec~Option~Reservation~~
         lines: Vec~Box~[Id~Instruction~]~~
+        moved_by: Vec~Option~Id~Instruction~~~
     }
     class Held {
         pairs: Vec~(Id~Holder~, Id~Loan~)~
@@ -251,22 +267,23 @@ flowchart TD
     END["Module end"] -->|all waiting functions| RWE
     RWE -->|complete groups| GROUP["Analysis::check_group<br/>Repeat cycles until summaries stabilize"]
     GROUP --> NOW
-    CONST -->|after settlement| NOW
-    NOW --> RB["Find borrows and stores<br/>Check function values"]
-    RB -->|no Borrow, no result holding a loan, no store behind a pointer| STOP[empty summary]
+    CONST -->|after settlement| ENTRY["flow::check_constant"]
+    NOW & ENTRY --> RB["Loans::new<br/>Find borrows and stores and check function values"]
+    RB -->|no Borrow, no result holding a loan, no store behind a pointer| STOP[No loan walk]
     RB --> H["Holders::new: numbers holders and loans"]
     H --> RES["reserved_loans()<br/>which &mut loans wait for a call (two-phase)"]
-    H --> LTM["lines_that_matter()<br/>per block: only lines that give, use or break a loan"]
-    RES & LTM --> L["Loans { holders, reserved, lines }"]
-    L --> REP["Loans::report → LoanSummary"]
-
-    REP --> P1["1. live_at_ends()<br/>backward: which holders are used later (step_live)"]
-    REP --> P2["2. held_at_starts(ends)<br/>forward: which loans each holder holds (step_held)"]
-    REP --> P3["3. each return: return_errors (T0036, T0016) and the summary's result"]
-    REP --> P4["4. walk each block's lines"]
+    H --> LTM["lines_that_matter<br/>Pair each move with the reads in its original block"]
+    RES & LTM --> L["Loans"]
+    L -->|function or proof over all paths| GRAPH["report_graph"]
+    GRAPH --> LIVE["live_at_ends then held_at_starts"]
+    LIVE -->|one path per reachable block| REP["Loans::report"]
+    L -->|constant requiring checks| RUN["report_run"]
+    RUN -->|one path up to return or failure| REP
+    REP --> P3["Check reached returns · T0036, T0016"]
+    REP --> P4["Walk each path in order"]
 
     P4 --> ACT["activation_error: a reserved &mut taking hold at its call"]
-    P4 --> ACC["accesses(id) → broken_loan (T0037), move_of_read"]
+    P4 --> ACC["accesses and moved_by → broken_loan (T0037)"]
     SH --> CS["check_stores (T0036, T0007, T0043) and the summary's stores"]
     P4 --> SH["step_held, then keep_used"]
     ACC & ACT --> LLU["label_later_use: where the broken loan's holder is next used"]

@@ -218,8 +218,10 @@ impl Interpreter<'_, '_> {
         }
         let index = slot.index();
         let state = &mut self.captures.slots[index];
-        if state.remaining_reads != 0 {
-            state.remaining_reads -= 1;
+        // Flow checks moves within the run. The first read checks the
+        // incoming value and transfers ownership in the enclosing body.
+        if !state.read {
+            state.read = true;
             self.capture_uses
                 .insert(self.steps, (index, self.span_of(id), mir::CaptureUse::Read));
         } else if !self.frame().body.slots[slot].holders.is_empty() {

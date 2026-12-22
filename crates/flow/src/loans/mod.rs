@@ -221,41 +221,17 @@ impl Analysis {
 
     /// Check one body with the available summaries. Without a summary
     /// a call uses the origins in its signature.
-    pub fn check_now(
+    fn check_now(
         &self,
         body: &mir::Body,
         pointer_bytes: u64,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> LoanSummary {
         let summary_of = |callee| self.summary(callee);
-        let mut borrows = Vec::new();
-        let mut stores = false;
-        // A store may pass on a parameter's loan without a local borrow.
-        for id in body.instructions.ids() {
-            match &body.instructions[id].kind {
-                mir::InstructionKind::Borrow { .. } => borrows.push(id),
-                _ if stores => {}
-                mir::InstructionKind::Call {
-                    callee: mir::Callee::Function(function),
-                    ..
-                } => {
-                    stores =
-                        summary_of(*function).is_some_and(|summary| !summary.stores.is_empty());
-                }
-                kind => stores = passes::loan_stored_behind_pointer(kind, pointer_bytes).is_some(),
-            }
-        }
-        errors::function_value_errors(body, &summary_of, diagnostics);
-        if borrows.is_empty() && body.returned.is_none() && !stores {
+        let Some(loans) = Loans::new(body, pointer_bytes, &summary_of, diagnostics) else {
             return LoanSummary::default();
-        }
-        let holders = Holders::new(body, pointer_bytes, &summary_of, borrows);
-        let loans = Loans {
-            reserved: holders.reserved_loans(),
-            lines: holders.lines_that_matter(),
-            holders,
         };
-        loans.report(diagnostics)
+        loans.report_graph(diagnostics)
     }
 
     /// Settle the bodies reached by a constant, or all remaining bodies
@@ -376,7 +352,7 @@ fn holder_ids(range: Range<usize>) -> impl Iterator<Item = Id<Holder>> {
 
 /// The loan check of one function: its holders, and what the walks need
 /// found from them first.
-struct Loans<'b> {
+pub(super) struct Loans<'b> {
     holders: Holders<'b>,
     /// By borrow loan, the call a `&mut` loan is reserved until
     /// (two-phase); parameter loans have none.
@@ -384,17 +360,171 @@ struct Loans<'b> {
     /// By block, the lines that can give, use or break a loan, in order:
     /// what every walk walks (`lines_that_matter`).
     lines: Vec<Box<[Id<mir::Instruction>]>>,
+    /// The move each read belongs to, empty when no borrowed value moves.
+    moved_by: Vec<Option<Id<mir::Instruction>>>,
+}
+
+/// One block of a function, or one execution of a constant. A failed
+/// execution has no terminator, so no later use can follow its last line.
+#[derive(Clone, Copy)]
+struct Path<'a> {
+    ids: &'a [Id<mir::Instruction>],
+    end: Option<Id<mir::Block>>,
 }
 
 impl<'b> Loans<'b> {
-    fn report(&self, diagnostics: &mut Vec<Diagnostic>) -> LoanSummary {
-        let body = self.holders.body;
+    fn new(
+        body: &'b mir::Body,
+        pointer_bytes: u64,
+        summary_of: &'b dyn Fn(DeclarationCopy) -> Option<&'b LoanSummary>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Self> {
+        let mut borrows = Vec::new();
+        let mut stores = false;
+        // A store may pass on a parameter's loan without a local borrow.
+        for id in body.instructions.ids() {
+            match &body.instructions[id].kind {
+                mir::InstructionKind::Borrow { .. } => borrows.push(id),
+                _ if stores => {}
+                mir::InstructionKind::Call {
+                    callee: mir::Callee::Function(function),
+                    ..
+                } => {
+                    stores =
+                        summary_of(*function).is_some_and(|summary| !summary.stores.is_empty());
+                }
+                kind => stores = passes::loan_stored_behind_pointer(kind, pointer_bytes).is_some(),
+            }
+        }
+        errors::function_value_errors(body, summary_of, diagnostics);
+        if borrows.is_empty() && body.returned.is_none() && !stores {
+            return None;
+        }
+        let holders = Holders::new(body, pointer_bytes, summary_of, borrows);
+        let mut moved_by = Vec::new();
+        Some(Loans {
+            reserved: holders.reserved_loans(),
+            lines: holders.lines_that_matter(&mut moved_by),
+            moved_by,
+            holders,
+        })
+    }
+
+    pub(super) fn constant(
+        body: &'b mir::Body,
+        pointer_bytes: u64,
+        summary_of: &'b dyn Fn(DeclarationCopy) -> Option<&'b LoanSummary>,
+        diagnostics: &mut Vec<Diagnostic>,
+        watched: &mut Vec<bool>,
+    ) -> Option<Self> {
+        let loans = Self::new(body, pointer_bytes, summary_of, diagnostics)?;
+        if crate::proven_safe(body, |errors| {
+            loans.report_graph(errors);
+        }) {
+            return None;
+        }
+        watched.resize(body.instructions.len(), false);
+        for &id in loans.lines.iter().flatten() {
+            watched[id.index()] = true;
+        }
+        Some(loans)
+    }
+
+    fn report_graph(&self, diagnostics: &mut Vec<Diagnostic>) -> LoanSummary {
         let ends = self.live_at_ends();
         let starts = self.held_at_starts(&ends);
+        let paths = self.lines.iter().enumerate().map(|(index, ids)| Path {
+            ids,
+            end: Some(Id::from_index(index)),
+        });
+        self.report(paths, starts, ends, diagnostics)
+    }
+
+    /// The entry expression takes no parameters and has one final return.
+    pub(super) fn report_run(
+        &self,
+        mut ids: Vec<Id<mir::Instruction>>,
+        exit: Option<mir::EntryExit>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let end = match exit {
+            Some(mir::EntryExit::Returned(block)) => Some(block),
+            Some(mir::EntryExit::Failed { block, position }) => {
+                self.include_call_borrows(block, position, &mut ids);
+                None
+            }
+            None => None,
+        };
+        let live = end
+            .and_then(|block| self.holders.returned_holders(block))
+            .map_or_else(Vec::new, |(holders, _)| holder_ids(holders).collect());
+        self.report(
+            std::iter::once(Path { ids: &ids, end }),
+            vec![Some(Held::default())],
+            vec![live],
+            diagnostics,
+        );
+    }
+
+    /// An unavailable address can stop the first borrow of a call.
+    /// Its direct arguments must still be valid together. A check or a
+    /// nested call could prevent the outer call, so never cross either.
+    fn include_call_borrows(
+        &self,
+        block: Id<mir::Block>,
+        position: usize,
+        ids: &mut Vec<Id<mir::Instruction>>,
+    ) {
+        let body = self.holders.body;
+        let lines = body.blocks[block].instructions;
+        let stopped = body.lists.get(lines, position);
+        let borrow = |id| {
+            matches!(
+                body.instructions[id].kind,
+                mir::InstructionKind::Borrow { .. }
+            )
+        };
+        if !borrow(stopped) || ids.last() != Some(&stopped) {
+            return;
+        }
+        for next in body.lists.items(lines).skip(position + 1) {
+            let kind = &body.instructions[next].kind;
+            if matches!(kind, mir::InstructionKind::Check { .. }) {
+                return;
+            }
+            let mir::InstructionKind::Call { arguments, .. } = kind else {
+                continue;
+            };
+            let Some(first) = arguments
+                .iter()
+                .position(|&arg| arg == mir::Operand::Value(stopped))
+            else {
+                return;
+            };
+            for &arg in &arguments[first + 1..] {
+                if let mir::Operand::Value(value) = arg
+                    && borrow(value)
+                {
+                    ids.push(value);
+                }
+            }
+            ids.push(next);
+            return;
+        }
+    }
+
+    fn report<'a>(
+        &self,
+        paths: impl Iterator<Item = Path<'a>> + Clone,
+        starts: Vec<Option<Held>>,
+        ends: Vec<Vec<Id<Holder>>>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> LoanSummary {
+        let body = self.holders.body;
         let mut reported = Bits::new(self.holders.loan_count());
         let mut errors = Vec::new();
         let mut stores = Vec::new(); // the stores through parameters
-        let (result, reported_returns) = self.report_returns(&starts, &mut errors);
+        let (result, reported_returns) = self.report_returns(paths.clone(), &starts, &mut errors);
         // The reserved loans by the call they wait for, so each call finds
         // its own without a walk over every borrow; those of one call stay
         // in borrow order, so the first that conflicts is the one reported.
@@ -403,11 +533,11 @@ impl<'b> Loans<'b> {
             .filter_map(|(reservation, &borrow)| Some(((*reservation)?, borrow)))
             .collect();
         reservations.sort_by_key(|&(reservation, _)| reservation.call);
-        for ((block, start), end) in body.blocks.ids().zip(starts).zip(ends) {
+        for ((path, start), end) in paths.zip(starts).zip(ends) {
             let Some(mut held) = start else {
                 continue; // not reached
             };
-            let ids = &self.lines[block.index()];
+            let ids = path.ids;
             // The holders used later: walked back to the block's start once,
             // keeping only the holders each instruction flips, so the walk
             // forward toggles them back in order. A set kept per instruction
@@ -437,8 +567,11 @@ impl<'b> Loans<'b> {
                 let error = error.or_else(|| {
                     let defined = self.holders.defines(id);
                     let mut accesses = self.accesses(id);
-                    if let Some(moved) = self.move_of_read(id, &ids[position + 1..]) {
-                        accesses[0] = Some(moved);
+                    if let Some(&Some(moved)) = self.moved_by.get(id.index()) {
+                        let [access, None] = self.accesses(moved) else {
+                            unreachable!("a move accesses one place")
+                        };
+                        accesses[0] = access;
                     }
                     (accesses.into_iter().flatten()).find_map(|access| {
                         // A place ending under a returned reference is the
@@ -451,7 +584,14 @@ impl<'b> Loans<'b> {
                     })
                 });
                 if let Some((holder, error)) = error {
-                    let error = self.label_later_use(error, holder, block, position);
+                    let error = self.label_later_use(
+                        error,
+                        holder,
+                        Path {
+                            ids: &ids[position + 1..],
+                            end: path.end,
+                        },
+                    );
                     errors.push((body.instructions.span(id).start, error));
                 }
                 let indirect = self.holders.step_held(&mut held, id);
@@ -469,8 +609,9 @@ impl<'b> Loans<'b> {
         }
     }
 
-    fn report_returns(
+    fn report_returns<'a>(
         &self,
+        paths: impl Iterator<Item = Path<'a>>,
         starts: &[Option<Held>],
         errors: &mut Vec<(u32, Diagnostic)>,
     ) -> (Vec<ParameterLoan>, Bits<Loan>) {
@@ -481,14 +622,16 @@ impl<'b> Loans<'b> {
         // reported as that, not also as gone at its end, whatever the order
         // of the blocks (`broken_loan`).
         if let Some(returned_words) = body.returned {
-            for (block, start) in body.blocks.ids().zip(starts) {
-                let (Some(held), Some((returned, span))) =
-                    (start, self.holders.returned_holders(block))
-                else {
+            for (path, start) in paths.zip(starts) {
+                let (Some(held), Some((returned, span))) = (
+                    start,
+                    path.end
+                        .and_then(|block| self.holders.returned_holders(block)),
+                ) else {
                     continue;
                 };
                 let mut at_return = held.clone();
-                for &id in &self.lines[block.index()] {
+                for &id in path.ids {
                     self.holders.step_held(&mut at_return, id);
                 }
                 let loans = at_return.loans_of(returned);

@@ -461,6 +461,21 @@ pub struct Instruction {
     pub debug_scope: Id<DebugScope>, // the block of the source it is written in
 }
 
+/// Flow can stop a constant at a watched instruction before it reads memory.
+/// Only the entry frame reports its exit, even if a callee also fails.
+pub struct EntryCheck<'a> {
+    pub watched: &'a [bool],
+    pub visit: &'a mut dyn FnMut(Id<Instruction>) -> bool,
+    pub exit: &'a mut Option<EntryExit>,
+}
+
+/// A return can be reached even if extracting its value fails. For a failed
+/// instruction, flow may need the other operands of that same operation.
+pub enum EntryExit {
+    Returned(Id<Block>),
+    Failed { block: Id<Block>, position: usize },
+}
+
 /// What flow must check in the enclosing body after a constant is folded.
 #[derive(Clone, Copy, Debug)]
 pub enum CaptureUse {

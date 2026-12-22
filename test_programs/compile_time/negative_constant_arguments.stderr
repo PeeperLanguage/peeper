@@ -184,4 +184,51 @@
 120 |     Takes(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
     |                           ^^^^^^^^^
 
-Compilation failed with 19 error(s)
+[T0034]: `item` is used after it was moved
+    --> src/main.peep:130:16
+    |
+128 |     const K = {
+129 |         if On() { Ignore(item); } //~ label: `item` is moved here
+    |                          ---- `item` is moved here
+130 |         Ignore(item) //~ error[T0034]: `item` is used after it was moved
+    |                ^^^^ `item` is used here
+    |
+    = note: a value moves when used by value, unless its type copies
+    = help: set `item` again before this use, or stop moving it
+
+[T0034]: `item` is used after it was moved
+    --> src/main.peep:138:16
+    |
+136 |         let item = Item::{ n = 1 };
+137 |         if On() { Ignore(item); } //~ label: `item` is moved here
+    |                          ---- `item` is moved here
+138 |         Ignore(item) //~ error[T0034]: `item` is used after it was moved
+    |                ^^^^ `item` is used here
+    |
+    = note: a value moves when used by value, unless its type copies
+    = help: set `item` again before this use, or stop moving it
+
+[T0034]: `item` is used after it was moved
+    --> src/main.peep:146:31
+    |
+145 |         for i in 0..3 {
+146 |             if i < 2 { Ignore(item); } //~ error[T0034]: `item` is used after it was moved
+    |                               ^^^^ `item` is used here
+    |                                    `item` is moved here
+    |
+    = note: it was moved in an earlier pass of the loop
+    = note: a value moves when used by value, unless its type copies
+    = help: set `item` again before this use, or stop moving it
+
+[T0037]: `x` is changed while a reference to it is still in use
+    --> src/main.peep:156:9
+    |
+154 |         let mut x = 1;
+155 |         let r = &x;
+    |                 -- reference made here
+156 |         x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+    |         ^^^^^ changed here
+157 |         if On() { r.* } else { x } //~ label: reference used later here
+    |                   --- reference used later here
+
+Compilation failed with 23 error(s)
