@@ -293,7 +293,7 @@ pub(crate) fn with_whole_moved(
     if let Some(&moving) = moving {
         let span = builder.body.stmts.span(moving);
         let whole = subject.place(builder, span);
-        bindings.push(builder.body.add(thir::Stmt::Expression(whole), span));
+        bindings.push(builder.body.add(thir::Stmt::Move(whole), span));
     }
     bindings
 }

@@ -379,6 +379,9 @@ pub enum Stmt {
         value: Option<Id<Expr>>,
     },
     Expression(Id<Expr>),
+    /// The selected parts were read already. Move the whole place without
+    /// reading any ignored parts.
+    Move(Id<Expr>),
     /// `for { }`, or `for condition { }`, which ends when the condition is
     /// false before a pass.
     Loop {
@@ -723,7 +726,7 @@ impl Body {
                             }
                             pending.extend(value);
                         }
-                        Stmt::Expression(value) => {
+                        Stmt::Expression(value) | Stmt::Move(value) => {
                             pending.push(value);
                             if !include_conditional && self.never_arrives(value) {
                                 continue 'blocks;
@@ -905,6 +908,10 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 }
             }
             Stmt::Expression(value) => self.write_lines(value, depth),
+            Stmt::Move(place) => {
+                self.out.push_str("move ");
+                self.write_expr(place);
+            }
             Stmt::Loop { condition, body } => {
                 self.out.push_str("for ");
                 if let Some(condition) = condition {

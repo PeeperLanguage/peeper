@@ -254,6 +254,7 @@ impl Facts {
             | InstructionKind::Compare { .. }
             | InstructionKind::CompareBytes { .. }
             | InstructionKind::Check { .. }
+            | InstructionKind::Read { .. }
             | InstructionKind::Moved { .. }
             | InstructionKind::Hold(_) => return,
         };

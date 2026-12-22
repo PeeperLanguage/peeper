@@ -768,6 +768,11 @@ pub enum InstructionKind {
         mutable: bool,
         words: &'static LoanWords,
     },
+    /// Reads a value in place when no instruction needs its bytes.
+    Read {
+        place: Place,
+        size: u64,
+    },
     /// The value of `size` bytes at the place, just read, is moved out.
     /// `lent_again` is the step a message adds to the place to lend it
     /// again instead (`&mut x.*`, `&mut x[..]`), for a value that can be.
@@ -891,6 +896,7 @@ impl InstructionKind {
                 result: Some((place, size)),
                 ..
             } => on(place, bytes(size), AccessKind::Write),
+            InstructionKind::Read { place, size } => on(place, bytes(size), AccessKind::Read),
             InstructionKind::Moved { place, size, .. } => on(place, bytes(size), AccessKind::Move),
             InstructionKind::Integer { .. }
             | InstructionKind::Float { .. }
@@ -942,17 +948,20 @@ impl InstructionKind {
             | InstructionKind::Copy { .. }
             | InstructionKind::Address { .. }
             | InstructionKind::Borrow { .. }
+            | InstructionKind::Read { .. }
             | InstructionKind::Moved { .. }
             | InstructionKind::Dead(_) => {}
         }
     }
 
-    /// Whether it is code a compiled program runs: all but `Moved`, `Dead`
-    /// and `Hold`, which only mark a point for the path checks.
+    /// Whether the instruction emits code in a compiled program.
     pub fn runs(&self) -> bool {
         !matches!(
             self,
-            InstructionKind::Moved { .. } | InstructionKind::Dead(_) | InstructionKind::Hold(_)
+            InstructionKind::Read { .. }
+                | InstructionKind::Moved { .. }
+                | InstructionKind::Dead(_)
+                | InstructionKind::Hold(_)
         )
     }
 }
@@ -1055,9 +1064,8 @@ impl Body {
         }
     }
 
-    /// The class of the register `operand` is; `None` for an instruction
-    /// that gives no register: a store, copy, check, `Moved`, `Dead`, or a
-    /// call that gives nothing or gives its result in memory.
+    /// The register class of `operand`, or `None` for an instruction that
+    /// gives no register.
     #[deny(
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
@@ -1084,6 +1092,7 @@ impl Body {
                 InstructionKind::Store { .. }
                 | InstructionKind::Copy { .. }
                 | InstructionKind::Check { .. }
+                | InstructionKind::Read { .. }
                 | InstructionKind::Moved { .. }
                 | InstructionKind::Dead(_)
                 | InstructionKind::Hold(_) => None,
@@ -1326,6 +1335,10 @@ impl Printer<'_> {
                 }
                 self.write_place(place);
                 _ = write!(self.out, " as {}", words.noun);
+            }
+            InstructionKind::Read { place, size } => {
+                _ = write!(self.out, "read {size} ");
+                self.write_place(place);
             }
             InstructionKind::Moved {
                 place,

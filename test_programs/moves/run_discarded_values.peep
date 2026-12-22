@@ -1,0 +1,19 @@
+//@ run
+
+struct Item { n: i32 }
+
+fn main() {
+    let pair: [2]i32;
+    const K = { if false { pair; } 7 };
+    pair = [K, 3];
+    let view = &pair;
+    pair;
+    println(view[0], pair[1]);
+
+    // Taking one field moves the tuple, but never reads its ignored reference.
+    let mut n = 1;
+    let both = (Item::{ n = 4 }, &n);
+    n = 2;
+    let (item, _) = both;
+    println(n, item.n);
+}

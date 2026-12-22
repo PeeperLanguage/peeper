@@ -640,6 +640,19 @@ fn main() {
     assert_eq!(text.matches("moved").count(), 2, "{text}");
 }
 
+#[test]
+fn discarded_memory_values_are_read_in_place() {
+    let text = lowered(
+        "struct Item { n: i32 }
+fn main(pair: [2]i32, item: Item) { pair; item; }",
+    );
+    assert!(
+        text.contains("    read 8 pair.0\n    read 4 item.1\n    moved 4 item.1\n"),
+        "{text}"
+    );
+    assert!(!text.contains("copy"), "{text}");
+}
+
 /// Only a debug build makes debug types: without the compile's table, no
 /// variable and no result gets one, and the scopes are still recorded.
 #[test]

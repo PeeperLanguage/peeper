@@ -1,0 +1,90 @@
+[T0039]: `pair` is used before it is set
+  --> src/main.peep:5:5
+  |
+3 | fn main() {
+4 |     let pair: [2]i32;
+  |         ---- declared here without a value
+5 |     pair; //~ error[T0039]: `pair` is used before it is set
+  |     ^^^^ `pair` is not set yet here
+  |
+  = help: set `pair` on every path before this use, or give it a value where it is declared
+
+[T0034]: `item` is used after it was moved
+   --> src/main.peep:11:5
+   |
+ 9 |     let item = Item::{ n = 3 };
+10 |     item; //~ label: `item` is moved here
+   |     ---- `item` is moved here
+11 |     item; //~ error[T0034]: `item` is used after it was moved
+   |     ^^^^ `item` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `item` again before this use, or stop moving it
+
+[T0037]: `rows` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:16:5
+   |
+13 |     let mut rows = [[1, 2], [3, 4]];
+14 |     let first = &mut rows[0];
+   |                 ------------ reference made here
+15 |     rows[1];
+16 |     rows[0]; //~ error[T0037]: `rows` is read while a `&mut` reference to it is still in use
+   |     ^^^^^^^ read here
+17 |     println(first[0]);
+   |             -------- reference used later here
+
+[T0037]: `parts` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:21:5
+   |
+19 |     let mut parts = ([1, 2], Item::{ n = 4 });
+20 |     let held = &mut parts.0;
+   |                ------------ reference made here
+21 |     parts.0; //~ error[T0037]: `parts` is read while a `&mut` reference to it is still in use
+   |     ^^^^^^^ read here
+22 |     let moved = parts;
+23 |     println(held[0]);
+   |             ------- reference used later here
+
+[T0037]: `borrowed` is moved while a `&mut` reference to it is still in use
+   --> src/main.peep:27:5
+   |
+25 |     let mut borrowed = Item::{ n = 5 };
+26 |     let edit = &mut borrowed;
+   |                ------------- reference made here
+27 |     borrowed; //~ error[T0037]: `borrowed` is moved while a `&mut` reference to it is still in use
+   |     ^^^^^^^^ moved here
+28 |     println(edit.n);
+   |             ------ reference used later here
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:32:15
+   |
+31 | fn Captured(pair: [2]i32) { //~ label: `pair` gets its value only when the program runs
+   |             ---- `pair` gets its value only when the program runs
+32 |     const K = { pair; 7 }; //~ error[T0004]: the value of a constant must be known at compile time
+   |               ^^^^^^^^^^^
+
+[T0039]: `values` is used before it is set
+   --> src/main.peep:37:5
+   |
+35 | const Unset = {
+36 |     let values: [2]i32;
+   |         ------ declared here without a value
+37 |     values; //~ error[T0039]: `values` is used before it is set
+   |     ^^^^^^ `values` is not set yet here
+   |
+   = help: set `values` on every path before this use, or give it a value where it is declared
+
+[T0044]: this expression cannot be evaluated at compile time
+   --> src/main.peep:41:17
+   |
+41 | const Invalid = { //~ error[T0044]: this expression cannot be evaluated at compile time
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+42 |     let p: *[2]i32 = none;
+43 |     unsafe p.*; //~ label: this reads or writes memory the program does not own
+   |     ---------- this reads or writes memory the program does not own
+44 |     7
+45 | };
+   | ^
+
+Compilation failed with 8 error(s)

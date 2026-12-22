@@ -136,6 +136,11 @@ impl Interpreter<'_, '_> {
                 }
                 return Ok(None);
             }
+            mir::InstructionKind::Read { place, size } => {
+                let address = self.address(place, id)?;
+                self.read_bytes(address, *size, id)?;
+                return Ok(None);
+            }
             mir::InstructionKind::Moved { .. } | mir::InstructionKind::Hold(_) => {
                 return Ok(None);
             }

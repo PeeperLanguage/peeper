@@ -479,8 +479,8 @@ the checker's types.
   `copy`, integer and float operations and comparisons, `convert`, `call`
   (with how each argument is passed: in a register, or in memory by its
   address; for a C function, how C passes it too), `check` with the message
-  a failure prints, `borrow` and `address` of a place, and two events only
-  the path checks read, `moved` and `dead`. A result kept in memory is
+  a failure prints, `borrow` and `address` of a place, and events for the
+  path checks. A result kept in memory is
   written to the place `result`, and a call names the place it writes
   such a result into (`call make() into 16 p.0`). Operands are a constant, an
   argument, a global or an earlier instruction's value, never a slot. Every
@@ -536,8 +536,8 @@ path-checked, since its errors would only follow from the first. The LLVM
 writer and the interpreter both read MIR; nothing below MIR reads THIR or a
 type. Nothing removes what the path checks needed: a block no path reaches
 (`bb3`, `bb4` above) stays in the MIR, the LLVM writer leaves it out and jumps
-past empty blocks, and the `moved` and `dead` events write no code
-(`InstructionKind::runs`).
+past empty blocks. The LLVM writer emits no code for `read`, `moved`,
+`hold` or `dead` (`InstructionKind::runs`).
 
 The missing-return check (T0017, `flow`) reports a function whose
 `fall off` block is reachable. It walks back from that block through blocks
@@ -560,6 +560,12 @@ Lowering decides what copies (`Type::is_copy`: numbers, `bool`, `&cstr`,
 `&T`): a read of a place whose type does not copy is followed by a `moved`
 of that place. So the check never looks at types to tell a copy from a
 move.
+
+Discarding a value still uses it. For an array `a` of two `i32`s, the
+statement `a;` becomes `read 8 a.0`. Flow checks initialization and loans.
+The interpreter checks the memory range without copying the bytes.
+When destructuring moves a value, THIR records the whole move separately
+from the selected field reads. Ignored fields stay unread.
 
 A place (`mir::Place`) is a root and the steps from it, as in Rust's MIR:
 `r.*.y` is `r.0[*, +4]`, through the reference in `r`, then 4 bytes in. The

@@ -2,6 +2,7 @@
 //! kind.
 
 use arena::Id;
+use model::layout;
 use model::thir;
 use source::Span;
 
@@ -66,13 +67,23 @@ impl Lowering<'_> {
     /// Computes `value`, whose value is not used, after the slots up to
     /// `temporaries` in `declared`.
     fn lower_dropped(&mut self, value: Id<thir::Expr>, temporaries: usize) -> Option<()> {
-        // A variable's value used by itself still moves out.
-        if let Some(Value::Moving(place, read)) = self.lower_branch(value)? {
-            self.mark_moved(place, self.thir.exprs[value].ty, read);
-        }
-        // One that leaves ended its temporaries where it left.
-        if self.thir.never_arrives(value) {
-            self.declared.truncate(temporaries);
+        let (place, moved) = match self.lower_branch(value)? {
+            Some(Value::Memory(place)) => (place, None),
+            Some(Value::Moving(place, read)) => (place.clone(), Some((place, read))),
+            Some(Value::Register(_) | Value::Nothing) => return Some(()),
+            None => {
+                // An early exit already ended its temporaries.
+                self.declared.truncate(temporaries);
+                return Some(());
+            }
+        };
+        // No load or copy would otherwise tell flow about this read.
+        let ty = self.thir.exprs[value].ty;
+        let (size, _) = layout::layout(self.types, ty);
+        let read = mir::InstructionKind::Read { place, size };
+        self.emit(read, self.thir.exprs.span(value));
+        if let Some((place, span)) = moved {
+            self.mark_moved(place, ty, span);
         }
         Some(())
     }
@@ -175,6 +186,10 @@ impl Lowering<'_> {
                     return Some(());
                 }
                 thir::Stmt::Expression(value) => self.lower_dropped(value, temporaries)?,
+                thir::Stmt::Move(value) => {
+                    let place = self.place_of(value)?;
+                    self.mark_moved(place, self.thir.exprs[value].ty, span);
+                }
                 thir::Stmt::Loop { condition, body } => {
                     // `for {}` starts each pass at its body; `for condition {}`
                     // tests the condition first.

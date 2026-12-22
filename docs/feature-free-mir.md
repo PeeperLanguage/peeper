@@ -114,7 +114,7 @@ constant indexes add up, an index only the program knows covers its
 `count` elements, and `Through` leaves the slot. Two accesses conflict
 when their ranges meet, and a place's holders are those inside its
 range. Each access says how many bytes it touches: a class's width,
-`Copy`'s, `Borrow`'s, `Moved`'s and `Address`'s `size`, a slot's size
+`size` for `Copy`, `Read`, `Borrow`, `Moved` and `Address`, a slot's size
 for `Dead`. A slice of an array covers from its start to the array's
 end, so a write before the start is allowed while the slice is in use.
 
@@ -145,11 +145,12 @@ Those that run:
 | `CallThrough { signature, pointer, arguments }` | a call of the function at `pointer` |
 | `Check { failed, message }` | stops the program with `message` when the `I8` is not 0 |
 
-The events, for the path checks only, removed before the backends run:
+The path checks use these events.
 
 | Event | Meaning |
 | --- | --- |
 | `Borrow { place, size, mutable, words }` | a loan of `size` bytes from `place` (`None`: all there are, a slice's elements); its value is the address. `words` are the `LoanWords` the message uses (a reference's or a slice's: noun, `&mut` form, "to"/"of"), chosen by lowering from the type |
+| `Read { place, size }` | a discarded value uses `size` bytes at `place`. The interpreter checks the range and LLVM emits no code. |
 | `Moved { place, size, lent_again }` | the value of `size` bytes just read at `place` is moved out; `lent_again` is the step a message adds to lend it again instead (`.*`, `[..]`), for a `&mut` value |
 | `Dead(slot)` | the slot's storage ends |
 
@@ -186,7 +187,7 @@ LLVM writer reads the table and never sees a language type.
 | --- | --- |
 | `Load(place)` of a register type | `Load { class }` |
 | `Move(place)` of a register type (`&mut T`) | `Load { class }`, then `Moved` |
-| `Load`/`Move(place)` of a memory type | the place itself is the value; `Moved` for a move; a `Copy` where it is stored |
+| `Load`/`Move(place)` of a memory type | the place itself is the value. Storing it emits `Copy`, discarding it emits `Read`, and a move adds `Moved`. |
 | `Length(place)` | `Load { Pointer-wide, place + Offset(pointer_bytes) }` |
 | `Store { place, value }` | `Store` or `Copy` |
 | `Borrow { place, mutable }` of a reference | `Borrow { words: REFERENCE_WORDS }`; its value is the address |

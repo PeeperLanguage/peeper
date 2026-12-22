@@ -334,29 +334,27 @@ impl<'b> Loans<'b> {
     }
 
     /// The move of what the instruction `id` reads, if a `Moved` marks it
-    /// among the instructions `after` it: lowering marks a move right after
-    /// the loads or the copy that read the value. A move forbids more than
-    /// a read, so the read is checked as the move.
+    /// among the instructions `after` it. A move forbids more than a read,
+    /// so the read is checked as the move.
     pub(super) fn move_of_read(
         &self,
         id: Id<mir::Instruction>,
         after: &[Id<mir::Instruction>],
     ) -> Option<Access<'b>> {
         let instructions = &self.holders.body.instructions;
-        let (mir::InstructionKind::Load { place: read, .. }
-        | mir::InstructionKind::Copy { from: read, .. }) = &instructions[id].kind
-        else {
-            return None;
+        // Several loads or copies can take parts of one value. A standalone
+        // read can only belong to the move immediately after it.
+        let source = |id| match &instructions[id].kind {
+            mir::InstructionKind::Load { place, .. }
+            | mir::InstructionKind::Copy { from: place, .. } => Some(place.root),
+            _ => None,
         };
-        let reads = |id: &&Id<mir::Instruction>| {
-            matches!(
-                instructions[**id].kind,
-                mir::InstructionKind::Load { .. } | mir::InstructionKind::Copy { .. }
-            )
+        let (root, &next) = match &instructions[id].kind {
+            mir::InstructionKind::Read { place, .. } => (place.root, after.first()?),
+            _ => (source(id)?, after.iter().find(|&&id| source(id).is_none())?),
         };
-        let &next = after.iter().find(|id| !reads(id))?;
         match &instructions[next].kind {
-            mir::InstructionKind::Moved { place, .. } if place.root == read.root => {
+            mir::InstructionKind::Moved { place, .. } if place.root == root => {
                 let [moved, None] = self.accesses(next) else {
                     unreachable!("a move accesses one place")
                 };

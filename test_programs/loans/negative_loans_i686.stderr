@@ -10,4 +10,15 @@
 14 |     return two.second.*;
    |            ------------ reference used later here
 
-Compilation failed with 1 error(s)
+[T0037]: `n` is changed while a reference to it is still in use
+   --> src/main.peep:20:5
+   |
+18 |     let mut n = 1;
+19 |     let words = (0 as usize, [&n]);
+   |                               -- reference made here
+20 |     n = 2; //~ error[T0037]: `n` is changed while a reference to it is still in use
+   |     ^^^^^ changed here
+21 |     words.1;
+   |     ------- reference used later here
+
+Compilation failed with 2 error(s)
