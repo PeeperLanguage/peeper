@@ -173,9 +173,9 @@ functions, on top of `bigint` for integer arithmetic. Two paths reuse them:
   runtime code (`docs/feature-free-mir.md`), entered without runtime arguments.
   An expression entry takes only its reachable temporaries and enclosing
   variables. A use that needs an enclosing variable's bytes fails. A
-  whole variable can reach an ignored parameter without supplying those
-  bytes. The interpreter records the uses that ran so flow can check them
-  at the constant's position.
+  whole variable can reach an ignored parameter or an unused arithmetic
+  operand without supplying those bytes. The interpreter records the uses
+  that ran so flow can check them at the constant's position.
   A closed result can still have open operands. For example, `x == x`
   returns `bool` even when `x` has type `T`. Lowering needs a known
   layout for each slot, a decided operation for each expression and
@@ -568,6 +568,12 @@ The checker resolves a standalone variable name such as `item;` for
 diagnostics and editor references. It produces no instruction, takes
 no ownership and keeps no loan alive. A binding such as `let y = item;`
 still takes the value.
+
+For `x + y;`, flow checks both operands through `read` instructions. The
+unused sum needs no loads of x and y and no addition. In `x + f();` the
+call still runs. Operations that can fail, such as integer division and
+indexing, keep their checks. A discarded memory access such as `a[i];`
+still checks the addressed range in the interpreter.
 
 When destructuring moves a value, THIR records the whole move separately
 from the selected field reads. Ignored fields stay unread.

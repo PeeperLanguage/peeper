@@ -7,6 +7,7 @@ fn Set(pair: &mut Pair) { pair.second = 12; }
 
 fn Take(pair: Pair, unused: usize, known: usize) -> [2]i64 {
     pair;
+    unused + known;
     return [pair.second, known as i64];
 }
 

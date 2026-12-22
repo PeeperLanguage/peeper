@@ -43,6 +43,10 @@ macro_rules! operators {
 }
 
 impl BinaryOp {
+    pub const fn short_circuits(self) -> bool {
+        matches!(self, BinaryOp::LogicalAnd | BinaryOp::LogicalOr)
+    }
+
     /// Whether the operator can stop a program, for some operands: a division
     /// by zero or a shift count out of range.
     pub const fn can_trap(self) -> bool {

@@ -1,0 +1,85 @@
+[T0039]: `x` is used before it is set
+  --> src/main.peep:4:17
+  |
+1 | fn Unset() {
+2 |     let x: i32;
+  |         - declared here without a value
+3 |     let y: i32;
+4 |     const K = { x + y; 7 }; //~ error[T0039]: `x` is used before it is set
+  |                 ^ `x` is not set yet here
+  |
+  = help: set `x` on every path before this use, or give it a value where it is declared
+
+[T0039]: `y` is used before it is set
+  --> src/main.peep:4:21
+  |
+2 |     let x: i32;
+3 |     let y: i32;
+  |         - declared here without a value
+4 |     const K = { x + y; 7 }; //~ error[T0039]: `x` is used before it is set
+  |                     ^ `y` is not set yet here
+  |
+  = help: set `y` on every path before this use, or give it a value where it is declared
+
+[T0039]: `y` is used before it is set
+   --> src/main.peep:10:9
+   |
+ 8 | fn Used(mut x: i32) {
+ 9 |     let y: i32;
+   |         - declared here without a value
+10 |     x + y; //~ error[T0039]: `y` is used before it is set
+   |         ^ `y` is not set yet here
+   |
+   = help: set `y` on every path before this use, or give it a value where it is declared
+
+[T0037]: `x` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:12:17
+   |
+10 |     x + y; //~ error[T0039]: `y` is used before it is set
+11 |     let edit = &mut x;
+   |                ------ reference made here
+12 |     const K = { x + 1; 7 }; //~ error[T0037]: `x` is read while a `&mut` reference to it is still in use
+   |                 ^ read here
+13 |     println(edit.*);
+   |             ------ reference used later here
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:17:9
+   |
+16 | fn Invalid(x: i32) {
+17 |     x + true; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |         ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+17 |     x + true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0044]: this expression cannot be evaluated at compile time
+   --> src/main.peep:21:15
+   |
+20 | fn Zero() -> i32 { return 0; }
+21 | const Traps = { //~ error[T0044]: this expression cannot be evaluated at compile time
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+22 |     1 + (5 / Zero()); //~ label: division by zero
+   |         ------------ division by zero
+23 |     7
+24 | };
+   | ^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:27:15
+   |
+26 | fn Converted<T>(x: i32) { //~ label: `x` gets its value only when the program runs
+   |                 - `x` gets its value only when the program runs
+27 |     const K = { 1i64 + ((x as T) as i64); 7 }; //~ error[T0004]: the value of a constant must be known at compile time
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:31:15
+   |
+30 | fn Negated<T>(x: T) { //~ label: `x` gets its value only when the program runs
+   |               - `x` gets its value only when the program runs
+31 |     const K = { x; !x; 7 }; //~ error[T0004]: the value of a constant must be known at compile time
+   |               ^^^^^^^^^^^^
+
+Compilation failed with 8 error(s)

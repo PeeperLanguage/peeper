@@ -404,6 +404,13 @@ pub enum Stmt {
     },
 }
 
+/// What remains when an expression statement discards its result.
+pub enum StatementEffect {
+    /// Flow needs the operand to be available, but nobody needs its bytes.
+    Read(Id<Variable>, Span),
+    Evaluate(Id<Expr>),
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Block {
     pub parent: Option<Id<Block>>, // `None` for the body's root
@@ -501,6 +508,48 @@ impl Body {
     /// Whether no value of `expression` arrives: its type is `never`.
     pub fn never_arrives(&self, expression: Id<Expr>) -> bool {
         self.exprs[expression].ty == TypeId::NEVER
+    }
+
+    /// Discard eager arithmetic, keeping its operands in evaluation order.
+    /// The concrete copy rechecks the operation once its type is known.
+    pub fn visit_statement_effects(
+        &self,
+        id: Id<Expr>,
+        types: &Types,
+        visit: &mut impl FnMut(StatementEffect) -> Option<()>,
+    ) -> Option<()> {
+        let mut operand = |mut part| {
+            // Every conversion must be able to disappear in the same copy.
+            // For example, i32 through T to i64 always needs the value.
+            let mut ty = self.exprs[part].ty;
+            while let ExprKind::Convert(from) = self.exprs[part].kind
+                && types.could_be_same(self.exprs[from].ty, ty)
+            {
+                part = from;
+                if types.is_open(ty) {
+                    ty = self.exprs[part].ty;
+                }
+            }
+            match self.exprs[part].kind {
+                ExprKind::Constant(_) => Some(()),
+                ExprKind::Variable(variable) => {
+                    visit(StatementEffect::Read(variable, self.exprs.span(part)))
+                }
+                _ => source::grow_stack(|| self.visit_statement_effects(part, types, visit)),
+            }
+        };
+        let expr = &self.exprs[id];
+        let numeric = || types[expr.ty].is_number() || types[expr.ty].is_decided_per_copy();
+        match expr.kind {
+            ExprKind::Binary { op, left, right }
+                if !op.short_circuits() && !op.can_trap() && numeric() =>
+            {
+                operand(left)?;
+                operand(right)
+            }
+            ExprKind::Unary { value, .. } if numeric() => operand(value),
+            _ => visit(StatementEffect::Evaluate(id)),
+        }
     }
 
     /// Whether computing `expression` calls a function, which could change
@@ -661,7 +710,7 @@ impl Body {
         &'a self,
         mut expression: &'a Expr,
         types: &Types,
-        include_conditional: bool,
+        all_parts: bool,
         mut test: impl FnMut(EvaluationPart<'_>) -> bool,
     ) -> bool {
         let known_not_empty = |range: Id<Expr>| match self.exprs[range].kind {
@@ -691,15 +740,15 @@ impl Body {
                     then,
                     otherwise,
                 } => {
-                    let taken = if include_conditional {
+                    let taken = if all_parts {
                         None
                     } else {
                         self.known_condition(condition, types)
                     };
-                    if include_conditional || taken == Some(true) {
+                    if all_parts || taken == Some(true) {
                         blocks.push(then);
                     }
-                    if include_conditional || taken == Some(false) {
+                    if all_parts || taken == Some(false) {
                         pending.extend(otherwise);
                     }
                     pending.push(condition);
@@ -708,17 +757,13 @@ impl Body {
                     holds,
                     value,
                     fallback,
-                } if !include_conditional => {
+                } if !all_parts => {
                     if let Some(taken) = self.known_condition(holds, types) {
                         pending.push(if taken { value } else { fallback });
                     }
                     pending.push(holds);
                 }
-                ExprKind::Binary {
-                    op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
-                    left,
-                    right,
-                } if !include_conditional => {
+                ExprKind::Binary { op, left, right } if !all_parts && op.short_circuits() => {
                     if self.known_condition(left, types) == Some(op == BinaryOp::LogicalAnd) {
                         pending.push(right);
                     }
@@ -740,15 +785,25 @@ impl Body {
                             }
                             pending.extend(value);
                         }
-                        Stmt::Expression(value) | Stmt::Move(value) => {
-                            pending.push(value);
-                            if !include_conditional && self.never_arrives(value) {
+                        Stmt::Expression(value) if !all_parts => {
+                            let mut collect = |effect| match effect {
+                                StatementEffect::Read(..) => Some(()),
+                                StatementEffect::Evaluate(part) => {
+                                    pending.push(part);
+                                    (!self.never_arrives(part)).then_some(())
+                                }
+                            };
+                            if self
+                                .visit_statement_effects(value, types, &mut collect)
+                                .is_none()
+                            {
                                 continue 'blocks;
                             }
                         }
+                        Stmt::Expression(value) | Stmt::Move(value) => pending.push(value),
                         Stmt::Loop { condition, body } => {
                             pending.extend(condition);
-                            if include_conditional
+                            if all_parts
                                 || condition
                                     .is_none_or(|c| self.known_condition(c, types) == Some(true))
                             {
@@ -769,7 +824,7 @@ impl Body {
                                 return true;
                             }
                             pending.push(range);
-                            if include_conditional || known_not_empty(range) {
+                            if all_parts || known_not_empty(range) {
                                 blocks.push(body);
                             }
                         }

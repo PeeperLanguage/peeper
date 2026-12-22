@@ -1,0 +1,34 @@
+fn Unset() {
+    let x: i32;
+    let y: i32;
+    const K = { x + y; 7 }; //~ error[T0039]: `x` is used before it is set
+    //~ error[T0039]: `y` is used before it is set
+}
+
+fn Used(mut x: i32) {
+    let y: i32;
+    x + y; //~ error[T0039]: `y` is used before it is set
+    let edit = &mut x;
+    const K = { x + 1; 7 }; //~ error[T0037]: `x` is read while a `&mut` reference to it is still in use
+    println(edit.*);
+}
+
+fn Invalid(x: i32) {
+    x + true; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+}
+
+fn Zero() -> i32 { return 0; }
+const Traps = { //~ error[T0044]: this expression cannot be evaluated at compile time
+    1 + (5 / Zero()); //~ label: division by zero
+    7
+};
+
+fn Converted<T>(x: i32) { //~ label: `x` gets its value only when the program runs
+    const K = { 1i64 + ((x as T) as i64); 7 }; //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn Negated<T>(x: T) { //~ label: `x` gets its value only when the program runs
+    const K = { x; !x; 7 }; //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn main() {}

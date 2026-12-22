@@ -236,7 +236,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         let ty = if comparison {
             TypeId::BOOL
-        } else if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) {
+        } else if op.short_circuits() {
             self.choice_type([left.ty, right.ty], Some(left.ty))
         } else {
             left.ty
@@ -310,7 +310,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             // not known either: a `none` there needs none.
             let unknown = (left == TypeId::INVALID).then_some(TypeId::INVALID);
             self.check_expr(right_operand, unknown)
-        } else if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) {
+        } else if op.short_circuits() {
             // It runs only when the left one does not decide: a way of a
             // choice, as an `if`'s.
             self.check_way(right_operand, &mut Some(left))

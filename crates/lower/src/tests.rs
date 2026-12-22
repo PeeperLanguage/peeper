@@ -669,6 +669,16 @@ fn standalone_names_leave_no_instructions() {
     );
 }
 
+#[test]
+fn discarded_arithmetic_checks_operands_without_computing_the_result() {
+    let text = lowered("fn main(x: i32, y: i32) { (x + 1) * y; }");
+    assert!(text.contains("    read 4 x.0\n    read 4 y.1\n"), "{text}");
+    assert!(
+        !text.contains("load") && !text.contains("add") && !text.contains("mul"),
+        "{text}"
+    );
+}
+
 /// Only a debug build makes debug types: without the compile's table, no
 /// variable and no result gets one, and the scopes are still recorded.
 #[test]

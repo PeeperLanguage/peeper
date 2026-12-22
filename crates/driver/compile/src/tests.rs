@@ -4684,6 +4684,40 @@ fn a_constant_does_not_read_what_runs_after_break() {
     );
 }
 
+#[test]
+fn a_discarded_sum_in_an_open_constant_needs_no_runtime_values() {
+    let source = "fn Example<T>(x: T, y: i32) {
+        const K = { x; y + x; 1 + ((y as T) as i32); x + y; 7 };
+    }
+    fn main() { Example(1, 2); }";
+    assert_eq!(messages_of(source), Vec::<String>::new());
+    let used = source.replace("x + y; 7", "x + y");
+    assert_eq!(
+        messages_of(&used),
+        ["the value of a constant must be known at compile time"]
+    );
+}
+
+#[test]
+fn discarded_logical_operators_still_choose_which_operands_to_read() {
+    let source = "fn Example<T>(const a: T, const b: T, y: bool) {
+        const K = { a && { let c = y; c }; b || { let c = y; c }; 7 };
+    }
+    fn main() { Example(false, true, false); }";
+    assert_eq!(messages_of(source), Vec::<String>::new());
+    for required in [
+        "fn Example<T>(x: T, y: T) { const K = { x && y; 7 }; } fn main() {}",
+        "fn Example(x: bool) { const K = { !x; 7 }; } fn main() {}",
+        "fn Example<T>(x: T) { const K = { x; !x; 7 }; } fn main() {}",
+    ] {
+        assert_eq!(
+            messages_of(required),
+            ["the value of a constant must be known at compile time"],
+            "{required}"
+        );
+    }
+}
+
 /// Every borrow of an interface the language makes is an interface
 /// reference, as `&t.0` is: through `orelse` and through each pattern
 /// that binds by reference, so a method is called through it.

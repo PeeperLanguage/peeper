@@ -105,11 +105,9 @@ impl<'t> Lowering<'t> {
                     value,
                     fallback,
                 } => self.lower_or_else(*holds, *value, *fallback, ty, span)?,
-                thir::ExprKind::Binary {
-                    op: op @ (operators::BinaryOp::LogicalAnd | operators::BinaryOp::LogicalOr),
-                    left,
-                    right,
-                } => self.lower_short_circuit(*op, *left, *right, ty, span)?,
+                thir::ExprKind::Binary { op, left, right } if op.short_circuits() => {
+                    self.lower_short_circuit(*op, *left, *right, ty, span)?
+                }
                 thir::ExprKind::Binary {
                     op: op @ (operators::BinaryOp::EqualTo | operators::BinaryOp::NotEqualTo),
                     left,

@@ -1,0 +1,33 @@
+//@ run
+
+fn Mark(log: &mut i32, digit: i32) -> i32 {
+    log.* = log.* * 10 + digit;
+    return digit;
+}
+
+fn Order(x: i32, y: i32) -> i32 {
+    let mut log = 0;
+    (x + Mark(&mut log, 1)) * (y + Mark(&mut log, 2));
+    return log;
+}
+
+fn Width<T>(x: T, n: i32) -> usize {
+    const K = {
+        x;
+        1u16 + x;
+        n + 1;
+        const Inner = { n * n; 7 };
+        size_of(T)
+    };
+    return K;
+}
+
+fn Check(x: i32, y: i32) {
+    let unset: i32;
+    const K = { if false { unset + y; } x + y; Order(x, y) };
+    println(K, Order(x, y), x + y, Width(1u16, x));
+}
+
+fn main() {
+    Check(4, 5);
+}

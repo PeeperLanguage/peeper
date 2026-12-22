@@ -185,7 +185,21 @@ impl Lowering<'_> {
                     self.close_scopes(temporaries, span);
                     return Some(());
                 }
-                thir::Stmt::Expression(value) => self.lower_dropped(value, temporaries)?,
+                thir::Stmt::Expression(value) => {
+                    self.thir.visit_statement_effects(
+                        value,
+                        self.types,
+                        &mut |effect| match effect {
+                            thir::StatementEffect::Read(variable, at) => {
+                                self.read_variable_in_place(variable, at);
+                                Some(())
+                            }
+                            thir::StatementEffect::Evaluate(part) => {
+                                self.lower_dropped(part, temporaries)
+                            }
+                        },
+                    )?;
+                }
                 thir::Stmt::Move(value) => {
                     let place = self.place_of(value)?;
                     self.mark_moved(place, self.thir.exprs[value].ty, span);
