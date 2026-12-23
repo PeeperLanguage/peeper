@@ -29,23 +29,16 @@ struct Batch {
     /// Made on the compile's thread, not by a worker: a copy's symbol names
     /// its `const` arguments, which only its module's types tell.
     symbols: FxHashMap<DeclarationCopy, String>,
+    /// The worker may still need these types after the compile ends.
     debug_types: DebugTypes,
 }
 
 /// Where a compile puts each function it checked, to be written in its
 /// module's LLVM text.
 pub struct FunctionQueue {
-    /// The module whose functions are coming, `None` before the first, and
-    /// those so far, with the symbols they need (`Batch`).
-    module: Option<ModuleId>,
-    functions: Vec<Defined>,
-    symbols: FxHashMap<DeclarationCopy, String>,
+    pending: Option<Batch>,
     sent: Vec<bool>, // by module: whether its functions went to a worker
     batches: mpsc::Sender<Batch>,
-    /// In a debug build, a copy of the debug types so far of the type table
-    /// the coming functions are of, their module's, sent with each batch:
-    /// the compile's table is gone when the last one goes.
-    debug_types: DebugTypes,
 }
 
 impl FunctionQueue {
@@ -66,28 +59,35 @@ impl FunctionQueue {
         debug_name: impl FnOnce() -> (String, Span),
         debug_types: Option<&DebugTypes>,
     ) {
-        if self.module != Some(module) {
-            self.send();
-            assert!(
-                !self.sent[module.index()],
-                "a module's functions come together"
-            );
-            self.module = Some(module);
-        }
-        let symbols = &mut self.symbols;
+        let batch = match &mut self.pending {
+            Some(batch) if batch.module == module => batch,
+            _ => {
+                self.send();
+                assert!(
+                    !self.sent[module.index()],
+                    "a module's functions come together"
+                );
+                self.pending.insert(Batch {
+                    module,
+                    functions: Vec::new(),
+                    symbols: FxHashMap::default(),
+                    debug_types: DebugTypes::default(),
+                })
+            }
+        };
         let mut name = |copy: DeclarationCopy| {
-            symbols.entry(copy).or_insert_with(|| symbol_of(copy));
+            batch.symbols.entry(copy).or_insert_with(|| symbol_of(copy));
         };
         name(copy);
         body.named_functions().for_each(name);
         let (shown_name, declared_at) = match debug_types {
             Some(debug_types) => {
-                self.debug_types.copy_new(debug_types);
+                batch.debug_types.copy_new(debug_types);
                 debug_name()
             }
             None => (String::new(), Span::default()),
         };
-        self.functions.push(Defined {
+        batch.functions.push(Defined {
             copy,
             shown_name,
             declared_at,
@@ -97,20 +97,10 @@ impl FunctionQueue {
 
     /// Sends the functions kept so far, with what they name, to a worker.
     fn send(&mut self) {
-        // A batch carries the compile's debug types so far, which its
-        // functions' ids index. A release build adds none, so this is empty.
-        let debug_types = std::mem::take(&mut self.debug_types);
-        let Some(module) = self.module.filter(|_| !self.functions.is_empty()) else {
-            return;
-        };
-        self.sent[module.index()] = true;
-        let batch = Batch {
-            module,
-            functions: std::mem::take(&mut self.functions),
-            symbols: std::mem::take(&mut self.symbols),
-            debug_types,
-        };
-        _ = self.batches.send(batch);
+        if let Some(batch) = self.pending.take() {
+            self.sent[batch.module.index()] = true;
+            _ = self.batches.send(batch);
+        }
     }
 }
 
@@ -153,12 +143,9 @@ pub fn write_modules<'p, T>(
             })
             .collect(); // every worker starts before any is waited for
         let mut queue = FunctionQueue {
-            module: None,
-            functions: Vec::new(),
-            symbols: FxHashMap::default(),
+            pending: None,
             sent: vec![false; count],
             batches: sender,
-            debug_types: DebugTypes::default(),
         };
         let compiled = compile(&mut queue);
         queue.send();
