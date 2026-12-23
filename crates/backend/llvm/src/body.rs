@@ -15,7 +15,8 @@ use ids::ConstArguments;
 use ids::DeclarationCopy;
 use runtime_abi::abi;
 use runtime_abi::messages;
-use runtime_abi::symbols;
+use runtime_abi::symbols::Carrier;
+use runtime_abi::symbols::Runtime;
 use rustc_hash::FxHashMap;
 use source::SourceMap;
 use source::Span;
@@ -154,8 +155,7 @@ impl Module<'_> {
         let callee = text::global(symbol);
         self.declare(symbol, || {
             let (result, parameters) = peeper_types(signature);
-            let parameters = text::comma_separated(parameters.iter());
-            format!("declare {result} {callee}({parameters})\n\n")
+            text::declaration(&callee, result, parameters.iter())
         });
         callee
     }
@@ -1084,10 +1084,9 @@ impl Writer<'_, '_, '_> {
             }
             Some(mir::CPassing::Vector { count, bits }) => format!("<{count} x i{bits}>"),
         };
-        let symbol = &*c.symbol;
-        let callee = text::global(symbol);
-        self.module.declare(symbol, || {
-            format!("declare {result} {callee}({})\n\n", declared.join(", "))
+        let callee = text::global(&c.symbol);
+        self.module.declare(&c.symbol, || {
+            text::declaration(&callee, &result, declared.iter())
         });
         let call = format!("call {result} {callee}({})", passed.join(", "));
         // A result C gives in memory or in pieces is read back as one
@@ -1148,41 +1147,49 @@ impl Writer<'_, '_, '_> {
         let location = self.location(span, debug_scope);
         let (file, at) = self.map.locate_in_declaration(self.body.declaration, span);
         let text = messages::panic_text(self.module.root, file, message, at);
-        let string = self.module.add_string(&text);
-        let (stderr, length, code) = (
-            abi::STDERR.to_string(),
-            text.len().to_string(),
-            abi::PANIC_EXIT_CODE.to_string(),
-        );
-        let written: [&str; 3] = [&stderr, &string, &length];
-        self.write_runtime_call(out, symbols::Runtime::PanicWrite, &written, &location);
-        self.write_runtime_call(out, symbols::Runtime::PanicExit, &[&code], &location);
+        let address = self.module.add_string(&text);
+        let write_arguments: &[&dyn Display] = &[&abi::STDERR, &address, &text.len()];
+        self.write_runtime_call(out, Runtime::PanicWrite, write_arguments, &location);
+        self.write_runtime_call(out, Runtime::PanicExit, &[&abi::PANIC_EXIT_CODE], &location);
         out.push_str("  unreachable");
     }
 
-    /// Writes the call of the runtime function `runtime` with `arguments`,
-    /// each already LLVM text, one per parameter, after noting its
-    /// declaration.
+    /// The runtime signature supplies the LLVM types for both the
+    /// declaration and the call. The caller supplies only the values.
     fn write_runtime_call(
         &mut self,
         out: &mut String,
-        runtime: symbols::Runtime,
-        arguments: &[&str],
+        runtime: Runtime,
+        arguments: &[&dyn Display],
         location: &debug_info::DebugLocation,
     ) {
-        let usize = mir::Class::integer(self.module.target.pointer_bits);
-        let signature = mir::Signature::of_runtime(runtime, usize);
+        let signature = runtime.signature();
         assert_eq!(arguments.len(), signature.parameters.len(), "{runtime:?}");
-        let callee = self
-            .module
-            .declare_function(runtime.signature().symbol, &signature);
-        let (result, parameters) = peeper_types(&signature);
-        let arguments = (parameters.iter().zip(arguments))
+        let pointer_bits = self.module.target.pointer_bits;
+        let carrier_type = |carrier| {
+            llvm_type(match carrier {
+                Carrier::I32 => mir::Class::I32,
+                Carrier::Usize => mir::Class::integer(pointer_bits),
+                Carrier::F64 => mir::Class::F64,
+                Carrier::Pointer => mir::Class::Pointer,
+            })
+        };
+        let result = fmt::from_fn(|out| match signature.result {
+            Some(carrier) => carrier_type(carrier).fmt(out),
+            None => out.write_str("void"),
+        });
+        let parameters = signature.parameters.iter().copied().map(carrier_type);
+        let callee = text::global(signature.symbol);
+        self.module.declare(signature.symbol, || {
+            text::declaration(&callee, &result, parameters.clone())
+        });
+        let passed = parameters
+            .zip(arguments)
             .map(|(ty, value)| fmt::from_fn(move |out| write!(out, "{ty} {value}")));
         _ = writeln!(
             out,
             "  call {result} {callee}({}){location}",
-            text::comma_separated(arguments)
+            text::comma_separated(passed)
         );
     }
 }

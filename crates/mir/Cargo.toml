@@ -10,7 +10,6 @@ publish.workspace = true
 arena.workspace = true
 bigint.workspace = true
 ids.workspace = true
-runtime_abi.workspace = true
 source.workspace = true
 
 [lints]

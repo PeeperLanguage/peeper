@@ -141,8 +141,7 @@ Those that run:
 | `Store { class, place, value }` | one register to memory |
 | `Copy { to, from, size }` | `size` bytes between two places that do not overlap |
 | `Address { place, size }` | the address of the `size` bytes at `place`; no loan |
-| `Call { callee, arguments }` | `callee` is a function id, a runtime symbol (`runtime_abi::symbols`), or an extern function; its signature says each parameter's class, or `Memory { size, align }` for a value passed by its address |
-| `CallThrough { signature, pointer, arguments }` | a call of the function at `pointer` |
+| `Call { callee, signature, arguments, result }` | Calls a function (including an extern) or a function pointer. Its signature gives each parameter's class or `Memory { size, align }` for a value passed by address. |
 | `Check { failed, message }` | stops the program with `message` when the `I8` is not 0 |
 
 The path checks use these events.
@@ -200,7 +199,7 @@ LLVM writer reads the table and never sees a language type.
 | `Unary { op }` | `Integer` with a constant (`0 - x`, `x xor -1`), or `Compare` with 0 for `!` |
 | `Convert(value)` | one `Convert { kind }`; `Types::conversion` (`semantic_types.rs:819`) decides the kind once, in lowering |
 | `Call { callee: Function }` | `Call`; a memory-class argument is passed as the address of a copy |
-| `Call { callee: Method(n) }` | `Load` the table pointer from the interface value, `Load` the function at `Offset(n * pointer_bytes)`, `CallThrough` |
+| `Call { callee: Method(n) }` | `Load` the table pointer from the interface value, `Load` the function at `Offset(n * pointer_bytes)`, then `Call` through that pointer |
 | `ToInterface { reference, implementation }` | two `Store`s into the interface slot: the address, and `Global(table)` |
 | `Aggregate(parts)` | a `Store` or `Copy` per part at its field offset |
 | `ArrayParts(parts)` | the length `Check` from `Integer` sums, then a `Store` or `Copy` per element; a spread of a slice or range is a counted loop of blocks |

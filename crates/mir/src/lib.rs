@@ -18,8 +18,6 @@ use arena::List;
 use arena::Lists;
 use ids::DeclarationCopy;
 use ids::DefId;
-use runtime_abi::symbols::Carrier;
-use runtime_abi::symbols::Runtime;
 use source::Span;
 
 arena::nodes! {
@@ -384,36 +382,6 @@ impl std::fmt::Display for CPassing {
 }
 
 impl Signature {
-    /// How the runtime function `runtime` takes and gives its values, on a
-    /// target whose `usize` is of the class `usize`.
-    pub fn of_runtime(runtime: Runtime, usize: Class) -> Signature {
-        let passing = |carrier: &Carrier| match carrier {
-            Carrier::I32 => Passing::Register {
-                class: Class::I32,
-                signed: true,
-            },
-            Carrier::Usize => Passing::Register {
-                class: usize,
-                signed: false,
-            },
-            Carrier::F64 => Passing::Register {
-                class: Class::F64,
-                signed: false,
-            },
-            Carrier::Pointer => Passing::Register {
-                class: Class::Pointer,
-                signed: false,
-            },
-        };
-        let signature = runtime.signature();
-        Signature {
-            parameters: signature.parameters.iter().map(passing).collect(),
-            result: signature.result.as_ref().map(passing),
-            c: None,
-            origins: Box::default(), // the runtime returns no pointer
-        }
-    }
-
     /// How many hidden arguments a call passes before the written ones:
     /// one, the address of a result kept in memory, which the called body
     /// names `Root::Result`.

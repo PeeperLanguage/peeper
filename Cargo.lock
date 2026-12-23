@@ -575,7 +575,6 @@ dependencies = [
  "arena",
  "bigint",
  "ids",
- "runtime_abi",
  "source",
 ]
 

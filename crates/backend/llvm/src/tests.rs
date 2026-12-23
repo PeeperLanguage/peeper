@@ -107,6 +107,8 @@ fn traps_continue_in_a_new_block() {
         "store i8 %i10, ptr %s2, !dbg !10\n  br label %bb2",
         "call i32 @\"peeper_rt_v1_write\"(i32 2, ptr @.str.0, i32 50)",
         "call void @\"peeper_rt_v1_exit\"(i32 101)",
+        "declare i32 @\"peeper_rt_v1_write\"(i32, ptr, i32)",
+        "declare void @\"peeper_rt_v1_exit\"(i32)",
         "[50 x i8] c\"panic: division by zero\\0A  - at src/main.peep:1:51\\0A\"",
     ] {
         assert!(text.contains(line), "{line}\n{text}");

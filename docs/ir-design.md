@@ -918,10 +918,11 @@ types lowering made.
   `MIN % -1` is 0, as check folds them: the writer divides by 1 and negates
   when the divisor is -1 (`body::signed_division`), unless the divisor is a
   constant other than -1.
-- A panic, a failed check or a written `panic "message"`, writes one string
-  constant made at compile time (`panic: division by zero` or `panic:
-  message`, then `  - at file:line:column`) through the prelude's `write` to the
-  standard error and calls its `exit` with 101: no runtime function of its own.
+- MIR carries the message and source span for a failed check or an explicit
+  `panic`. The LLVM writer uses the signatures in `runtime_abi::symbols` to
+  emit the two calls. The first writes one constant string (`panic: message`
+  followed by `  - at file:line:column`) to standard error. The second exits
+  with code 101.
 - Values are bytes. A place is a root (a slot or an address) and steps: an
   offset, a load of an address held there, or an index times a size. Offsets
   and constant indexes add up into one `getelementptr inbounds i8`; a place

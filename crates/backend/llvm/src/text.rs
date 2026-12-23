@@ -1,4 +1,4 @@
-//! The LLVM text of names and lists.
+//! The LLVM text of names, declarations and lists.
 
 use std::fmt;
 use std::fmt::Display;
@@ -23,6 +23,16 @@ pub(crate) fn quoted(bytes: &[u8]) -> String {
 /// `symbol` as an LLVM global name.
 pub(crate) fn global(symbol: &str) -> String {
     format!("@{}", quoted(symbol.as_bytes()))
+}
+
+/// Each calling convention supplies the LLVM types it passes.
+pub(crate) fn declaration<T: Display>(
+    callee: &str,
+    result: impl Display,
+    parameters: impl Iterator<Item = T> + Clone,
+) -> String {
+    let types = comma_separated(parameters);
+    format!("declare {result} {callee}({types})\n\n")
 }
 
 /// `items` with a comma between each two, written where it is printed.
