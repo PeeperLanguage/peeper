@@ -3,6 +3,8 @@
 //! element, and a variable without `mut` assigned where some path already
 //! set it.
 
+use std::cell::LazyCell;
+
 use arena::Id;
 use diagnostics::Diagnostic;
 use diagnostics::fix;
@@ -64,6 +66,8 @@ fn report_paths(
         },
         Facts::join,
     );
+    let incoming = LazyCell::new(|| predecessors(body));
+    let previous_blocks = |block: Id<mir::Block>| incoming[block.index()].as_slice();
     let mut reported = vec![false; body.slots.len()];
     for (block, start) in body.blocks.ids().zip(starts) {
         let Some(mut facts) = start else {
@@ -75,7 +79,7 @@ fn report_paths(
                 instruction,
                 tracked,
                 &mut reported,
-                |slot| move_sites(body, slot, block, position),
+                move |slot| move_sites(body, slot, block, position, previous_blocks),
                 diagnostics,
             );
         }
@@ -357,22 +361,22 @@ impl Facts {
 /// Where `slot` was moved on the paths to the instruction at `position` of
 /// `block` that do not set it again or end it: searched back only for an
 /// error.
-fn move_sites(
+fn move_sites<'a>(
     body: &mir::Body,
     slot: Id<Slot>,
     block: Id<mir::Block>,
     position: usize,
+    previous_blocks: impl Fn(Id<mir::Block>) -> &'a [Id<mir::Block>],
 ) -> Vec<Span> {
-    let predecessors = predecessors(body);
     let mut seen = vec![false; body.blocks.len()];
     let mut sites = Vec::new();
-    let mut pending = vec![(block, Some(position))];
+    let mut pending = vec![(block, position)];
     while let Some((block, end)) = pending.pop() {
-        let instructions: Vec<_> = body.lists.items(body.blocks[block].instructions).collect();
-        let before = &instructions[..end.unwrap_or(instructions.len())];
+        let instructions = body.blocks[block].instructions;
         // The last move, whole write or end of `slot` before `end`: the move
         // is a site; the others end the path.
-        let last = before.iter().rev().find_map(|&instruction| {
+        let last = (0..end).rev().find_map(|index| {
+            let instruction = body.lists.get(instructions, index);
             let mut last = None;
             body.instructions[instruction].kind.accesses(|access| {
                 if access.place.whole_slot() != Some(slot) {
@@ -386,14 +390,13 @@ fn move_sites(
             });
             last
         });
-        match last {
-            Some(site) => sites.extend(site),
-            None => {
-                for &from in &predecessors[block.index()] {
-                    if !std::mem::replace(&mut seen[from.index()], true) {
-                        pending.push((from, None));
-                    }
-                }
+        if let Some(site) = last {
+            sites.extend(site);
+            continue;
+        }
+        for &from in previous_blocks(block) {
+            if !std::mem::replace(&mut seen[from.index()], true) {
+                pending.push((from, body.blocks[from].instructions.len()));
             }
         }
     }
