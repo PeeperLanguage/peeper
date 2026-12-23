@@ -26,6 +26,9 @@ use ids::ModuleId;
 use machine::Machine;
 use mir::DebugTypes;
 use model::editor_facts::Fact;
+use model::entries::Entry;
+use model::entries::EntryKind;
+use model::entries::Runs;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::semantic_types::Types;
@@ -38,7 +41,6 @@ use source::Origin;
 use source::Owner;
 use source::SourceMap;
 use source::Span;
-use tree::ast;
 
 mod reuse;
 pub mod session;
@@ -386,41 +388,32 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
         return None;
     }
     let module = &program.modules[entry.index()];
-    let tree = &module.ast;
-    let main = (module.declarations.in_order()).find_map(|(slot, declared)| {
-        match tree.decls[declared.declaration] {
-            ast::Decl::Function(function)
-                if function.owner.is_none()
-                    && function.body.is_some()
-                    && function.name.text(&tree.file) == "main" =>
-            {
-                Some((
-                    DefId {
-                        module: entry,
-                        index: slot,
-                    },
-                    function.name.span,
-                    // Type arguments take no value slot in the checked signature.
-                    function.signature.parameters.is_empty()
-                        && function.signature.type_parameters.is_empty(),
-                ))
-            }
-            _ => None,
-        }
+    let main = module.names.declarations.get("main").and_then(|&index| {
+        let declared = module.declarations.entry(index);
+        let EntryKind::Function(function) = &declared.kind else {
+            return None;
+        };
+        let definition = DefId {
+            module: entry,
+            index,
+        };
+        let takes_nothing = function.parameters.is_empty() && declared.copy_parameters.is_empty();
+        (function.runs == Runs::Body).then_some((definition, declared.name, takes_nothing))
     });
+    let checks = results.checks(entry);
     let no_entry_point = |span: Span| {
         Diagnostic::new(
             diagnostics::INVALID_ENTRY_POINT,
             "program entrypoint must be a local body-backed `fn main()` or `fn main() -> i32`",
         )
-        .label(&tree.file, span, "")
+        .label(&checks.file, span, "")
     };
-    let Some((main, name, takes_nothing)) = main else {
+    let Some((definition, name, takes_nothing)) = main else {
         results.entry_error = Some(no_entry_point(Span::at(0)));
         return None;
     };
-    let signature = (results.checks(entry))
-        .declaration_type(main.index)
+    let signature = checks
+        .declaration_type(definition.index)
         .expect("a fresh compile checked the entry signature");
     let types = (results.types.as_ref()).expect("a compile that checked keeps its types");
     let exit_code = match &types[signature] {
@@ -432,9 +425,9 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
         _ => None,
     };
     if exit_code.is_none() {
-        results.entry_error = Some(no_entry_point(name));
+        results.entry_error = Some(no_entry_point(name.span));
     }
-    exit_code.map(|exit_code| (main, exit_code))
+    exit_code.map(|code| (definition, code))
 }
 
 /// Checks each declaration of `module` where it is declared, used or not,
@@ -447,12 +440,9 @@ fn compile_module<'p>(
     use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
 ) {
     let modules = session.modules();
-    for (slot, _) in modules[module.index()].declarations.in_order() {
-        let definition = DefId {
-            module,
-            index: slot,
-        };
-        compile_declaration(tables, session, definition, thir, use_output);
+    for (index, entry) in modules[module.index()].declarations.in_order() {
+        let definition = DefId { module, index };
+        compile_declaration(tables, session, definition, entry, thir, use_output);
     }
     build_pending_copies(tables, session, thir, use_output);
     session.settle_loans(tables, None);
@@ -472,46 +462,34 @@ fn build_pending_copies(
 
 /// Checks the declaration `definition` by its kind, and hands a function
 /// with a body on (`Session::hand_on`), unless what it would check is
-/// settled already. A slot whose declaration is gone has nothing.
+/// settled already.
 fn compile_declaration<'p>(
     tables: &mut Tables,
     session: &mut Session<'p>,
     definition: DefId,
+    entry: &Entry,
     thir: &mut thir::Body,
     use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
 ) {
     let modules = session.modules();
-    let loaded = &modules[definition.module.index()];
-    let Some(entry) = loaded.declarations.get(definition.index) else {
+    let EntryKind::Function(_) = entry.kind else {
+        Checker::new(modules, tables, session).check_declaration(definition);
         return;
     };
-    let tree = &loaded.ast;
     let function = DeclarationCopy {
         definition,
         arguments: ConstArguments::NONE,
     };
-    match tree.decls[entry.declaration] {
-        // A call makes a copy, built below. Its own body is checked with
-        // each type parameter standing for itself (`Type::Parameter`),
-        // where what each copy decides reports nothing: what the body has
-        // wrong whatever its types are is reported here, once, though no
-        // call copies it.
-        ast::Decl::Function(declared) if !entry.copy_parameters.is_empty() => {
-            let name = declared.name.span;
-            let settled = tables.is_settled(Checking::Body(function));
-            let mut checker = Checker::new(modules, tables, session);
-            let signature = checker.declared_type(definition, name);
-            if !settled {
-                checker.check_body(function, signature, name, thir);
-            }
-        }
-        ast::Decl::Function(_) => session.hand_on(tables, function, thir, use_output),
-        ast::Decl::Const { .. }
-        | ast::Decl::Type(_)
-        | ast::Decl::Distinct(_)
-        | ast::Decl::Alias(_) => {
-            Checker::new(modules, tables, session).check_declaration(definition);
-        }
+    if entry.copy_parameters.is_empty() {
+        session.hand_on(tables, function, thir, use_output);
+        return;
+    }
+    // Report errors common to every copy even when the function is never called.
+    let settled = tables.is_settled(Checking::Body(function));
+    let mut checker = Checker::new(modules, tables, session);
+    let signature = checker.declared_type(definition, entry.name.span);
+    if !settled {
+        checker.check_body(function, signature, entry.name.span, thir);
     }
 }
 

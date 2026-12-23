@@ -526,8 +526,13 @@ fn the_entry_module_needs_a_main_to_start() {
         entry_point("type ExitCode = i32; fn main() -> ExitCode { return 0; }"),
         (Some(true), vec![])
     );
+    assert_eq!(
+        entry_point("struct App { x: i32 }\nfn App::main() {}\nfn main() -> i32 { return 0; }"),
+        (Some(true), vec![])
+    );
     for text in [
         "fn helper() {}",
+        "const main = 4;",
         "fn main(x: i32) {}",
         "fn main() -> i64 { return 0; }",
         "#[extern(\"start\")]\nfn main();",

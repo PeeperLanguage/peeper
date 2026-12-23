@@ -13,7 +13,6 @@ ids.workspace = true
 machine.workspace = true
 mir.workspace = true
 model.workspace = true
-tree.workspace = true
 check.workspace = true
 eval.workspace = true
 flow.workspace = true
@@ -26,6 +25,7 @@ rustc-hash.workspace = true
 parser.workspace = true
 project.workspace = true
 test_programs.workspace = true
+tree.workspace = true
 
 [lints]
 workspace = true

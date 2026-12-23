@@ -127,7 +127,12 @@ pub(super) fn settle_kept(
             }
             match result {
                 Checking::Body(copy) => {
-                    compile_declaration(tables, session, copy.definition, thir, use_output);
+                    let definition = copy.definition;
+                    let module = &modules[definition.module.index()];
+                    let Some(entry) = module.declarations.get(definition.index) else {
+                        continue; // the edit removed this declaration
+                    };
+                    compile_declaration(tables, session, definition, entry, thir, use_output);
                 }
                 Checking::Declaration(copy) => {
                     Checker::new(modules, tables, session).check_declaration(copy.definition);
