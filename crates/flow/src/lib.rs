@@ -170,8 +170,19 @@ fn dataflow<B, F: Clone + PartialEq, E: IntoIterator<Item = Id<B>>>(
 /// run, so a walk back from a block never enters code that never runs.
 fn predecessors(body: &mir::Body) -> Vec<Vec<Id<mir::Block>>> {
     let reachable = body.reachable();
+    predecessors_from(
+        body,
+        body.blocks.ids().filter(|from| reachable[from.index()]),
+    )
+}
+
+/// Each incoming edge from the given reachable blocks.
+fn predecessors_from(
+    body: &mir::Body,
+    blocks: impl Iterator<Item = Id<mir::Block>>,
+) -> Vec<Vec<Id<mir::Block>>> {
     let mut predecessors = vec![Vec::new(); body.blocks.len()];
-    for from in body.blocks.ids().filter(|from| reachable[from.index()]) {
+    for from in blocks {
         for target in body.blocks[from].terminator.targets() {
             predecessors[target.index()].push(from);
         }

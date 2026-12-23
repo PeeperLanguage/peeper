@@ -4058,9 +4058,8 @@ fn a_move_that_never_runs_is_not_named() {
     );
 }
 
-/// A move inside the use, such as in the value an assignment sets, ran just
-/// before it, not in an earlier pass; the same move seen again does come
-/// from one.
+/// An assignment evaluates its value before its place, even inside a loop.
+/// A move that reaches a use only through the next iteration gets a note.
 #[test]
 fn only_a_move_from_a_loop_pass_says_so() {
     let program = load(&[(
@@ -4074,6 +4073,46 @@ fn only_a_move_from_a_loop_pass_says_so() {
         fn move_each_pass(n: &i32) {
             let q = Pair::{ left = 1, right = n };
             for { consume(q); }
+        }
+        fn indexed(n: &i32, b: bool) {
+            let mut numbers = [0];
+            let r = Pair::{ left = 0, right = n };
+            numbers[r.left] = if b { consume(r) } else { 0 };
+            for b {
+                let s = Pair::{ left = 0, right = n };
+                numbers[s.left] = consume(s);
+            }
+        }
+        fn read_next_pass(n: &i32, b: bool) {
+            let t = Pair::{ left = 1, right = n };
+            for b {
+                let x = t.left;
+                if b { consume(t); }
+            }
+        }
+        fn constants() {
+            const A = {
+                let n = 1;
+                let mut numbers = [0];
+                let u = Pair::{ left = 0, right = &n };
+                numbers[u.left] = consume(u);
+                1
+            };
+            const B = {
+                let n = 1;
+                let v = Pair::{ left = 1, right = &n };
+                for i in 0..2 {
+                    if i == 0 { consume(v); continue; }
+                    let x = v.left;
+                }
+                1
+            };
+            const C = {
+                let n = 1;
+                let w = Pair::{ left = 1, right = &n };
+                for 0..1 { consume(w); }
+                w.left
+            };
         }
         fn main() {}",
     )]);
@@ -4093,6 +4132,12 @@ fn only_a_move_from_a_loop_pass_says_so() {
         [
             ("cannot set a field of `p` after `p` was moved", false),
             ("`q` is used after it was moved", true),
+            ("`r` is used after it was moved", false),
+            ("`s` is used after it was moved", false),
+            ("`t` is used after it was moved", true),
+            ("`u` is used after it was moved", false),
+            ("`v` is used after it was moved", true),
+            ("`w` is used after it was moved", false),
         ]
     );
 }

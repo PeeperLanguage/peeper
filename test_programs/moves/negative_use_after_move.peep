@@ -31,8 +31,8 @@ fn main() {
     take(c);
     let m = c.y; //~ error[T0034]: `c` is used after it was moved
 
-    // A literal's parts, and an assignment's value before its place, are
-    // taken in the order written: the borrow comes after the move.
+    // Array elements run left to right. An assignment evaluates the right
+    // side before the index on the left. Both borrows follow a move.
     let mut d = Point::{ x = 1, y = 2 };
     let both: [2]Point = [d, poke(&mut d)]; //~ error[T0034]: `d` is used after it was moved
     let mut e = Point::{ x = 1, y = 2 };

@@ -68,7 +68,6 @@
    |             |
    |             `e` is used here
    |
-   = note: it was moved in an earlier pass of the loop
    = note: a value moves when used by value, unless its type copies
    = help: set `e` again before this use, or stop moving it
 

@@ -3,7 +3,8 @@
 //! element, and a variable without `mut` assigned where some path already
 //! set it.
 
-use std::cell::LazyCell;
+use std::cell::OnceCell;
+use std::collections::VecDeque;
 
 use arena::Id;
 use diagnostics::Diagnostic;
@@ -19,7 +20,7 @@ use source::Span;
 
 use crate::Bits;
 use crate::dataflow;
-use crate::predecessors;
+use crate::predecessors_from;
 
 /// A slot the check follows, numbered from 0 in slot order. Only named by
 /// `Id<Tracked>`.
@@ -43,7 +44,7 @@ enum Tracked {}
 pub fn report_variable_state_errors(body: &mir::Body, diagnostics: &mut Vec<Diagnostic>) {
     let first = diagnostics.len();
     if let Some((tracked, entry)) = tracked_slots(body, diagnostics) {
-        report_paths(body, &tracked, entry, diagnostics);
+        report_paths(body, &tracked, entry, &OnceCell::new(), diagnostics);
     }
     diagnostics[first..].sort_by_key(|error| error.labels[0].at.span.start);
 }
@@ -52,6 +53,7 @@ fn report_paths(
     body: &mir::Body,
     tracked: &[Option<Id<Tracked>>],
     entry: Facts,
+    paths: &OnceCell<MovePaths>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let instructions = |block: Id<mir::Block>| body.lists.items(body.blocks[block].instructions);
@@ -66,8 +68,6 @@ fn report_paths(
         },
         Facts::join,
     );
-    let incoming = LazyCell::new(|| predecessors(body));
-    let previous_blocks = |block: Id<mir::Block>| incoming[block.index()].as_slice();
     let mut reported = vec![false; body.slots.len()];
     for (block, start) in body.blocks.ids().zip(starts) {
         let Some(mut facts) = start else {
@@ -79,7 +79,7 @@ fn report_paths(
                 instruction,
                 tracked,
                 &mut reported,
-                move |slot| move_sites(body, slot, block, position, previous_blocks),
+                move |slot| move_sites(body, slot, block, position, paths),
                 diagnostics,
             );
         }
@@ -94,8 +94,9 @@ pub(super) fn constant<'a>(
     watched: &mut Vec<bool>,
 ) -> Option<impl FnMut(Id<mir::Instruction>, &mut Vec<Diagnostic>) -> bool + use<'a>> {
     let (tracked, mut facts) = tracked_slots(body, diagnostics)?;
+    let paths = OnceCell::new();
     if crate::proven_safe(body, |errors| {
-        report_paths(body, &tracked, facts.clone(), errors);
+        report_paths(body, &tracked, facts.clone(), &paths, errors);
     }) {
         return None;
     }
@@ -119,13 +120,26 @@ pub(super) fn constant<'a>(
             id,
             &tracked,
             &mut reported,
-            |slot| moved[slot.index()].into_iter().collect(),
+            |slot| {
+                // Locate the failed use only on error. The run needs no trace.
+                let (block, position) = body
+                    .blocks
+                    .ids()
+                    .find_map(|block| {
+                        let mut lines = body.lists.items(body.blocks[block].instructions);
+                        Some((block, lines.position(|line| line == id)?))
+                    })
+                    .expect("the interpreter visits an instruction in the entry body");
+                let mut sites = move_sites(body, slot, block, position, &paths);
+                sites.retain(|&(site, _)| Some(site) == moved[slot.index()]);
+                sites
+            },
             errors,
         );
         if let InstructionKind::Moved { place, .. } = &body.instructions[id].kind
             && let Some(slot) = place.as_place_ref().whole_slot()
         {
-            moved[slot.index()] = Some(body.instructions.span(id));
+            moved[slot.index()] = Some(id);
         }
         errors.len() == before
     })
@@ -235,6 +249,13 @@ struct Facts {
     moved: Bits<Tracked>,  // moved on some path to here, not set or declared anew since ("or")
 }
 
+/// Built on the first move error that needs another block. The proof
+/// and the run of a constant share the same graph.
+struct MovePaths {
+    incoming: Vec<Vec<Id<mir::Block>>>,
+    postorder: Vec<usize>,
+}
+
 impl Facts {
     /// Nothing set or moved, for `count` tracked slots.
     fn new(count: usize) -> Facts {
@@ -266,7 +287,7 @@ impl Facts {
         id: Id<mir::Instruction>,
         tracked: &[Option<Id<Tracked>>],
         reported: &mut [bool],
-        moves: impl Fn(Id<Slot>) -> Vec<Span>,
+        moves: impl Fn(Id<Slot>) -> Vec<(Id<mir::Instruction>, bool)>,
         errors: &mut Vec<Diagnostic>,
     ) {
         let span = body.instructions.span(id);
@@ -306,8 +327,7 @@ impl Facts {
                 let writes_part = writes && !access.place.is_behind_pointer();
                 let written = writes_part.then(|| part_and_holder(access.place)[0]);
                 Some(if self.moved.has(followed) {
-                    let moves = moves(slot);
-                    moved_use(body, slot, span, &moves, written)
+                    moved_use(body, slot, span, moves(slot), written)
                 } else {
                     let state = if self.maybe.has(followed) {
                         "is not set on every path to here"
@@ -358,21 +378,52 @@ impl Facts {
     }
 }
 
-/// Where `slot` was moved on the paths to the instruction at `position` of
-/// `block` that do not set it again or end it: searched back only for an
-/// error.
-fn move_sites<'a>(
+impl MovePaths {
+    /// In depth-first order a block finishes after its successors, except
+    /// for jumps back to an active loop header.
+    fn new(body: &mir::Body) -> Self {
+        let mut order = vec![0; body.blocks.len()];
+        let mut pending = vec![(Id::from_index(0), false)];
+        let mut next = 1;
+        while let Some((block, leaving)) = pending.pop() {
+            if leaving {
+                order[block.index()] = next;
+                next += 1;
+            } else if order[block.index()] == 0 {
+                order[block.index()] = usize::MAX;
+                pending.push((block, true));
+                let targets = body.blocks[block].terminator.targets();
+                pending.extend(targets.map(|to| (to, false)));
+            }
+        }
+        let reached = body.blocks.ids().filter(|block| order[block.index()] != 0);
+        Self {
+            incoming: predecessors_from(body, reached),
+            postorder: order,
+        }
+    }
+}
+
+/// Find the last moves before the use, stopping at whole writes and storage ends.
+/// Search this pass first so a detour through a loop cannot mislabel a move.
+fn move_sites(
     body: &mir::Body,
     slot: Id<Slot>,
     block: Id<mir::Block>,
     position: usize,
-    previous_blocks: impl Fn(Id<mir::Block>) -> &'a [Id<mir::Block>],
-) -> Vec<Span> {
+    paths: &OnceCell<MovePaths>,
+) -> Vec<(Id<mir::Instruction>, bool)> {
+    let use_site = body.lists.get(body.blocks[block].instructions, position);
+    let used = body.instructions.span(use_site);
     let mut seen = vec![false; body.blocks.len()];
     let mut sites = Vec::new();
-    let mut pending = vec![(block, position)];
-    while let Some((block, end)) = pending.pop() {
+    let mut pending = VecDeque::from([(block, position, false)]);
+    while let Some((block, end, earlier)) = pending.pop_front() {
         let instructions = body.blocks[block].instructions;
+        // The initial prefix leaves the full block available on a loop back.
+        if end == instructions.len() && std::mem::replace(&mut seen[block.index()], true) {
+            continue;
+        }
         // The last move, whole write or end of `slot` before `end`: the move
         // is a site; the others end the path.
         let last = (0..end).rev().find_map(|index| {
@@ -383,7 +434,7 @@ fn move_sites<'a>(
                     return;
                 }
                 match access.kind {
-                    AccessKind::Move => last = Some(Some(body.instructions.span(instruction))),
+                    AccessKind::Move => last = Some(Some((instruction, earlier))),
                     AccessKind::Write | AccessKind::End => last = Some(None),
                     AccessKind::Read | AccessKind::Borrow { .. } | AccessKind::Address => {}
                 }
@@ -394,14 +445,22 @@ fn move_sites<'a>(
             sites.extend(site);
             continue;
         }
-        for &from in previous_blocks(block) {
-            if !std::mem::replace(&mut seen[from.index()], true) {
-                pending.push((from, body.blocks[from].instructions.len()));
+        let paths = paths.get_or_init(|| MovePaths::new(body));
+        // A jump back can also take the final test and exit. The header
+        // spans the loop, so only uses inside it belong to another pass.
+        let scope = body.blocks.span(block);
+        for &from in &paths.incoming[block.index()] {
+            let full = body.blocks[from].instructions.len();
+            if paths.postorder[from.index()] <= paths.postorder[block.index()]
+                && scope.start <= used.start
+                && used.end <= scope.end
+            {
+                pending.push_back((from, full, true));
+            } else {
+                pending.push_front((from, full, earlier));
             }
         }
     }
-    sites.sort_by_key(|span| span.start);
-    sites.dedup();
     sites
 }
 
@@ -446,7 +505,7 @@ fn moved_use(
     body: &mir::Body,
     slot: Id<Slot>,
     span: Span,
-    moves: &[Span],
+    mut moves: Vec<(Id<mir::Instruction>, bool)>,
     written: Option<&str>,
 ) -> Diagnostic {
     let owner = body.declaration;
@@ -460,17 +519,14 @@ fn moved_use(
         span,
         format!("`{name}` is used here"),
     );
-    for &moved in moves {
+    let previous_pass = moves.iter().any(|&(_, earlier)| earlier);
+    moves.sort_by_key(|&(site, _)| body.instructions.span(site).start);
+    moves.dedup_by_key(|(site, _)| body.instructions.span(*site));
+    for (site, _) in moves {
+        let moved = body.instructions.span(site);
         error = error.label(owner, moved, format!("`{name}` is moved here"));
     }
-    // Code runs in the order written except where a loop goes back, so a
-    // move written after the use, or the use itself, reaches it from an
-    // earlier pass; one inside the use, such as the value an assignment
-    // sets, ran just before it.
-    if moves
-        .iter()
-        .any(|&moved| moved.start >= span.end || moved == span)
-    {
+    if previous_pass {
         error = error.note("it was moved in an earlier pass of the loop");
     }
     error
