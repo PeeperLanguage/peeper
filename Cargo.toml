@@ -55,6 +55,7 @@ sha2 = "0.11.1"
 tar = { version = "0.4.46", default-features = false }
 flate2 = "1.1.10"
 toml_edit = "0.25.13"
+hashbrown = { version = "0.17.1", default-features = false }
 rustc-hash = "2.1.1"
 
 [workspace.lints.rust]

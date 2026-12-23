@@ -326,6 +326,19 @@ fn conversions_of_open_types() {
     assert!(!types.could_be_same(raw_parameter, opaque));
 }
 
+#[test]
+fn argument_ids_survive_table_growth() {
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
+    let pair = [TypeId::I32, TypeId::BOOL].map(ConstArgument::Type);
+    let id = types.const_arguments(&pair);
+    for &(_, ty) in builtin::NAMED {
+        types.const_arguments(&[ConstArgument::Type(ty)]);
+    }
+    assert_eq!(types.const_arguments(&[]), ConstArguments::NONE);
+    assert_eq!(types.arguments(id), pair);
+    assert_eq!(types.const_arguments(&pair), id);
+}
+
 /// A `const` argument each copy gives makes the arguments open, so no
 /// copy, which would hold a value it does not know, is made from them; a
 /// known one does not.
@@ -748,14 +761,15 @@ fn an_implementation_added_again_is_the_same() {
         },
         arguments: ConstArguments::NONE,
     };
-    let first = types.add_implementation([method(1), method(2)].into());
+    let methods = [method(1), method(2)];
+    let reversed = [method(2), method(1)];
+    let first = types.add_implementation(methods.into());
     let other = types.add_implementation([method(3)].into());
-    assert_eq!(
-        types.add_implementation([method(1), method(2)].into()),
-        first
-    );
+    let second = types.add_implementation(reversed.into());
+    assert_eq!(types.add_implementation(methods.into()), first);
     assert_ne!(first, other);
-    assert_eq!(types.implementation(first), [method(1), method(2)]);
+    assert_eq!(types.implementation(first), methods);
+    assert_eq!(types.implementation(second), reversed);
 }
 
 /// A struct defined again with another layout, as a table kept from an

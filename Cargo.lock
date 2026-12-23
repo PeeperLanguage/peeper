@@ -585,6 +585,7 @@ dependencies = [
  "arena",
  "bigint",
  "diagnostics",
+ "hashbrown",
  "ids",
  "machine",
  "mir",

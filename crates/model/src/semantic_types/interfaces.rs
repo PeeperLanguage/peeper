@@ -47,17 +47,11 @@ impl Types {
     /// (`fn Box<T>::name`). One kept from compile to compile is not added
     /// again.
     pub fn add_implementation(&mut self, methods: Box<[DeclarationCopy]>) -> ImplementationId {
-        if let Some(&id) = self.implementation_ids.get(&methods) {
-            return id;
-        }
-        let id = ImplementationId::from_index(self.implementations.len());
-        self.implementations.push(methods.clone());
-        self.implementation_ids.insert(methods, id);
-        id
+        ImplementationId::from_index(self.implementations.intern(methods))
     }
 
     /// The functions of the implementation `id`, in its interface's order.
     pub fn implementation(&self, id: ImplementationId) -> &[DeclarationCopy] {
-        &self.implementations[id.index()]
+        &self.implementations.by_id[id.index()]
     }
 }

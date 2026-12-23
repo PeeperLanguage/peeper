@@ -4,10 +4,13 @@
 use std::fmt;
 use std::fmt::Display;
 use std::fmt::Write as _;
+use std::hash::BuildHasher;
 use std::hash::Hash;
 use std::mem;
 use std::ops::Index;
 
+use hashbrown::HashTable;
+use rustc_hash::FxBuildHasher;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 
@@ -403,6 +406,39 @@ struct Entry {
     representation: Option<layout::Representation>,
 }
 
+/// IDs stay valid while the compiler reuses this table. Only the vector
+/// owns the lists. The hash table stores IDs and compares lists in place.
+#[derive(Clone)]
+struct InternedLists<T> {
+    by_id: Vec<Box<[T]>>,
+    by_value: HashTable<u32>,
+}
+
+impl<T> Default for InternedLists<T> {
+    fn default() -> Self {
+        Self {
+            by_id: Vec::new(),
+            by_value: HashTable::new(),
+        }
+    }
+}
+
+impl<T: Eq + Hash> InternedLists<T> {
+    fn intern(&mut self, list: impl AsRef<[T]> + Into<Box<[T]>>) -> usize {
+        let hash = FxBuildHasher.hash_one(list.as_ref());
+        let matches = |&id: &u32| self.by_id[id as usize].as_ref() == list.as_ref();
+        if let Some(&id) = self.by_value.find(hash, matches) {
+            return id as usize;
+        }
+        let id = u32::try_from(self.by_id.len()).expect("fewer than 2^32 lists");
+        self.by_id.push(list.into());
+        self.by_value.insert_unique(hash, id, |&id| {
+            FxBuildHasher.hash_one(&self.by_id[id as usize])
+        });
+        id as usize
+    }
+}
+
 /// The types of a compile, for its target: one table, which a compile of
 /// the same target keeps while it reuses results made with it.
 #[derive(Clone)]
@@ -423,12 +459,10 @@ pub struct Types {
     /// Each implementation's functions, in its interface's order, by
     /// `ImplementationId`; the checker adds one at the first conversion of
     /// a reference to its struct to a reference to its interface.
-    implementations: Vec<Box<[DeclarationCopy]>>,
-    implementation_ids: FxHashMap<Box<[DeclarationCopy]>, ImplementationId>,
+    implementations: InternedLists<DeclarationCopy>,
     /// Each list of `const` arguments, by `ConstArguments`, the empty one
     /// first.
-    argument_lists: Vec<Box<[ConstArgument]>>,
-    argument_ids: FxHashMap<Box<[ConstArgument]>, ConstArguments>,
+    argument_lists: InternedLists<ConstArgument>,
 }
 
 impl Types {
@@ -442,10 +476,8 @@ impl Types {
             ids: FxHashMap::default(),
             undefined_layouts: FxHashMap::default(),
             declared_parts: FxHashMap::default(),
-            implementations: Vec::new(),
-            implementation_ids: FxHashMap::default(),
-            argument_lists: Vec::new(),
-            argument_ids: FxHashMap::default(),
+            implementations: InternedLists::default(),
+            argument_lists: InternedLists::default(),
         };
         types.const_arguments(&[]);
         for ty in builtin::FIXED {
@@ -461,18 +493,12 @@ impl Types {
     /// The id of the list of `const` arguments `list`, made the first time
     /// it is seen.
     pub fn const_arguments(&mut self, list: &[ConstArgument]) -> ConstArguments {
-        if let Some(&id) = self.argument_ids.get(list) {
-            return id;
-        }
-        let id = ConstArguments::from_index(self.argument_lists.len());
-        self.argument_lists.push(list.into());
-        self.argument_ids.insert(list.into(), id);
-        id
+        ConstArguments::from_index(self.argument_lists.intern(list))
     }
 
     /// What the list `arguments` holds.
     pub fn arguments(&self, arguments: ConstArguments) -> &[ConstArgument] {
-        &self.argument_lists[arguments.index()]
+        &self.argument_lists.by_id[arguments.index()]
     }
 
     /// The argument for a bare type parameter of this declaration.
