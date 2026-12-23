@@ -25,6 +25,7 @@ use tree::ast::Ident;
 
 use crate::Checker;
 use crate::destructure;
+use crate::destructure::ShapeParts;
 
 /// The type a struct type written at `span` names: none yet, as only a
 /// declared struct is checked.
@@ -160,7 +161,7 @@ pub(crate) fn struct_parts(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
     pattern: Id<ast::Pattern>,
-) -> destructure::ShapeParts {
+) -> ShapeParts {
     let tree = &builder.checker.module().ast;
     let span = tree.patterns.span(pattern);
     let ast::Pattern::Struct(items) = tree.patterns[pattern] else {
@@ -168,17 +169,13 @@ pub(crate) fn struct_parts(
     };
     let ty = builder.body.exprs[value].ty;
     let Some(definition) = struct_definition(builder, ty, span) else {
-        return destructure::ShapeParts {
-            placed: Vec::new(),
-            unplaced: vec![pattern],
-            complete: false,
-        };
+        return ShapeParts::unplaced(pattern);
     };
     // Where each field is named, by its index.
     let count = model::program::field_names(builder.checker.modules, definition).count();
     let mut named: Vec<Option<Span>> = vec![None; count];
     let mut rest = false;
-    let mut shape = destructure::ShapeParts {
+    let mut shape = ShapeParts {
         placed: Vec::with_capacity(items.len()),
         unplaced: Vec::new(),
         complete: true,
@@ -209,7 +206,8 @@ pub(crate) fn struct_parts(
             continue;
         }
         named[index] = Some(field.span);
-        let part = destructure::read_part(builder, value, index as u64, field_type, field.span);
+        let part =
+            destructure::read_part(builder.body, value, index as u64, field_type, field.span);
         shape.placed.push((part, inner.unwrap_or(item)));
     }
     if !rest && let Some(message) = missing_fields(builder, definition, ty, &named) {

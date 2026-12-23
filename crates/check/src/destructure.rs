@@ -6,9 +6,11 @@
 //! own tests (`pattern.rs`). Each concept answers for its own shape:
 //! tuples, arrays and structs.
 
+use std::mem;
 use std::num;
 
 use arena::Id;
+use arena::List;
 use diagnostics::Diagnostic;
 use model::editor_facts;
 use model::semantic_types;
@@ -16,6 +18,7 @@ use model::thir;
 use source::Span;
 use tree::ast;
 
+use crate::Checker;
 use crate::base::builder;
 use crate::concepts::arrays;
 use crate::concepts::structs;
@@ -97,6 +100,16 @@ pub(crate) struct ShapeParts {
     pub(crate) complete: bool,
 }
 
+impl ShapeParts {
+    pub(crate) fn unplaced(pattern: Id<ast::Pattern>) -> Self {
+        Self {
+            placed: Vec::new(),
+            unplaced: vec![pattern],
+            complete: false,
+        }
+    }
+}
+
 /// Records that the pattern written at `pattern` matches `value`
 /// (`FactKind::Matched`).
 pub(crate) fn record_matched(
@@ -115,20 +128,34 @@ pub(crate) fn shape_parts(
     value: Id<thir::Expr>,
     shape: Id<ast::Pattern>,
 ) -> ShapeParts {
-    let span = builder.checker.module().ast.patterns.span(shape);
+    let tree = &builder.checker.module().ast;
+    let span = tree.patterns.span(shape);
     record_matched(builder, span, value);
-    match builder.checker.module().ast.patterns[shape] {
-        ast::Pattern::Struct(_) => structs::struct_parts(builder, value, shape),
-        ast::Pattern::Array(_) => arrays::array_parts(builder, value, shape),
-        ast::Pattern::Tuple(_) => tuples::tuple_parts(builder, value, shape),
-        _ => unreachable!("a shape is a struct, array or tuple pattern"),
+    let ty = builder.body.exprs[value].ty;
+    // An invalid type was reported. Each copy decides an open one.
+    if ty == semantic_types::TypeId::INVALID
+        || builder.checker.tables.types[ty].is_decided_per_copy()
+    {
+        return ShapeParts::unplaced(shape);
     }
+    let parts = match tree.patterns[shape] {
+        ast::Pattern::Struct(_) => return structs::struct_parts(builder, value, shape),
+        ast::Pattern::Array(items) => arrays::array_parts(builder, value, items),
+        ast::Pattern::Tuple(items) => tuples::tuple_parts(builder, value, items),
+        _ => unreachable!("a shape is a struct, array or tuple pattern"),
+    };
+    parts.unwrap_or_else(|error| {
+        builder
+            .checker
+            .report(error.label(builder.checker.current_declaration(), span, ""));
+        ShapeParts::unplaced(shape)
+    })
 }
 
 /// The part at `place`, of the type `ty`, of `value`, a place, for the
 /// pattern written at `span`: read where it is, not moved out of it.
 pub(crate) fn read_part(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    body: &mut thir::Body,
     value: Id<thir::Expr>,
     place: u64,
     ty: semantic_types::TypeId,
@@ -138,34 +165,35 @@ pub(crate) fn read_part(
         ty,
         kind: thir::ExprKind::Part { value, place },
     };
-    builder.body.add(part, span)
+    body.add(part, span)
 }
 
-/// Each of `items`, the items of an array or tuple pattern written at
-/// `span`, but its `...`, with the place of the part it names: the items
-/// before the `...` from the first part on, the ones after it up to the
-/// last. Without a `...` they name each of the `count` parts (`what`:
-/// "element") of a value of the type `ty`; with one, at most as many.
-/// `None` after reporting that they do not. A count each copy decides
-/// (`None`) is checked in each copy; the own check, never lowered, places
-/// the items after a `...` as they are written.
+/// Check the count before reading any parts. A `...` places the suffix
+/// at the end. For an open array, only each copy knows the length, so
+/// the initial check uses the written positions.
 pub(crate) fn placed_parts(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    items: &[Id<ast::Pattern>],
-    ty: semantic_types::TypeId,
+    checker: &Checker<'_, '_>,
+    body: &mut thir::Body,
+    value: Id<thir::Expr>,
+    items: List<ast::Pattern>,
     count: Option<u64>,
-    what: &str,
-    span: Span,
-) -> Option<Vec<(u64, Id<ast::Pattern>)>> {
-    let tree = &builder.checker.module().ast;
+    part_name: &str,
+    type_at: impl Fn(u64) -> semantic_types::TypeId,
+) -> Result<ShapeParts, Diagnostic> {
+    let tree = &checker.module().ast;
     let is_rest = |item: Id<ast::Pattern>| matches!(tree.patterns[item], ast::Pattern::Rest);
-    let rest = items.iter().any(|&item| is_rest(item));
-    let named = items.iter().filter(|&&item| !is_rest(item)).count() as u64;
-    let left_out = match count {
-        Some(count) if named > count || !rest && named < count => {
+    let rest_count = tree
+        .children
+        .lists
+        .items(items)
+        .filter(|&item| is_rest(item))
+        .count();
+    let named = (items.len() - rest_count) as u64;
+    let mut left_out = match count {
+        Some(count) if named > count || rest_count == 0 && named < count => {
             let message = format!(
-                "`{}` has {count} {what}{}, and this pattern names {named}",
-                builder.checker.type_text(ty),
+                "`{}` has {count} {part_name}{}, and this pattern names {named}",
+                checker.type_text(body.exprs[value].ty),
                 if count == 1 { "" } else { "s" },
             );
             let help = if named > count {
@@ -173,29 +201,28 @@ pub(crate) fn placed_parts(
             } else {
                 "name each, or add `...` for the rest"
             };
-            builder.checker.report(
-                Diagnostic::new(diagnostics::TYPE_MISMATCH, message)
-                    .label(builder.checker.current_declaration(), span, "")
-                    .help(help, Vec::new()),
-            );
-            return None;
+            return Err(Diagnostic::new(diagnostics::TYPE_MISMATCH, message).help(help, Vec::new()));
         }
         Some(count) => count - named,
         None => 0,
     };
-    let mut placed = Vec::with_capacity(items.len());
+    let mut placed = Vec::with_capacity(named as usize);
     let mut place = 0;
-    let mut past_rest = false;
-    for &item in items {
-        if !is_rest(item) {
-            placed.push((place, item));
-            place += 1;
-        } else if !past_rest {
-            past_rest = true;
-            place += left_out;
+    for item in tree.children.lists.items(items) {
+        if is_rest(item) {
+            // The parser reports extra `...` but keeps them for recovery.
+            place += mem::take(&mut left_out);
+            continue;
         }
+        let part = read_part(body, value, place, type_at(place), tree.patterns.span(item));
+        placed.push((part, item));
+        place += 1;
     }
-    Some(placed)
+    Ok(ShapeParts {
+        placed,
+        unplaced: Vec::new(),
+        complete: true,
+    })
 }
 
 /// The statement that declares `name` in the current block and sets it to

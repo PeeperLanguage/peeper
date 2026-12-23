@@ -123,61 +123,30 @@ pub(crate) fn check_tuple_part(
     }
 }
 
-/// `(a, b, ...)`, the tuple pattern `pattern`, taking apart `value`, a
-/// place of a tuple: each part it names, read from `value`, with the
-/// pattern written for it (`destructure::placed_parts`).
+/// Tuple parts after a `...` get their types from their final positions.
 pub(crate) fn tuple_parts(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
-    pattern: Id<ast::Pattern>,
-) -> destructure::ShapeParts {
-    let tree = &builder.checker.module().ast;
-    let span = tree.patterns.span(pattern);
-    let ast::Pattern::Tuple(items) = tree.patterns[pattern] else {
-        unreachable!("only a tuple pattern is taken apart here")
-    };
+    items: List<ast::Pattern>,
+) -> Result<destructure::ShapeParts, diagnostics::Diagnostic> {
     let ty = builder.body.exprs[value].ty;
-    let types = &builder.checker.tables.types;
-    let semantic_types::Type::Tuple { parts } = &types[ty] else {
-        // An invalid one was reported, and each copy decides an open one.
-        if ty != semantic_types::TypeId::INVALID && !types[ty].is_decided_per_copy() {
-            let message = format!(
-                "`( )` takes apart a tuple, found `{}`",
-                builder.checker.type_text(ty)
-            );
-            builder
-                .checker
-                .error(diagnostics::TYPE_MISMATCH, message, span);
-        }
-        return destructure::ShapeParts {
-            placed: Vec::new(),
-            unplaced: vec![pattern],
-            complete: false,
-        };
+    let semantic_types::Type::Tuple { parts } = &builder.checker.tables.types[ty] else {
+        let message = format!(
+            "`( )` takes apart a tuple, found `{}`",
+            builder.checker.type_text(ty)
+        );
+        return Err(diagnostics::Diagnostic::new(
+            diagnostics::TYPE_MISMATCH,
+            message,
+        ));
     };
-    let parts = parts.clone();
-    let items: Vec<Id<ast::Pattern>> = tree.children.lists.items(items).collect();
-    let count = Some(parts.len() as u64);
-    let Some(placed) = destructure::placed_parts(builder, &items, ty, count, "part", span) else {
-        return destructure::ShapeParts {
-            placed: Vec::new(),
-            unplaced: vec![pattern],
-            complete: false,
-        };
-    };
-    let placed = (placed.into_iter())
-        .map(|(place, item)| {
-            let item_span = tree.patterns.span(item);
-            let ty = parts[place as usize];
-            (
-                destructure::read_part(builder, value, place, ty, item_span),
-                item,
-            )
-        })
-        .collect();
-    destructure::ShapeParts {
-        placed,
-        unplaced: Vec::new(),
-        complete: true,
-    }
+    destructure::placed_parts(
+        builder.checker,
+        builder.body,
+        value,
+        items,
+        Some(parts.len() as u64),
+        "part",
+        |place| parts[place as usize],
+    )
 }

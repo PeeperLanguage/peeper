@@ -183,62 +183,35 @@ pub(crate) fn check_element(
     thir::Expr { ty: element, kind }
 }
 
-/// `[a, b, ...]`, the array pattern `pattern`, taking apart `value`, a
-/// place of an array: each element it names, read from `value`, with the
-/// pattern written for it (`destructure::placed_parts`).
+/// Every position in an array has the same element type, even before
+/// a generic spread gives the array its length.
 pub(crate) fn array_parts(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
-    pattern: Id<ast::Pattern>,
-) -> destructure::ShapeParts {
-    let tree = &builder.checker.module().ast;
-    let span = tree.patterns.span(pattern);
-    let ast::Pattern::Array(items) = tree.patterns[pattern] else {
-        unreachable!("only an array pattern is taken apart here")
-    };
+    items: List<ast::Pattern>,
+) -> Result<destructure::ShapeParts, diagnostics::Diagnostic> {
     let ty = builder.body.exprs[value].ty;
-    let types = &builder.checker.tables.types;
-    let semantic_types::Type::Array { element, .. } = types[ty] else {
-        // An invalid one was reported, and each copy decides an open one.
-        if ty != semantic_types::TypeId::INVALID && !types[ty].is_decided_per_copy() {
-            let message = format!(
-                "`[ ]` takes apart an array, found `{}`",
-                builder.checker.type_text(ty)
-            );
-            builder
-                .checker
-                .error(diagnostics::TYPE_MISMATCH, message, span);
-        }
-        return destructure::ShapeParts {
-            placed: Vec::new(),
-            unplaced: vec![pattern],
-            complete: false,
-        };
+    let array = &builder.checker.tables.types[ty];
+    let semantic_types::Type::Array { element, .. } = *array else {
+        let message = format!(
+            "`[ ]` takes apart an array, found `{}`",
+            builder.checker.type_text(ty)
+        );
+        return Err(diagnostics::Diagnostic::new(
+            diagnostics::TYPE_MISMATCH,
+            message,
+        ));
     };
-    let items: Vec<Id<ast::Pattern>> = tree.children.lists.items(items).collect();
-    let length = types[ty].elements().and_then(|(_, length)| length);
-    let Some(placed) = destructure::placed_parts(builder, &items, ty, length, "element", span)
-    else {
-        return destructure::ShapeParts {
-            placed: Vec::new(),
-            unplaced: vec![pattern],
-            complete: false,
-        };
-    };
-    let placed = (placed.into_iter())
-        .map(|(place, item)| {
-            let item_span = tree.patterns.span(item);
-            (
-                destructure::read_part(builder, value, place, element, item_span),
-                item,
-            )
-        })
-        .collect();
-    destructure::ShapeParts {
-        placed,
-        unplaced: Vec::new(),
-        complete: true,
-    }
+    let length = array.elements().and_then(|(_, length)| length);
+    destructure::placed_parts(
+        builder.checker,
+        builder.body,
+        value,
+        items,
+        length,
+        "element",
+        |_| element,
+    )
 }
 
 #[cfg(test)]

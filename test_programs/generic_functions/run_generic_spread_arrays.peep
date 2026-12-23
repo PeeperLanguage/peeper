@@ -46,10 +46,17 @@ fn Exactly<T>(x: T) -> i32 {
     return three[2];
 }
 
+// The last element's position depends on the length of each spread.
+fn Ends<T>(rest: T) -> i32 {
+    let [first, ..., last] = [1, rest...];
+    return first + last;
+}
+
 fn main() {
     println(Spread([2, 3]));
     let four = 4;
     let five = 5;
     println(References([&four, &five], &four));
     println(Exactly([2, 3]));
+    println(Ends([2]), Ends([3, 4]));
 }
