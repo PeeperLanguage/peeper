@@ -1,6 +1,7 @@
 //! Loading one module: reading and parsing its file on a worker thread, and
 //! resolving its imports to the modules they name.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::Path;
@@ -121,30 +122,32 @@ pub(crate) fn load_module(
     verify_disk: bool,
 ) -> Loaded {
     let path = path_text(&job.file);
-    let kept = job.kept();
     let same_on_disk = job.same_on_disk(verify_disk);
-    let text = match open_files.get(&job.file) {
-        // Copied: every worker shares the map, and a source file owns its text.
-        Some(text) => Some(Ok(text.as_ref().as_bytes().to_vec())),
-        None if same_on_disk.is_some() => None,
-        None => Some(std::fs::read(&job.file)),
-    };
-    let text = text.map(|text| match text {
-        Ok(bytes) if bytes.len() > source::MAX_FILE_BYTES => {
+    let check_size = |len| {
+        if len > source::MAX_FILE_BYTES {
             Err(std::io::Error::other("a source file holds at most 4 GiB"))
+        } else {
+            Ok(())
         }
-        text => text,
+    };
+    let text = same_on_disk.is_none().then(|| -> std::io::Result<_> {
+        if let Some(text) = open_files.get(&job.file).map(AsRef::as_ref) {
+            check_size(text.len())?;
+            return Ok(Ok(Cow::Borrowed(text)));
+        }
+        let bytes = std::fs::read(&job.file)?;
+        check_size(bytes.len())?;
+        Ok(String::from_utf8(bytes).map(Cow::Owned))
     });
     let keep = |module: &Module| {
         let (ast, declarations) = (module.ast.clone(), module.declarations.clone());
         (ast, declarations, module.names.clone(), Vec::new())
     };
     // A tree that is not parsed has no declarations.
-    let (ast, declarations, names, diagnostics) = match text.map(|text| text.map(String::from_utf8))
-    {
+    let (ast, declarations, names, diagnostics) = match text {
         None => keep(same_on_disk.expect("a file is not read only when it is as it was")),
         Some(Ok(Ok(text)))
-            if let Some(module) = kept
+            if let Some(module) = job.kept()
                 && module.ast.file.text == text =>
         {
             keep(module)
