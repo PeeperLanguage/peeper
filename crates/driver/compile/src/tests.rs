@@ -2743,7 +2743,7 @@ fn an_edited_callee_changes_the_runtime_value_of_an_aggregate_constant() {
                 if model::program::declared_path(&program.modules, checked.function.definition)
                     == "main"
                 {
-                    mir = checked.mir.map(|body| (checked.function.definition, body));
+                    mir = checked.mir;
                 }
             }),
         );
@@ -2752,8 +2752,8 @@ fn an_edited_callee_changes_the_runtime_value_of_an_aggregate_constant() {
             "{:?}",
             messages(&program, &results)
         );
-        let (definition, mir) = mir.expect("the changed constant invalidates main's MIR");
-        let outcome = eval::interpreter::program::run(definition, &mir, x86_64(), &|_| None);
+        let mir = mir.expect("the changed constant invalidates main's MIR");
+        let outcome = eval::interpreter::program::run(&mir, x86_64(), &|_| None);
         (
             results,
             outcome.ending.expect("main returns its projected value"),

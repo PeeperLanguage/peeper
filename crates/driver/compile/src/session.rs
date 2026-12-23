@@ -371,15 +371,7 @@ impl check::ConstEvaluator for Session<'_> {
             target.pointer_bytes(),
             &mut found,
             |check| {
-                interpreter::run_function(
-                    definition,
-                    &mir,
-                    &result,
-                    runtime_variables,
-                    target,
-                    &mir_of,
-                    check,
-                )
+                interpreter::run_function(&mir, &result, runtime_variables, target, &mir_of, check)
             },
         );
         let mut checker = Checker::new(modules, tables, self);

@@ -157,8 +157,7 @@ pub fn interpret(
         arguments: ConstArguments::NONE,
     };
     let mir_of = |function: DeclarationCopy| bodies.get(&function).map(|body| &**body);
-    let main_body = &*bodies[&main_function];
-    let outcome = eval::interpreter::program::run(main, main_body, target, &mir_of);
+    let outcome = eval::interpreter::program::run(&bodies[&main_function], target, &mir_of);
     let mut output = outcome.output;
     let exit_code = match outcome.ending {
         Ok(code) => code as u8,

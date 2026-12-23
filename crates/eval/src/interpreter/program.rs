@@ -7,7 +7,6 @@
 
 use arena::Id;
 use ids::DeclarationCopy;
-use ids::DefId;
 use machine::Machine;
 use mir::Body;
 use mir::Instruction;
@@ -66,13 +65,11 @@ pub struct Outcome {
     pub ending: Result<i32, Failure>,
 }
 
-/// Runs the program that starts at `main`, whose MIR is `body`, for
-/// `target`. A function it calls has the MIR
-/// `mir_of` gives (`MirOf`), or is a C function outside the program, named
-/// by its call's C signature.
-pub fn run<'b>(main: DefId, body: &'b Body, target: &Machine, mir_of: MirOf<'_, 'b>) -> Outcome {
+/// Runs the program from its entry `body` for `target`. Each call uses the
+/// MIR from `mir_of` or the external function named by its C signature.
+pub fn run<'b>(body: &'b Body, target: &Machine, mir_of: MirOf<'_, 'b>) -> Outcome {
     let mut run = Interpreter::new(target, mir_of, Memory::for_program());
-    let ending = match run.run_frames(main, body, None) {
+    let ending = match run.run_frames(body, None) {
         Ok((Some(code), _)) => Ok(code as u32 as i32),
         Ok(_) => Ok(0),
         Err(Halt::Exited(code)) => Ok(code),
@@ -229,11 +226,7 @@ impl<'f> Interpreter<'_, 'f> {
     ) -> Result<(), Halt> {
         let c = &self.frame().body.signatures[signature as usize].c;
         let Some(symbol) = c.as_ref().map(|c| c.symbol.clone()) else {
-            return Err(Halt::Failed(Failure::NoMir {
-                callee,
-                function: self.frame().function,
-                span: self.span_of(id),
-            }));
+            return Err(self.missing_body(callee, id));
         };
         let size = |run: &Self, index| run.size_argument(signature, arguments, index);
         // A size past every block's: one that is negative, or too large.
