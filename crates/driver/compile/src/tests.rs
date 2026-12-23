@@ -1606,6 +1606,24 @@ fn a_struct_field_edit_checks_its_importers() {
     assert_eq!(checked, ["app:main"], "a field's name");
 }
 
+/// The old function had no dependency on the struct. Its new field access
+/// can be checked before the edit to the struct has been processed.
+#[test]
+fn a_new_field_read_uses_the_current_declaration() {
+    let before = [(
+        "app:main",
+        "fn Enabled() {} struct User { active: bool } fn main() {}",
+    )];
+    let text = include_str!("../../../../test_programs/structs/negative_forward_field.peep");
+    let edited = [("app:main", text)];
+    let fixed = text.replace("active: i32", "active: bool");
+    let found = messages_kept_as_fresh(&[&before, &edited, &edited, &[("app:main", &fixed)]]);
+    assert!(found[0].is_empty());
+    assert_eq!(found[1], ["mismatched types: expected `bool`, found `i32`"]);
+    assert_eq!(found[2], found[1]);
+    assert!(found[3].is_empty());
+}
+
 /// A field's or a payload's type edited to one of the same size and
 /// alignment keeps its type's layout, but a reader of it is checked again.
 #[test]
@@ -4986,6 +5004,17 @@ fn a_type_argument_can_point_back_to_its_owner() {
         ["owned interfaces as type arguments are not supported"]
     );
     assert!(errors[2].is_empty());
+}
+
+#[test]
+fn a_distinct_type_reads_its_underlying_declaration() {
+    let text = "type Base u8; type Id Base; fn main() { let id = 200 as Id; }";
+    let signed = text.replace("u8", "i8");
+    let unsigned = [("app:main", text)];
+    let found = messages_kept_as_fresh(&[&unsigned, &[("app:main", &signed)], &unsigned]);
+    assert!(found[0].is_empty());
+    assert_eq!(found[1], ["literal `200` does not fit `i8`"]);
+    assert!(found[2].is_empty());
 }
 
 #[test]

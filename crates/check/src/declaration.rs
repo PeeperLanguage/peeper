@@ -270,16 +270,18 @@ impl Checker<'_, '_> {
             definition,
             arguments: ty.arguments(),
         };
-        let named = matches!(ty, Type::Named { .. });
-        if named && self.tables.types.is_open(resolved) {
+        if copy.arguments == ConstArguments::NONE
+            && let Some(current) = self.tables.module_checks[definition.module.index()]
+                .declaration_type(definition.index)
+        {
+            self.read_copy_type(copy, current);
+            return current;
+        }
+        if matches!(ty, Type::Named { .. }) && self.tables.types.is_open(resolved) {
             return self.open_type(resolved, copy, span);
         }
-        if named || copy.arguments != ConstArguments::NONE {
-            let own = self.declared_type(definition, span);
-            return self.copy_type(copy, own, span, copy.arguments);
-        }
-        self.read_declaration(copy);
-        resolved
+        let own = self.declared_type(definition, span);
+        self.copy_type(copy, own, span, copy.arguments)
     }
 
     /// The declaration determines the kind even before layout, or when

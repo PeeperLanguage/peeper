@@ -1,0 +1,7 @@
+fn Enabled(user: User) -> bool {
+    return user.active; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+}
+
+struct User { id: i32, active: i32 }
+
+fn main() {}

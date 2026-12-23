@@ -1,0 +1,8 @@
+[T0001]: mismatched types: expected `bool`, found `i32`
+  --> src/main.peep:2:12
+  |
+1 | fn Enabled(user: User) -> bool {
+2 |     return user.active; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+  |            ^^^^^^^^^^^
+
+Compilation failed with 1 error(s)
