@@ -288,10 +288,12 @@ pub fn run(
         && (previous.modules.iter().zip(modules)).all(|(cached, module)| {
             (cached.as_ref()).is_none_or(|cached| cached.checks.file.path == module.ast.file.path)
         });
-    let resolution_changed = (previous.modules.iter().enumerate()).any(|(index, cached)| {
-        let module = ModuleId::from_index(index);
-        (cached.as_ref()).is_some_and(|cached| cached.checks.resolution_changed(modules, module))
-    });
+    let resolution_changed = ids_kept
+        && (previous.modules.iter().enumerate()).any(|(index, cached)| {
+            let module = ModuleId::from_index(index);
+            (cached.as_ref())
+                .is_some_and(|cached| cached.checks.resolution_changed(modules, module))
+        });
     let (types, mut kept) = match previous.types {
         Some(types) if ids_kept && !resolution_changed && types.target == target => {
             (types, previous.modules)

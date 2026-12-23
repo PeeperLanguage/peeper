@@ -3203,6 +3203,21 @@ fn a_program_loaded_afresh_with_other_ids_reuses_nothing() {
     );
 }
 
+#[test]
+fn a_fresh_load_with_fewer_modules_reuses_nothing() {
+    let main = ("app:main", "fn main() {}");
+    let broken = ("app:main", "fn main() { let bad: bool = 1; }");
+    for remaining in [main, broken] {
+        let (previous, _) = recompile(&[main, ("app:z", "fn Z() {}")], Results::reusable());
+        let program = load(&[remaining]);
+        let (results, checked) = checked_modules(&program, previous);
+        assert_eq!(checked, ["app:main"]);
+        assert_eq!(results.reused().count(), 0);
+        let (fresh, _) = checked_modules(&program, Results::reusable());
+        assert_eq!(described(&program, &results), described(&program, &fresh));
+    }
+}
+
 /// A module the load no longer reaches keeps its id but is not checked, so
 /// nothing reports from it; imported again, it has that id.
 #[test]
