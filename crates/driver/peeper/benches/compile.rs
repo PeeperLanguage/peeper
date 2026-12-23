@@ -83,8 +83,8 @@ fn main() {
         let (ll, results) = peeper::write_program(&program, target, mode, true, |_, _, _, _| {});
         let text: usize = ll.iter().map(|module| module.text().len()).sum();
         compile.push(start.elapsed());
-        let reported = compile::reported(&program, &results);
-        assert!(reported.is_empty(), "the program has no errors");
+        let report = compile::reported(&program, &results);
+        assert!(report.diagnostics.is_empty(), "the program has no errors");
         std::hint::black_box(text);
         if link {
             let start = Instant::now();

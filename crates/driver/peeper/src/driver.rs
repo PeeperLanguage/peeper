@@ -7,13 +7,13 @@ use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 
+use compile::Report;
 use diagnostics::Diagnostic;
 use diagnostics::fix;
 use diagnostics::printer;
 use eval::interpreter::program::Stream;
 use llvm::BuildMode;
 use machine::Machine;
-use source::SourceMap;
 
 use crate::dump::Dump;
 use crate::dump::Dumps;
@@ -69,7 +69,7 @@ impl<W: Write> Command<W> {
         ) {
             Ok(Ok(project)) => project,
             Ok(Err(problem)) => {
-                self.print(&[problem], &SourceMap::new(Vec::new())); // about no place in a file
+                self.print(&Report::project_error(problem));
                 return 1;
             }
             Err(error) => {
@@ -114,9 +114,9 @@ impl<W: Write> Command<W> {
         apply_fixes: bool,
         mode: BuildMode,
     ) -> u8 {
-        let (diagnostics, ll, dumped) = compile(program, dumps, mode, self.target, false);
+        let (report, ll, dumped) = compile(program, dumps, mode, self.target, false);
         // Dumps are written only for a program without errors.
-        if !diagnostics.iter().any(Diagnostic::is_error)
+        if !report.diagnostics.iter().any(Diagnostic::is_error)
             && let Err(error) =
                 dumped.write(&project.root.join("build/debug/dumps"), &ll, &mut self.out)
         {
@@ -124,10 +124,9 @@ impl<W: Write> Command<W> {
             return 1;
         }
         if apply_fixes {
-            let map = program.source_map();
-            let fixes = fix::chosen(&diagnostics, &project.root, &map);
+            let fixes = fix::chosen(&report.diagnostics, &project.root, &report.sources);
             if !fixes.is_empty() {
-                if let Err(error) = fix::write(&fixes, &map, &mut self.out) {
+                if let Err(error) = fix::write(&fixes, &report.sources, &mut self.out) {
                     _ = writeln!(self.out, "peeper: cannot write a fix: {error}");
                     return 1;
                 }
@@ -139,7 +138,7 @@ impl<W: Write> Command<W> {
                 return self.execute(&again);
             }
         }
-        u8::from(!self.print(&diagnostics, &program.source_map()))
+        u8::from(!self.print(&report))
     }
 
     /// `build`: links the program, built in `mode`, into `output`, by default
@@ -151,8 +150,8 @@ impl<W: Write> Command<W> {
         output: Option<&Path>,
         mode: BuildMode,
     ) -> u8 {
-        let (diagnostics, ll, _) = compile(program, &[], mode, self.target, true);
-        if !self.print(&diagnostics, &program.source_map()) {
+        let (report, ll, _) = compile(program, &[], mode, self.target, true);
+        if !self.print(&report) {
             return 1;
         }
         let output = output.map_or_else(
@@ -180,8 +179,8 @@ impl<W: Write> Command<W> {
         arguments: &[String],
         mode: BuildMode,
     ) -> u8 {
-        let (diagnostics, ll, _) = compile(program, &[], mode, self.target, true);
-        if !self.print(&diagnostics, &program.source_map()) {
+        let (report, ll, _) = compile(program, &[], mode, self.target, true);
+        if !self.print(&report) {
             return 1;
         }
         let output = std::env::temp_dir().join(format!(
@@ -208,8 +207,7 @@ impl<W: Write> Command<W> {
     /// it wrote; gives the program's exit code.
     fn execute_interpret(&mut self, program: &model::program::Program) -> u8 {
         let (results, ran) = compile::interpret(program, self.target);
-        let diagnostics = compile::reported(program, &results);
-        if !self.print(&diagnostics, &program.source_map()) {
+        if !self.print(&compile::reported(program, &results)) {
             return 1;
         }
         let ran = ran.expect("a program with no errors starts");
@@ -226,20 +224,24 @@ impl<W: Write> Command<W> {
         ran.exit_code
     }
 
-    /// Prints `diagnostics`, each in the file `map` finds; on a terminal, the source they show is colored
-    /// by its tokens. Gives whether the command can go on: they were printed
-    /// and none is an error.
-    fn print(&mut self, diagnostics: &[Diagnostic], map: &SourceMap) -> bool {
+    /// Prints the report with token colors on a terminal. The command can
+    /// continue if printing succeeded and there were no errors.
+    fn print(&mut self, report: &Report) -> bool {
         let highlight: Option<printer::HighlightsOf> = if self.colored {
             Some(&lexer::highlights)
         } else {
             None
         };
-        if let Err(error) = printer::print(&mut self.out, diagnostics, map, highlight) {
+        if let Err(error) = printer::print(
+            &mut self.out,
+            &report.diagnostics,
+            &report.sources,
+            highlight,
+        ) {
             eprintln!("peeper: cannot write diagnostics: {error}");
             return false;
         }
-        !diagnostics.iter().any(Diagnostic::is_error)
+        !report.diagnostics.iter().any(Diagnostic::is_error)
     }
 
     /// Links the modules' LLVM text `ll`, built in `mode`, with the runtime
@@ -257,17 +259,16 @@ impl<W: Write> Command<W> {
 }
 
 /// Checks and lowers `program` for `target`, gathering the `dumps` of its
-/// functions. With `links`, it also needs the entry file's `main`. Gives
-/// every diagnostic, loading's first; each module's LLVM text for a build in
-/// `mode`, when linking or a dump needs it; and the dumps, to write when
-/// there is no error.
+/// functions. With `links`, it also needs the entry file's `main`. Returns
+/// the report, each module's LLVM text when linking or a dump needs it,
+/// and the dumps to write on success.
 fn compile<'p>(
     program: &'p model::program::Program,
     dumps: &'p [Dump],
     mode: BuildMode,
     target: &'static Machine,
     links: bool,
-) -> (Vec<Diagnostic>, Vec<llvm::Module<'p>>, Dumps<'p>) {
+) -> (Report, Vec<llvm::Module<'p>>, Dumps<'p>) {
     let mut dumped = Dumps::new(program, dumps);
     let (ll, results) = if links || dumped.wants_ll() {
         let dump = |function, thir: &_, mir: &_, types: &_| dumped.add(function, thir, mir, types);

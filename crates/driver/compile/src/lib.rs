@@ -190,26 +190,43 @@ pub fn interpret(
     (results, Some(interpreted))
 }
 
-/// What a compile of `program` reports, loading's diagnostics first, then
-/// the check's in `results`, by the file and place of each label in turn,
-/// then code and message, each once: an order that does not depend on the order the checks ran in, which a
-/// compile that reuses some results changes. A program that cannot be
-/// checked has only loading's, whatever `results` an editor kept. While a
-/// module's tree has a hole, the check's are left out too: most would
-/// follow from the hole, and they come once it is filled; they stay in
-/// `results`, for the next compile that reuses them.
-pub fn reported(program: &model::program::Program, results: &Results) -> Vec<Diagnostic> {
-    let mut shown = program.diagnostics.clone();
-    let complete = |id: &ModuleId| program.modules[id.index()].ast.complete;
-    if !program.checkable || !program.order.iter().all(complete) {
-        return shown;
+/// Diagnostics and the files their labels and fixes refer to in this load.
+/// An editor keeps `Results` across edits and discards the report.
+#[derive(Default)]
+pub struct Report {
+    pub diagnostics: Vec<Diagnostic>,
+    pub sources: SourceMap,
+}
+
+impl Report {
+    /// A project error found before any modules were loaded.
+    pub fn project_error(problem: Diagnostic) -> Report {
+        Report {
+            diagnostics: vec![problem],
+            ..Report::default()
+        }
     }
-    let Some(types) = &results.types else {
-        return shown;
-    };
-    let checks = program.order.iter().map(|&id| results.checks(id));
-    let mut checked = ModuleChecks::live_diagnostics(checks, program, types);
-    checked.extend(results.entry_error.clone());
+}
+
+/// Loading diagnostics first, then each check diagnostic once in label,
+/// code and message order. Reusing results can change the order of checks.
+/// A failed load or incomplete tree shows only loading diagnostics, even
+/// if an editor kept results from an earlier check.
+pub fn reported(program: &model::program::Program, results: &Results) -> Report {
+    let complete = |id: &ModuleId| program.modules[id.index()].ast.complete;
+    let mut checked = Vec::new();
+    if program.checkable
+        && program.order.iter().all(complete)
+        && let Some(types) = &results.types
+    {
+        let checks = program.order.iter().map(|&id| results.checks(id));
+        checked = ModuleChecks::live_diagnostics(checks, program, types);
+        checked.extend(results.entry_error.clone());
+    }
+    if checked.is_empty() && program.diagnostics.is_empty() {
+        return Report::default();
+    }
+    let mut shown = program.diagnostics.clone();
     let map = program.source_map();
     fn places<'a>(
         map: &'a SourceMap,
@@ -253,7 +270,10 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Vec<Dia
             shown.push(diagnostic);
         }
     }
-    shown
+    Report {
+        diagnostics: shown,
+        sources: map,
+    }
 }
 
 /// Checks every declaration of `program`, lowers each function to MIR, with

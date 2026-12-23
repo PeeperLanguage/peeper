@@ -394,14 +394,17 @@ fn written(run: &compile::Interpreted, stream: Stream) -> Vec<u8> {
     pieces.flat_map(|piece| piece.text.clone()).collect()
 }
 
+fn failure_messages(report: compile::Report) -> Vec<String> {
+    report.diagnostics.into_iter().map(|d| d.message).collect()
+}
+
 /// What the program of the one file `text` does when interpreted.
 fn interpreted(text: &str) -> compile::Interpreted {
     let program = loaded(files(&[("main.peep", text)]));
     let target = Machine::named(TARGET).expect("the target is a machine");
     let (results, interpreted) = compile::interpret(&program, target);
     interpreted.unwrap_or_else(|| {
-        let reported = compile::reported(&program, &results);
-        let errors: Vec<_> = reported.iter().map(|found| &found.message).collect();
+        let errors = failure_messages(compile::reported(&program, &results));
         panic!("the program has errors: {errors:?}")
     })
 }
@@ -425,8 +428,7 @@ fn test_programs_run_here_as_expected() {
         let (results, interpreted) = compile::interpret(&loaded, target);
         let Some(interpreted) = interpreted else {
             if !program.has_errors() {
-                let reported = compile::reported(&loaded, &results);
-                let errors: Vec<_> = reported.iter().map(|d| d.message.clone()).collect();
+                let errors = failure_messages(compile::reported(&loaded, &results));
                 failures.push(format!("{name}: did not start: {errors:?}"));
             }
             continue;
@@ -461,9 +463,11 @@ fn a_program_with_a_syntax_hole_does_not_start() {
     let (results, interpreted) = compile::interpret(&program, target);
     assert!(interpreted.is_none());
     // Only the syntax error is reported until the hole is filled.
-    let reported: Vec<&str> = (compile::reported(&program, &results).iter())
+    let report = compile::reported(&program, &results);
+    let reported: Vec<&str> = (report.diagnostics.iter())
         .map(|diagnostic| diagnostic.code.id)
         .collect();
+    assert!(!reported.is_empty());
     assert!(
         reported.iter().all(|code| code.starts_with('P')),
         "{reported:?}"

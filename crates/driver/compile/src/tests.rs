@@ -6,7 +6,6 @@ use super::CheckedFunction;
 use super::Results;
 use super::reported;
 use super::run;
-use check::ModuleChecks;
 use diagnostics::Diagnostic;
 use diagnostics::Severity;
 use ids::ConstArguments;
@@ -81,13 +80,18 @@ const PRINTING: (&str, &str) = (
 fn diagnostics(modules: &[(&str, &str)]) -> Vec<(&'static str, String, String)> {
     let program = load(modules);
     let found = run(&program, x86_64(), Results::reusable(), false, None);
-    let map = program.source_map();
-    reported(&program, &found)
+    let report = reported(&program, &found);
+    report
+        .diagnostics
         .into_iter()
         .map(|diagnostic| {
             let label = &diagnostic.labels[0];
-            let text = map.locate(&label.at).0.slice(label.at.span).to_string();
-            (diagnostic.code.id, diagnostic.message, text)
+            let (file, span) = report.sources.locate(&label.at);
+            (
+                diagnostic.code.id,
+                diagnostic.message,
+                file.slice(span).to_string(),
+            )
         })
         .collect()
 }
@@ -513,9 +517,10 @@ fn the_entry_module_needs_a_main_to_start() {
     let entry_point = |text: &str| {
         let program = load(&[("app:main", text)]);
         let (found, entry) = super::run_hosted(&program, x86_64(), false, None);
-        let reported = reported(&program, &found).into_iter();
-        let codes: Vec<&str> = reported.map(|d| d.code.id).collect();
-        (entry.map(|(_, exit_code)| exit_code), codes)
+        (
+            entry.map(|(_, exit_code)| exit_code),
+            reported_codes(&program, &found),
+        )
     };
     assert_eq!(entry_point("fn main() {}"), (Some(false), vec![]));
     assert_eq!(
@@ -561,10 +566,7 @@ fn hosted_entry_validation_is_separate_from_lowering_and_reuse() {
     let entry = super::hosted_entry(&program, &mut first);
     assert_eq!(lowered, 1);
     assert!(entry.is_none());
-    let codes: Vec<&str> = (reported(&program, &first).into_iter())
-        .map(|d| d.code.id)
-        .collect();
-    assert_eq!(codes, ["M0006"]);
+    assert_eq!(reported_codes(&program, &first), ["M0006"]);
     program.entry = None;
     let second = run(&program, x86_64(), first, false, None);
     assert_eq!(reused_files(&second).len(), 1);
@@ -620,8 +622,8 @@ fn a_tree_with_a_hole_is_checked_but_reports_only_its_syntax_error() {
     let results = run(&program, x86_64(), Results::reusable(), false, None);
     let mut found = (program.order.iter()).flat_map(|&id| results.checks(id).emitted_diagnostics());
     assert!(found.any(|diagnostic| diagnostic.code.id == "T0001"));
-    let reported = reported(&program, &results);
-    let codes: Vec<&str> = reported.iter().map(|d| d.code.id).collect();
+    let codes = reported_codes(&program, &results);
+    assert!(!codes.is_empty());
     assert!(codes.iter().all(|code| code.starts_with('P')), "{codes:?}");
 }
 
@@ -632,7 +634,7 @@ fn a_loading_error_leaves_no_entry_point() {
     let program = load(&[("app:main", "fn main() {\n    let x: i32 = 1\n}")]);
     assert!(program.diagnostics.iter().any(Diagnostic::is_error));
     let (found, entry) = super::run_hosted(&program, x86_64(), false, None);
-    let shown = reported(&program, &found);
+    let shown = reported(&program, &found).diagnostics;
     assert_eq!(
         shown.len(),
         program.diagnostics.len(),
@@ -781,16 +783,15 @@ fn a_cycle_is_reported_once_with_its_path() {
             fn main() { let x = A + B + E; }",
     )]);
     let found = run(&program, x86_64(), Results::reusable(), false, None);
-    let map = program.source_map();
-    let errors: Vec<(String, Vec<(String, String)>)> = reported(&program, &found)
+    let report = reported(&program, &found);
+    let errors: Vec<(String, Vec<(String, String)>)> = report
+        .diagnostics
         .iter()
         .map(|diagnostic| {
             let labels = diagnostic.labels.iter();
             let label = |label: &diagnostics::Label| {
-                (
-                    map.locate(&label.at).0.slice(label.at.span).to_string(),
-                    label.message.clone(),
-                )
+                let (file, span) = report.sources.locate(&label.at);
+                (file.slice(span).to_string(), label.message.clone())
             };
             (diagnostic.message.clone(), labels.map(label).collect())
         })
@@ -860,15 +861,12 @@ fn module_constants_cannot_be_assigned() {
     // Each constant is shown where it is declared, in its own module.
     let program = load(&modules);
     let found = run(&program, x86_64(), Results::reusable(), false, None);
-    let map = program.source_map();
-    let reported = reported(&program, &found);
-    let declared: Vec<(&str, &str)> = (reported.iter())
+    let report = reported(&program, &found);
+    let declared: Vec<(&str, &str)> = (report.diagnostics.iter())
         .filter_map(|diagnostic| diagnostic.labels.get(1))
         .map(|label| {
-            (
-                map.locate(&label.at).0.slice(label.at.span),
-                label.message.as_str(),
-            )
+            let (file, span) = report.sources.locate(&label.at);
+            (file.slice(span), label.message.as_str())
         })
         .collect();
     assert_eq!(
@@ -1019,13 +1017,25 @@ fn reused_files(results: &Results) -> Vec<String> {
         .collect()
 }
 
-/// The message of each diagnostic a compile of `program` with `results`
-/// reports, in order.
+fn reported_codes(program: &model::program::Program, results: &Results) -> Vec<&'static str> {
+    let report = reported(program, results);
+    report.diagnostics.iter().map(|d| d.code.id).collect()
+}
+
+fn full_messages(program: &model::program::Program, results: &Results) -> Vec<String> {
+    let report = reported(program, results);
+    report
+        .diagnostics
+        .iter()
+        .map(Diagnostic::full_message)
+        .collect()
+}
+
 fn messages(program: &model::program::Program, results: &Results) -> Vec<String> {
-    let message = |diagnostic: Diagnostic| diagnostic.message;
     reported(program, results)
+        .diagnostics
         .into_iter()
-        .map(message)
+        .map(|diagnostic| diagnostic.message)
         .collect()
 }
 
@@ -1057,8 +1067,8 @@ fn an_error_in_a_declaration_is_owned_by_it() {
     let text = "fn helper() {}\nfn main() { let flag: bool = 1; }";
     let program = load(&[("app:main", text)]);
     let results = run(&program, x86_64(), Results::reusable(), false, None);
-    let reported = reported(&program, &results);
-    let label = &reported.first().expect("one error").labels[0];
+    let report = reported(&program, &results);
+    let label = &report.diagnostics.first().expect("one error").labels[0];
     let Owner::Declaration(definition) = label.at.owner else {
         panic!("owned by its file: {label:?}");
     };
@@ -1066,8 +1076,7 @@ fn an_error_in_a_declaration_is_owned_by_it() {
         model::program::declared_path(&program.modules, definition),
         "main"
     );
-    let map = program.source_map();
-    let (file, span) = map.locate(&label.at);
+    let (file, span) = report.sources.locate(&label.at);
     assert_eq!(file.slice(span), "1");
 }
 
@@ -1167,11 +1176,11 @@ fn a_moved_declarations_error_is_shown_where_it_now_is() {
     let (reused, checked) = rechecked_functions(&[("app:main", &edited)], results);
     assert!(checked.is_empty(), "{checked:?}");
     let fresh = run(&program, x86_64(), Results::reusable(), false, None);
-    let map = program.source_map();
     let place = |results: &Results| -> Vec<(usize, usize)> {
-        (reported(&program, results).iter())
+        let report = reported(&program, results);
+        (report.diagnostics.iter())
             .map(|diagnostic| {
-                let (file, span) = map.locate(&diagnostic.labels[0].at);
+                let (file, span) = report.sources.locate(&diagnostic.labels[0].at);
                 file.position(span.start as usize)
             })
             .collect()
@@ -1704,9 +1713,9 @@ fn a_struct_restored_after_a_failure_lays_out_what_holds_it() {
 /// Each diagnostic `results` reports for `program`, as a line: its message,
 /// then each label's text, where that text starts and the label's message.
 fn described(program: &model::program::Program, results: &Results) -> Vec<String> {
-    let map = program.source_map();
+    let report = reported(program, results);
     let label = |label: &diagnostics::Label| {
-        let (file, span) = map.locate(&label.at);
+        let (file, span) = report.sources.locate(&label.at);
         format!(
             "`{}` at {}:{}: {}",
             file.slice(span),
@@ -1715,7 +1724,7 @@ fn described(program: &model::program::Program, results: &Results) -> Vec<String
             label.message
         )
     };
-    (reported(program, results).iter())
+    (report.diagnostics.iter())
         .map(|diagnostic| {
             let labels = diagnostic.labels.iter().map(label);
             std::iter::once(diagnostic.message.clone())
@@ -2558,11 +2567,10 @@ fn a_name_added_checks_the_modules_that_missed_it() {
     assert_eq!(checked, ["app:utils", "app:main"]);
     let (fresh, _) = recompile(&[added, main], Results::reusable());
     let program = load(&[added, main]);
-    let shown = |results: &Results| -> Vec<String> {
-        let reported = reported(&program, results);
-        reported.iter().map(Diagnostic::full_message).collect()
-    };
-    assert_eq!(shown(&second), shown(&fresh));
+    assert_eq!(
+        full_messages(&program, &second),
+        full_messages(&program, &fresh)
+    );
 }
 
 #[test]
@@ -3044,12 +3052,14 @@ fn a_label_in_another_file_follows_its_edit() {
     let moved = ("core:global", "// moved down\nstruct Point {}");
     let program = load(&[moved, main]);
     let (second, checked) = checked_modules(&program, first);
-    let map = program.source_map();
     assert!(checked.is_empty(), "{checked:?}");
-    let reported = reported(&program, &second);
-    let labels: Vec<(String, u32)> = (reported.iter())
+    let report = reported(&program, &second);
+    let labels: Vec<(String, u32)> = (report.diagnostics.iter())
         .flat_map(|diagnostic| &diagnostic.labels)
-        .map(|label| (map.locate(&label.at).0.path.clone(), label.at.span.start))
+        .map(|label| {
+            let (file, span) = report.sources.locate(&label.at);
+            (file.path.clone(), span.start)
+        })
         .collect();
     let declared = (
         "/peeper-build-test/libs/core/src/global.peep".to_owned(),
@@ -3099,12 +3109,9 @@ fn a_name_that_changes_kind_changes_the_suggestions() {
     let (second, _) = recompile(&[type_named, main], first);
     let (fresh, _) = recompile(&[type_named, main], Results::reusable());
     let program = load(&[type_named, main]);
-    let full = |results: &Results| -> Vec<String> {
-        let reported = reported(&program, results);
-        reported.iter().map(Diagnostic::full_message).collect()
-    };
-    assert!(full(&fresh)[0].contains("`Pointy`"), "{:?}", full(&fresh));
-    assert_eq!(full(&second), full(&fresh));
+    let expected = full_messages(&program, &fresh);
+    assert!(expected[0].contains("`Pointy`"), "{expected:?}");
+    assert_eq!(full_messages(&program, &second), expected);
 }
 
 /// A reused module's kept table names declarations by their places, so one
@@ -3247,11 +3254,9 @@ fn a_module_no_longer_imported_keeps_its_id() {
     let (results, _) = checked_modules(&second, results);
     assert!(results.facts(None).next().is_some());
     assert!(results.facts(Some(id)).next().is_none());
-    assert!(
-        messages(&second, &results).is_empty(),
-        "{:?}",
-        messages(&second, &results)
-    );
+    let report = reported(&second, &results);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    assert!(report.sources.files().is_empty());
     let third = load_after(&[side, with_side], project::Load::Reuse(&second));
     assert_eq!(third.module_id(file), Some(id));
     let (results, _) = checked_modules(&third, results);
@@ -3372,15 +3377,12 @@ fn copies_report_once_to_the_calling_module() {
         ),
     ]);
     let results = run(&program, x86_64(), Results::reusable(), false, None);
-    let map = program.source_map();
+    let report = reported(&program, &results);
     let found = |diagnostics: &mut dyn Iterator<Item = &Diagnostic>| {
         let labels = |diagnostic: &Diagnostic| {
             let label = |label: &diagnostics::Label| {
-                format!(
-                    "{} {}",
-                    map.locate(&label.at).0.slice(label.at.span),
-                    label.message
-                )
+                let (file, span) = report.sources.locate(&label.at);
+                format!("{} {}", file.slice(span), label.message)
             };
             diagnostic.labels.iter().map(label).collect()
         };
@@ -3400,7 +3402,7 @@ fn copies_report_once_to_the_calling_module() {
     );
     assert_eq!(own, std::slice::from_ref(&wrong_whatever_its_types));
     assert_eq!(
-        found(&mut reported(&program, &results).iter()),
+        found(&mut report.diagnostics.iter()),
         [
             wrong_whatever_its_types,
             (
@@ -3614,38 +3616,13 @@ fn a_false_constraint_is_reported_at_each_call() {
         ),
     ]);
     let results = run(&program, x86_64(), Results::reusable(), false, None);
-    let map = program.source_map();
-    let found = |module: &ModuleChecks| -> Vec<(String, Vec<String>)> {
-        let label = |label: &diagnostics::Label| {
-            let module = map
-                .locate(&label.at)
-                .0
-                .path
-                .rsplit('/')
-                .next()
-                .unwrap_or_default();
-            format!(
-                "{module}: {} {}",
-                map.locate(&label.at).0.slice(label.at.span),
-                label.message
-            )
-        };
-        module
-            .emitted_diagnostics()
-            .iter()
-            .map(|diagnostic| {
-                (
-                    diagnostic.message.clone(),
-                    diagnostic.labels.iter().map(label).collect(),
-                )
-            })
-            .collect()
-    };
-    assert_eq!(found(results.checks(ModuleId::from_index(0))), []);
-    let shown: Vec<(String, Vec<String>)> = (reported(&program, &results).iter())
+    let library = results.checks(ModuleId::from_index(0));
+    assert!(library.emitted_diagnostics().is_empty());
+    let report = reported(&program, &results);
+    let shown: Vec<(String, Vec<String>)> = (report.diagnostics.iter())
         .map(|diagnostic| {
             let labels = diagnostic.labels.iter().map(|label| {
-                let (file, span) = map.locate(&label.at);
+                let (file, span) = report.sources.locate(&label.at);
                 let module = file.path.rsplit('/').next().unwrap_or_default();
                 format!("{module}: {} {}", file.slice(span), label.message)
             });
@@ -4038,8 +4015,8 @@ fn a_move_that_never_runs_is_not_named() {
         fn main() {}",
     )]);
     let found = run(&program, x86_64(), Results::reusable(), false, None);
-    let reported = reported(&program, &found);
-    let moved: Vec<&Diagnostic> = (reported.iter())
+    let report = reported(&program, &found);
+    let moved: Vec<&Diagnostic> = (report.diagnostics.iter())
         .filter(|diagnostic| diagnostic.message == "`p` is used after it was moved")
         .collect();
     let [moved] = moved[..] else {
@@ -4117,8 +4094,8 @@ fn only_a_move_from_a_loop_pass_says_so() {
         fn main() {}",
     )]);
     let found = run(&program, x86_64(), Results::reusable(), false, None);
-    let reported = reported(&program, &found);
-    let loop_notes: Vec<(&str, bool)> = (reported.iter())
+    let report = reported(&program, &found);
+    let loop_notes: Vec<(&str, bool)> = (report.diagnostics.iter())
         .map(|diagnostic| {
             let from_a_pass = diagnostic
                 .notes
@@ -4193,11 +4170,14 @@ fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
     };
     // Each diagnostic with every place it points at.
     let shown = |program: &model::program::Program, results: &Results| {
-        let map = program.source_map();
-        let shown = reported(program, results).into_iter().map(|diagnostic| {
+        let report = reported(program, results);
+        let shown = report.diagnostics.iter().map(|diagnostic| {
             let labels = diagnostic.labels.iter();
             let places: Vec<String> = labels
-                .map(|label| format!("{}:{:?}", map.locate(&label.at).0.path, label.at.span))
+                .map(|label| {
+                    let (file, span) = report.sources.locate(&label.at);
+                    format!("{}:{span:?}", file.path)
+                })
                 .collect();
             let message = diagnostic.full_message();
             format!("{} {message} at {places:?}", diagnostic.code.id)

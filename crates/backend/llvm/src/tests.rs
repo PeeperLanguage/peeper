@@ -77,7 +77,7 @@ fn program_ll(text: &str, target: &str) -> HashMap<String, String> {
             )
         },
     );
-    assert!(compile::reported(&program, &results).is_empty());
+    assert!(compile::reported(&program, &results).diagnostics.is_empty());
     modules
         .iter()
         .map(|module| {

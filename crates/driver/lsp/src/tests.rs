@@ -787,7 +787,11 @@ fn main() {
     // What a body with no type for its `T` reports is not shown.
     let checked = &server.checked[&folder];
     let program = checked.program.as_ref().expect("the folder was loaded");
-    assert!(compile::reported(program, &checked.results).is_empty());
+    assert!(
+        compile::reported(program, &checked.results)
+            .diagnostics
+            .is_empty()
+    );
 }
 
 /// A file the project's entry does not import is checked while it is open.

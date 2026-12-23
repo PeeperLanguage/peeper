@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 
+use compile::Report;
 use diagnostics::fix::Fix;
 use diagnostics::printer;
 use eval::interpreter::program::Stream;
@@ -39,7 +40,6 @@ use serde_json::json;
 use source::Origin;
 use source::Owner;
 use source::SourceFile;
-use source::SourceMap;
 
 use crate::checked::Checked;
 use crate::convert::range;
@@ -320,10 +320,15 @@ impl Server {
             Err(error) => return invalid_params(id, &error),
         };
         let not_run = |message: String| json!({ "diagnostics": message, "run": null });
-        let printed = |found: &[diagnostics::Diagnostic], map: &SourceMap| {
+        let printed = |report: Report| {
             let mut printed = Vec::new();
-            printer::print(&mut printed, found, map, Some(&lexer::highlights))
-                .expect("writing to memory cannot fail");
+            printer::print(
+                &mut printed,
+                &report.diagnostics,
+                &report.sources,
+                Some(&lexer::highlights),
+            )
+            .expect("writing to memory cannot fail");
             String::from_utf8_lossy(&printed).into_owned()
         };
         let manifest_file = Path::new(manifest::FILE_NAME);
@@ -339,8 +344,7 @@ impl Server {
             }
             Ok(project) => project,
             Err(problem) => {
-                let none = SourceMap::new(Vec::new()); // it is about no place in a file
-                return Response::new_ok(id, not_run(printed(&[problem], &none)));
+                return Response::new_ok(id, not_run(printed(Report::project_error(problem))));
             }
         };
         let libraries = (self.texts.iter())
@@ -362,8 +366,7 @@ impl Server {
                 .collect();
             json!({ "output": output, "exit_code": ran.exit_code })
         });
-        let found = compile::reported(&program, &results);
-        let diagnostics = printed(&found, &program.source_map());
+        let diagnostics = printed(compile::reported(&program, &results));
         Response::new_ok(id, json!({ "diagnostics": diagnostics, "run": ran }))
     }
 

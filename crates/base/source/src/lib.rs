@@ -185,6 +185,7 @@ impl From<DefId> for Owner {
 }
 
 /// The program's files by module id, which find the file an origin is in.
+#[derive(Default)]
 pub struct SourceMap {
     files: Vec<Arc<SourceFile>>,
 }

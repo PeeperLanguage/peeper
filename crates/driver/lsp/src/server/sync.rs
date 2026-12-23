@@ -7,6 +7,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use compile::Report;
 use diagnostics::fix;
 use lsp_server::Message;
 use lsp_server::Notification;
@@ -20,7 +21,6 @@ use lsp_types::DidOpenTextDocumentParams;
 use lsp_types::DidSaveTextDocumentParams;
 use lsp_types::PublishDiagnosticsParams;
 use lsp_types::Url;
-use source::SourceMap;
 
 use crate::BoxError;
 use crate::DEBOUNCE;
@@ -92,13 +92,7 @@ impl Server {
         if projects.is_empty()
             && let Some(gone) = self.checked.remove(&file)
         {
-            self.publish(
-                Vec::new(),
-                &SourceMap::new(Vec::new()),
-                &gone.published,
-                &file,
-                &file,
-            );
+            self.publish(&Report::default(), &gone.published, &file, &file);
         }
         for (key, project) in projects {
             self.check(key, project, &file, verify_disk);
@@ -204,9 +198,9 @@ impl Server {
             Err(problem) => {
                 let mut empty = crate::checked::Checked::default();
                 let manifest = key.join(project::manifest::FILE_NAME);
-                let none = SourceMap::new(Vec::new()); // it is about no place in a file
+                let report = Report::project_error(problem);
                 let (published, fix_all) =
-                    self.publish(vec![&problem], &none, &checked.published, &manifest, &key);
+                    self.publish(&report, &checked.published, &manifest, &key);
                 empty.published = published;
                 empty.fix_all = fix_all;
                 self.checked.insert(key, empty);
@@ -228,53 +222,46 @@ impl Server {
             // target when a project can name one.
             checked.results = compile::run(&program, self.target, previous, false, None);
         }
-        let reported = compile::reported(&program, &checked.results);
-        let all = reported.iter().collect();
-        let map = program.source_map();
-        let (published, fix_all) = self.publish(all, &map, &checked.published, file, &project.root);
+        let report = compile::reported(&program, &checked.results);
+        let (published, fix_all) = self.publish(&report, &checked.published, file, &project.root);
         checked.published = published;
         checked.fix_all = fix_all;
         checked.program = Some(program);
         self.checked.insert(key, checked);
     }
 
-    /// Publishes `diagnostics` by file, and an empty list for each file of
-    /// `published` (those that had some last time) that has none now, each in
-    /// the file `map` finds for it. A
-    /// diagnostic about no place in a file, such as an unreadable module, is
+    /// Publishes the report by file and clears files that had diagnostics
+    /// last time but have none now. A diagnostic without a location is
     /// shown at the start of `changed`, the file that changed. Gives the files
     /// shown, and each file's sure fixes as one action for a later
     /// `source.fixAll` request, chosen as `peeper fix` chooses them for the
     /// project at `root`.
-    pub(crate) fn publish(
+    fn publish(
         &mut self,
-        diagnostics: Vec<&diagnostics::Diagnostic>,
-        map: &SourceMap,
+        report: &Report,
         published: &HashSet<PathBuf>,
         changed: &Path,
         root: &Path,
     ) -> (HashSet<PathBuf>, HashMap<PathBuf, CodeAction>) {
         let mut by_file: HashMap<PathBuf, Vec<&diagnostics::Diagnostic>> = HashMap::new();
-        for diagnostic in diagnostics {
-            let place = diagnostic
-                .labels
-                .first()
-                .map_or(changed.to_path_buf(), |label| {
-                    PathBuf::from(&map.locate(&label.at).0.path)
-                });
+        for diagnostic in &report.diagnostics {
+            let place = diagnostic.labels.first().map_or_else(
+                || changed.to_path_buf(),
+                |label| PathBuf::from(&report.sources.locate(&label.at).0.path),
+            );
             by_file.entry(place).or_default().push(diagnostic);
         }
         let fix_all = by_file
             .iter()
             .filter_map(|(file, in_file)| {
-                let fixes = fix::chosen(in_file.iter().copied(), root, map);
+                let fixes = fix::chosen(in_file.iter().copied(), root, &report.sources);
                 let fixes = fixes.into_iter().map(|(fix, _)| fix);
                 let action = CodeAction {
                     title: "Apply all sure fixes".to_string(),
                     kind: Some(CodeActionKind::SOURCE_FIX_ALL),
                     edit: Some(workspace_edit(
                         fixes,
-                        map,
+                        &report.sources,
                         &self.texts,
                         self.versioned_edits,
                     )?),
@@ -292,7 +279,12 @@ impl Server {
             let diagnostics = in_file
                 .into_iter()
                 .flat_map(|diagnostic| {
-                    lsp_diagnostics(diagnostic, map, &self.texts, self.versioned_edits)
+                    lsp_diagnostics(
+                        diagnostic,
+                        &report.sources,
+                        &self.texts,
+                        self.versioned_edits,
+                    )
                 })
                 .collect();
             let params = PublishDiagnosticsParams {
