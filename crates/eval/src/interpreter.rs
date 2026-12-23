@@ -732,15 +732,15 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         result: Option<&Place>,
         arguments: &[Operand],
     ) -> Result<(), Halt> {
-        let copy = match callee {
-            Callee::Function(copy) => copy,
-            Callee::Pointer(pointer) => self.function_at(pointer, signature, id)?,
-        };
-        let Some(called) = self.called(copy) else {
-            if !self.memory.is_constant() {
-                return self.call_outside(id, copy, signature, arguments);
-            }
-            return Err(self.missing_body(copy, id));
+        let called = match callee {
+            Callee::Function(copy) => match self.called(copy) {
+                Some(called) => called,
+                None if self.memory.is_constant() => return Err(self.missing_body(copy, id)),
+                None => return self.call_outside(id, copy, signature, arguments),
+            },
+            Callee::Pointer(pointer) => self
+                .function_at(pointer, signature)
+                .ok_or_else(|| self.fail(INVALID_ACCESS, self.span_of(id)))?,
         };
         let frame = self.frame();
         let end = frame.start + frame.layout.size;
@@ -766,28 +766,18 @@ impl<'b, 'f> Interpreter<'b, 'f> {
             .map_err(|message| self.fail(message, self.span_of(id)))
     }
 
-    /// The function at the address `pointer` gives, called with the
-    /// signature `signature` of the running body: an error for an address
-    /// that is no function's, or one the call does not fit, which only a raw
-    /// pointer's write over a method table can make.
-    fn function_at(
-        &mut self,
-        pointer: Operand,
-        signature: u32,
-        id: Id<Instruction>,
-    ) -> Result<DeclarationCopy, Halt> {
+    /// A raw pointer can overwrite a method table, so check both the
+    /// function address and the call signature before using the body.
+    fn function_at(&mut self, pointer: Operand, signature: u32) -> Option<Called<'b>> {
         let address = self.operand(pointer) as u64;
-        let index = (address.checked_sub(FUNCTIONS_START))
-            .filter(|offset| offset % FUNCTION_STRIDE == 0)
-            .map(|offset| (offset / FUNCTION_STRIDE) as usize);
-        let function = index.and_then(|index| self.functions.get(index).copied());
-        let running = self.frame().body;
-        let expected = &running.signatures[signature as usize];
-        let fits = |called: Called| fits(expected, &called.body.signature);
-        match function {
-            Some(function) if self.called(function).is_some_and(fits) => Ok(function),
-            _ => Err(self.fail(INVALID_ACCESS, self.span_of(id))),
+        let offset = address.checked_sub(FUNCTIONS_START)?;
+        if !offset.is_multiple_of(FUNCTION_STRIDE) {
+            return None;
         }
+        let function = *self.functions.get((offset / FUNCTION_STRIDE) as usize)?;
+        let called = self.called(function)?;
+        let expected = &self.frame().body.signatures[signature as usize];
+        fits(expected, &called.body.signature).then_some(called)
     }
 
     /// Ends the running call with `value`, and gives what it returned if
