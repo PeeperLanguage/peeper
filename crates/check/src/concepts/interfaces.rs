@@ -67,9 +67,7 @@ pub(crate) fn declare_interface_type(
     if !checker.frame().is_original() {
         return checker.not_supported(written.name.span, GENERIC_INTERFACES);
     }
-    // A table kept from an earlier compile holds it defined (`undefine`).
     let named = checker.declared_name(definition);
-    checker.tables.types.undefine(named);
     let ast::Type::Interface { methods: declared } = tree.types[written.ty] else {
         unreachable!("`{definition:?}` declares an interface")
     };

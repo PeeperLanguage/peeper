@@ -56,10 +56,17 @@ pub struct Results {
     types: Option<Types>,
     /// A startup error from `run_hosted`, outside the reusable modules.
     entry_error: Option<Diagnostic>,
-    /// Whether a later compile is given these results, as an editor's is:
-    /// only then does each result record what it reads, which costs a
-    /// compile that is not followed by another (`Results::reusable`).
-    reusable: bool,
+    reuse: Reuse,
+}
+
+/// A one-off build records no reads. An editor can reuse individual
+/// declarations after an edit or keep the whole check on an unchanged save.
+#[derive(Default, PartialEq, Eq)]
+enum Reuse {
+    #[default]
+    Disabled,
+    Declarations,
+    WholeProgram,
 }
 
 impl Results {
@@ -68,7 +75,7 @@ impl Results {
     /// can reuse what it did not change.
     pub fn reusable() -> Results {
         Results {
-            reusable: true,
+            reuse: Reuse::Declarations,
             ..Results::default()
         }
     }
@@ -90,7 +97,12 @@ impl Results {
     /// checking it again. Only tests read it: it is how a test outside this
     /// crate sees that an edit leaves what it does not touch unchecked.
     pub fn reused(&self) -> impl Iterator<Item = DefId> + '_ {
-        (self.modules.iter().flatten()).flat_map(|module| module.checks.reused())
+        let all = self.reuse == Reuse::WholeProgram;
+        self.modules
+            .iter()
+            .flatten()
+            .flat_map(|module| module.checks.reuse_status())
+            .filter_map(move |(id, reused)| (all || reused).then_some(id))
     }
 
     /// What the compile found of `module`, one it reached.
@@ -299,31 +311,30 @@ pub fn run(
     debug_info: bool,
     mut use_output: Option<&mut dyn FnMut(CheckedFunction)>,
 ) -> Results {
+    let reusable = previous.reuse != Reuse::Disabled;
     if !program.checkable {
-        return Results {
-            reusable: previous.reusable,
-            ..Results::default()
+        return if reusable {
+            Results::reusable()
+        } else {
+            Results::default()
         };
     }
-    let reusable = previous.reusable;
     let modules = program.modules.as_slice();
-    // A previous compile's results and its type table name modules and
-    // declarations by the ids an editor's loads keep; a program loaded
-    // afresh with other ids, or whose imports resolve otherwise, or one
-    // compiled for another target, which lays types out otherwise, reuses
-    // none of them.
-    let ids_kept = previous.modules.len() <= modules.len()
-        && (previous.modules.iter().zip(modules)).all(|(cached, module)| {
-            (cached.as_ref()).is_none_or(|cached| cached.checks.file.path == module.ast.file.path)
-        });
-    let resolution_changed = ids_kept
-        && (previous.modules.iter().enumerate()).any(|(index, cached)| {
-            let module = ModuleId::from_index(index);
-            (cached.as_ref())
-                .is_some_and(|cached| cached.checks.resolution_changed(modules, module))
-        });
+    let mut reached = vec![false; modules.len()];
+    for id in &program.order {
+        reached[id.index()] = true;
+    }
+    let reuse = previous.reuse_for(modules, target, &reached);
+    if reuse == Reuse::WholeProgram {
+        return Results {
+            entry_error: None,
+            reuse,
+            ..previous
+        };
+    }
     let (types, mut kept) = match previous.types {
-        Some(types) if ids_kept && !resolution_changed && types.target == target => {
+        Some(mut types) if reuse == Reuse::Declarations => {
+            types.begin_reuse();
             (types, previous.modules)
         }
         _ => (Types::new(target), Vec::new()),
@@ -350,10 +361,6 @@ pub fn run(
         compile_module(&mut tables, &mut session, id, &mut thir, &mut use_output);
         Checker::new(modules, &mut tables, &mut session).finish_module(id);
     }
-    let mut reached = vec![false; modules.len()];
-    for id in &program.order {
-        reached[id.index()] = true;
-    }
     let (checks, types) = tables.into_checks_and_types();
     // A compile no other follows keeps no bodies.
     let bodies = session
@@ -372,7 +379,11 @@ pub fn run(
         },
         types: Some(types),
         entry_error: None,
-        reusable,
+        reuse: if reusable {
+            Reuse::Declarations
+        } else {
+            Reuse::Disabled
+        },
     }
 }
 

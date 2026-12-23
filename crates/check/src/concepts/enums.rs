@@ -38,9 +38,7 @@ pub(crate) fn declare_enum_type(
     definition: DefId,
     written: ast::TypeDecl,
 ) -> semantic_types::TypeId {
-    // A table kept from an earlier compile holds it defined (`undefine`).
     let named = checker.declared_name(definition);
-    checker.tables.types.undefine(named);
     let tree = &checker.module().ast;
     let mut payloads = Vec::with_capacity(variants.len());
     let mut invalid = false;

@@ -22,6 +22,7 @@ fn Size<T>(T: type) -> usize {
 fn main() {
     // A struct, with padding before `next`, and a pointer to one.
     println(NODE_BYTES, align_of(Node), size_of(*Node), size_of(rawptr));
+    println(size_of(([3]Late, Node)), align_of(([3]Late, Node)));
     // Numbers, and a struct declared after its use.
     println(size_of(i8), size_of(i32), align_of(u64), size_of(usize), size_of(Late));
     // Arrays: written as a type alone, and nested.

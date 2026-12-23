@@ -70,11 +70,11 @@ impl ModuleChecks {
         results.flat_map(|(&by, kept)| kept.facts.iter().map(move |fact| (by, fact)))
     }
 
-    /// The declarations with a result this compile reused instead of
-    /// checking it again.
-    pub fn reused(&self) -> impl Iterator<Item = DefId> + '_ {
-        let reused = self.results.iter().filter(|(_, kept)| kept.reused);
-        reused.map(|(result, _)| result.definition())
+    /// Which results the checker took from an earlier compile.
+    pub fn reuse_status(&self) -> impl Iterator<Item = (DefId, bool)> + '_ {
+        self.results
+            .iter()
+            .map(|(result, kept)| (result.definition(), kept.reused))
     }
 
     /// Each saved result and the declarations it read. Names and source
@@ -354,11 +354,12 @@ impl Checker<'_, '_> {
     pub fn reuse_result(&mut self, previous: &ModuleChecks, result: Checking) {
         // A kept copy joins this compile's table, kept by the module whose
         // results are settled, before anything asks for its module.
-        if let Checking::Declaration(copy) = result
-            && copy.arguments != ConstArguments::NONE
-        {
-            let compiling = self.tables.compiling;
-            self.tables.reuse_copy(copy, compiling);
+        if let Checking::Declaration(copy) = result {
+            self.tables.types.reuse_definition(copy);
+            if copy.arguments != ConstArguments::NONE {
+                let compiling = self.tables.compiling;
+                self.tables.reuse_copy(copy, compiling);
+            }
         }
         let kept = &previous.results[&result];
         let shifts: Vec<(DefId, i64)> = (kept.places.iter())

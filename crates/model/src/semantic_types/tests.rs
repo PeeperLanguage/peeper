@@ -772,10 +772,8 @@ fn an_implementation_added_again_is_the_same() {
     assert_eq!(types.implementation(second), reversed);
 }
 
-/// A struct defined again with another layout, as a table kept from an
-/// earlier compile is, lays out again the tuples and optionals made from
-/// it, through an alias or an array too, and leaves the rest alone; so does one whose
-/// check failed in between, which leaves it a name until it is defined.
+/// A saved name alone cannot provide a layout. Once its definition is
+/// accepted, existing tuples, arrays and optionals use its current size.
 #[test]
 fn a_struct_defined_again_lays_out_again_what_holds_it() {
     let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
@@ -810,14 +808,22 @@ fn a_struct_defined_again_lays_out_again_what_holds_it() {
         [pair, maybe, through, nested, row_pair, unrelated].map(|ty| layout::layout(types, ty).0)
     };
     assert_eq!(sizes(&types), [8, 8, 8, 12, 12, 8]);
+    types.begin_reuse();
+    assert!(types.representation(row_pair).is_none());
+    types.reuse_definition(DeclarationCopy {
+        definition: definition(0),
+        arguments: ConstArguments::NONE,
+    });
+    assert_eq!(sizes(&types), [8, 8, 8, 12, 12, 8]);
     for (fields, expected) in [
         (&[TypeId::I64][..], [16, 16, 16, 24, 24, 8]),
         (&[TypeId::I32][..], [8, 8, 8, 12, 12, 8]),
     ] {
         // A check that fails leaves it a name, with no layout.
-        types.undefine(point);
+        types.begin_reuse();
         assert!(types.representation(point).is_none());
-        types.undefine(point);
+        assert!(types.representation(pair).is_none());
+        types.begin_reuse();
         let record = layout::record(&types, fields);
         types.define_struct(point, fields, record);
         assert_eq!(types.reached(alias).collect::<Vec<_>>(), [point]);

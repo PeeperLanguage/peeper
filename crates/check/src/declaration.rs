@@ -188,7 +188,6 @@ impl Checker<'_, '_> {
         named: TypeId,
         written: Id<ast::Type>,
     ) -> TypeId {
-        self.tables.types.undefine(named);
         let target = self.resolve_value_type(written);
         if target != TypeId::INVALID {
             self.tables.types.define_distinct(named, target);
@@ -257,9 +256,8 @@ impl Checker<'_, '_> {
         self.value_type_at(resolved, span)
     }
 
-    /// Check a named type used by value. Open types need only their parts.
-    /// Read the current declaration or copy even if an earlier compile
-    /// left its layout in the type table.
+    /// A by-value use depends on the current declaration or copy.
+    /// Open types need only their parts.
     pub(crate) fn value_type_at(&mut self, resolved: TypeId, span: Span) -> TypeId {
         // An alias already checked its target at the declaration. Keep its name here.
         let ty = self.tables.types.written(resolved);
@@ -284,8 +282,7 @@ impl Checker<'_, '_> {
         self.copy_type(copy, own, span, copy.arguments)
     }
 
-    /// The declaration determines the kind even before layout, or when
-    /// an editor has kept a layout from an earlier declaration.
+    /// A pointer can name an interface before its methods have been checked.
     pub(crate) fn is_interface(&self, ty: &Type) -> bool {
         ty.definition().is_some_and(|definition| {
             model::program::entry(self.modules, definition)

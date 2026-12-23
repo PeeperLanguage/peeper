@@ -45,9 +45,7 @@ pub(crate) fn declare_struct_type(
     definition: DefId,
     written: ast::TypeDecl,
 ) -> semantic_types::TypeId {
-    // A table kept from an earlier compile holds it defined (`undefine`).
     let named = checker.declared_name(definition);
-    checker.tables.types.undefine(named);
     let tree = &checker.module().ast;
     let mut field_types = Vec::with_capacity(fields.len());
     let mut invalid = false;

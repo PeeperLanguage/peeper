@@ -1093,6 +1093,32 @@ fn an_unchanged_program_is_not_checked_again() {
 }
 
 #[test]
+fn saving_an_unchanged_program_keeps_the_whole_check() {
+    let main = ("app:main", "fn main() {}");
+    let side = (
+        "app:side",
+        "fn Active() -> i32 { return K; } const K = Active();",
+    );
+    let files = [main, side];
+    let first = load(&files);
+    let (results, _) = checked_modules(&first, Results::reusable());
+    assert_eq!(reported_codes(&first, &results), ["T0013"]);
+    let found = described(&first, &results);
+
+    let saved = load_after(&files, project::Load::VerifyDisk(&first));
+    let (results, checked) = checked_modules(&saved, results);
+    assert_eq!(described(&saved, &results), found);
+    assert!(checked.is_empty());
+    assert_eq!(reused_files(&results).len(), 2);
+
+    // Closing the other file keeps both trees but changes which one is checked.
+    let closed = load_after(&[main], project::Load::Reuse(&saved));
+    let (results, _) = checked_modules(&closed, results);
+    assert_eq!(reused_files(&results), ["/peeper-build-test/src/main.peep"]);
+    assert!(messages(&closed, &results).is_empty());
+}
+
+#[test]
 fn a_body_edit_checks_only_its_module() {
     let (first, _) = recompile(&[UTILS, OTHER, MAIN], Results::reusable());
     let utils = (
@@ -1709,7 +1735,6 @@ fn a_field_edit_keeping_the_placement_lays_out_what_holds_it() {
 /// A struct that fails in one compile and is restored with its earlier
 /// fields in the next lays out again what was made from it meanwhile.
 #[test]
-#[ignore = "known bug: a layout cleared while a struct is undefined is never repaired"]
 fn a_struct_restored_after_a_failure_lays_out_what_holds_it() {
     let holds = "struct C { pair: (A, B) }";
     assert_sizes_of_c(&[
@@ -1726,6 +1751,22 @@ fn a_struct_restored_after_a_failure_lays_out_what_holds_it() {
             Some(16),
         ),
     ]);
+}
+
+#[test]
+fn a_deleted_tuple_needs_no_layout_when_its_parts_change() {
+    let before = [(
+        "app:main",
+        "struct A { x: i32 } struct B { y: i32 } struct C { pair: ([2]A, B) } fn main() {}",
+    )];
+    let edited = [(
+        "app:main",
+        "struct A { x: Missing } struct B { y: i64 } fn main() {}",
+    )];
+    let found = messages_kept_as_fresh(&[&before, &edited, &before]);
+    assert!(found[0].is_empty());
+    assert_eq!(found[1], ["unknown type `Missing`"]);
+    assert!(found[2].is_empty());
 }
 
 /// Each diagnostic `results` reports for `program`, as a line: its message,

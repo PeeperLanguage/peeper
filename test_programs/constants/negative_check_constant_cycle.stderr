@@ -10,4 +10,15 @@
 4 | const Second = First; //~ label: `Second` uses `First`, closing the cycle
   |                ----- `Second` uses `First`, closing the cycle
 
-Compilation failed with 1 error(s)
+[T0013]: `Active` depends on itself
+  --> src/main.peep:6:4
+  |
+6 | fn Active() -> i32 { //~ error[T0013]: `Active` depends on itself
+  |    ^^^^^^ `Active` is defined here
+7 |     return K;
+  |            - `Active` uses `K`
+8 | }
+9 | const K = Active(); //~ label: `K` uses `Active`, closing the cycle
+  |           -------- `K` uses `Active`, closing the cycle
+
+Compilation failed with 2 error(s)

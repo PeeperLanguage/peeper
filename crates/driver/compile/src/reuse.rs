@@ -2,6 +2,8 @@
 //! concrete functions its MIR names. Order both kinds of dependency
 //! together so a recursive group is always reused or rebuilt as a unit.
 
+use std::sync::Arc;
+
 use arena::graphs;
 use check::Checker;
 use check::Checking;
@@ -9,16 +11,62 @@ use check::Tables;
 use flow::loans;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
+use ids::ModuleId;
+use machine::Machine;
+use model::program::Module;
 use model::thir;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 
 use crate::CheckedFunction;
 use crate::ModuleResults;
+use crate::Results;
+use crate::Reuse;
 use crate::build_pending_copies;
 use crate::compile_declaration;
 use crate::session::Session;
 use crate::session::has_body;
+
+impl Results {
+    /// The loader keeps the same source object only with its tree and
+    /// declaration slots. A closed file can keep its slot without a check.
+    pub(super) fn reuse_for(
+        &self,
+        modules: &[Module],
+        target: &Machine,
+        reached: &[bool],
+    ) -> Reuse {
+        let Some(types) = &self.types else {
+            return Reuse::Disabled;
+        };
+        if self.reuse == Reuse::Disabled
+            || types.target != target
+            || self.modules.len() > modules.len()
+        {
+            return Reuse::Disabled;
+        }
+        let mut unchanged = self.modules.len() == modules.len();
+        for (index, cached) in self.modules.iter().enumerate() {
+            let Some(cached) = cached else {
+                unchanged &= !reached[index];
+                continue;
+            };
+            let checks = &cached.checks;
+            let file = &modules[index].ast.file;
+            if checks.file.path != file.path
+                || checks.resolution_changed(modules, ModuleId::from_index(index))
+            {
+                return Reuse::Disabled;
+            }
+            unchanged &= reached[index] && Arc::ptr_eq(&checks.file, file);
+        }
+        if unchanged {
+            Reuse::WholeProgram
+        } else {
+            Reuse::Declarations
+        }
+    }
+}
 
 impl ModuleResults {
     fn callees(&self, result: Checking) -> &[DeclarationCopy] {

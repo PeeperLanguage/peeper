@@ -3,4 +3,9 @@ const First = Second + 1; //~ error[T0013]: `First` depends on itself
 //~ label: `First` uses `Second`
 const Second = First; //~ label: `Second` uses `First`, closing the cycle
 
+fn Active() -> i32 { //~ error[T0013]: `Active` depends on itself
+    return K;
+}
+const K = Active(); //~ label: `K` uses `Active`, closing the cycle
+
 fn main() {}

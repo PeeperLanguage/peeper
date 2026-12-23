@@ -10,7 +10,7 @@ use crate::semantic_types::Types;
 use mir::Class;
 
 /// How a value of a type is laid out: the few shapes every kind of value
-/// takes, worked out once, when the type is made (`represent`). The walks
+/// takes, worked out once per compile (`Types::representation`). The walks
 /// over values read this, not the kind, so a kind laid out as one of these
 /// needs nothing more.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -72,10 +72,9 @@ pub const OPTIONAL_NONE: u32 = 0;
 /// The place of an optional's case that holds a value.
 pub const OPTIONAL_HOLDS: u32 = 1;
 
-/// The representation of a value of `ty`, made from its parts' when it is
-/// added (`Types::intern`); `None` for a type no value has until a copy or a
-/// check decides it: a declared name not defined yet, a type parameter, an
-/// undecided type, or a range of a type that is no integer, a copy's error.
+/// The representation of a value of `ty`, made from its current parts.
+/// A pending declaration, an unknown part or an invalid range can leave
+/// the layout unavailable until the checker has more information.
 #[deny(
     clippy::wildcard_enum_match_arm,
     clippy::match_wildcard_for_single_variants
@@ -98,6 +97,7 @@ pub(crate) fn represent(types: &Types, ty: &Type) -> Option<Representation> {
         Type::Array { element, length } => {
             let (base, inner) = match types.representation(*element) {
                 Some(&Representation::Repeat { base, count }) => (base, count),
+                None if !types.is_open(*element) => return None,
                 _ => (types.real(*element), Some(1)),
             };
             let count = inner.zip(length.known_length());

@@ -1,6 +1,7 @@
 //! Interned types: equal types have equal ids, so comparing types is comparing
 //! two numbers.
 
+use std::cell::OnceCell;
 use std::fmt;
 use std::fmt::Display;
 use std::fmt::Write as _;
@@ -12,7 +13,6 @@ use std::ops::Index;
 use hashbrown::HashTable;
 use rustc_hash::FxBuildHasher;
 use rustc_hash::FxHashMap;
-use rustc_hash::FxHashSet;
 
 use crate::layout;
 use ids::ConstArguments;
@@ -394,15 +394,20 @@ pub enum Naming {
     Parameter { definition: DefId, place: u32 },
 }
 
-/// A type in the `Types` table, with whether it is open: it holds a
-/// `Type::Parameter` or `Type::Undecided`, so what depends on that, as its
-/// size or whether an operator applies to it, each copy decides; and how a
-/// value of it is laid out (`layout::represent`). Both are found from its
-/// parts when it is added, or when a declared type is defined.
+/// Whether a type is open follows from its arguments. Its layout can
+/// depend on declarations that change between compiles.
 #[derive(Clone)]
 struct Entry {
     ty: Type,
     open: bool,
+    representation: OnceCell<layout::Representation>,
+}
+
+/// The previous answer for a declared type, pending the checker's reuse decision.
+#[derive(Clone)]
+struct SavedDefinition {
+    ty: Type,
+    parts: Box<[Option<TypeId>]>,
     representation: Option<layout::Representation>,
 }
 
@@ -447,14 +452,9 @@ pub struct Types {
     pub usize: TypeId, // as wide as a pointer of the target
     types: Vec<Entry>,
     ids: FxHashMap<Type, TypeId>,
-    /// Layouts from before `undefine`. Dependent types still use them until
-    /// `define_declared` can compare against a new successful check.
-    undefined_layouts: FxHashMap<TypeId, layout::Representation>,
+    previous: FxHashMap<DeclarationCopy, SavedDefinition>,
     /// The immediate target of a distinct type, a struct's fields or
-    /// an enum's payloads (`None` for a case without one). Written when
-    /// it is defined; one made a name again (`undefine`) keeps its parts
-    /// until it is defined again, as its layout is kept, to tell whether
-    /// they changed (`define_declared`).
+    /// an enum's payloads (`None` for a case without one) in this compile.
     declared_parts: FxHashMap<DeclarationCopy, Box<[Option<TypeId>]>>,
     /// Each implementation's functions, in its interface's order, by
     /// `ImplementationId`; the checker adds one at the first conversion of
@@ -474,7 +474,7 @@ impl Types {
             usize: TypeId::INVALID,
             types: Vec::new(),
             ids: FxHashMap::default(),
-            undefined_layouts: FxHashMap::default(),
+            previous: FxHashMap::default(),
             declared_parts: FxHashMap::default(),
             implementations: InternedLists::default(),
             argument_lists: InternedLists::default(),
@@ -658,28 +658,55 @@ impl Types {
         let open = matches!(ty, Type::Parameter { .. } | Type::Undecided)
             || self.parts(&ty).any(|part| self.is_open(part))
             || self.values(&ty).any(|value| self.value_open(value));
-        let representation = layout::represent(self, &ty);
         self.types.push(Entry {
             ty: ty.clone(),
             open,
-            representation,
+            representation: OnceCell::new(),
         });
         self.ids.insert(ty, id);
         id
     }
 
-    /// Keep the previous layout until the declaration succeeds again.
-    /// The same id can change kind, including to or from an interface.
-    pub fn undefine(&mut self, named: TypeId) {
-        let entry = &mut self.types[named.0 as usize];
-        if let Some(representation) = entry.representation.take() {
-            self.undefined_layouts.insert(named, representation);
+    /// Keep the interned names. A definition becomes visible again only
+    /// when the checker accepts its result. Other layouts depend on those
+    /// definitions and will be computed on demand.
+    pub fn begin_reuse(&mut self) {
+        self.previous.clear();
+        self.previous.reserve(self.declared_parts.len());
+        for entry in &mut self.types {
+            let representation = entry.representation.take();
+            let Some(definition) = entry.ty.definition() else {
+                continue;
+            };
+            let arguments = entry.ty.arguments();
+            let copy = DeclarationCopy {
+                definition,
+                arguments,
+            };
+            let Some(parts) = self.declared_parts.remove(&copy) else {
+                continue;
+            };
+            let name = Type::Named {
+                definition,
+                arguments,
+                underlying: None,
+            };
+            let saved = SavedDefinition {
+                ty: mem::replace(&mut entry.ty, name),
+                parts,
+                representation,
+            };
+            self.previous.insert(copy, saved);
         }
-        entry.ty = Type::Named {
-            definition: entry.ty.definition().expect("a declared type has a name"),
-            arguments: entry.ty.arguments(),
-            underlying: None,
-        };
+    }
+
+    /// Restore the parts and placement together with the checked declaration.
+    pub fn reuse_definition(&mut self, copy: DeclarationCopy) {
+        if let Some(saved) = self.previous.remove(&copy) {
+            let named = self.named(copy.definition, copy.arguments);
+            self.types[named.0 as usize].ty = saved.ty;
+            self.define_declared(named, saved.parts, saved.representation);
+        }
     }
 
     /// The types a value of `id` holds or names, one level down: its parts,
@@ -745,51 +772,36 @@ impl Types {
         }
     }
 
-    /// Aliases and distinct types share the underlying layout.
+    /// Aliases and distinct types share the underlying layout. A missing
+    /// layout can become available later as its parts are checked.
+    #[inline]
     pub fn representation(&self, id: TypeId) -> Option<&layout::Representation> {
-        self.value_entry(id).representation.as_ref()
+        let entry = self.value_entry(id);
+        if let Some(layout) = entry.representation.get() {
+            return Some(layout);
+        }
+        let layout = layout::represent(self, &entry.ty)?;
+        Some(entry.representation.get_or_init(|| layout))
     }
 
-    /// Gives the declared type `named` the part types `parts` and
-    /// the layout `representation`. One defined before with other parts or another
-    /// layout, by an earlier compile whose table this one keeps, lays out
-    /// again each type made from it, however deep:
-    /// a part is added before what holds it, so one pass over the later
-    /// entries meets each after its parts. Each one met counts as changed,
-    /// as an array's or alias's layout names its parts and reads their size
-    /// from them. A declared type is passed over, as its own check defines
-    /// it again.
+    /// The checker supplies a declaration's own layout after checking its limits.
     fn define_declared(
         &mut self,
         named: TypeId,
         parts: Box<[Option<TypeId>]>,
         representation: Option<layout::Representation>,
     ) {
-        let ty = &self.types[named.0 as usize].ty;
+        let entry = &mut self.types[named.0 as usize];
         let copy = DeclarationCopy {
-            definition: ty.definition().expect("a declared type has a declaration"),
-            arguments: ty.arguments(),
+            definition: entry
+                .ty
+                .definition()
+                .expect("a declared type has a declaration"),
+            arguments: entry.ty.arguments(),
         };
-        let before = self.undefined_layouts.remove(&named);
-        let parts_before = self.declared_parts.insert(copy, parts);
-        // Only a declaration with a layout of its own can prove it did
-        // not change. A forwarded array layout can keep the same element
-        // id and count while its element grows.
-        let unchanged = before.is_some()
-            && before == representation
-            && parts_before.as_ref() == Some(&self.declared_parts[&copy]);
-        self.types[named.0 as usize].representation = representation;
-        if parts_before.is_none() || unchanged || self.is_open(named) {
-            return;
-        }
-        let mut changed = FxHashSet::from_iter([named]);
-        for index in named.0 as usize + 1..self.types.len() {
-            let ty = &self.types[index].ty;
-            if ty.definition().is_some() || !self.parts(ty).any(|part| changed.contains(&part)) {
-                continue;
-            }
-            self.types[index].representation = layout::represent(self, ty);
-            changed.insert(TypeId(index as u32));
+        self.declared_parts.insert(copy, parts);
+        if let Some(layout) = representation {
+            entry.representation = OnceCell::from(layout);
         }
     }
 
