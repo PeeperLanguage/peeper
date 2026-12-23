@@ -1134,24 +1134,26 @@ fn merges_places_found_by_two_projects() {
     let values = "const Value: i32 = 1;\nconst Twice: i32 = Value + Value;\n";
     std::fs::write(&library, values).unwrap();
     let uses = "import \"shared:values\";\nfn main() { let v = values::Value; }\n";
-    let project = |name: &str| {
+    std::fs::write(libraries.join("shared/src/extra.peep"), "fn Extra() {}\n").unwrap();
+    let with_extra = format!("import \"shared:extra\";\n{uses}");
+    let mut server = started(&libraries, versioned_edits());
+    for (name, text) in [("first", uses), ("second", with_extra.as_str())] {
         let main = folder.join(name).join("src/main.peep");
         std::fs::create_dir_all(main.parent().unwrap()).unwrap();
         let manifest = format!("name = \"{name}\"\nbuild = \"program\"\n");
         std::fs::write(folder.join(name).join("peeper.toml"), manifest).unwrap();
-        std::fs::write(&main, uses).unwrap();
-        main
-    };
-    let mut server = started(&libraries, versioned_edits());
-    for main in [project("first"), project("second")] {
+        std::fs::write(&main, text).unwrap();
         let uri = Url::from_file_path(&main).unwrap();
-        let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": uses });
+        let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
         let notification = Notification::new(
             "textDocument/didOpen".to_string(),
             json!({ "textDocument": document }),
         );
         server.receive(notification.into());
     }
+    let modules: Vec<_> = server.modules_of(&library).map(|(_, id)| id).collect();
+    assert_eq!(modules.len(), 2);
+    assert_ne!(modules[0], modules[1]);
     // `Value` where the library declares it.
     let count = |method: &str, include_declaration: bool| {
         let place = json!({
@@ -1408,14 +1410,15 @@ fn checks_and_hovers_every_test_program() {
                     assert!(program.has_errors(), "{path:?} was not checked");
                     continue;
                 };
-                let file = &module.ast.file;
-                let kinds = kinds_without_hover(&module.ast);
+                let loaded = checked.program.as_ref().unwrap();
+                let ast = &loaded.modules[module.index()].ast;
+                let file = &ast.file;
+                let kinds = kinds_without_hover(ast);
                 let (tokens, _) = lexer::scan(file);
                 for token in tokens.iter().filter(|token| token.kind == TokenKind::Ident) {
                     let (line, column) = file.utf16_position(token.span.start as usize);
-                    let programs = [checked.program.as_ref().unwrap()];
                     let hover =
-                        editor::hover(&programs, &path, line, column, Machine::host().unwrap());
+                        editor::hover(&[(loaded, module)], line, column, Machine::host().unwrap());
                     if hover.is_some() || program.has_errors() {
                         continue;
                     }

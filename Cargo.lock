@@ -508,6 +508,7 @@ dependencies = [
  "diagnostics",
  "editor",
  "eval",
+ "ids",
  "lexer",
  "lsp-server",
  "lsp-types",

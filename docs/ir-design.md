@@ -414,30 +414,26 @@ separately for the next successful load to reuse. A change is checked 200 ms
 after the last keystroke; opening, saving and closing a file are checked at
 once. Saving verifies closed dependencies on disk even when their stamps match.
 
-Go to definition and hover (owner's choice, 2026-10-18: the checker records
-names, not a second resolver). While checking a body, the checker appends a
-`editor_facts::Fact` for each name written in it (in `declare`, `resolve`, which
-looks every written name up, and module paths), and for each number or string
-literal, with the type it got. A name's `Symbol` is what the
-checker resolved, not a copy: a local or body `const` by its id (the body's
-arenas hold its span and type, so body `const`s get an arena of their own,
-`constants`), else a module-level declaration or module. A body with an error
-keeps its THIR, marked `has_errors` (as rustc marks typeck results
-`tainted_by_errors`), so names work while a function is broken; `lower::lower_function`
-gives no MIR for it, and `use_output` gets its THIR alone. `compile` runs the
-phases one by one: `Checker::check_body` gives the THIR, `compile`'s `lower`
-the MIR. `compile` has no second way in for editors: the language
-server reads the names through `use_output` during its normal check and
-keeps them per module, beside the program it compiled, as gopls keeps what
-`go/types` records. A module the compile reused gives no names; while its
-text is unchanged its names are kept from before, so they hold no ids of one
-compile: a local by its span and type's text, a declaration by its module's
-path and its index there, found in the current program when asked (a body edit
-elsewhere moves spans but not indexes). Definition and hover are lookups;
-hover on a declaration shows its source up to the body. A program that fails
-to load keeps its last names. Cost on the command line: one push per name;
-checkload is unchanged within the noise. Not covered yet: names in signatures
-and module-level constants.
+The checker resolves names for both compilation and editor queries. A fact
+records what the checker learned at a span of source text. For example, if
+`main` calls `lib::Id(42)`, the use of `Id` belongs to `main` even though the
+declaration belongs to `lib`. Checking another copy of `Id` adds no second
+set of facts for its source.
+
+Each project assigns its own module IDs. The server uses `Program::module_id`
+to find the requested file among active modules in each load. A file that
+lost its last import can still have a slot for reuse.
+
+- **Semantic tokens and highlights** read the requested module's facts from
+  `compile::Results`. A declaration's own name comes from the module's
+  declaration index. **References and rename** start with the same local
+  lookup, then look for uses across the program. The server withholds
+  answers based on saved facts while a project edit is pending or the
+  latest load cannot be checked.
+- **Hover, go to definition and completion** ask the checker about the
+  declaration at the cursor (`editor::checks_at`). During a pending edit
+  the server reloads the program with the open files' current text so
+  these queries can answer before the next background check.
 
 ## THIR
 

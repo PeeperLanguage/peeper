@@ -3223,32 +3223,34 @@ fn a_fresh_load_with_fewer_modules_reuses_nothing() {
 #[test]
 fn a_module_no_longer_imported_keeps_its_id() {
     let side = ("app:side", "fn Side() { let wrong: bool = 1; }");
+    let file = Path::new("/peeper-build-test/src/side.peep");
     let with_side = ("app:main", "import \"app:side\";\nfn main() {}");
     let first = load(&[side, with_side]);
-    let (results, _) = checked_modules(&first, Results::reusable());
+    let id = first.module_id(file).unwrap();
+    let results = Results::reusable();
+    assert!(results.facts(Some(id)).next().is_none());
+    let (results, _) = checked_modules(&first, results);
+    assert!(results.facts(Some(id)).next().is_some());
     assert_eq!(
         messages(&first, &results),
         ["mismatched types: expected `bool`, found `i32`"]
     );
-    let alone = ("app:main", "fn main() {}");
+    let alone = ("app:main", "fn main() { let kept = 1; }");
     let second = load_after(&[alone], project::Load::Reuse(&first));
     assert_eq!((second.modules.len(), second.order.len()), (2, 1));
+    assert_eq!(second.module_id(file), None);
     let (results, _) = checked_modules(&second, results);
+    assert!(results.facts(None).next().is_some());
+    assert!(results.facts(Some(id)).next().is_none());
     assert!(
         messages(&second, &results).is_empty(),
         "{:?}",
         messages(&second, &results)
     );
     let third = load_after(&[side, with_side], project::Load::Reuse(&second));
-    let id_of = |program: &model::program::Program| {
-        let found = program
-            .order
-            .iter()
-            .find(|id| program.modules[id.index()].path == "app:side");
-        found.copied()
-    };
-    assert_eq!(id_of(&third), id_of(&first));
+    assert_eq!(third.module_id(file), Some(id));
     let (results, _) = checked_modules(&third, results);
+    assert!(results.facts(Some(id)).next().is_some());
     assert_eq!(
         messages(&third, &results),
         ["mismatched types: expected `bool`, found `i32`"]

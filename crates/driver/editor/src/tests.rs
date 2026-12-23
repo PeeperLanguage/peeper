@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use ids::ModuleId;
 use machine::Machine;
+use model::program::Program;
 
 use super::Found;
 
@@ -13,14 +14,14 @@ const MAIN: &str = "/peeper-editor-test/src/main.peep";
 /// The program whose module `app:main` is written as `text`, loaded from
 /// the editor's text alone, with any `imports` by file name; it can be
 /// checked.
-fn load(text: &str, imports: &[(&str, &str)]) -> model::program::Program {
+fn load(text: &str, imports: &[(&str, &str)]) -> Program {
     let program = load_any(text, imports);
     assert!(program.checkable);
     program
 }
 
 /// `load`'s program, whether it can be checked or not.
-fn load_any(text: &str, imports: &[(&str, &str)]) -> model::program::Program {
+fn load_any(text: &str, imports: &[(&str, &str)]) -> Program {
     let folder = PathBuf::from("/peeper-editor-test/src");
     let project = project::Project {
         packages: HashMap::from([("app".to_string(), folder.clone())]),
@@ -37,12 +38,18 @@ fn load_any(text: &str, imports: &[(&str, &str)]) -> model::program::Program {
     project::load(&project, &open_files, project::Load::Fresh)
 }
 
+fn main_module(program: &Program) -> (&Program, ModuleId) {
+    (
+        program,
+        program.entry.expect("the editor test has a main file"),
+    )
+}
+
 /// Each declaration of the module `app:main`, written as `text`, by name,
 /// with the text of each fact its check for hover records, in order.
 fn facts_by_declaration(text: &str) -> Vec<(String, Vec<String>)> {
     let program = load(text, &[]);
-    let index = (program.modules.iter()).position(|module| module.path == "app:main");
-    let module = ModuleId::from_index(index.unwrap());
+    let (_, module) = main_module(&program);
     let tree = &program.modules[module.index()].ast;
     let target = Machine::named("x86_64-linux").unwrap();
     let checks = tree.declarations().map(|declaration| {
@@ -101,7 +108,7 @@ fn hover_keeps_value_parameters_in_order() {
 fn G<T>(T: type, const n: i32, x: T) -> T { return x; }";
     let program = load(text, &[]);
     let target = Machine::named("x86_64-linux").unwrap();
-    let hover = super::hover(&[&program], Path::new(MAIN), 1, 13, target).unwrap();
+    let hover = super::hover(&[main_module(&program)], 1, 13, target).unwrap();
     assert!(
         hover.contains("fn G(T: type = i64, const n: i32 = 2, x: i64) -> i64"),
         "{hover}"
@@ -150,7 +157,7 @@ where
     let program = load(text, &[]);
     let target = Machine::named("x86_64-linux").unwrap();
     let file = Path::new(MAIN);
-    let checks: Vec<_> = super::checks_at(&[&program], file, 10, 8, target).collect();
+    let checks: Vec<_> = super::checks_at(&[main_module(&program)], 10, 8, target).collect();
     let (index, fact) = super::name_at(&checks).expect("the invalid bound still names Answer");
     let found = &checks[index];
     let model::editor_facts::FactKind::Name(super::thir::Symbol::Constant(_)) = fact.kind else {
@@ -161,7 +168,8 @@ where
     assert!(!reported.any(|diagnostic| diagnostic.code == diagnostics::EVALUATION_FAILED));
     let (source, span) = found.definition_of(fact).expect("Answer has a definition");
     assert_eq!(
-        super::definition(&[&program], file, 10, 8, target).map(|(file, span)| (&file.path, span)),
+        super::definition(&[main_module(&program)], 10, 8, target)
+            .map(|(file, span)| (&file.path, span)),
         Some((&source.path, span))
     );
     assert_eq!(Path::new(&source.path), file);
@@ -181,7 +189,7 @@ fn a_local_in_a_constants_block_has_a_hover() {
     let program = load(text, &[]);
     let target = Machine::named("x86_64-linux").unwrap();
     for (line, column) in [(2, 13), (3, 5), (4, 5)] {
-        let hover = super::hover(&[&program], Path::new(MAIN), line, column, target);
+        let hover = super::hover(&[main_module(&program)], line, column, target);
         assert_eq!(
             hover.as_deref(),
             Some("```peeper\nlet mut width: i32\n```\n\n---\n\n*in* `app:main` *· line 2*\n"),
@@ -201,9 +209,9 @@ where n: Above(0), n: Above({ let threshold = 0; threshold })
     let source = &program.module_of(file).unwrap().ast.file;
     let target = Machine::named("x86_64-linux").unwrap();
     let (line, column) = source.utf16_position(text.rfind("threshold").unwrap());
-    let hover = super::hover(&[&program], file, line, column, target).unwrap();
+    let hover = super::hover(&[main_module(&program)], line, column, target).unwrap();
     assert!(hover.contains("threshold: i32"), "{hover}");
-    let names = super::completion(&[&program], file, line, column, target, false).unwrap();
+    let names = super::completion(&[main_module(&program)], line, column, target, false).unwrap();
     assert!(names.items.iter().any(|item| item.name == "threshold"));
 }
 
@@ -227,7 +235,7 @@ struct Box<T> { value: T }";
         (6, 14, "const n: i32"),
         (7, 14, "const n: i32"),
     ] {
-        let hover = super::hover(&[&program], Path::new(MAIN), line, column, target);
+        let hover = super::hover(&[main_module(&program)], line, column, target);
         assert!(
             hover.is_some_and(|text| text.contains(expected)),
             "expected {expected} at {line}:{column}"
@@ -258,7 +266,7 @@ fn completion_offers_a_local_once_its_statement_ends() {
         let program = load(&text, &[]);
         let source = &program.module_of(file).unwrap().ast.file;
         let (line, column) = source.utf16_position(text.find(place).unwrap() + place.len());
-        let names = super::completion(&[&program], file, line, column, target, false)
+        let names = super::completion(&[main_module(&program)], line, column, target, false)
             .unwrap()
             .items;
         let found = names.iter().any(|item| item.name == name);
@@ -279,7 +287,7 @@ fn completion_in_a_constants_block() {
         let program = load_any(&text, &[]);
         let source = &program.module_of(file).unwrap().ast.file;
         let (line, column) = source.utf16_position(text.rfind(place).unwrap() + place.len());
-        let names = super::completion(&[&program], file, line, column, target, false)
+        let names = super::completion(&[main_module(&program)], line, column, target, false)
             .unwrap()
             .items;
         assert!(
@@ -306,7 +314,7 @@ fn completion_offers_a_tuples_parts() {
         let program = load_any(&text, &[]);
         let source = &program.module_of(file).unwrap().ast.file;
         let (line, column) = source.utf16_position(text.find(place).unwrap() + place.len());
-        let names = super::completion(&[&program], file, line, column, target, false)
+        let names = super::completion(&[main_module(&program)], line, column, target, false)
             .unwrap()
             .items;
         let offered: Vec<_> = (names.iter())
@@ -328,7 +336,7 @@ fn main() { He; }";
     let file = Path::new(MAIN);
     let source = &program.module_of(file).unwrap().ast.file;
     let (line, column) = source.utf16_position(text.rfind("He;").unwrap() + 2);
-    let result = super::completion(&[&program], file, line, column, target, true).unwrap();
+    let result = super::completion(&[main_module(&program)], line, column, target, true).unwrap();
     for (name, expected) in [("Pick", None), ("Help", Some("Help(${1:x})$0"))] {
         let item = result.items.iter().find(|item| item.name == name).unwrap();
         assert_eq!(
@@ -349,7 +357,8 @@ fn completion_uses_only_checked_parameter_types() {
         let program = load(&text, &[]);
         let source = &program.module_of(file).unwrap().ast.file;
         let (line, column) = source.utf16_position(text.rfind("Fo").unwrap() + 2);
-        let result = super::completion(&[&program], file, line, column, target, true).unwrap();
+        let result =
+            super::completion(&[main_module(&program)], line, column, target, true).unwrap();
         let item = result.items.iter().find(|item| item.name == "Foo").unwrap();
         assert_eq!(item.snippet.is_some(), snippet);
     }
@@ -371,7 +380,7 @@ fn main() { Box ::Ta; Box::<u8> /* owner */ ::Ta; Missing /* owner */ ::Ta; }";
     ] {
         let offset = text.find(typed).unwrap();
         let (line, column) = source.utf16_position(offset + typed.len());
-        let result = super::completion(&[&program], file, line, column, target, true);
+        let result = super::completion(&[main_module(&program)], line, column, target, true);
         let Some((expected, start)) = expected else {
             assert!(result.is_none(), "{typed}");
             continue;
@@ -404,7 +413,7 @@ fn main() { let a = Twice(1); let b = Twice(a); }";
     let fresh = compile::run(&program, target, compile::Results::reusable(), false, None);
     assert!(reused.reused().next().is_some(), "the edit reuses results");
     let places = |results: &compile::Results| {
-        let found = super::references(&program, results, Path::new(MAIN), 3, 4);
+        let found = super::references(&program, results, program.entry.unwrap(), 3, 4, false);
         found.into_iter().map(|(_, span)| span).collect::<Vec<_>>()
     };
     assert_eq!(places(&reused).len(), 3, "the declaration and two calls");
@@ -446,7 +455,7 @@ fn a_rest_in_a_pattern_that_does_not_fit_has_a_hover() {
     let program = load(text, &[]);
     let target = Machine::named("x86_64-linux").unwrap();
     let answers: Vec<Option<String>> = (15..18)
-        .map(|column| super::hover(&[&program], Path::new(MAIN), 3, column, target))
+        .map(|column| super::hover(&[main_module(&program)], 3, column, target))
         .collect();
     assert!(answers[0].is_some(), "{answers:?}");
     assert!(
@@ -470,7 +479,7 @@ fn f(t: &(I, i32)) {
     let program = load(text, &[]);
     let target = Machine::named("x86_64-linux").unwrap();
     for (line, column, shown) in [(6, 10, "let a: &I"), (7, 7, "fn m(&self)")] {
-        let hover = super::hover(&[&program], Path::new(MAIN), line, column, target);
+        let hover = super::hover(&[main_module(&program)], line, column, target);
         assert!(
             hover
                 .as_deref()

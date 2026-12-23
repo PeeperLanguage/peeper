@@ -1,3 +1,22 @@
+== main.peep:7:24 highlight
+7:24
+7:44
+7:64
+== main.peep:7:24 references
+src/main.peep:7:24
+src/main.peep:7:44
+src/main.peep:7:64
+src/utils.peep:4:4
+src/utils.peep:16:12
+src/utils.peep:22:32
+== main.peep:7:24 tokens
+9+5 variable
+17+5 namespace
+24+4 function
+37+5 namespace
+44+4 function
+57+5 namespace
+64+4 function
 == utils.peep:6:24 hover
 ```peeper
 fn Small() -> i32 { /* ... */ }

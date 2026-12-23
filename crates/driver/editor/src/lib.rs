@@ -39,19 +39,16 @@ use source::Span;
 use token::TokenKind;
 use tree::ast;
 
-/// What hover shows at the 1-based `line` and UTF-16 `column` of `file`, in
-/// Markdown, from a check of the declaration there in each of `programs`
-/// that holds the file, in that order, for `target`: what the keyword,
-/// operator or literal there is, else what the name there stands for
-/// (`name_at`).
+/// What hover shows at the 1-based `line` and UTF-16 `column`, in Markdown.
+/// Check the file in each program in order. A keyword, operator or literal
+/// takes precedence over a name (`name_at`).
 pub fn hover(
-    programs: &[&Program],
-    file: &Path,
+    modules: &[(&Program, ModuleId)],
     line: usize,
     column: usize,
     target: &'static Machine,
 ) -> Option<String> {
-    let mut checks: Vec<Found> = checks_at(programs, file, line, column, target).collect();
+    let mut checks: Vec<Found> = checks_at(modules, line, column, target).collect();
     // A keyword, an operator or a literal is a token, not a name: asked
     // first, so `/` in `a/2` is not read as the end of `a`.
     if let Some(hover) = checks.first()?.token_doc() {
@@ -68,17 +65,15 @@ pub fn hover(
 }
 
 /// The file and span where the name at the 1-based `line` and UTF-16
-/// `column` of `file` is declared, from a check of the declaration there in
-/// each of `programs` that holds the file (`name_at`), for `target`. A
-/// built-in name is declared nowhere.
+/// `column` is declared, checking `modules` in order (`name_at`). A built-in
+/// name is declared nowhere.
 pub fn definition<'p>(
-    programs: &[&'p Program],
-    file: &Path,
+    modules: &[(&'p Program, ModuleId)],
     line: usize,
     column: usize,
     target: &'static Machine,
 ) -> Option<(&'p Arc<SourceFile>, Span)> {
-    let checks: Vec<Found> = checks_at(programs, file, line, column, target).collect();
+    let checks: Vec<Found> = checks_at(modules, line, column, target).collect();
     let (index, fact) = name_at(&checks)?;
     checks[index].definition_of(fact)
 }
@@ -133,19 +128,22 @@ fn named(by: check::Checking, fact: &editor_facts::Fact) -> Option<Named> {
     }
 }
 
-/// Every place the name at the 1-based `line` and UTF-16 `column` of `file`
+/// Every place the name at the 1-based `line` and UTF-16 `column` of `module`
 /// is written, its declaration included, in `program` as `results`, a
-/// reusable compile of it, found it. Ordered by file and place; none when
-/// no name is there, or a built-in one.
+/// reusable compile of it, found it. Highlights stay in the requested file.
+/// Ordered by file and place, empty for a built-in or no name.
 pub fn references<'p>(
     program: &'p Program,
     results: &compile::Results,
-    file: &Path,
+    module: ModuleId,
     line: usize,
     column: usize,
+    only_this_file: bool,
 ) -> Vec<(&'p Arc<SourceFile>, Span)> {
-    let target = named_at(program, results, file, line, column);
-    target.map_or_else(Vec::new, |target| places_of(program, results, target))
+    let Some(target) = named_at(program, results, module, line, column) else {
+        return Vec::new();
+    };
+    places_of(program, results, target, only_this_file.then_some(module))
 }
 
 /// The places `references` gives, to be written as `new_name`, or why the
@@ -171,10 +169,13 @@ pub fn rename<'p>(
     {
         return Err(format!("`{new_name}` is not a name"));
     }
-    let Some(target) = named_at(program, results, file, line, column) else {
+    let Some(target) = program
+        .module_id(file)
+        .and_then(|module| named_at(program, results, module, line, column))
+    else {
         return Err("no name here to rename".to_string());
     };
-    let places = places_of(program, results, target);
+    let places = places_of(program, results, target, None);
     // A file in no package, a lone file's, is the project's own.
     let in_other_package = |file: &SourceFile| {
         let module = program.module_of(Path::new(&file.path));
@@ -196,14 +197,14 @@ pub fn rename<'p>(
         Named::Local { owner, .. } => vec![owner.definition()],
         Named::TypeParameter { owner, .. } => vec![owner],
         Named::Declaration(_) | Named::Member { .. } => {
-            let uses = (results.facts()).filter(|&(by, fact)| named(by, fact) == Some(target));
+            let uses = (results.facts(None)).filter(|&(by, fact)| named(by, fact) == Some(target));
             let mut users: Vec<DefId> = uses.map(|(by, _)| by.definition()).collect();
             users.sort_by_key(|definition| (definition.module.index(), definition.index));
             users.dedup();
             users
         }
     };
-    let written_there = (results.facts())
+    let written_there = (results.facts(None))
         .filter(|&(by, fact)| reached.contains(&by.definition()) && named(by, fact).is_some())
         .any(|(by, fact)| text_of(by.definition().module, fact.span) == new_name);
     // A type's function is a separate declaration, not a member fact.
@@ -323,24 +324,16 @@ pub enum NameClass {
     Constant,
 }
 
-/// Each name written in `file`, with what it stands for, from the facts
+/// Each name written in `module`, with what it stands for, from the facts
 /// `results`, a reusable compile of `program`, kept: ordered by place, none
 /// overlapping another. A word the lexer reads as a keyword or a built-in
-/// name, such as `self`, is the grammar's to color, and has none. Empty
-/// when no module of `program` is `file`.
+/// name, such as `self`, is the grammar's to color, and has none.
 pub fn name_classes(
     program: &Program,
     results: &compile::Results,
-    file: &Path,
+    module: ModuleId,
 ) -> Vec<(Span, NameClass)> {
     let modules = program.modules.as_slice();
-    let holds_file = |id: &&ModuleId| Path::new(&modules[id.index()].ast.file.path) == file;
-    let Some(&module) = program.order.iter().find(holds_file) else {
-        return Vec::new();
-    };
-    let facts = results
-        .facts()
-        .filter(|(by, _)| by.definition().module == module);
     let declared_class = |definition: DefId| match &model::program::entry(modules, definition).kind
     {
         EntryKind::Function(function) if function.owner.is_some() => NameClass::Method,
@@ -356,7 +349,7 @@ pub fn name_classes(
         let text = written.slice(span);
         (token::KEYWORDS.iter().chain(token::NAMES)).any(|word| word.text() == text)
     };
-    let used = facts.filter_map(|(_, fact)| {
+    let used = results.facts(Some(module)).filter_map(|(_, fact)| {
         if is_word(fact.span) {
             return None;
         }
@@ -419,26 +412,22 @@ pub fn name_classes(
     classes
 }
 
-/// What the name at the 1-based `line` and UTF-16 `column` of `file` stands
-/// for, from the facts `results` kept, else the declaration whose name is
-/// there; `None` for no name, or a built-in one.
+/// What the name at the cursor stands for. A declaration's own name
+/// comes from the declaration index. Its uses come from the recorded facts.
 fn named_at(
     program: &Program,
     results: &compile::Results,
-    file: &Path,
+    module: ModuleId,
     line: usize,
     column: usize,
 ) -> Option<Named> {
-    let modules = program.modules.as_slice();
-    let holds_file = |id: &&ModuleId| Path::new(&modules[id.index()].ast.file.path) == file;
-    let &module = program.order.iter().find(holds_file)?;
-    let loaded = &modules[module.index()];
+    let loaded = &program.modules[module.index()];
     let offset = loaded.ast.file.utf16_offset(line, column) as u32;
     // A cursor right after a word is on it.
     let holds = |span: Span| span.start <= offset && offset <= span.end;
-    let in_module = |by: check::Checking| by.definition().module == module;
-    let at_fact = (results.facts())
-        .filter(|&(by, fact)| in_module(by) && holds(fact.span))
+    let at_fact = results
+        .facts(Some(module))
+        .filter(|(_, fact)| holds(fact.span))
         .find_map(|(by, fact)| named(by, fact));
     at_fact.or_else(|| {
         let mut entries = loaded.declarations.in_order();
@@ -453,21 +442,24 @@ fn places_of<'p>(
     program: &'p Program,
     results: &compile::Results,
     target: Named,
+    only: Option<ModuleId>,
 ) -> Vec<(&'p Arc<SourceFile>, Span)> {
     let modules = program.modules.as_slice();
     let file_of = |module: ModuleId| &modules[module.index()].ast.file;
-    let used = (results.facts())
+    let used = (results.facts(only))
         .filter(|&(by, fact)| named(by, fact) == Some(target))
         .map(|(by, fact)| (by.definition().module, fact.span));
     // A declaration's own name is not a fact: its check names what it declares.
-    let name = match target {
-        Named::Declaration(definition) => (modules[definition.module.index()].declarations)
+    let mut places: Vec<(ModuleId, Span)> = used.collect();
+    if let Named::Declaration(definition) = target
+        && only.is_none_or(|module| module == definition.module)
+        && let Some(entry) = modules[definition.module.index()]
+            .declarations
             .get(definition.index)
-            .map(|entry| (definition.module, entry.name.span)),
-        Named::Member { .. } | Named::Local { .. } | Named::TypeParameter { .. } => None,
-    };
-    let mut places: Vec<(ModuleId, Span)> = used.chain(name).collect();
-    places.sort_by_key(|&(module, span)| (file_of(module).path.clone(), span.start, span.end));
+    {
+        places.push((definition.module, entry.name.span));
+    }
+    places.sort_by_key(|&(module, span)| (file_of(module).path.as_str(), span.start, span.end));
     places.dedup();
     (places.into_iter())
         .map(|(module, span)| (file_of(module), span))
@@ -521,17 +513,15 @@ pub enum NameKind {
 }
 
 /// The names that may be written at the 1-based `line` and UTF-16 `column`
-/// of `file` (`Found::completion`), from a check of the declaration there in
-/// the first of `programs` that holds the file, for `target`.
+/// in the first module holding the file (`Found::completion`).
 pub fn completion<'p>(
-    programs: &[&'p Program],
-    file: &Path,
+    modules: &[(&'p Program, ModuleId)],
     line: usize,
     column: usize,
     target: &'static Machine,
     include_arguments: bool,
 ) -> Option<Completions<'p>> {
-    checks_at(programs, file, line, column, target)
+    checks_at(modules, line, column, target)
         .next()?
         .completion(include_arguments)
 }
@@ -548,23 +538,17 @@ struct Found<'p> {
     facts: Vec<editor_facts::Fact>,
 }
 
-/// The check of the declaration at the 1-based `line` and UTF-16 `column`
-/// of `file` in each of `programs` that holds it, in that order, each made
-/// when asked for.
+/// A shared file can have a different module ID in each program.
 fn checks_at<'a, 'p>(
-    programs: &'a [&'p Program],
-    file: &'a Path,
+    modules: &'a [(&'p Program, ModuleId)],
     line: usize,
     column: usize,
     target: &'static Machine,
 ) -> impl Iterator<Item = Found<'p>> + 'a {
-    programs.iter().filter_map(move |program| {
-        let modules = program.modules.as_slice();
-        let holds_file = |id: &&ModuleId| Path::new(&modules[id.index()].ast.file.path) == file;
-        let module = *program.order.iter().find(holds_file)?;
-        let file = &modules[module.index()].ast.file;
-        let offset = file.utf16_offset(line, column) as u32;
-        Some(Found::check(program, module, offset, target))
+    modules.iter().map(move |&(program, module)| {
+        let source = &program.modules[module.index()].ast.file;
+        let offset = source.utf16_offset(line, column) as u32;
+        Found::check(program, module, offset, target)
     })
 }
 

@@ -298,10 +298,17 @@ impl Program {
         )
     }
 
+    /// The ID of `file` in this load. A disconnected file can still have a slot.
+    pub fn module_id(&self, file: &Path) -> Option<ModuleId> {
+        self.order
+            .iter()
+            .copied()
+            .find(|id| Path::new(&self.modules[id.index()].ast.file.path) == file)
+    }
+
     /// The module read from `file`.
     pub fn module_of(&self, file: &Path) -> Option<&Module> {
-        (self.order.iter())
-            .map(|id| &self.modules[id.index()])
-            .find(|module| Path::new(&module.ast.file.path) == file)
+        let id = self.module_id(file)?;
+        Some(&self.modules[id.index()])
     }
 }

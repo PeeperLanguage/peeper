@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use diagnostics::fix::Fix;
 use diagnostics::printer;
 use eval::interpreter::program::Stream;
+use ids::ModuleId;
 use lsp_server::ErrorCode;
 use lsp_server::Request;
 use lsp_server::RequestId;
@@ -97,31 +98,30 @@ impl Server {
             place.position.line as usize + 1,
             place.position.character as usize + 1,
         );
-        if method == "textDocument/references" || method == "textDocument/documentHighlight" {
+        let highlight = method == "textDocument/documentHighlight";
+        if method == "textDocument/references" || highlight {
             let mut places = Vec::new();
-            for (checked, _) in self.modules_of(&file) {
+            for (checked, module) in self.modules_of(&file) {
                 let Some(program) = self.checked_program(checked) else {
                     continue;
                 };
-                let mut found = editor::references(program, &checked.results, &file, line, column);
+                let mut found =
+                    editor::references(program, &checked.results, module, line, column, highlight);
                 if !include_declaration
                     && !found.is_empty()
                     && let Some((declared, at)) =
-                        editor::definition(&[program], &file, line, column, self.target)
+                        editor::definition(&[(program, module)], line, column, self.target)
                 {
                     found.retain(|(written, span)| written.path != declared.path || *span != at);
                 }
                 places.extend(found);
-            }
-            if method == "textDocument/documentHighlight" {
-                places.retain(|(written, _)| Path::new(&written.path) == file);
             }
             // Programs sharing a library each find its places.
             places.sort_by(|a, b| {
                 (&a.0.path, a.1.start, a.1.end).cmp(&(&b.0.path, b.1.start, b.1.end))
             });
             places.dedup_by(|a, b| a.0.path == b.0.path && a.1 == b.1);
-            if method == "textDocument/references" {
+            if !highlight {
                 let locations: Vec<Location> = (places.into_iter())
                     .filter_map(|(written, span)| {
                         let uri = Url::from_file_path(&written.path).ok()?;
@@ -145,9 +145,9 @@ impl Server {
         // loaded again with the open files, keeping what it can of the
         // previous load. Otherwise use the latest loaded programs.
         let loaded: Vec<model::program::Program>;
-        let programs: Vec<&model::program::Program> = if self.pending.is_empty() {
+        let modules: Vec<_> = if self.pending.is_empty() {
             (self.modules_of(&file))
-                .filter_map(|(checked, _)| checked.program.as_ref())
+                .filter_map(|(checked, module)| Some((checked.program.as_ref()?, module)))
                 .collect()
         } else {
             loaded = (self.projects_holding(&file).into_iter())
@@ -161,30 +161,28 @@ impl Server {
                     Some(project::load(&project, &self.texts, load))
                 })
                 .collect();
-            loaded.iter().collect()
+            loaded
+                .iter()
+                .filter_map(|program| Some((program, program.module_id(&file)?)))
+                .collect()
         };
         if method == "textDocument/definition" {
-            let location = editor::definition(&programs, &file, line, column, self.target)
-                .and_then(|(file, declared)| {
+            let location = editor::definition(&modules, line, column, self.target).and_then(
+                |(file, declared)| {
                     let uri = Url::from_file_path(&file.path).ok()?;
                     let range = range(file, declared);
                     serde_json::to_value(Location { uri, range }).ok()
-                });
+                },
+            );
             return Response::new_ok(id, location);
         }
         if method == "textDocument/completion" {
-            let items = editor::completion(
-                &programs,
-                &file,
-                line,
-                column,
-                self.target,
-                self.snippet_support,
-            )
-            .map(|result| completion_items(result, place.position));
+            let items =
+                editor::completion(&modules, line, column, self.target, self.snippet_support)
+                    .map(|result| completion_items(result, place.position));
             return Response::new_ok(id, items);
         }
-        let hover = editor::hover(&programs, &file, line, column, self.target);
+        let hover = editor::hover(&modules, line, column, self.target);
         let hover = hover.and_then(|value| {
             let contents = HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
@@ -210,12 +208,13 @@ impl Server {
     pub(crate) fn modules_of<'a>(
         &'a self,
         file: &Path,
-    ) -> impl Iterator<Item = (&'a Checked, &'a model::program::Module)> {
+    ) -> impl Iterator<Item = (&'a Checked, ModuleId)> {
         let mut programs: Vec<(&PathBuf, &Checked)> = self.checked.iter().collect();
         programs.sort_unstable_by_key(|&(entry, _)| entry);
         programs.into_iter().filter_map(move |(_, checked)| {
-            let module = checked.program.as_ref()?.module_of(file)?;
-            self.is_editor_text(&module.ast.file)
+            let program = checked.program.as_ref()?;
+            let module = program.module_id(file)?;
+            self.is_editor_text(&program.modules[module.index()].ast.file)
                 .then_some((checked, module))
         })
     }
@@ -298,8 +297,9 @@ impl Server {
             let Some(program) = self.checked_program(checked) else {
                 continue;
             };
-            let classes = editor::name_classes(program, &checked.results, &file);
-            return Response::new_ok(id, semantic_tokens(&module.ast.file, classes));
+            let classes = editor::name_classes(program, &checked.results, module);
+            let source = &program.modules[module.index()].ast.file;
+            return Response::new_ok(id, semantic_tokens(source, classes));
         }
         Response::new_ok(id, None::<()>)
     }

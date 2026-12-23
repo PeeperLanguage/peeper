@@ -5,4 +5,7 @@
 import "const_parameter_names:utils";
 fn main() {
     let total = utils::Pick(0, 1) + utils::Pick(1, 1) + utils::Pick(2, 1);
+    //                 ^ highlight
+    //                 ^ references
+    //                 ^ tokens
 }

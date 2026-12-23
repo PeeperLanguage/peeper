@@ -71,10 +71,17 @@ impl Results {
         }
     }
 
-    /// What an editor is told about the program's text, each fact with the
-    /// result that found it; none unless these results are reusable.
-    pub fn facts(&self) -> impl Iterator<Item = (Checking, &Fact)> {
-        (self.modules.iter().flatten()).flat_map(|module| module.checks.facts())
+    /// Facts written in one module, or the whole program for `None`.
+    /// Only the original check records facts, even for an imported generic.
+    pub fn facts(&self, only: Option<ModuleId>) -> impl Iterator<Item = (Checking, &Fact)> {
+        let modules = match only {
+            Some(id) => {
+                let index = id.index();
+                self.modules.get(index..=index).unwrap_or_default()
+            }
+            None => &self.modules,
+        };
+        (modules.iter().flatten()).flat_map(|module| module.checks.facts())
     }
 
     /// The declarations with a result this compile reused instead of
