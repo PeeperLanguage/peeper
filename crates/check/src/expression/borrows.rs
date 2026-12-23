@@ -290,7 +290,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ExprKind::Variable(_) => format!("immutable `{holder}`"),
                 _ => format!("`{place_text}` of immutable `{holder}`"),
             };
-            let help = format!("write `let mut {holder}`");
+            let help = format!("use `mut {holder}` in a `let` binding or parameter");
             let label = "declared without `mut` here".to_string();
             (written, Some((declared, label)), help)
         };

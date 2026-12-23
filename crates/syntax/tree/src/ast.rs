@@ -487,8 +487,8 @@ pub enum Pattern {
     },
     /// a name; its text is its span. In a `let`, a new name given the
     /// value; in a `match`, a `const`'s, whose value it matches, else a new
-    /// name, as the checker finds
-    Binding,
+    /// name, as the checker finds. A `let mut` makes every binding mutable.
+    Binding { mutable: bool },
     /// a value written as a literal, `1`, `-1`, `'a'`, `"text"` or `true`:
     /// what equals it
     Value(Id<Expr>),

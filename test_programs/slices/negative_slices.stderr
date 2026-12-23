@@ -25,7 +25,7 @@
 12 |     view = view; //~ error[T0007]: cannot assign to immutable `view`
    |     ^^^^
    |
-   = help: write `let mut view`
+   = help: use `mut view` in a `let` binding or parameter
 
 [T0007]: a slice's `len` cannot be set
    --> src/main.peep:13:5
@@ -87,7 +87,7 @@
 28 |     edit(&mut fixed); //~ error[T0007]: cannot mutably borrow immutable `fixed`
    |               ^^^^^
    |
-   = help: write `let mut fixed`
+   = help: use `mut fixed` in a `let` binding or parameter
 
 [T0001]: mismatched types: expected `&[]i64`, found `&[3]i32`
    --> src/main.peep:29:10

@@ -155,7 +155,7 @@
 117 |     let place = &mut view; //~ error[T0007]: cannot mutably borrow immutable `view`
     |                      ^^^^
     |
-    = help: write `let mut view`
+    = help: use `mut view` in a `let` binding or parameter
 
 [T0037]: `numbers` is borrowed as `&mut` while a `&mut` reference to it is still in use
     --> src/main.peep:124:17

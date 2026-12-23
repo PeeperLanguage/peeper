@@ -89,6 +89,32 @@ impl builder::ThirBuilder<'_, '_, '_> {
         thir::Stmt::Let { variable, value }
     }
 
+    /// The variable `name` of the current block, visible from
+    /// `visible_from`, which a statement the checker writes there sets: a
+    /// loop's variable, set each pass, or a name a pattern gives.
+    pub(crate) fn declare_block_variable(
+        &mut self,
+        ty: semantic_types::TypeId,
+        name: ast::Ident,
+        mutable: bool,
+        visible_from: u32,
+    ) -> Id<thir::Variable> {
+        let variable = self.body.add(
+            thir::Variable {
+                ty,
+                mutable,
+                initialized: true,
+                scope: self.block,
+                kept_by: None,
+                visible_from: None,
+                name: Some(name.text(&self.checker.module().ast.file).into()),
+            },
+            name.span,
+        );
+        self.declare(name, thir::Local::Variable(variable), Some(visible_from));
+        variable
+    }
+
     /// `const name: ty = value;`: a name for a value known at compile time.
     /// Without a type, the constant takes its value's type. Gives it as the
     /// check knows it (`known_constant`), or `None` after an error.

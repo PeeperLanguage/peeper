@@ -12,7 +12,6 @@ use model::semantic_types::TypeId;
 use model::thir::Block;
 use model::thir::Expr;
 use model::thir::ExprKind;
-use model::thir::Local;
 use model::thir::Stmt;
 use model::thir::Variable;
 use source::Span;
@@ -37,31 +36,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         body
     }
 
-    /// The variable `name` of the current block, visible from
-    /// `visible_from`, which a statement the checker writes there sets: a
-    /// loop's variable, set each pass, or a name a pattern gives.
-    pub(crate) fn declare_block_variable(
-        &mut self,
-        ty: TypeId,
-        name: Ident,
-        visible_from: u32,
-    ) -> Id<Variable> {
-        let variable = self.body.add(
-            Variable {
-                ty,
-                mutable: false,
-                initialized: true,
-                scope: self.block,
-                kept_by: None,
-                visible_from: None,
-                name: Some(name.text(&self.checker.module().ast.file).into()),
-            },
-            name.span,
-        );
-        self.declare(name, Local::Variable(variable), Some(visible_from));
-        variable
-    }
-
     /// `for value in range { body }` or `for index, value in range`, or
     /// `for start..end { body }` without a `value`, over the checked
     /// `range`, a `range[T]` (invalid after an error): `value` is a `T`.
@@ -82,9 +56,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let start = self.body.blocks.span(self.block).start;
         let index = index.map(|index| {
             let usize = self.checker.tables.types.usize;
-            self.declare_block_variable(usize, index, start)
+            self.declare_block_variable(usize, index, false, start)
         });
-        let value = value.map(|value| self.declare_block_variable(element, value, start));
+        let value = value.map(|value| self.declare_block_variable(element, value, false, start));
         let body = self.check_loop_body(body, enclosing, &[]);
         Stmt::ForRange {
             index,
@@ -218,11 +192,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let enclosing = self.open_block(self.checker.module().ast.blocks.span(body));
         let start = self.body.blocks.span(self.block).start;
         let counter = match index {
-            Some(index) => self.declare_block_variable(usize, index, start),
+            Some(index) => self.declare_block_variable(usize, index, false, start),
             None => self.add_hidden_variable(usize, false, span),
         };
         let (element_value, value_type) = self.array_element(items, counter, element, borrow, span);
-        let variable = self.declare_block_variable(value_type, value, start);
+        let variable = self.declare_block_variable(value_type, value, false, start);
         let let_value = self.body.add(
             Stmt::Let {
                 variable,

@@ -67,18 +67,19 @@ pub(crate) fn check_pattern(
                     matches: Matches::Every,
                 })
             }
-            ast::Pattern::Binding if names_constant(builder, span) => {
+            ast::Pattern::Binding { .. } if names_constant(builder, span) => {
                 let symbol = builder.resolve(span);
                 let constant = builder.check_symbol_value(symbol, span);
                 check_value(builder, value, constant, span)
             }
-            ast::Pattern::Binding => Some(CheckedPattern {
+            ast::Pattern::Binding { mutable } => Some(CheckedPattern {
                 test: None,
                 bindings: vec![destructure::bind(
                     builder,
                     value,
                     binds,
                     ast::Ident { span },
+                    mutable,
                 )],
                 matches: Matches::Every,
             }),
@@ -88,7 +89,7 @@ pub(crate) fn check_pattern(
                 pattern: None,
             } => Some(CheckedPattern {
                 test: None,
-                bindings: vec![destructure::bind(builder, value, binds, field)],
+                bindings: vec![destructure::bind(builder, value, binds, field, false)],
                 matches: Matches::Every,
             }),
             ast::Pattern::Value(written) => {
@@ -388,8 +389,8 @@ pub(crate) fn declare_unknown_arm_names(
     let unknown = semantic_types::TypeId::INVALID;
     let span = tree.patterns.span(pattern);
     match tree.patterns[pattern] {
-        ast::Pattern::Binding if !names_constant(builder, span) => {
-            builder.declare_block_variable(unknown, ast::Ident { span }, visible_from);
+        ast::Pattern::Binding { mutable } if !names_constant(builder, span) => {
+            builder.declare_block_variable(unknown, ast::Ident { span }, mutable, visible_from);
         }
         ast::Pattern::Path {
             inner: Some(inner), ..
@@ -409,10 +410,10 @@ pub(crate) fn declare_unknown_arm_names(
             field,
             pattern: None,
         } => {
-            builder.declare_block_variable(unknown, field, visible_from);
+            builder.declare_block_variable(unknown, field, false, visible_from);
         }
         ast::Pattern::Wildcard
-        | ast::Pattern::Binding
+        | ast::Pattern::Binding { .. }
         | ast::Pattern::None
         | ast::Pattern::Value(_)
         | ast::Pattern::Path { inner: None, .. }

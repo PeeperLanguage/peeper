@@ -16,6 +16,7 @@ use crate::RULES;
 use crate::Rules;
 use crate::declaration::const_decl;
 use crate::declaration::starts_declaration;
+use crate::pattern::PatternSite;
 use crate::starts_statement;
 
 /// Reads the statement the current keyword begins.
@@ -199,27 +200,22 @@ impl Parser {
 /// `let .{ fields } = value;`, `let [a, b] = value;`, `let (a, b) = value;`.
 fn let_statement(p: &mut Parser) -> Id<Stmt> {
     let start = p.next().span.start;
-    let pattern = match p.tok().kind {
-        TokenKind::Dot | TokenKind::LeftBracket | TokenKind::LeftParen => {
-            Some(p.destructure_item())
-        }
-        _ => None,
-    };
-    if let Some(pattern) = pattern {
+    let mutable = p.at(TokenKind::Mut).then(|| p.mut_keyword());
+    if matches!(
+        p.tok().kind,
+        TokenKind::Dot | TokenKind::LeftBracket | TokenKind::LeftParen
+    ) {
+        let pattern = p.pattern(PatternSite::Let(mutable), None);
         p.expect(TokenKind::Assign);
         let value = p.expr(Precedence::Lowest);
         p.end();
         return p.add(start, Stmt::Destructure { pattern, value });
     }
-    let mutable = p.at(TokenKind::Mut);
-    if mutable {
-        p.next();
-    }
     let (name, ty, value) = p.binding();
     p.add(
         start,
         Stmt::Let {
-            mutable,
+            mutable: mutable.is_some(),
             name,
             ty,
             value,
@@ -498,7 +494,30 @@ mod tests {
                 "one `...` stands for all the parts left out",
                 Some("let .{ ..., a,  } = v;"),
             ),
+            (
+                "let (mut a, ..., [b, ...], ...) = t;",
+                "one `...` stands for all the parts left out",
+                Some("let (mut a, ..., [b, ...], ) = t;"),
+            ),
             ("let (1, b) = t;", "`let` only takes values apart", None),
+            ("let (mut _, b) = t;", "cannot make `_` mutable", None),
+            ("let [mut ..., b] = t;", "cannot make `...` mutable", None),
+            (
+                "let (mut mut /* keep */ a, b) = t;",
+                "`mut` is repeated",
+                Some("let (mut /* keep */ a, b) = t;"),
+            ),
+            ("let (mut, b) = t;", "expected a name", None),
+            (
+                "let mut (a, [mut b, _]) = t;",
+                "redundant `mut` on binding `b`",
+                None,
+            ),
+            (
+                "let .{ mut x as y } = p;",
+                "put `mut` on the binding after `as`",
+                None,
+            ),
             (
                 "let [a, Shape::Dot] = t;",
                 "`let` only takes values apart",

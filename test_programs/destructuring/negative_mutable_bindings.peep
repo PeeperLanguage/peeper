@@ -1,0 +1,41 @@
+struct Point { x: i32, y: i32 }
+
+fn Mixed(pair: (i32, i32), p: Point) {
+    let mut (mut a, b) = pair; //~ error[P0003]: redundant `mut` on binding `a`
+    //~ label: makes all bindings mutable
+    //~ help: remove the inner `mut` to keep all bindings mutable
+    //~ help: remove the outer `mut` to make only explicitly marked bindings mutable
+    a = 1;
+    b = 2;
+    let (mut _, c) = pair; //~ error[P0003]: cannot make `_` mutable
+    //~ label: binds no name
+    //~ help: remove `mut`
+    let mut .{ x as mut width, ... } = p; //~ error[P0003]: redundant `mut` on binding `width`
+}
+
+fn Selected(pair: (i32, i32)) {
+    let (mut a, b) = pair;
+    a = 1;
+    b = 2; //~ error[T0007]: cannot assign to immutable `b`
+    //~ help: use `mut b` in a `let` binding or parameter
+    let mut (r, _) = &pair;
+    r.* = 3; //~ error[T0007]: cannot assign to `r.*` through shared reference `r`
+    match pair {
+        (first, _) => {
+            first = 3; //~ error[T0007]: cannot assign to immutable `first`
+            //~ help: use `mut first` in a `let` binding or parameter
+        }
+    }
+}
+
+fn Missing(p: Point) {
+    let .{ x as mut width, bad as mut height, ... } = p; //~ error[T0010]: `Point` has no field `bad`
+    width = 1;
+    height = 2;
+}
+
+fn main() {
+    let [mut mut /* pixels */ width] = [1]; //~ error[P0005]: `mut` is repeated
+    //~ fix: remove the extra `mut`
+    //~ fixed: let [mut /* pixels */ width] = [1];
+}

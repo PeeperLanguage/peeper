@@ -3,31 +3,37 @@
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use tree::ast::Pattern;
-
+use source::Span;
+use token::Token;
 use token::TokenKind;
+use tree::ast::Pattern;
+use tree::operators::Precedence;
 
 use crate::Parser;
 use crate::is_name;
-use tree::operators::Precedence;
+
+/// A `let mut` applies to every name inside the pattern. Keep its span for
+/// the diagnostic when a name also has its own `mut`.
+#[derive(Clone, Copy)]
+pub(crate) enum PatternSite {
+    Let(Option<Span>),
+    Match,
+}
 
 impl Parser {
-    /// Reads `.{ a, b as c, ... }`, or `::{ ... }` after a path: fields to
-    /// take apart, each bound by its own name or given to what `item` reads
-    /// after `as`, and one `...` for the fields left out. A `=` written for
-    /// `as` is read as `as`.
-    pub(crate) fn struct_pattern(&mut self, item: fn(&mut Self) -> Id<Pattern>) -> Id<Pattern> {
+    /// Reads `.{ a, b as c, ... }` or `::{ ... }` after a path.
+    fn struct_pattern(&mut self, site: PatternSite) -> Id<Pattern> {
         let start = self.next().span.start; // `.` or `::`
+        let mut has_rest = false;
         let fields = self.delimited(
             TokenKind::LeftBrace,
             TokenKind::RightBrace,
             false,
-            |kind| is_name(kind) || kind == TokenKind::Ellipsis,
+            |kind| is_name(kind) || matches!(kind, TokenKind::Ellipsis | TokenKind::Mut),
             |p| {
-                let field_token = p.tok();
+                let (field_token, mutable) = p.pattern_start(site);
                 if field_token.kind == TokenKind::Ellipsis {
-                    p.next();
-                    return p.add(field_token.span.start, Pattern::Rest);
+                    return p.rest_pattern(&mut has_rest);
                 }
                 let field = p.name();
                 let mut pattern = None;
@@ -46,70 +52,50 @@ impl Parser {
                             .help(help, vec![fix]),
                         );
                     }
-                    pattern = Some(item(p));
+                    pattern = Some(p.pattern(site, None));
+                } else if mutable {
+                    // `mut x` binds the same name as `x as mut x`.
+                    pattern = Some(p.tree.add(Pattern::Binding { mutable }, field.span));
                 }
                 p.add(field_token.span.start, Pattern::Field { field, pattern })
             },
         );
-        self.report_extra_rest(fields);
         self.add(start, Pattern::Struct(fields))
     }
 
-    /// Reads `[a, b, ...]`: what `item` reads for each element of an array,
-    /// in order, and one `...` for the elements left out.
-    pub(crate) fn array_pattern(&mut self, item: fn(&mut Self) -> Id<Pattern>) -> Id<Pattern> {
+    fn array_pattern(&mut self, site: PatternSite) -> Id<Pattern> {
         let start = self.tok().span.start;
+        let mut has_rest = false;
         let elements = self.delimited(
             TokenKind::LeftBracket,
             TokenKind::RightBracket,
             false,
             starts_part,
-            |p| p.part_pattern(item),
+            |p| p.pattern(site, Some(&mut has_rest)),
         );
-        self.report_extra_rest(elements);
         self.add(start, Pattern::Array(elements))
     }
 
-    /// Reads `(pattern)`, which is what `item` reads, or `(a, b, ...)`: what
-    /// `item` reads for each part of a tuple, in order, and one `...` for
-    /// the parts left out. `(...)` alone names no part of a tuple.
-    pub(crate) fn parenthesized_pattern(
-        &mut self,
-        item: fn(&mut Self) -> Id<Pattern>,
-    ) -> Id<Pattern> {
+    /// `(pattern)` groups one pattern. A comma or `...` makes it a tuple.
+    fn parenthesized_pattern(&mut self, site: PatternSite) -> Id<Pattern> {
         let start = self.tok().span.start;
-        let (pattern, made_tuple) =
-            self.parenthesized(starts_part, |p| p.part_pattern(item), Pattern::Tuple);
-        match self.tree.patterns[pattern] {
-            Pattern::Tuple(parts) if made_tuple => self.report_extra_rest(parts),
-            Pattern::Rest => {
-                let parts = self.tree.children.lists.add(&[pattern.into()]);
-                return self.add(start, Pattern::Tuple(parts));
-            }
-            _ => {}
+        let mut has_rest = false;
+        let (pattern, _) = self.parenthesized(
+            starts_part,
+            |p| p.pattern(site, Some(&mut has_rest)),
+            Pattern::Tuple,
+        );
+        if matches!(self.tree.patterns[pattern], Pattern::Rest) {
+            let parts = self.tree.children.lists.add(&[pattern.into()]);
+            return self.add(start, Pattern::Tuple(parts));
         }
         pattern
     }
 
-    /// Reads an item of an array or tuple pattern: what `item` reads, or
-    /// the `...` for the parts left out.
-    fn part_pattern(&mut self, item: fn(&mut Self) -> Id<Pattern>) -> Id<Pattern> {
-        if self.at(TokenKind::Ellipsis) {
-            let start = self.next().span.start;
-            return self.add(start, Pattern::Rest);
-        }
-        item(self)
-    }
-
-    /// Reports each `...` of `items` after the first: one stands for all
-    /// the parts left out.
-    fn report_extra_rest(&mut self, items: arena::List<Pattern>) {
-        let extras: Vec<_> = (self.tree.children.lists.items(items))
-            .filter(|&item| matches!(self.tree.patterns[item], Pattern::Rest))
-            .skip(1)
-            .collect();
-        for extra in extras {
-            let span = self.tree.patterns.span(extra);
+    /// Each list has its own `...`, even when lists nest.
+    fn rest_pattern(&mut self, has_rest: &mut bool) -> Id<Pattern> {
+        let span = self.next().span;
+        if *has_rest {
             let fix = self.fix(span, "");
             self.repair(
                 Diagnostic::new(
@@ -120,31 +106,111 @@ impl Parser {
                 .help("remove this `...`", vec![fix]),
             );
         }
+        *has_rest = true;
+        self.tree.add(Pattern::Rest, span)
     }
 
-    /// Reads what a `let` takes apart a value into: a name, `_`, or a
-    /// shape, `( )`, `[ ]` or `.{ }`, of the same. A value, a case, `none`
-    /// or `?pattern` there tests the value, which a `let` cannot do: it is
-    /// read and reported.
-    pub(crate) fn destructure_item(&mut self) -> Id<Pattern> {
+    /// The first token after any `mut` and whether the name it gives is mutable.
+    #[inline(always)]
+    fn pattern_start(&mut self, site: PatternSite) -> (Token, bool) {
+        let t = self.tok();
+        if t.kind != TokenKind::Mut {
+            return (t, matches!(site, PatternSite::Let(Some(_))));
+        }
+        let marker = self.mut_keyword();
+        let name = self.tok();
+        let mutable = self.binding_mutability(site, marker, name);
+        (name, mutable)
+    }
+
+    /// Checks an explicit `mut` on a name or shorthand field.
+    fn binding_mutability(&mut self, site: PatternSite, marker: Span, name: Token) -> bool {
+        let message = match (site, name.kind) {
+            (PatternSite::Match, _) => "`mut` in a pattern requires `let`",
+            (_, TokenKind::Underscore | TokenKind::Ellipsis) => {
+                let message = format!("cannot make `{}` mutable", self.text(name));
+                self.repair(
+                    Diagnostic::new(diagnostics::INVALID_EXPRESSION, message)
+                        .label(&self.tree.file, marker, "")
+                        .label(&self.tree.file, name.span, "binds no name")
+                        .help("remove `mut`", Vec::new()),
+                );
+                return false;
+            }
+            (_, TokenKind::Ident) if self.ahead(1).kind == TokenKind::As => {
+                "put `mut` on the binding after `as`"
+            }
+            (PatternSite::Let(None), TokenKind::Ident) => return true,
+            (PatternSite::Let(Some(outer)), TokenKind::Ident) => {
+                let message = format!("redundant `mut` on binding `{}`", self.text(name));
+                self.repair(
+                    Diagnostic::new(diagnostics::INVALID_EXPRESSION, message)
+                        .label(&self.tree.file, marker, "already mutable")
+                        .label(&self.tree.file, outer, "makes all bindings mutable")
+                        .help("remove the inner `mut` to keep all bindings mutable", Vec::new())
+                        .help(
+                            "remove the outer `mut` to make only explicitly marked bindings mutable",
+                            Vec::new(),
+                        ),
+                );
+                return true;
+            }
+            (_, kind) if starts_pattern(kind) => "`mut` must precede a binding name",
+            _ => return false, // The pattern reader reports the missing name.
+        };
+        let error = Diagnostic::new(diagnostics::INVALID_EXPRESSION, message);
+        self.repair(error.label(&self.tree.file, marker, ""));
+        false
+    }
+
+    /// Reads a path written as in an expression, perhaps followed by an
+    /// inner pattern, `::(pattern)` or `::{ fields }`; what the path names,
+    /// an enum case, the checker finds.
+    fn path_pattern(&mut self) -> Id<Pattern> {
+        let start = self.tok().span.start;
+        let path = self.expression_path();
+        let inner = match (self.at(TokenKind::ColonColon), self.ahead(1).kind) {
+            (true, TokenKind::LeftBrace) => Some(self.struct_pattern(PatternSite::Match)),
+            (true, TokenKind::LeftParen) => {
+                self.next();
+                Some(self.parenthesized_pattern(PatternSite::Match))
+            }
+            _ => None,
+        };
+        self.add(start, Pattern::Path { path, inner })
+    }
+
+    /// Only `match` can test a value. In a `let`, read such a test for
+    /// recovery and report it at its own span.
+    /// A tuple or array passes its own `has_rest` to check `...` as it goes.
+    pub(crate) fn pattern(
+        &mut self,
+        site: PatternSite,
+        has_rest: Option<&mut bool>,
+    ) -> Id<Pattern> {
         source::grow_stack(|| {
-            let t = self.tok();
+            let (t, mutable) = self.pattern_start(site);
+            if t.kind == TokenKind::Ellipsis
+                && let Some(has_rest) = has_rest
+            {
+                return self.rest_pattern(has_rest);
+            }
             match t.kind {
                 TokenKind::Underscore => {
                     self.next();
                     self.add(t.span.start, Pattern::Wildcard)
                 }
-                TokenKind::Dot => self.struct_pattern(Self::destructure_item),
-                TokenKind::LeftBracket => self.array_pattern(Self::destructure_item),
-                TokenKind::LeftParen => self.parenthesized_pattern(Self::destructure_item),
+                TokenKind::Dot => self.struct_pattern(site),
+                TokenKind::LeftBracket => self.array_pattern(site),
+                TokenKind::LeftParen => self.parenthesized_pattern(site),
                 TokenKind::Ident
                     if !matches!(self.ahead(1).kind, TokenKind::ColonColon | TokenKind::Less) =>
                 {
-                    let name = self.name();
-                    self.tree.add(Pattern::Binding, name.span)
+                    self.next();
+                    self.tree.add(Pattern::Binding { mutable }, t.span)
                 }
-                kind if starts_pattern(kind) => {
-                    let test = self.pattern();
+                kind if matches!(site, PatternSite::Let(_)) && starts_pattern(kind) => {
+                    let test = self.pattern(PatternSite::Match, None);
                     let span = self.tree.patterns.span(test);
                     self.repair(
                         Diagnostic::new(
@@ -156,7 +222,7 @@ impl Parser {
                     );
                     self.add(t.span.start, Pattern::Invalid)
                 }
-                _ => {
+                _ if matches!(site, PatternSite::Let(_)) => {
                     self.fail(
                         Diagnostic::new(diagnostics::EXPECTED_TOKEN, "expected a name")
                             .label(&self.tree.file, t.span, "")
@@ -164,39 +230,9 @@ impl Parser {
                     );
                     self.add(self.here().start, Pattern::Invalid)
                 }
-            }
-        })
-    }
-
-    /// Reads a path written as in an expression, perhaps followed by an
-    /// inner pattern, `::(pattern)` or `::{ fields }`; what the path names,
-    /// an enum case, the checker finds.
-    pub(crate) fn path_pattern(&mut self) -> Id<Pattern> {
-        let start = self.tok().span.start;
-        let path = self.expression_path();
-        let inner = match (self.at(TokenKind::ColonColon), self.ahead(1).kind) {
-            (true, TokenKind::LeftBrace) => Some(self.struct_pattern(Self::pattern)),
-            (true, TokenKind::LeftParen) => {
-                self.next();
-                Some(self.parenthesized_pattern(Self::pattern))
-            }
-            _ => None,
-        };
-        self.add(start, Pattern::Path { path, inner })
-    }
-
-    /// Reads a pattern, of a `match` arm, a payload or what an optional
-    /// holds: `_`, a name, a literal value, `.{ fields }`, `none`,
-    /// `?pattern`, or a path to a case or a `const`.
-    pub(crate) fn pattern(&mut self) -> Id<Pattern> {
-        // Patterns in patterns, `A::B::(C::D::(...))` or `???x`, are a deep
-        // recursion.
-        source::grow_stack(|| {
-            let t = self.tok();
-            match t.kind {
                 TokenKind::Question | TokenKind::QuestionQuestion => {
                     self.next();
-                    let inner = self.pattern();
+                    let inner = self.pattern(site, None);
                     // `??` is one token holding two markers: an optional
                     // holding one.
                     let inner = if t.kind == TokenKind::QuestionQuestion {
@@ -209,19 +245,6 @@ impl Parser {
                 TokenKind::None => {
                     self.next();
                     self.add(t.span.start, Pattern::None)
-                }
-                TokenKind::Underscore => {
-                    self.next();
-                    self.add(t.span.start, Pattern::Wildcard)
-                }
-                TokenKind::Dot => self.struct_pattern(Self::pattern),
-                TokenKind::LeftBracket => self.array_pattern(Self::pattern),
-                TokenKind::LeftParen => self.parenthesized_pattern(Self::pattern),
-                TokenKind::Ident
-                    if !matches!(self.ahead(1).kind, TokenKind::ColonColon | TokenKind::Less) =>
-                {
-                    let name = self.name();
-                    self.tree.add(Pattern::Binding, name.span)
                 }
                 TokenKind::Ident => self.path_pattern(),
                 kind if starts_value(kind) => {
@@ -247,10 +270,9 @@ impl Parser {
     }
 }
 
-/// Whether a token of the kind `kind` starts an item `Parser::part_pattern`
-/// reads, for a `match` or a `let`: a `let` reads a test to report it.
+/// A tuple or array part can also skip unlisted elements.
 fn starts_part(kind: TokenKind) -> bool {
-    starts_pattern(kind) || kind == TokenKind::Ellipsis
+    starts_pattern(kind) || matches!(kind, TokenKind::Ellipsis | TokenKind::Mut)
 }
 
 /// Whether a token of the kind `kind` starts a pattern `Parser::pattern`

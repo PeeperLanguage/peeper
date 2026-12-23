@@ -17,7 +17,7 @@
 11 |     x *= 2; //~ error[T0007]: cannot assign to immutable `x`
    |     ^
    |
-   = help: write `let mut x`
+   = help: use `mut x` in a `let` binding or parameter
 
 [T0007]: cannot assign to `x.*` through shared reference `x`
    --> src/main.peep:15:5

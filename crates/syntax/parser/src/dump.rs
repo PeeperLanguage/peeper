@@ -456,7 +456,9 @@ impl<'t> Dumper<'t> {
                 nested.extend(inner.map(Item::Pattern));
                 ("path pattern", nested)
             }
-            Pattern::Binding => ("declared name", vec![]),
+            Pattern::Binding { mutable: m } => {
+                return ("declared name", mutable(m), t.patterns.span(id), vec![]);
+            }
             Pattern::Struct(fields) => (
                 "struct pattern",
                 t.children.lists.items(fields).map(Item::Pattern).collect(),

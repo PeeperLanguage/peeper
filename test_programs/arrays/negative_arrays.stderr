@@ -76,6 +76,6 @@
 16 |     c[0] = 5; //~ error[T0007]: cannot assign to `c[0]` of immutable `c`
    |     ^^^^
    |
-   = help: write `let mut c`
+   = help: use `mut c` in a `let` binding or parameter
 
 Compilation failed with 10 error(s)

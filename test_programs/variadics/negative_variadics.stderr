@@ -180,6 +180,6 @@
 85 |     bump(&mut a...); //~ error[T0007]: cannot mutably borrow immutable `a`
    |               ^
    |
-   = help: write `let mut a`
+   = help: use `mut a` in a `let` binding or parameter
 
 Compilation failed with 23 error(s)

@@ -322,6 +322,26 @@ impl Parser {
         (name, ty, value)
     }
 
+    /// Reads a binding's `mut`, treating repetitions as one.
+    pub(crate) fn mut_keyword(&mut self) -> Span {
+        let keyword = self.next().span;
+        while self.at(TokenKind::Mut) {
+            let extra = self.next();
+            let mut removed = extra.span;
+            let bytes = self.tree.file.text.as_bytes();
+            while matches!(bytes.get(removed.end as usize), Some(b' ' | b'\t')) {
+                removed.end += 1;
+            }
+            let fix = self.fix(removed, "");
+            self.repair(
+                Diagnostic::new(diagnostics::INVALID_DECLARATION, "`mut` is repeated")
+                    .label(&self.tree.file, extra.span, "")
+                    .help("remove the extra `mut`", vec![fix]),
+            );
+        }
+        keyword
+    }
+
     /// Reads a function's parameter: `mut name: Type = default`, where `mut`,
     /// the name and the default may be left out, and the type may be `...T`
     /// or `...mut T`; `const n: T` for a value; `T: type` for a type; or `self`,
@@ -367,24 +387,7 @@ impl Parser {
         if constant {
             self.next();
         }
-        let mut keyword = None;
-        if self.at(TokenKind::Mut) {
-            keyword = Some(self.next());
-            while self.at(TokenKind::Mut) {
-                let extra = self.next();
-                let mut removed = extra.span;
-                let after = self.tok().span.start;
-                if self.line(extra.span.end) == self.line(after) {
-                    removed.end = after; // and the space after it
-                }
-                let fix = self.fix(removed, "");
-                self.repair(
-                    Diagnostic::new(diagnostics::INVALID_DECLARATION, "`mut` is repeated")
-                        .label(&self.tree.file, extra.span, "")
-                        .help("remove the extra `mut`", vec![fix]),
-                );
-            }
-        }
+        let keyword = self.at(TokenKind::Mut).then(|| self.mut_keyword());
         let name = self.parameter_name();
         let ty = if self.at(TokenKind::Ellipsis) {
             let start = self.next().span.start;
@@ -400,7 +403,7 @@ impl Parser {
         if let Some(keyword) = keyword
             && name.is_none()
         {
-            let span = Span::new(keyword.span.start as usize, self.last_end as usize);
+            let span = Span::new(keyword.start as usize, self.last_end as usize);
             self.repair(
                 Diagnostic::new(
                     diagnostics::INVALID_DECLARATION,

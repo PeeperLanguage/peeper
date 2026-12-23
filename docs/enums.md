@@ -119,6 +119,13 @@ on its type; `none` against a type that is not an optional is that type's
 statement does (`let .{ a, b as c, ... } = value;`): each field once, and
 one `...` for the fields left out.
 
+In a `let`, choose where to put `mut`. With `let mut (a, [b, _]) = value`,
+both `a` and `b` can be reassigned. With `let (a, [mut b, _]) = value`,
+only `b` can. For fields, write `let .{ mut x, y as mut height } = point`.
+An inner `mut` under `let mut` is redundant. Neither `_` nor `...` binds a
+name. Reassigning a reference still requires a mutable binding, and writing
+through it requires a mutable reference. Names bound by `match` stay immutable.
+
 **Coverage.** Every value must be matched: by a last `_` or name arm, by
 every case of a type with cases, or by every value of a type whose values
 can be listed (`true` and `false` cover a `bool`). A missing case is an

@@ -49,7 +49,7 @@
 39 |     s.grow(1); //~ error[T0007]: cannot mutably borrow immutable `s`
    |     ^
    |
-   = help: write `let mut s`
+   = help: use `mut s` in a `let` binding or parameter
 
 [T0037]: `s` is moved while a reference to it is still in use
    --> src/main.peep:45:13

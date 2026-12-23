@@ -27,7 +27,7 @@
    |                      |
    |                      declared without `mut` here
    |
-   = help: write `let mut x`
+   = help: use `mut x` in a `let` binding or parameter
 
 [T0007]: cannot take the address of `r.*` through shared reference `r`
    --> src/main.peep:14:31

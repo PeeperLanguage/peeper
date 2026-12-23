@@ -48,12 +48,18 @@ pub(crate) fn destructure(
     let tree = &builder.checker.module().ast;
     let span = tree.patterns.span(target);
     match tree.patterns[target] {
-        ast::Pattern::Binding => Some(vec![bind(builder, value, binds, ast::Ident { span })]),
+        ast::Pattern::Binding { mutable } => Some(vec![bind(
+            builder,
+            value,
+            binds,
+            ast::Ident { span },
+            mutable,
+        )]),
         // A field named without `as` gives its own name.
         ast::Pattern::Field {
             field,
             pattern: None,
-        } => Some(vec![bind(builder, value, binds, field)]),
+        } => Some(vec![bind(builder, value, binds, field, false)]),
         ast::Pattern::Wildcard => {
             record_matched(builder, span, value);
             Some(Vec::new())
@@ -225,12 +231,13 @@ pub(crate) fn bind(
     value: Id<thir::Expr>,
     binds: Binds,
     name: ast::Ident,
+    mutable: bool,
 ) -> Id<thir::Stmt> {
     let value = match binds.lends {
         None => value,
-        Some(mutable) => {
+        Some(lend_mutably) => {
             let target = builder.body.exprs[value].ty;
-            let ty = builder.checker.reference_type(mutable, target);
+            let ty = builder.checker.reference_type(lend_mutably, target);
             let borrow = thir::Expr {
                 ty,
                 kind: thir::ExprKind::Borrow(value),
@@ -239,7 +246,7 @@ pub(crate) fn bind(
         }
     };
     let ty = builder.body.exprs[value].ty;
-    let variable = builder.declare_block_variable(ty, name, binds.visible_from);
+    let variable = builder.declare_block_variable(ty, name, mutable, binds.visible_from);
     builder.body.add(
         thir::Stmt::Let {
             variable,
@@ -261,15 +268,15 @@ fn declare_unknown_names(
     let unknown = semantic_types::TypeId::INVALID;
     let span = tree.patterns.span(target);
     match tree.patterns[target] {
-        ast::Pattern::Binding => {
-            builder.declare_block_variable(unknown, ast::Ident { span }, visible_from);
+        ast::Pattern::Binding { mutable } => {
+            builder.declare_block_variable(unknown, ast::Ident { span }, mutable, visible_from);
         }
         // Without a pattern, the field's own name is given.
         ast::Pattern::Field {
             field,
             pattern: None,
         } => {
-            builder.declare_block_variable(unknown, field, visible_from);
+            builder.declare_block_variable(unknown, field, false, visible_from);
         }
         ast::Pattern::Field {
             pattern: Some(pattern),

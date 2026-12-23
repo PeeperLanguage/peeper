@@ -67,7 +67,7 @@ fn match_expression(p: &mut Parser) -> Id<ast::Expr> {
 /// Reads one arm's pattern and its `=>`. A missing `=>` before a block is
 /// read as if it were there.
 fn match_pattern(p: &mut Parser) -> Id<ast::Pattern> {
-    let pattern = p.pattern();
+    let pattern = p.pattern(pattern::PatternSite::Match, None);
     if p.at(TokenKind::LeftBrace) {
         let at = p.here();
         let fix = p.fix(at, " =>");
@@ -107,7 +107,7 @@ mod tests {
             ast::Pattern::Wildcard => "_".to_string(),
             ast::Pattern::None => "none".to_string(),
             ast::Pattern::Present(inner) => format!("?{}", shape(tree, inner)),
-            ast::Pattern::Binding => {
+            ast::Pattern::Binding { mutable: false } => {
                 format!("bind {}", tree.file.slice(tree.patterns.span(pattern)))
             }
             ast::Pattern::Struct(fields) => format!("struct of {}", fields.len()),
