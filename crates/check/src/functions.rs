@@ -248,6 +248,7 @@ impl Checker<'_, '_> {
         }
         // Only the owner and function angle lists declare types.
         let type_names: Vec<Span> = (model::program::copy_parameters(tree, signature))
+            .take(signature.type_parameter_count())
             .flatten()
             .collect();
         for (place, &again) in type_names.iter().enumerate() {
