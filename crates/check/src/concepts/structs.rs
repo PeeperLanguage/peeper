@@ -169,6 +169,7 @@ pub(crate) fn struct_parts(
     let Some(definition) = struct_definition(builder, ty, span) else {
         return ShapeParts::unplaced(pattern);
     };
+    destructure::record_matched(builder, span, value);
     // Where each field is named, by its index.
     let count = model::program::field_names(builder.checker.modules, definition).count();
     let mut named: Vec<Option<Span>> = vec![None; count];

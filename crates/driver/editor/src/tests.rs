@@ -461,19 +461,25 @@ fn a_long_hover_line_parts_at_its_outermost_lists() {
 /// A hover on the `...` of a pattern that does not fit its value gives one
 /// answer for the whole token, without stopping the editor.
 #[test]
-#[ignore = "known bug: hover reads a struct pattern's parts from an enum value"]
 fn a_rest_in_a_pattern_that_does_not_fit_has_a_hover() {
-    let text = "enum E { A, B }\nfn f(v: E) {\n    let .{ x, ... } = v;\n}\nfn main() {}";
-    let program = load(text, &[]);
     let target = Machine::named("x86_64-linux").unwrap();
-    let answers: Vec<Option<String>> = (15..18)
-        .map(|column| super::hover(&[main_module(&program)], 3, column, target))
-        .collect();
-    assert!(answers[0].is_some(), "{answers:?}");
-    assert!(
-        answers.iter().all(|answer| *answer == answers[0]),
-        "{answers:?}"
-    );
+    for binding in [
+        ".{ x, ... } = v",
+        "[x, ...] = (1, true)",
+        "(x, ...) = [1, 2]",
+    ] {
+        let text = format!("enum E {{ A, B }} fn f(v: E) {{ let {binding}; }}");
+        let program = load(&text, &[]);
+        let start = text.find("...").unwrap() + 1;
+        let hover = |column| super::hover(&[main_module(&program)], 1, column, target).unwrap();
+        let first = hover(start);
+        assert!(
+            first.starts_with("```peeper\n...\n```"),
+            "{binding}: {first}"
+        );
+        assert_eq!(hover(start + 1), first, "{binding}");
+        assert_eq!(hover(start + 2), first, "{binding}");
+    }
 }
 
 /// A binding a pattern borrows out of an interface is an interface

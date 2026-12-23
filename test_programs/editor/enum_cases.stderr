@@ -5,4 +5,11 @@
 19 |     let e = Shape::Em; //~ error[T0002]: unknown name `Em` in type `Shape`
    |                    ^^
 
-Compilation failed with 1 error(s)
+[T0001]: `Shape` is not a struct
+   --> src/main.peep:21:9
+   |
+20 |     //               ^ completion
+21 |     let .{ x, ... } = s; //~ error[T0001]: `Shape` is not a struct
+   |         ^^^^^^^^^^^
+
+Compilation failed with 2 error(s)

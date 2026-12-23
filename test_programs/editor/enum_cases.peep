@@ -18,4 +18,6 @@ fn main() {
     }
     let e = Shape::Em; //~ error[T0002]: unknown name `Em` in type `Shape`
     //               ^ completion
+    let .{ x, ... } = s; //~ error[T0001]: `Shape` is not a struct
+    //        ^ hover
 }

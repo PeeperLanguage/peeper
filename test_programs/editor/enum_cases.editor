@@ -19,3 +19,18 @@ Empty
 == main.peep:19:22 completion
 Empty EnumMember Empty
 Circle EnumMember Circle: i32
+== main.peep:21:15 hover
+```peeper
+...
+```
+
+---
+
+Leaves out the fields, elements or parts the pattern does not name.
+
+A struct, array or tuple pattern takes at most one.
+
+```peeper
+let [first, ..., last] = [1, 4, 9, 16];
+let (x, ...) = (1, true, 2.5);
+```

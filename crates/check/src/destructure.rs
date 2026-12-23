@@ -130,7 +130,6 @@ pub(crate) fn shape_parts(
 ) -> ShapeParts {
     let tree = &builder.checker.module().ast;
     let span = tree.patterns.span(shape);
-    record_matched(builder, span, value);
     let ty = builder.body.exprs[value].ty;
     // An invalid type was reported. Each copy decides an open one.
     if ty == semantic_types::TypeId::INVALID
@@ -144,12 +143,18 @@ pub(crate) fn shape_parts(
         ast::Pattern::Tuple(items) => tuples::tuple_parts(builder, value, items),
         _ => unreachable!("a shape is a struct, array or tuple pattern"),
     };
-    parts.unwrap_or_else(|error| {
-        builder
-            .checker
-            .report(error.label(builder.checker.current_declaration(), span, ""));
-        ShapeParts::unplaced(shape)
-    })
+    match parts {
+        Ok(parts) => {
+            record_matched(builder, span, value);
+            parts
+        }
+        Err(error) => {
+            builder
+                .checker
+                .report(error.label(builder.checker.current_declaration(), span, ""));
+            ShapeParts::unplaced(shape)
+        }
+    }
 }
 
 /// The part at `place`, of the type `ty`, of `value`, a place, for the
