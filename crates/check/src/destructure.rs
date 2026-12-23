@@ -60,14 +60,13 @@ pub(crate) fn destructure(
         }
         ast::Pattern::Struct(_) | ast::Pattern::Array(_) | ast::Pattern::Tuple(_) => {
             let shape = shape_parts(builder, value, target);
-            for &item in &shape.unplaced {
-                declare_unknown_names(builder, item, binds.visible_from);
-            }
             let mut complete = shape.complete;
             let mut bindings = Vec::new();
-            // Each part is taken apart after an error, for its own errors
-            // and names.
-            for (part, item) in shape.placed {
+            for (part, item) in shape.parts {
+                let Some(part) = part else {
+                    declare_unknown_names(builder, item, binds.visible_from);
+                    continue;
+                };
                 match destructure(builder, part, item, binds) {
                     Some(given) => bindings.extend(given),
                     None => complete = false,
@@ -88,23 +87,18 @@ pub(crate) fn destructure(
     }
 }
 
-/// What a shape names of a value. After an error in the shape, reported,
-/// the patterns it could not place go to whoever takes the value apart,
-/// who declares the names they give as it reads them.
+/// A repeated name keeps its first declaration, even if a field is missing.
 pub(crate) struct ShapeParts {
-    /// Each part the shape places, read from the value (`read_part`), with
-    /// the pattern written for it.
-    pub(crate) placed: Vec<(Id<thir::Expr>, Id<ast::Pattern>)>,
-    pub(crate) unplaced: Vec<Id<ast::Pattern>>,
-    /// Whether the shape itself has no error.
+    /// In source order. A pattern without a part still declares its names.
+    pub(crate) parts: Vec<(Option<Id<thir::Expr>>, Id<ast::Pattern>)>,
+    /// A shape can also be incomplete when a required field was left out.
     pub(crate) complete: bool,
 }
 
 impl ShapeParts {
     pub(crate) fn unplaced(pattern: Id<ast::Pattern>) -> Self {
         Self {
-            placed: Vec::new(),
-            unplaced: vec![pattern],
+            parts: vec![(None, pattern)],
             complete: false,
         }
     }
@@ -206,7 +200,7 @@ pub(crate) fn placed_parts(
         Some(count) => count - named,
         None => 0,
     };
-    let mut placed = Vec::with_capacity(named as usize);
+    let mut parts = Vec::with_capacity(named as usize);
     let mut place = 0;
     for item in tree.children.lists.items(items) {
         if is_rest(item) {
@@ -215,12 +209,11 @@ pub(crate) fn placed_parts(
             continue;
         }
         let part = read_part(body, value, place, type_at(place), tree.patterns.span(item));
-        placed.push((part, item));
+        parts.push((Some(part), item));
         place += 1;
     }
     Ok(ShapeParts {
-        placed,
-        unplaced: Vec::new(),
+        parts,
         complete: true,
     })
 }

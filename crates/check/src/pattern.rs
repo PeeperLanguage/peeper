@@ -111,19 +111,18 @@ pub(crate) fn check_pattern(
             }
             ast::Pattern::Struct(_) | ast::Pattern::Array(_) | ast::Pattern::Tuple(_) => {
                 let shape = destructure::shape_parts(builder, value, pattern);
-                for &item in &shape.unplaced {
-                    declare_unknown_arm_names(builder, item, binds.visible_from);
-                }
                 let mut checked = CheckedPattern {
                     test: None,
                     bindings: Vec::new(),
                     matches: Matches::Every,
                 };
                 let mut failed = !shape.complete;
-                // Each part is checked after an error, for its own errors and
-                // names.
-                for (part, item) in shape.placed {
-                    failed |= !check_part(builder, part, item, binds, &mut checked);
+                for (part, item) in shape.parts {
+                    if let Some(part) = part {
+                        failed |= !check_part(builder, part, item, binds, &mut checked);
+                    } else {
+                        declare_unknown_arm_names(builder, item, binds.visible_from);
+                    }
                 }
                 (!failed).then_some(checked)
             }

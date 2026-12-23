@@ -85,6 +85,18 @@ fn Cases(shape: Shape) {
     }
 }
 
+fn RepeatedNames(p: Point) {
+    let .{ x as a, z as a, ... } = p; //~ error[T0003]: `a` is already declared in this block
+    //~ error[T0010]: `Point` has no field `z`
+    let first: bool = a; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+    match p {
+        .{ x, x, ... } => { //~ error[T0003]: `x` is already declared in this block
+            //~ error[T0040]: field `x` is named twice
+            let second: bool = x; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+        }
+    }
+}
+
 fn main() {
     Generic::<i32>(1);
 }

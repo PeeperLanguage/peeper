@@ -104,15 +104,15 @@
    |     ------- reference used later here
 
 [T0001]: `i32` is not a struct
-   --> src/main.peep:78:9
-   |
-77 | fn Generic<T>(value: T) {
-78 |     let .{ a } = value; //~ error[T0001]: `i32` is not a struct
-   |         ^^^^^^
+    --> src/main.peep:78:9
+    |
+ 77 | fn Generic<T>(value: T) {
+ 78 |     let .{ a } = value; //~ error[T0001]: `i32` is not a struct
+    |         ^^^^^^
 ...
-88 | fn main() {
-89 |     Generic::<i32>(1);
-   |     ----------------- in `Generic<i32>`, the copy made here
+100 | fn main() {
+101 |     Generic::<i32>(1);
+    |     ----------------- in `Generic<i32>`, the copy made here
 
 [T0029]: missing field `y` in `Point`
    --> src/main.peep:83:19
@@ -130,4 +130,52 @@
 84 |         Shape::Dot::{ x } => {} //~ error[T0001]: `Shape::Dot` has no payload to match
    |                   ^^^^^^^
 
-Compilation failed with 14 error(s)
+[T0010]: `Point` has no field `z`
+   --> src/main.peep:89:20
+   |
+88 | fn RepeatedNames(p: Point) {
+89 |     let .{ x as a, z as a, ... } = p; //~ error[T0003]: `a` is already declared in this block
+   |                    ^
+
+[T0003]: `a` is already declared in this block
+   --> src/main.peep:89:25
+   |
+88 | fn RepeatedNames(p: Point) {
+89 |     let .{ x as a, z as a, ... } = p; //~ error[T0003]: `a` is already declared in this block
+   |                 -       ^ declared again here
+   |                 |
+   |                 first declared here
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:91:23
+   |
+90 |     //~ error[T0010]: `Point` has no field `z`
+91 |     let first: bool = a; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                       ^
+
+[T0003]: `x` is already declared in this block
+   --> src/main.peep:93:15
+   |
+92 |     match p {
+93 |         .{ x, x, ... } => { //~ error[T0003]: `x` is already declared in this block
+   |            -  ^ declared again here
+   |            |
+   |            first declared here
+
+[T0040]: field `x` is named twice
+   --> src/main.peep:93:15
+   |
+92 |     match p {
+93 |         .{ x, x, ... } => { //~ error[T0003]: `x` is already declared in this block
+   |            -  ^
+   |            |
+   |            first named here
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:95:32
+   |
+94 |             //~ error[T0040]: field `x` is named twice
+95 |             let second: bool = x; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                                ^
+
+Compilation failed with 20 error(s)

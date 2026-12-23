@@ -154,9 +154,7 @@ pub(crate) fn check_struct_literal(
 /// `.{ name, name as pattern, ... }`, the struct pattern `pattern`,
 /// taking apart `value`, a place of a struct: each field it names, read
 /// from `value`, with the pattern written after `as`, or the field itself,
-/// which gives its own name. A field that is unknown or named twice is
-/// reported and left unplaced, and so are the fields left out without a
-/// `...`.
+/// which gives its own name.
 pub(crate) fn struct_parts(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
@@ -176,8 +174,7 @@ pub(crate) fn struct_parts(
     let mut named: Vec<Option<Span>> = vec![None; count];
     let mut rest = false;
     let mut shape = ShapeParts {
-        placed: Vec::with_capacity(items.len()),
-        unplaced: Vec::new(),
+        parts: Vec::with_capacity(items.len()),
         complete: true,
     };
     for item in tree.children.lists.items(items) {
@@ -194,21 +191,22 @@ pub(crate) fn struct_parts(
             }
         };
         (builder.checker).record_queried(field.span, editor_facts::FactKind::MemberOf(ty));
-        let Some((index, field_type)) = field_index(builder, ty, field) else {
-            shape.unplaced.push(item);
-            shape.complete = false;
-            continue;
-        };
-        if let Some(first) = named[index] {
-            report_named_twice(builder, field, first, "named");
-            shape.unplaced.push(item);
-            shape.complete = false;
-            continue;
-        }
-        named[index] = Some(field.span);
-        let part =
-            destructure::read_part(builder.body, value, index as u64, field_type, field.span);
-        shape.placed.push((part, inner.unwrap_or(item)));
+        let part = field_index(builder, ty, field).and_then(|(index, field_type)| {
+            if let Some(first) = named[index] {
+                report_named_twice(builder, field, first, "named");
+                return None;
+            }
+            named[index] = Some(field.span);
+            Some(destructure::read_part(
+                builder.body,
+                value,
+                index as u64,
+                field_type,
+                field.span,
+            ))
+        });
+        shape.complete &= part.is_some();
+        shape.parts.push((part, inner.unwrap_or(item)));
     }
     if !rest && let Some(message) = missing_fields(builder, definition, ty, &named) {
         builder.checker.report(

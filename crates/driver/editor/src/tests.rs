@@ -177,6 +177,18 @@ where
     assert_eq!(source.slice(span), "Answer");
 }
 
+#[test]
+fn a_bad_field_cannot_take_an_earlier_binding() {
+    let target = Machine::named("x86_64-linux").unwrap();
+    for fields in ["x as item, bad as item", "bad as item, x as item"] {
+        let text = format!("struct P {{ x: i32 }} fn f(p: P) {{ let .{{ {fields} }} = p; item; }}");
+        let program = load(&text, &[]);
+        let column = text.rfind("item").unwrap() + 1;
+        let (_, span) = super::definition(&[main_module(&program)], 1, column, target).unwrap();
+        assert_eq!(span.start as usize, text.find("item").unwrap(), "{fields}");
+    }
+}
+
 /// A local in a constant's block has a hover, where it is declared and
 /// where it is used, from the body the constant's value was checked in.
 #[test]
