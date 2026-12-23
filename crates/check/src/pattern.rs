@@ -376,48 +376,13 @@ pub(crate) fn both_tests(
     Some(builder.body.add(both, span))
 }
 
-/// Declares, in the current block, each name `pattern`, a `match` arm's or
-/// a part of one, gives, of no known type, visible from `visible_from`, so
-/// their uses report nothing more after an error. A `const`'s name gives
-/// none: it still names the constant.
+/// An arm still tests visible constants when its subject has no known type.
 pub(crate) fn declare_unknown_arm_names(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     pattern: Id<ast::Pattern>,
     visible_from: u32,
 ) {
-    let tree = &builder.checker.module().ast;
-    let unknown = semantic_types::TypeId::INVALID;
-    let span = tree.patterns.span(pattern);
-    match tree.patterns[pattern] {
-        ast::Pattern::Binding { mutable } if !names_constant(builder, span) => {
-            builder.declare_block_variable(unknown, ast::Ident { span }, mutable, visible_from);
-        }
-        ast::Pattern::Path {
-            inner: Some(inner), ..
-        }
-        | ast::Pattern::Present(inner) => declare_unknown_arm_names(builder, inner, visible_from),
-        ast::Pattern::Array(parts) | ast::Pattern::Tuple(parts) | ast::Pattern::Struct(parts) => {
-            for part in tree.children.lists.items(parts) {
-                declare_unknown_arm_names(builder, part, visible_from);
-            }
-        }
-        ast::Pattern::Field {
-            pattern: Some(pattern),
-            ..
-        } => declare_unknown_arm_names(builder, pattern, visible_from),
-        // Without a pattern, the field's own name is bound.
-        ast::Pattern::Field {
-            field,
-            pattern: None,
-        } => {
-            builder.declare_block_variable(unknown, field, false, visible_from);
-        }
-        ast::Pattern::Wildcard
-        | ast::Pattern::Binding { .. }
-        | ast::Pattern::None
-        | ast::Pattern::Value(_)
-        | ast::Pattern::Path { inner: None, .. }
-        | ast::Pattern::Rest
-        | ast::Pattern::Invalid => {}
-    }
+    destructure::declare_unknown_names(builder, pattern, visible_from, |builder, span| {
+        !names_constant(builder, span)
+    });
 }

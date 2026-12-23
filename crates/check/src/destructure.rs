@@ -70,7 +70,7 @@ pub(crate) fn destructure(
             let mut bindings = Vec::new();
             for (part, item) in shape.parts {
                 let Some(part) = part else {
-                    declare_unknown_names(builder, item, binds.visible_from);
+                    declare_unknown_names(builder, item, binds.visible_from, |_, _| true);
                     continue;
                 };
                 match destructure(builder, part, item, binds) {
@@ -261,45 +261,51 @@ pub(crate) fn bind(
     )
 }
 
-/// Declares, in the current block, each name `target`, what a `let` takes
-/// a value apart into, gives, of no known type, visible from
-/// `visible_from`, so their uses report nothing more after an error.
-fn declare_unknown_names(
+/// Recover the names of an unplaced pattern in source order. A shorthand
+/// field always binds. A bare name depends on the scope at that point.
+pub(crate) fn declare_unknown_names(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    target: Id<ast::Pattern>,
+    pattern: Id<ast::Pattern>,
     visible_from: u32,
+    binds: impl Fn(&mut builder::ThirBuilder<'_, '_, '_>, Span) -> bool + Copy,
 ) {
     let tree = &builder.checker.module().ast;
-    let unknown = semantic_types::TypeId::INVALID;
-    let span = tree.patterns.span(target);
-    match tree.patterns[target] {
+    let (name, mutable) = match tree.patterns[pattern] {
         ast::Pattern::Binding { mutable } => {
-            builder.declare_block_variable(unknown, ast::Ident { span }, mutable, visible_from);
+            let span = tree.patterns.span(pattern);
+            if !binds(builder, span) {
+                return;
+            }
+            (ast::Ident { span }, mutable)
         }
-        // Without a pattern, the field's own name is given.
         ast::Pattern::Field {
             field,
             pattern: None,
-        } => {
-            builder.declare_block_variable(unknown, field, false, visible_from);
-        }
+        } => (field, false),
         ast::Pattern::Field {
-            pattern: Some(pattern),
+            pattern: Some(inner),
             ..
-        } => declare_unknown_names(builder, pattern, visible_from),
+        }
+        | ast::Pattern::Path {
+            inner: Some(inner), ..
+        }
+        | ast::Pattern::Present(inner) => {
+            return declare_unknown_names(builder, inner, visible_from, binds);
+        }
         ast::Pattern::Array(parts) | ast::Pattern::Tuple(parts) | ast::Pattern::Struct(parts) => {
             for part in tree.children.lists.items(parts) {
-                declare_unknown_names(builder, part, visible_from);
+                declare_unknown_names(builder, part, visible_from, binds);
             }
+            return;
         }
-        ast::Pattern::Wildcard | ast::Pattern::Rest | ast::Pattern::Invalid => {}
-        ast::Pattern::Value(_)
-        | ast::Pattern::Path { .. }
+        ast::Pattern::Wildcard
         | ast::Pattern::None
-        | ast::Pattern::Present(_) => {
-            unreachable!("a `let` takes a value apart into names and shapes")
-        }
-    }
+        | ast::Pattern::Value(_)
+        | ast::Pattern::Path { inner: None, .. }
+        | ast::Pattern::Rest
+        | ast::Pattern::Invalid => return,
+    };
+    builder.declare_block_variable(semantic_types::TypeId::INVALID, name, mutable, visible_from);
 }
 
 /// `bindings`, the statements that set the names a pattern of `subject`

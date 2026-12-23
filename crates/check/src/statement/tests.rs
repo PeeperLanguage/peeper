@@ -215,6 +215,32 @@ fn a_block_declares_a_name_once() {
 }
 
 #[test]
+fn failed_patterns_resolve_each_name_in_order() {
+    let (_, found) = bodies(
+        "const Limit = 10;
+         fn f(v: i32) {
+             match v {
+                 .{ a as Limit } => { let x: bool = Limit; }
+                 .{ Limit, a as Limit } => {}
+             }
+             let .{ a as mut Limit } = v;
+             Limit = 1;
+         }",
+    );
+    let shape = "`i32` is not a struct";
+    let mismatch = "mismatched types: expected `bool`, found `i32`";
+    let duplicate = "`Limit` is already declared in this block";
+    let expected = reported(&[
+        ("T0001", shape, ".{ a as Limit }"),
+        ("T0001", mismatch, "Limit"),
+        ("T0001", shape, ".{ Limit, a as Limit }"),
+        ("T0003", duplicate, "Limit"),
+        ("T0001", shape, ".{ a as mut Limit }"),
+    ]);
+    assert_eq!(found, expected);
+}
+
+#[test]
 fn constants_fold() {
     let (bodies, reported) = bodies(
         "fn g() {
