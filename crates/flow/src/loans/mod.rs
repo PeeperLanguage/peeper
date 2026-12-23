@@ -354,8 +354,8 @@ fn holder_ids(range: Range<usize>) -> impl Iterator<Item = Id<Holder>> {
 /// found from them first.
 pub(super) struct Loans<'b> {
     holders: Holders<'b>,
-    /// By borrow loan, the call a `&mut` loan is reserved until
-    /// (two-phase); parameter loans have none.
+    /// The call each borrow is reserved until, in borrow order.
+    /// Empty when the body has no `&mut` borrows.
     reserved: Vec<Option<Reservation>>,
     /// By block, the lines that can give, use or break a loan, in order:
     /// what every walk walks (`lines_that_matter`).
@@ -380,11 +380,15 @@ impl<'b> Loans<'b> {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Self> {
         let mut borrows = Vec::new();
+        let mut has_mutable_borrow = false;
         let mut stores = false;
         // A store may pass on a parameter's loan without a local borrow.
         for id in body.instructions.ids() {
             match &body.instructions[id].kind {
-                mir::InstructionKind::Borrow { .. } => borrows.push(id),
+                mir::InstructionKind::Borrow { mutable, .. } => {
+                    borrows.push(id);
+                    has_mutable_borrow |= *mutable;
+                }
                 _ if stores => {}
                 mir::InstructionKind::Call {
                     callee: mir::Callee::Function(function),
@@ -403,7 +407,11 @@ impl<'b> Loans<'b> {
         let holders = Holders::new(body, pointer_bytes, summary_of, borrows);
         let mut moved_by = Vec::new();
         Some(Loans {
-            reserved: holders.reserved_loans(),
+            reserved: if has_mutable_borrow {
+                holders.reserved_loans()
+            } else {
+                Vec::new()
+            },
             lines: holders.lines_that_matter(&mut moved_by),
             moved_by,
             holders,
