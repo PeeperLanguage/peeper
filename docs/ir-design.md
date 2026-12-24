@@ -346,9 +346,12 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   session for a run through `check::ConstEvaluator`, and `check` no longer calls
   `lower` or `flow` (2026-12-06, which replaces the owner's 2026-10-26
   choice that check call them). A body built early for a constant keeps
-  its THIR until handoff. When reuse waits for a later function, the
-  session holds back subsequent output to keep source order. Only builds
-  requesting output retain THIR for this delay.
+  its THIR until handoff. When reuse or borrow checking waits for a
+  later function, the session holds subsequent output in source order.
+  Output can also include copies built for other modules, so it waits
+  for all outstanding borrow checks. Only builds requesting output retain
+  THIR for this delay. Each callback receives the final MIR, or none if
+  the body failed its checks.
 - During constant evaluation the interpreter requests a function's MIR
   on its first call. Flow needs early results only from calls that
   can store a reference through an argument, return a
@@ -363,7 +366,6 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
 - The session settles complete loan groups before execution. It clears
   a rejected body's MIR and keeps its calls for invalidation. An incomplete
   group can still leave a constant without the borrow information it needs.
-  Output callbacks can also receive MIR before a later check rejects it.
   A program with errors cannot start.
 
 ## Reuse between compiles and the language server

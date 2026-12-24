@@ -187,6 +187,11 @@ pub enum Scope<'a> {
 }
 
 impl Analysis {
+    /// All bodies built so far have finished their borrow checks.
+    pub fn is_settled(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
     /// A body that has finished without MIR cannot produce a summary.
     pub fn unavailable(&mut self, function: DeclarationCopy) {
         self.summaries.insert(function, None);
@@ -256,7 +261,7 @@ impl Analysis {
         has_body: impl Fn(DeclarationCopy) -> bool,
     ) -> Vec<(DeclarationCopy, Vec<Diagnostic>)> {
         let finished = matches!(scope, Scope::ModuleEnd);
-        if self.waiting.is_empty() && !finished {
+        if self.is_settled() && !finished {
             return Vec::new();
         }
         let functions: Vec<_> = match scope {

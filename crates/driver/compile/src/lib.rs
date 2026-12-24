@@ -279,7 +279,7 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Report 
 /// `target`, or `Results::default()`) whose text is unchanged
 /// and whose reads find what they found keeps its diagnostics, and its
 /// bodies are not checked again. Each function with a body goes to
-/// `use_output` in declaration order, module by module, once it is built;
+/// `use_output` in declaration order, module by module, after its checks finish;
 /// its THIR is dropped then, and its MIR, shared with `use_output`, is kept
 /// to the compile's end for runs at compile time. Without `use_output`,
 /// nothing is gathered for it. Integers as wide as a
@@ -486,12 +486,11 @@ fn compile_module<'p>(
         && !dependency_order.is_empty()
     {
         cached.restore_callers(dependency_order, tables, session, previous);
-        for function in std::mem::take(&mut session.deferred) {
-            session.hand_on(tables, function, thir, use_output);
-        }
+        session.resume_deferred(tables, thir, use_output);
         build_pending_copies(tables, session, thir, use_output);
     }
     session.settle_loans(tables, loans::Scope::ModuleEnd);
+    session.resume_deferred(tables, thir, use_output);
 }
 
 /// Build only copies requested by this compile. Each body may request more.

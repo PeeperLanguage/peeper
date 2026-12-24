@@ -672,6 +672,92 @@ fn a_function_whose_path_checks_fail_gives_no_mir() {
 }
 
 #[test]
+fn output_waits_for_borrow_checks_and_keeps_function_order() {
+    let text = include_str!("../../../../test_programs/loans/negative_generic_store.peep");
+    let safe = text.replace("slot.* = value;", "");
+    let (previous, _) = recompile(&[("app:main", &safe)], Results::reusable());
+    let program = load(&[("app:main", text)]);
+    // Reuse needs Store's new effects before it can decide about second.
+    for (previous, order) in [
+        (Results::default(), ["first", "second", "main", "Store"]),
+        (previous, ["first", "Store", "second", "main"]),
+    ] {
+        let mut bodies = Vec::new();
+        let results = run(
+            &program,
+            x86_64(),
+            previous,
+            false,
+            Some(&mut |checked| {
+                let (name, file) =
+                    model::program::declared_name(&program.modules, checked.function.definition);
+                let name = name.text(file);
+                assert!(checked.thir.is_some());
+                assert_eq!(
+                    checked.mir.is_some(),
+                    matches!(name, "Store" | "main"),
+                    "{name}"
+                );
+                bodies.push(name);
+            }),
+        );
+        assert_eq!(messages(&program, &results), [STORE_CHANGED, STORE_CHANGED]);
+        assert_eq!(bodies, order);
+    }
+}
+
+/// The first expansion stops before checking Read. A constant in the
+/// importer then builds it, but another cutoff interrupts the borrow check.
+#[test]
+fn output_waits_for_copies_built_in_a_later_module() {
+    let library = "fn Start() { Down(64); }
+        fn Down(const n: i32) {
+            if n == 64 { Read(n); }
+            if n != 0 { Down(n - 1); }
+        }
+        fn Read(const n: i32) -> i32 {
+            let z = 0; let mut y = 2; let mut r = &z;
+            Other(n, &mut r, &y);
+            Store(n, &mut r, &y);
+            y = 3;
+            return r.*;
+        }
+        fn Other(const n: i32, r: &mut &i32, v: &i32) {}
+        fn Store(const n: i32, r: &mut &i32, v: &i32) {
+            r.* = v;
+            if n != 0 { Store(n - 1, r, v); }
+        }";
+    let main = "import \"app:lib\";
+        fn Before() { lib::Read(64); }
+        const K = lib::Read(64);
+        fn main() { lib::Read(64); }";
+    let safe = library.replace("r.* = v;", "");
+    for (text, expected, copies) in [
+        (safe.as_str(), &["T0043", "T0043"][..], 1),
+        (library, &["T0043", "T0037", "T0043"][..], 0),
+    ] {
+        let program = load(&[("app:lib", text), ("app:main", main)]);
+        let mut sent = 0;
+        let results = run(
+            &program,
+            x86_64(),
+            Results::default(),
+            true,
+            Some(&mut |checked| {
+                let (name, file) =
+                    model::program::declared_name(&program.modules, checked.function.definition);
+                if checked.thir.is_none() && name.text(file) == "Read" {
+                    assert!(checked.mir.is_some());
+                    sent += 1;
+                }
+            }),
+        );
+        assert_eq!(reported_codes(&program, &results), expected);
+        assert_eq!(sent, copies);
+    }
+}
+
+#[test]
 fn a_skipped_call_keeps_the_callers_own_errors_after_edits() {
     let text = include_str!("../../../../test_programs/constants/negative_skipped_call.peep");
     let (caller, broken) = text.split_at(text.find("fn Broken").unwrap());

@@ -84,12 +84,21 @@ impl<'p> Session<'p> {
         position
     }
 
-    /// Gives the function `function`, in the compile of the module being
-    /// checked, to `use_output` with its MIR: built now into `thir`, or
-    /// kept from a run at compile time that built it first; then each copy
-    /// it calls that another module built (`hand_on_copies`). Nothing when
-    /// it has no body or no usable signature; only built without
-    /// `use_output`.
+    /// Retry in source order. A caller rebuilt after reuse can still
+    /// need a later borrow check before its MIR is final.
+    pub(super) fn resume_deferred(
+        &mut self,
+        tables: &mut Tables,
+        thir: &mut thir::Body,
+        use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
+    ) {
+        for function in std::mem::take(&mut self.deferred) {
+            self.hand_on(tables, function, thir, use_output);
+        }
+    }
+
+    /// Build once, then hand on the checked body and its cross-module copies.
+    /// A constant may already have built the body before its turn.
     pub(crate) fn hand_on(
         &mut self,
         tables: &mut Tables,
@@ -98,13 +107,11 @@ impl<'p> Session<'p> {
         use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
     ) {
         let module = builder(tables, function);
-        let delayed = !self.deferred.is_empty();
-        let built = if let Some(built) = self.bodies[module.index()].get_mut(&function) {
+        if let Some(built) = self.bodies[module.index()].get_mut(&function) {
             let Some(kept) = built.thir.take() else {
                 return; // already handed on or no body
             };
             *thir = *kept;
-            built
         } else if tables.is_settled(Checking::Body(function))
             && function.arguments == ConstArguments::NONE
         {
@@ -113,15 +120,18 @@ impl<'p> Session<'p> {
             let used_at = program::declared_name(self.modules, function.definition)
                 .0
                 .span;
-            let Some(built) = self.build(tables, function, used_at, thir) else {
+            if self.build(tables, function, used_at, thir).is_none() {
                 return;
-            };
-            built
-        };
+            }
+        }
         let Some(output) = use_output else {
             return;
         };
-        if delayed {
+        let built = self.bodies[module.index()]
+            .get_mut(&function)
+            .expect("a checked body has a build result");
+        // Output includes copies from other modules whose checks may still be pending.
+        if !self.deferred.is_empty() || !self.loans.is_settled() {
             built.thir = Some(Box::new(std::mem::take(thir)));
             self.defer(function);
             return;
@@ -160,19 +170,22 @@ impl<'p> Session<'p> {
             let Some(built_by) = tables.instance_module(copy) else {
                 continue;
             };
-            if built_by == module || !self.handed.insert((module, copy)) {
+            if built_by == module {
                 continue;
             }
             let built = self.bodies[built_by.index()].get(&copy);
-            let Some(mir) = built.and_then(|built| built.mir.clone()) else {
-                continue; // no body, or an error
+            let Some(mir) = built.and_then(|built| built.mir.as_ref()) else {
+                continue; // a later caller may find the body
             };
+            if !self.handed.insert((module, copy)) {
+                continue;
+            }
             calls.extend(mir.named_functions());
             use_output(CheckedFunction {
                 function: copy,
                 module,
                 thir: None,
-                mir: Some(mir),
+                mir: Some(Arc::clone(mir)),
                 types: &tables.types,
                 debug_types: self
                     .debug_types
