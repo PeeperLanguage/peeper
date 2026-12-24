@@ -336,22 +336,35 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   contract of `architecture.md`.
 - Every declaration is checked, used or not, so errors in unused code are still
   reported (unlike Zig).
+- The checker stops a whole expansion at its first limit to bound branching
+  recursion. If an independent caller requests the very branch that hit
+  the recursive limit, that branch keeps the cutoff and the original
+  caller can finish its other checks. Generics owns this decision.
 - A function's body is built (THIR, MIR, the path checks) once per compile
   by the compile's session (`compile::session`), for the compile's walk or
   for a call run at compile time, whichever comes first; a check asks the
   session for a run through `check::ConstEvaluator`, and `check` no longer calls
   `lower` or `flow` (2026-12-06, which replaces the owner's 2026-10-26
   choice that check call them). A body built early for a constant keeps
-  its THIR until handoff. When a caller waits for a later function, the
-  session also holds back subsequent output to keep source order. Only
-  builds requesting output retain THIR for this delay.
-  The session prepares reachable functions and
-  settles complete loan groups before the interpreter reads their MIR.
-  Rejected bodies have no executable MIR. Their saved calls still matter
-  for invalidation. Calling a function still being checked during evaluation
-  is a cycle (T0013). The interpreter skips untaken branches. Checking a
-  callee before evaluation can still report a cycle on an untaken branch
-  in some declaration orders.
+  its THIR until handoff. When reuse waits for a later function, the
+  session holds back subsequent output to keep source order. Only builds
+  requesting output retain THIR for this delay.
+- During constant evaluation the interpreter requests a function's MIR
+  on its first call. Flow needs early results only from calls that
+  can store a reference through an argument, return a
+  reference from an argument, or supply a method table entry. Lowering
+  records whether an argument permits storing a reference. For example,
+  `&mut i32` and `&mut &i32` have the same machine representation, but
+  only the latter can receive a reference. An array element, record
+  field or variant payload follows the same rule.
+  Executing a call to a function still being checked is a cycle (T0013).
+  A dependency needed for the borrow check can still cause an early
+  cycle error on an untaken branch.
+- The session settles complete loan groups before execution. It clears
+  a rejected body's MIR and keeps its calls for invalidation. An incomplete
+  group can still leave a constant without the borrow information it needs.
+  Output callbacks can also receive MIR before a later check rejects it.
+  A program with errors cannot start.
 
 ## Reuse between compiles and the language server
 

@@ -865,6 +865,28 @@ impl Types {
         }
     }
 
+    /// A mutable view can carry a loan back to the caller only if its
+    /// target can hold one. Inspect only parts with mutable loans.
+    pub fn can_store_loan(&self, id: TypeId) -> bool {
+        match self[id] {
+            Type::Reference { mutable, target }
+            | Type::Slice {
+                mutable,
+                element: target,
+            } => {
+                mutable
+                    && (self.representation(target).is_none() || self.holds_loans(target).is_some())
+            }
+            _ if self.holds_loans(id) != Some(true) => false,
+            Type::Interface { .. } | Type::InterfaceReference { .. } => true,
+            Type::Array { element, .. } => self.can_store_loan(element),
+            _ => self
+                .part_types(id)
+                .flatten()
+                .any(|part| self.can_store_loan(part)),
+        }
+    }
+
     /// How many references, slices, interface references and owned
     /// interfaces a value of the type `id` is: one for each, its fields' for
     /// a struct, its elements' for an array, each case's payload's for an

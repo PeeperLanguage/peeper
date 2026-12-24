@@ -747,6 +747,9 @@ pub enum InstructionKind {
     Call {
         callee: Callee,
         signature: u32,
+        /// A call can store a reference through an argument. The machine
+        /// class alone cannot distinguish `&mut i32` from `&mut &i32`.
+        may_store_loan: bool,
         arguments: Box<[Operand]>,
         result: Option<(Place, u64)>,
     },
@@ -1040,21 +1043,34 @@ impl Body {
     /// Each function the body may run: those it calls, and those in its
     /// tables, which a method call reaches through an interface value.
     pub fn named_functions(&self) -> impl Iterator<Item = DeclarationCopy> {
+        self.named_calls().map(|(function, _)| function)
+    }
+
+    /// Direct calls give the signature and whether they can store a loan
+    /// through an argument. A method table has no call site here.
+    pub fn named_calls(
+        &self,
+    ) -> impl Iterator<Item = (DeclarationCopy, Option<(&Signature, bool)>)> {
         let called = self
             .instructions
             .ids()
             .filter_map(|id| match self.instructions[id].kind {
                 InstructionKind::Call {
                     callee: Callee::Function(function),
+                    signature,
+                    may_store_loan,
                     ..
-                } => Some(function),
+                } => Some((
+                    function,
+                    Some((&self.signatures[signature as usize], may_store_loan)),
+                )),
                 _ => None,
             });
         let tabled = (self.globals.iter()).flat_map(|global| match global {
             Global::Functions(entries) => &entries[..],
             Global::Bytes(_) | Global::Data { .. } => &[],
         });
-        called.chain(tabled.map(|&(function, _)| function))
+        called.chain(tabled.map(|&(function, _)| (function, None)))
     }
 
     /// The parameter, as an `Operand::Parameter` index, whose address the
@@ -1293,6 +1309,7 @@ impl Printer<'_> {
                 signature,
                 arguments,
                 result,
+                ..
             } => {
                 match callee {
                     Callee::Function(function) => {

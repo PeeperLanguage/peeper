@@ -1,0 +1,25 @@
+[T0037]: `y` is changed while a reference to it is still in use
+   --> src/main.peep:11:5
+   |
+ 7 |     if go {
+ 8 |         Put([&mut r], &y);
+   |                       -- reference made here
+...
+10 |     }
+11 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |     ^^^^^ changed here
+12 |     return r.*;
+   |            --- reference used later here
+
+[T0037]: `y` is changed while a reference to it is still in use
+   --> src/main.peep:29:9
+   |
+27 |         let mut r = &z;
+28 |         MaybePut(&mut r, &y, false);
+   |                          -- reference made here
+29 |         y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |         ^^^^^ changed here
+30 |         r.*
+   |         --- reference used later here
+
+Compilation failed with 2 error(s)

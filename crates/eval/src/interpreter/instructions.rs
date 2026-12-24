@@ -16,7 +16,7 @@ use super::Interpreter;
 use super::memory::ReadError;
 use super::word;
 
-impl Interpreter<'_, '_> {
+impl Interpreter<'_> {
     /// Runs the instruction `id`, giving its value, if it has one.
     #[deny(
         clippy::wildcard_enum_match_arm,
@@ -24,9 +24,9 @@ impl Interpreter<'_, '_> {
     )]
     pub(super) fn run_instruction(
         &mut self,
+        body: &mir::Body,
         id: Id<mir::Instruction>,
     ) -> Result<Option<u128>, Halt> {
-        let body = self.frame().body;
         let at = self.first_value + id.index();
         let instruction = &body.instructions[id];
         let value = match &instruction.kind {
@@ -224,7 +224,7 @@ impl Interpreter<'_, '_> {
             state.read = true;
             self.capture_uses
                 .insert(self.steps, (index, self.span_of(id), mir::CaptureUse::Read));
-        } else if !self.frame().body.slots[slot].holders.is_empty() {
+        } else if !self.frame().called.body.slots[slot].holders.is_empty() {
             self.hold_capture(slot, id);
         }
         Some(slot)

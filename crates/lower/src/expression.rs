@@ -1129,6 +1129,7 @@ impl<'t> Lowering<'t> {
                 mir::Callee::Pointer(method)
             }
         };
+        let mut may_store_loan = matches!(callee, mir::Callee::Pointer(_));
         let mut held = Vec::new();
         for argument in pending {
             let expr = &self.thir.exprs[argument];
@@ -1142,6 +1143,7 @@ impl<'t> Lowering<'t> {
             if argument_type == semantic_types::TypeId::INVALID {
                 return None;
             }
+            may_store_loan = may_store_loan || self.types.can_store_loan(argument_type);
             let passing = self.passing(argument_type, takes_self && parameters.is_empty());
             parameters.push(passing);
             let copy = match passing {
@@ -1194,6 +1196,7 @@ impl<'t> Lowering<'t> {
         let kind = mir::InstructionKind::Call {
             callee,
             signature: (self.mir.signatures.len() - 1) as u32,
+            may_store_loan,
             arguments: passed.into(),
             result: result_place.clone(),
         };

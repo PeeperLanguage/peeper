@@ -4,6 +4,7 @@
 //! What a copy is, each kind of declaration checks itself: a function its
 //! signature, then its body (`next_copy`); a type its declaration.
 
+use std::collections::hash_map::Entry;
 use std::ops::Range;
 
 use arena::Id;
@@ -15,6 +16,7 @@ use ids::DefId;
 use ids::ModuleId;
 use model::entries;
 use model::semantic_types;
+use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 use source::Span;
 use tree::ast;
@@ -50,8 +52,10 @@ pub(crate) struct GenericExpansions {
     pending: Vec<DeclarationCopy>,
     /// New requests can come and go above these blocked bodies.
     blocked: Range<usize>,
-    /// Stop the whole root at its first error. Each level can double the work.
-    stopped_roots: FxHashSet<DeclarationCopy>,
+    /// Maps each stopped expansion root to the start of the branch that
+    /// hit the limit (e.g. `Down(64)` to `Grow(64)`). If another caller
+    /// needs that branch, it can stay stopped while the other branches resume.
+    stopped_roots: FxHashMap<DeclarationCopy, DeclarationCopy>,
     /// A resumed copy can still carry errors from the interrupted check.
     resumed: FxHashSet<DeclarationCopy>,
 }
@@ -229,14 +233,14 @@ impl Checker<'_, '_> {
             .tables
             .expansion(copy, self.tables.building().map(Checking::copy));
         if depth > RECURSIVE_COPY_LIMIT {
-            let recursive = self.repeats_copy_definition(copy.definition, parent, root, depth);
-            if recursive || depth > COPY_NESTING_LIMIT {
+            let recursive = self.recursive_origin(copy.definition, parent, root, depth);
+            if recursive.is_some() || depth > COPY_NESTING_LIMIT {
                 // Report once at the use that exceeded a limit, then stop this root.
-                if !self.tables.stop_expansion(root) {
+                if !self.tables.stop_expansion(root, recursive.unwrap_or(root)) {
                     return semantic_types::TypeId::INVALID;
                 }
                 let name = model::program::declared_path(self.modules, copy.definition);
-                let message = if recursive {
+                let message = if recursive.is_some() {
                     format!(
                         "generic expansion exceeds the compiler limit of {RECURSIVE_COPY_LIMIT} copies of `{name}` on one branch"
                     )
@@ -295,15 +299,15 @@ impl Checker<'_, '_> {
         ty
     }
 
-    /// Tests whether this branch already has `RECURSIVE_COPY_LIMIT` copies
-    /// of `definition`. Cached uses do not add links, only new copies do.
-    fn repeats_copy_definition(
+    /// The first of `RECURSIVE_COPY_LIMIT` copies of `definition` on this
+    /// branch. Cached uses do not add links, only new copies do.
+    fn recursive_origin(
         &self,
         definition: DefId,
         mut parent: Option<DeclarationCopy>,
         root: DeclarationCopy,
         depth: u32,
-    ) -> bool {
+    ) -> Option<DeclarationCopy> {
         let mut repeated = 0;
         for ancestor_depth in (1..depth).rev() {
             let Some(ancestor) = parent else { break };
@@ -318,12 +322,12 @@ impl Checker<'_, '_> {
             if ancestor.definition == definition {
                 repeated += 1;
                 if repeated == RECURSIVE_COPY_LIMIT {
-                    return true;
+                    return Some(ancestor);
                 }
             }
             parent = copied.parent;
         }
-        false
+        None
     }
 
     /// `named`, the type declaration with the open arguments `given`
@@ -527,32 +531,57 @@ impl crate::Tables {
         }
     }
 
-    /// A different caller may have asked for a body before this expansion
-    /// stopped. Only the error path needs to look for those earlier uses.
-    fn stop_expansion(&mut self, root: DeclarationCopy) -> bool {
-        if !self.expansions.stopped_roots.insert(root) {
+    fn stop_expansion(&mut self, root: DeclarationCopy, branch: DeclarationCopy) -> bool {
+        let Entry::Vacant(entry) = self.expansions.stopped_roots.entry(root) else {
             return false;
-        }
-        let shared = self
-            .module_checks
+        };
+        entry.insert(branch);
+        self.resume_shared_copies(self.outside_requests(root).collect());
+        true
+    }
+
+    /// An earlier caller outside the cutoff still needs the body.
+    fn outside_requests(
+        &self,
+        root: DeclarationCopy,
+    ) -> impl Iterator<Item = (DeclarationCopy, DeclarationCopy)> {
+        self.module_checks
             .iter()
             .flat_map(|module| &module.generic_uses)
             .flat_map(|(by, uses)| uses.iter().map(|used| (by.copy(), used.copy)))
-            .filter(|(_, copy)| self.copies.get(copy).is_some_and(|made| made.root == root))
+            .filter(move |(_, copy)| self.copies.get(copy).is_some_and(|made| made.root == root))
             .filter(|(by, _)| !self.blocked_by_limit(*by))
-            .collect();
-        self.resume_shared_copies(shared);
-        true
     }
 
     /// A shared copy can already have a checked body whose own calls
     /// were skipped. Follow its uses even when it produced no MIR.
     fn resume_shared_copies(&mut self, mut pending: Vec<(DeclarationCopy, DeclarationCopy)>) {
-        while let Some((by, copy)) = pending.pop() {
-            if !self.blocked_by_limit(copy) || self.expansions.stopped_roots.contains(&copy) {
+        let mut transfers = Vec::new();
+        loop {
+            let Some((by, copy)) = pending.pop() else {
+                // Move the cutoff only after its descendants have moved.
+                // The former caller may still need one of those children.
+                let Some((root, branch)) = transfers.pop() else {
+                    break;
+                };
+                self.expansions.stopped_roots.remove(&root);
+                self.expansions.stopped_roots.insert(branch, branch);
+                self.expansions.resumed.insert(root);
+                pending.extend(self.outside_requests(branch));
+                continue;
+            };
+            if !self.blocked_by_limit(copy) || self.expansions.stopped_roots.contains_key(&copy) {
                 continue;
             }
-            let expansion = self.expansion(copy, Some(by));
+            // A separate request for the failing branch gives it its own
+            // cutoff. Its former caller can then finish the other branches.
+            let root = self.copies[&copy].root;
+            let expansion = if self.expansions.stopped_roots[&root] == copy {
+                transfers.push((root, copy));
+                self.expansion(copy, None)
+            } else {
+                self.expansion(copy, Some(by))
+            };
             let copied = self.copies.get_mut(&copy).expect("a stopped copy was made");
             (copied.depth, copied.parent, copied.root) = expansion;
             self.expansions.resumed.insert(copy);
@@ -615,7 +644,7 @@ impl crate::Tables {
             && self
                 .copies
                 .get(&copy)
-                .is_some_and(|copied| self.expansions.stopped_roots.contains(&copied.root))
+                .is_some_and(|copied| self.expansions.stopped_roots.contains_key(&copied.root))
     }
 
     /// A resumed copy changed roots, but its earlier check still belongs

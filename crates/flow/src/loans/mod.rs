@@ -161,6 +161,16 @@ pub struct LoanSummary {
     stores: Box<[ParameterStore]>,
 }
 
+/// A direct call can pass loans back through a mutable argument or
+/// its return value. Method tables need the check for hidden stores.
+pub fn dependencies(body: &mir::Body) -> impl Iterator<Item = DeclarationCopy> {
+    body.named_calls()
+        .filter_map(|(function, call)| match call {
+            Some((signature, false)) if signature.origins.is_empty() => None,
+            _ => Some(function),
+        })
+}
+
 /// Loan results for one program. Only a function whose body can still
 /// arrive delays a caller. Other calls use the origins in their signature.
 #[derive(Default)]
@@ -205,7 +215,7 @@ impl Analysis {
         }
     }
 
-    /// Check a function when all its callees are ready, or keep its MIR
+    /// Check a function when its loan dependencies are ready, or keep its MIR
     /// for the module's remaining groups of mutually dependent bodies.
     pub fn check_function(
         &mut self,
@@ -215,10 +225,7 @@ impl Analysis {
         has_body: impl Fn(DeclarationCopy) -> bool,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
-        if body
-            .named_functions()
-            .any(|callee| self.pending(callee, &has_body))
-        {
+        if dependencies(body).any(|callee| self.pending(callee, &has_body)) {
             self.waiting.insert(function, sync::Arc::clone(body));
         } else {
             let summary = self.check_now(body, pointer_bytes, diagnostics);
@@ -253,6 +260,12 @@ impl Analysis {
             return Vec::new();
         }
         let functions: Vec<_> = match scope {
+            Scope::Reached(calls) if self.waiting.len() < calls.len() => self
+                .waiting
+                .keys()
+                .copied()
+                .filter(|call| calls.contains(call))
+                .collect(),
             Scope::Reached(calls) => calls
                 .iter()
                 .copied()
@@ -270,7 +283,7 @@ impl Analysis {
         let mut blocked = vec![false; functions.len()];
         let mut edges = vec![Vec::new(); functions.len()];
         for (index, function) in functions.iter().enumerate() {
-            for callee in self.waiting[function].named_functions() {
+            for callee in dependencies(&self.waiting[function]) {
                 if let Some(&to) = index_of.get(&callee) {
                     edges[index].push(to);
                 } else if !finished && self.pending(callee, &has_body) {

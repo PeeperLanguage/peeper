@@ -1,0 +1,35 @@
+//@ run
+//@ exit-code: 4
+
+const K = Pick(false);
+
+fn Pick(go: bool) -> i32 {
+    let p: rawptr = none;
+    let n = 2;
+    let mut output = 0;
+    if go { return Read(p, &n, &mut output); }
+    return 2;
+}
+
+fn Read(p: rawptr, n: &i32, output: &mut i32) -> i32 {
+    output.* = n.*;
+    return K;
+}
+
+struct Output { slots: [1]&mut i32 }
+
+const Wrapped = Write(false);
+
+fn Write(go: bool) -> i32 {
+    let mut output = 0;
+    if go { Fill(Output::{ slots = [&mut output] }); }
+    return output + 1;
+}
+
+fn Fill(output: Output) {
+    output.slots[0].* = Wrapped;
+}
+
+fn main() -> i32 {
+    return Pick(true) + Write(true);
+}

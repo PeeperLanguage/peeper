@@ -207,6 +207,7 @@ impl<'b> Holders<'b> {
                 signature,
                 arguments,
                 result,
+                ..
             } if result.is_some() || target.is_some() => {
                 let summary = self.summary(callee);
                 Some(self.call_result_loans(held, summary, *signature, arguments))

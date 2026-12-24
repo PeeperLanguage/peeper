@@ -893,6 +893,7 @@ impl Writer<'_, '_, '_> {
                 signature,
                 arguments,
                 result,
+                ..
             } => {
                 let signature = &body.signatures[*signature as usize];
                 // The checker gives a C function no result in memory.

@@ -4,6 +4,7 @@
 //! each function in order (`hand_on`). Each body is checked, lowered and
 //! path-checked once, by whichever comes first.
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use arena::Id;
@@ -251,6 +252,51 @@ impl<'p> Session<'p> {
         Some(built)
     }
 
+    /// Prepare a body for execution. Calls behind branches can wait until
+    /// execution reaches them unless their effects matter to the borrow check.
+    fn prepare(
+        &mut self,
+        tables: &mut Tables,
+        span: Span,
+        function: DeclarationCopy,
+        reached: &mut FxHashSet<DeclarationCopy>,
+        skipped_calls: &mut Vec<DeclarationCopy>,
+    ) -> bool {
+        if reached.contains(&function) {
+            return true;
+        }
+        let mut pending = vec![function];
+        while let Some(next) = pending.pop() {
+            if tables.blocked_by_limit(next) {
+                return false; // reported
+            }
+            if !reached.insert(next) {
+                continue;
+            }
+            let module = builder(tables, next).index();
+            let built = if let Some(built) = self.bodies[module].get(&next) {
+                built
+            } else {
+                if tables.is_checking(next) {
+                    continue;
+                }
+                let mut thir = thir::Body::default();
+                let Some(built) = self.build(tables, next, span, &mut thir) else {
+                    continue;
+                };
+                built.thir = Some(Box::new(thir));
+                built
+            };
+            let Some(callee) = &built.mir else {
+                skipped_calls.extend_from_slice(&built.calls);
+                continue;
+            };
+            pending.extend(loans::dependencies(callee));
+        }
+        self.settle_loans(tables, loans::Scope::Reached(reached));
+        true
+    }
+
     /// A late error rules out execution just like an early one.
     pub(super) fn settle_loans(&mut self, tables: &mut Tables, scope: loans::Scope<'_>) {
         let modules = self.modules;
@@ -288,8 +334,7 @@ pub(super) fn has_body(
 }
 
 impl check::ConstEvaluator for Session<'_> {
-    /// Lowers the expression, builds each function the run may call that
-    /// is not built yet, runs flow on the expression and runs it.
+    /// Check the entry expression along the path taken by the interpreter.
     fn evaluate(
         &mut self,
         tables: &mut Tables,
@@ -322,42 +367,54 @@ impl check::ConstEvaluator for Session<'_> {
             types,
             modules,
         );
-        let Some(mir) = lowered else {
+        let Some(mir) = lowered.map(Arc::new) else {
             return Ok(None);
         };
         let mut reached = FxHashSet::default();
-        let mut pending: Vec<_> = mir.named_functions().collect();
         let mut skipped_calls = Vec::new();
-        while let Some(next) = pending.pop() {
-            if tables.blocked_by_limit(next) {
-                return Ok(None); // reported
+        // The entry check keeps its summaries while the interpreter can
+        // ask the session to prepare more bodies.
+        let mut entry_loans = loans::Analysis::default();
+        for function in loans::dependencies(&mir) {
+            if !self.prepare(tables, span, function, &mut reached, &mut skipped_calls) {
+                return Ok(None);
             }
-            if !reached.insert(next) {
-                continue;
-            }
-            let module = builder(tables, next).index();
-            let built = if let Some(built) = self.bodies[module].get(&next) {
-                built
-            } else {
-                // Only an executed call to a declaration still being checked
-                // is a cycle.
-                if tables.is_checking(next) {
-                    continue;
-                }
-                let mut thir = thir::Body::default();
-                let Some(built) = self.build(tables, next, span, &mut thir) else {
-                    continue;
-                };
-                built.thir = Some(Box::new(thir));
-                built
-            };
-            if let Some(callee) = &built.mir {
-                pending.extend(callee.named_functions());
-            } else {
-                skipped_calls.extend_from_slice(&built.calls);
-            }
+            entry_loans.restore(function, &self.loans);
         }
-        self.settle_loans(tables, loans::Scope::Reached(&reached));
+        let target = tables.types.target;
+        // Looking up a callee and copying a captured argument are separate
+        // interpreter operations. Only the first can start another check.
+        let shared = RefCell::new(&mut *tables);
+        let mut mir_of = |copy| {
+            let mut current = shared.borrow_mut();
+            if !self.prepare(&mut current, span, copy, &mut reached, &mut skipped_calls) {
+                return None;
+            }
+            let module = builder(&current, copy).index();
+            self.bodies[module].get(&copy)?.mir.clone()
+        };
+        let mark_bytes = |index: usize, bytes: &mut [bool]| {
+            let ty = body.variables[captures[index]].ty;
+            layout::mark_value_bytes(&shared.borrow().types, ty, bytes);
+        };
+        let runtime_variables = interpreter::Captures::new(captures.len(), &mark_bytes);
+        let mut found = Vec::new();
+        let evaluated = flow::check_constant(
+            &mir,
+            &entry_loans,
+            target.pointer_bytes(),
+            &mut found,
+            |check| {
+                interpreter::run_function(
+                    &mir,
+                    &result,
+                    runtime_variables,
+                    target,
+                    &mut mir_of,
+                    check,
+                )
+            },
+        );
         // A rejected body still depends on its callees. Follow saved
         // edges for invalidation only, without preparing them to run.
         while let Some(next) = skipped_calls.pop() {
@@ -368,26 +425,6 @@ impl check::ConstEvaluator for Session<'_> {
             }
         }
         tables.record_run_bodies(reached);
-        let mir_of = |copy| {
-            let built = self.bodies[builder(tables, copy).index()].get(&copy)?;
-            built.mir.as_deref()
-        };
-        let target = tables.types.target;
-        let mark_bytes = |index: usize, bytes: &mut [bool]| {
-            let ty = body.variables[captures[index]].ty;
-            layout::mark_value_bytes(&tables.types, ty, bytes);
-        };
-        let runtime_variables = interpreter::Captures::new(captures.len(), &mark_bytes);
-        let mut found = Vec::new();
-        let evaluated = flow::check_constant(
-            &mir,
-            &self.loans,
-            target.pointer_bytes(),
-            &mut found,
-            |check| {
-                interpreter::run_function(&mir, &result, runtime_variables, target, &mir_of, check)
-            },
-        );
         let mut checker = Checker::new(modules, tables, self);
         found.into_iter().for_each(|found| checker.report(found));
         evaluated

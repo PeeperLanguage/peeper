@@ -5,6 +5,8 @@
 //! memory stay inside the run, so a program can do nothing to the machine it
 //! runs on.
 
+use std::sync::Arc;
+
 use arena::Id;
 use ids::DeclarationCopy;
 use machine::Machine;
@@ -67,7 +69,7 @@ pub struct Outcome {
 
 /// Runs the program from its entry `body` for `target`. Each call uses the
 /// MIR from `mir_of` or the external function named by its C signature.
-pub fn run<'b>(body: &'b Body, target: &Machine, mir_of: MirOf<'_, 'b>) -> Outcome {
+pub fn run(body: &Arc<Body>, target: &Machine, mir_of: MirOf<'_>) -> Outcome {
     let mut run = Interpreter::new(target, mir_of, Memory::for_program());
     let ending = match run.run_frames(body, None) {
         Ok((Some(code), _)) => Ok(code as u32 as i32),
@@ -92,7 +94,7 @@ pub(super) struct Host {
     kept: Vec<u8>,
 }
 
-impl<'f> Interpreter<'_, 'f> {
+impl Interpreter<'_> {
     /// Stops the run if `pending` more bytes of output pass the limit, before
     /// they are made.
     fn check_output(&mut self, pending: u64, id: Id<Instruction>) -> Result<(), Halt> {
@@ -186,7 +188,7 @@ impl<'f> Interpreter<'_, 'f> {
     /// The integer argument `index` of the call of the signature
     /// `signature`, as C reads a size: `None` for a negative one.
     fn size_argument(&self, signature: u32, arguments: &[Operand], index: usize) -> Option<u64> {
-        let body = self.frame().body;
+        let body = &self.frame().called.body;
         let Passing::Register { class, signed } =
             body.signatures[signature as usize].parameters[index]
         else {
@@ -224,7 +226,7 @@ impl<'f> Interpreter<'_, 'f> {
         signature: u32,
         arguments: &[Operand],
     ) -> Result<(), Halt> {
-        let c = &self.frame().body.signatures[signature as usize].c;
+        let c = &self.frame().called.body.signatures[signature as usize].c;
         let Some(symbol) = c.as_ref().map(|c| c.symbol.clone()) else {
             return Err(self.missing_body(callee, id));
         };
@@ -318,7 +320,7 @@ impl<'f> Interpreter<'_, 'f> {
         };
         // Cut to the class the call gives.
         if let Some(result) = result {
-            let body = self.frame().body;
+            let body = &self.frame().called.body;
             let Some(Passing::Register { class, .. }) = body.signatures[signature as usize].result
             else {
                 unreachable!("these functions give a register")

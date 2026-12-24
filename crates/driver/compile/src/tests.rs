@@ -881,17 +881,23 @@ fn adding_or_reordering_a_skipped_call_matches_a_fresh_check() {
     let pick = "fn Pick(go: bool) -> i32 { if go { return Read(); } return 2; }";
     let before = format!("{read} const K = Pick(false); {pick} fn main() {{}}");
     let after = format!("const K = Pick(false); {read} {pick} fn main() {{}}");
+    let executed = after.replace("false", "true");
     let independent = format!("fn Read() -> i32 {{ return 1; }} {pick} fn main() {{}}");
     let original = [("app:main", independent.as_str())];
     let body_first = [("app:main", before.as_str())];
     let constant_first = [("app:main", after.as_str())];
-    messages_kept_as_fresh(&[
+    let found = messages_kept_as_fresh(&[
         &body_first,
         &constant_first,
         &original,
         &constant_first,
+        &[("app:main", &executed)],
+        &constant_first,
         &body_first,
     ]);
+    assert!(found[..4].iter().all(Vec::is_empty), "{found:?}");
+    assert_eq!(found[4], ["`K` depends on itself"]);
+    assert!(found[5..].iter().all(Vec::is_empty), "{found:?}");
 }
 
 #[test]
@@ -2944,7 +2950,7 @@ fn an_edited_callee_changes_the_runtime_value_of_an_aggregate_constant() {
             messages(&program, &results)
         );
         let mir = mir.expect("the changed constant invalidates main's MIR");
-        let outcome = eval::interpreter::program::run(&mir, x86_64(), &|_| None);
+        let outcome = eval::interpreter::program::run(&mir, x86_64(), &mut |_| None);
         (
             results,
             outcome.ending.expect("main returns its projected value"),
@@ -3951,15 +3957,45 @@ fn a_stopped_expansion_cannot_hide_a_shared_body() {
 
 #[test]
 fn a_stopped_expansion_keeps_one_limit_per_independent_caller() {
-    let files = [(
-        "app:main",
-        "fn Grow<T>(T: type) -> i32 { Grow(*T); Grow([1]T); return 0; }
-         const K = Grow(i32);
-         fn main() { Grow([1]i32); }",
-    )];
+    let text = "fn Grow<T>(T: type) -> i32 { Grow(*T); Grow([1]T); return 0; }
+        const K = Grow(i32);
+        fn main() { Grow([1]i32); }";
+    let branch = text.replace("return 0;", "let x = false; if x { return 1; } return 0;");
+    let files = [("app:main", text)];
+    let edited = [("app:main", branch.as_str())];
     let limit = "generic expansion exceeds the compiler limit of 64 copies of `Grow` on one branch";
-    for errors in messages_kept_as_fresh(&[&files, &files]) {
+    for errors in messages_kept_as_fresh(&[&files, &files, &edited, &files]) {
         assert_eq!(errors, [limit, limit]);
+    }
+}
+
+#[test]
+fn a_stopped_expansion_keeps_independent_errors_after_reordering() {
+    let nested = "fn Grow(const n: i32) { if n != 0 { Grow(n - 1); } }
+        fn Down(const n: i32, stop: bool) -> i32 {
+            if n == 0 { return 1; }
+            Grow(64);
+            if stop { return 2; }
+            return Down(n - 1, stop);
+        }";
+    let shared = "fn Leaf<T>(x: T) { let bad: bool = x; }
+        fn Grow(const n: i32) { if n != 0 { Grow(n - 1); } Leaf(1); }
+        fn Down(const n: i32) -> i32 { Grow(64); Leaf(1); return n; }";
+    let main = "fn main() { Grow(64); }";
+    let grow = "generic expansion exceeds the compiler limit of 64 copies of `Grow` on one branch";
+    let down = "generic expansion exceeds the compiler limit of 64 copies of `Down` on one branch";
+    let bad = "mismatched types: expected `bool`, found `i32`";
+    for (lib, constant, expected) in [
+        (nested, "const K = Down(64, false);", [grow, down]),
+        (shared, "const K = Down(1);", [bad, grow]),
+    ] {
+        let first = format!("{lib} {constant} {main}");
+        let last = format!("{lib} {main} {constant}");
+        let constant_first = [("app:main", first.as_str())];
+        let main_first = [("app:main", last.as_str())];
+        for errors in messages_kept_as_fresh(&[&constant_first, &main_first, &constant_first]) {
+            assert_eq!(errors, expected);
+        }
     }
 }
 

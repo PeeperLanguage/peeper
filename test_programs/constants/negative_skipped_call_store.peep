@@ -1,0 +1,39 @@
+const K = Pick(false);
+
+fn Pick(go: bool) -> i32 {
+    let z = 0;
+    let mut y = 2;
+    let mut r = &z;
+    if go {
+        Put([&mut r], &y);
+        Read();
+    }
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    return r.*;
+}
+
+fn Put(slot: [1]&mut &i32, value: &i32) {
+    slot[0].* = value;
+}
+
+fn Read() -> i32 {
+    return K;
+}
+
+fn Active() -> i32 {
+    const X: i32 = {
+        let z = 0;
+        let mut y = 2;
+        let mut r = &z;
+        MaybePut(&mut r, &y, false);
+        y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+        r.*
+    };
+    return X;
+}
+
+fn MaybePut(slot: &mut &i32, value: &i32, go: bool) {
+    if go { let ignored = Active(); } else { slot.* = value; }
+}
+
+fn main() {}

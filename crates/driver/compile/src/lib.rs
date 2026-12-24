@@ -171,8 +171,8 @@ pub fn interpret(
         definition: main,
         arguments: ConstArguments::NONE,
     };
-    let mir_of = |function: DeclarationCopy| bodies.get(&function).map(|body| &**body);
-    let outcome = eval::interpreter::program::run(&bodies[&main_function], target, &mir_of);
+    let mut mir_of = |function| bodies.get(&function).cloned();
+    let outcome = eval::interpreter::program::run(&bodies[&main_function], target, &mut mir_of);
     let mut output = outcome.output;
     let exit_code = match outcome.ending {
         Ok(code) => code as u8,
@@ -250,7 +250,7 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Report 
             (file.path.as_str(), span.start, span.end)
         })
     }
-    checked.sort_by(|a, b| {
+    let order = |a: &Diagnostic, b: &Diagnostic| {
         places(&map, a)
             .cmp(places(&map, b))
             .then_with(|| a.code.id.cmp(b.code.id))
@@ -261,28 +261,12 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Report 
                     .map(|l| &l.message)
                     .cmp(b.labels.iter().map(|l| &l.message))
             })
-    });
-    // A repeat says what one before it says and only adds places: a copy's
-    // check finds again what its generic's own does, with the copy's use
-    // added, and sorts after it. Every diagnostic sorted between the two
-    // has their first label, so only those are looked at.
-    let loaded = shown.len();
-    for diagnostic in checked {
-        let repeats = |earlier: &Diagnostic| {
-            earlier.code == diagnostic.code
-                && earlier.message == diagnostic.message
-                && earlier.labels.len() <= diagnostic.labels.len()
-                && (earlier.labels.iter().zip(&diagnostic.labels)).all(|(a, b)| {
-                    a.at.owner == b.at.owner && a.at.span == b.at.span && a.message == b.message
-                })
-        };
-        let place = places(&map, &diagnostic).next();
-        let mut same_place = (shown[loaded..].iter().rev())
-            .take_while(|earlier| places(&map, earlier).next() == place);
-        if !same_place.any(repeats) {
-            shown.push(diagnostic);
-        }
-    }
+    };
+    // The checker already filters errors shared with a generic declaration.
+    // Different call sites can explain independent errors on the same line.
+    checked.sort_by(order);
+    checked.dedup_by(|a, b| order(a, b).is_eq());
+    shown.extend(checked);
     Report {
         diagnostics: shown,
         sources: map,

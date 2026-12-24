@@ -19,6 +19,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use arena::Id;
 use bigint::Limbs;
@@ -290,12 +291,12 @@ pub struct Evaluation {
 /// The first slots stand for `captures`, outer runtime variables with
 /// no storage. Callees use the ordinary MIR ABI and are resolved by `mir_of`.
 /// `check` sees selected entry instructions and the return before extraction.
-pub fn run_function<'b>(
-    body: &'b Body,
+pub fn run_function(
+    body: &Arc<Body>,
     result: &ConstantShape,
     captures: Captures<'_>,
     target: &Machine,
-    mir_of: MirOf<'_, 'b>,
+    mir_of: MirOf<'_>,
     check: Option<mir::EntryCheck<'_>>,
 ) -> Result<Option<Evaluation>, Failure> {
     debug_assert!(body.signature.parameters.is_empty());
@@ -360,31 +361,24 @@ pub fn run_function<'b>(
     }))
 }
 
-/// Where a body keeps its slots, from the start of its frame, and where its
-/// globals are: worked out once for a run.
-struct Layout {
+/// The first call can build its body. Active frames keep their MIR while
+/// the compiler prepares further functions.
+pub type MirOf<'f> = &'f mut dyn FnMut(DeclarationCopy) -> Option<Arc<Body>>;
+
+/// A function and its frame layout, shared by all its calls in one run.
+struct Called {
+    body: Arc<Body>,
     slots: Vec<u64>,
     size: u64,
     globals: Vec<u64>,
 }
 
-/// The MIR of a function a body calls; `None` for a function without MIR.
-pub type MirOf<'f, 'b> = &'f dyn Fn(DeclarationCopy) -> Option<&'b Body>;
-
-/// A function's MIR as a run calls it: its body, laid out.
-#[derive(Clone)]
-struct Called<'b> {
-    body: &'b Body,
-    layout: Rc<Layout>,
-}
-
 /// One running call.
-struct Frame<'b> {
-    body: &'b Body,
-    layout: Rc<Layout>,
+struct Frame {
+    called: Rc<Called>,
     start: u64, // where the room for its frame starts; a program keeps its slots there
     /// In a constant's run, where each slot is now, if it started; empty in
-    /// a program's, whose slots stay at `layout.slots` from `start`.
+    /// a program's, whose slots stay at `called.slots` from `start`.
     slots: Vec<Option<NonZeroU64>>,
     /// The caller's `first_register` and `first_value`, put back on return.
     caller_first_register: usize,
@@ -394,9 +388,9 @@ struct Frame<'b> {
     result: Option<Id<Instruction>>, // the call in the frame below
 }
 
-struct Interpreter<'b, 'f> {
+struct Interpreter<'f> {
     target: &'f Machine,
-    mir_of: MirOf<'f, 'b>,
+    mir_of: MirOf<'f>,
     steps: u64, // run so far, by every call; past the limit the run stops, so it cannot wrap
     host: Host, // what a program printed; a constant's call prints nothing
     memory: Memory,
@@ -406,11 +400,11 @@ struct Interpreter<'b, 'f> {
     argument_sources: Vec<Option<Id<Slot>>>,
     /// Each function called so far: its body and layout, or `None` when
     /// `mir_of` gives it no body; asked once each.
-    called: FxHashMap<DeclarationCopy, Option<Called<'b>>>,
+    called: FxHashMap<DeclarationCopy, Option<Rc<Called>>>,
     /// The functions whose addresses a method table holds, in the order of
     /// their addresses from `FUNCTIONS_START`.
     functions: Vec<DeclarationCopy>,
-    frames: Vec<Frame<'b>>,
+    frames: Vec<Frame>,
     /// Of every frame, the running one last. A register holds an integer
     /// of up to 128 bits, a float's bits or an address, with the bits above
     /// its class zero; one of the class `Wide` holds where in `wides` its
@@ -423,8 +417,8 @@ struct Interpreter<'b, 'f> {
     first_value: usize,    // where its instructions' values start, after its arguments
 }
 
-impl<'b, 'f> Interpreter<'b, 'f> {
-    fn new(target: &'f Machine, mir_of: MirOf<'f, 'b>, memory: Memory) -> Self {
+impl<'f> Interpreter<'f> {
+    fn new(target: &'f Machine, mir_of: MirOf<'f>, memory: Memory) -> Self {
         Interpreter {
             target,
             mir_of,
@@ -444,11 +438,11 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         }
     }
 
-    fn frame(&self) -> &Frame<'b> {
+    fn frame(&self) -> &Frame {
         self.frames.last().expect("a run has a frame")
     }
 
-    fn frame_mut(&mut self) -> &mut Frame<'b> {
+    fn frame_mut(&mut self) -> &mut Frame {
         self.frames.last_mut().expect("a run has a frame")
     }
 
@@ -456,7 +450,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
     fn fail(&self, message: impl Into<String>, span: Span) -> Halt {
         Halt::Failed(Failure::Stopped {
             message: message.into(),
-            function: self.frame().body.declaration,
+            function: self.frame().called.body.declaration,
             span,
         })
     }
@@ -464,7 +458,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
     fn missing_body(&self, callee: DeclarationCopy, id: Id<Instruction>) -> Halt {
         Halt::Failed(Failure::NoMir {
             callee,
-            function: self.frame().body.declaration,
+            function: self.frame().called.body.declaration,
             span: self.span_of(id),
         })
     }
@@ -480,7 +474,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
     /// Where the running call's instruction `id` is written: looked up
     /// only when the run stops there.
     fn span_of(&self, id: Id<Instruction>) -> Span {
-        self.frame().body.instructions.span(id)
+        self.frame().called.body.instructions.span(id)
     }
 
     /// Counts `steps` more steps: an error past the limit of a constant's
@@ -506,14 +500,11 @@ impl<'b, 'f> Interpreter<'b, 'f> {
 
     /// The body and layout of `function`, the first time it is called
     /// worked out and kept; `None` when it has no body.
-    fn called(&mut self, function: DeclarationCopy) -> Option<Called<'b>> {
+    fn called(&mut self, function: DeclarationCopy) -> Option<Rc<Called>> {
         if let Some(called) = self.called.get(&function) {
             return called.clone();
         }
-        let called = (self.mir_of)(function).map(|body| Called {
-            body,
-            layout: Rc::new(self.layout_of(body, 0)),
-        });
+        let called = (self.mir_of)(function).map(|body| self.lay_out(body, 0));
         self.called.insert(function, called.clone());
         called
     }
@@ -522,7 +513,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
     /// run's data. Keep slot indices stable without reserving space for
     /// captures that execution cannot access, or for a parameter passed in
     /// memory, which is at the caller's copy (`slot_address`).
-    fn layout_of(&mut self, body: &'b Body, unavailable: usize) -> Layout {
+    fn lay_out(&mut self, body: Arc<Body>, unavailable: usize) -> Rc<Called> {
         let mut size = 0u64;
         let slots = (body.slots.ids())
             .map(|id| {
@@ -563,11 +554,12 @@ impl<'b, 'f> Interpreter<'b, 'f> {
             };
             globals.push(address);
         }
-        Layout {
+        Rc::new(Called {
+            body,
             slots,
             size,
             globals,
-        }
+        })
     }
 
     /// The address of `function`, given it the first time.
@@ -580,11 +572,11 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         FUNCTIONS_START + index as u64 * FUNCTION_STRIDE
     }
 
-    /// Starts `body` with arguments in the registers from `first_register` on.
+    /// Starts `called` with arguments in the registers from `first_register` on.
     /// The caller's memory stops at `end` and its `result` receives the return value.
     fn push_frame(
         &mut self,
-        Called { body, layout }: Called<'b>,
+        called: Rc<Called>,
         result: Option<Id<Instruction>>,
         end: u64,
         first_register: usize,
@@ -593,11 +585,11 @@ impl<'b, 'f> Interpreter<'b, 'f> {
             return Err(format!("this went {CALL_LIMIT} calls deep"));
         }
         let first_value = self.registers.len();
-        let used = first_value + body.instructions.len();
+        let used = first_value + called.body.instructions.len();
         // A call holds room for its whole frame, as on a machine, so too
         // big a frame stops the call; a constant's run gives each slot its
         // own block too, each time it starts (`slot_address`).
-        let start = self.memory.enter_call(end, layout.size);
+        let start = self.memory.enter_call(end, called.size);
         let Some(start) = start.filter(|_| used <= REGISTER_LIMIT) else {
             return Err(OUT_OF_STACK.to_owned());
         };
@@ -606,13 +598,12 @@ impl<'b, 'f> Interpreter<'b, 'f> {
             self.argument_sources.resize(used, None);
         }
         let slots = if self.memory.is_constant() {
-            vec![None; body.slots.len()]
+            vec![None; called.body.slots.len()]
         } else {
             Vec::new()
         };
         self.frames.push(Frame {
-            body,
-            layout,
+            called,
             start,
             slots,
             caller_first_register: self.first_register,
@@ -630,16 +621,17 @@ impl<'b, 'f> Interpreter<'b, 'f> {
     /// it returned and where.
     fn run_frames(
         &mut self,
-        body: &'b Body,
+        body: &Arc<Body>,
         mut check: Option<mir::EntryCheck<'_>>,
     ) -> Result<(Option<u128>, Span), Halt> {
-        let layout = Rc::new(self.layout_of(body, self.captures.slots.len()));
-        let called = Called { body, layout };
+        let called = self.lay_out(Arc::clone(body), self.captures.slots.len());
         self.push_frame(called, None, memory::STACK_START, 0)
             .map_err(|message| Halt::Failed(Failure::at_entry(body, message)))?;
         'frames: loop {
             let frame = self.frame();
-            let (body, block_id, done) = (frame.body, frame.block, frame.next);
+            let called = Rc::clone(&frame.called);
+            let body = &called.body;
+            let (block_id, done) = (frame.block, frame.next);
             let block = &body.blocks[block_id];
             let instructions = body.lists.items(block.instructions);
             let mut entry = check.as_mut().filter(|_| self.frames.len() == 1);
@@ -666,6 +658,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
                     signature,
                     arguments,
                     result,
+                    ..
                 } = &body.instructions[id].kind
                 {
                     self.frame_mut().next = index + 1;
@@ -673,7 +666,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
                     self.call(id, *callee, *signature, result, arguments)?;
                     continue 'frames;
                 }
-                if let Some(value) = self.run_instruction(id).map_err(stopped)? {
+                if let Some(value) = self.run_instruction(body, id).map_err(stopped)? {
                     self.set_value(id, value);
                 }
             }
@@ -743,7 +736,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
                 .ok_or_else(|| self.fail(INVALID_ACCESS, self.span_of(id)))?,
         };
         let frame = self.frame();
-        let end = frame.start + frame.layout.size;
+        let end = frame.start + frame.called.size;
         // Its address is the hidden first argument (`Root::Result`).
         let result_at = match result {
             Some(place) => Some(self.address(place, id)?),
@@ -768,7 +761,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
 
     /// A raw pointer can overwrite a method table, so check both the
     /// function address and the call signature before using the body.
-    fn function_at(&mut self, pointer: Operand, signature: u32) -> Option<Called<'b>> {
+    fn function_at(&mut self, pointer: Operand, signature: u32) -> Option<Rc<Called>> {
         let address = self.operand(pointer) as u64;
         let offset = address.checked_sub(FUNCTIONS_START)?;
         if !offset.is_multiple_of(FUNCTION_STRIDE) {
@@ -776,7 +769,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         }
         let function = *self.functions.get((offset / FUNCTION_STRIDE) as usize)?;
         let called = self.called(function)?;
-        let expected = &self.frame().body.signatures[signature as usize];
+        let expected = &self.frame().called.body.signatures[signature as usize];
         fits(expected, &called.body.signature).then_some(called)
     }
 
@@ -800,7 +793,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         if let Some(mut value) = value {
             // A wide value moves to the caller's register, as the callee's
             // index may be taken by the next call.
-            if let Some(Passing::Register { class, .. }) = frame.body.signature.result
+            if let Some(Passing::Register { class, .. }) = frame.called.body.signature.result
                 && let Class::Wide(_) = class
             {
                 let limbs = self.wides[value as usize].clone();
@@ -824,7 +817,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
             Operand::Value(id) => self.registers[self.first_value + id.index()],
             Operand::Constant { bits, .. } => constant_value(bits),
             Operand::Parameter(index) => self.registers[self.parameter_register(index)],
-            Operand::Global(index) => u128::from(self.frame().layout.globals[index as usize]),
+            Operand::Global(index) => u128::from(self.frame().called.globals[index as usize]),
         }
     }
 
@@ -843,7 +836,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
 
     /// A parameter follows the result address, if one was passed.
     fn parameter_register(&self, index: u32) -> usize {
-        let hidden = self.frame().body.signature.hidden_parameters() as usize;
+        let hidden = self.frame().called.body.signature.hidden_parameters() as usize;
         self.first_register + hidden + index as usize
     }
 
@@ -860,16 +853,16 @@ impl<'b, 'f> Interpreter<'b, 'f> {
             return Err(Halt::Failed(Failure::RuntimeVariable { index }));
         }
         let frame = self.frame();
-        if let Some(parameter) = frame.body.parameter_in_memory(slot) {
+        if let Some(parameter) = frame.called.body.parameter_in_memory(slot) {
             return Ok(self.operand(Operand::Parameter(parameter)) as u64);
         }
         if !self.memory.is_constant() {
-            return Ok(frame.start + frame.layout.slots[index]);
+            return Ok(frame.start + frame.called.slots[index]);
         }
         if let Some(started) = frame.slots[index] {
             return Ok(started.get());
         }
-        let size = frame.body.slots[slot].size;
+        let size = frame.called.body.slots[slot].size;
         let Some(start) = self.memory.open_block(size) else {
             return Err(self.fail(OUT_OF_STACK, self.span_of(id)));
         };
@@ -1165,19 +1158,22 @@ mod tests {
                 [InstructionKind::Call {
                     callee: Callee::Function(callee),
                     signature: 0,
+                    may_store_loan: false,
                     arguments: Box::new([Operand::integer(Class::I8, 1)]),
                     result: Some((result.clone(), 96)),
                 }],
                 returned_at,
             );
             entry.signatures.push(called.signature.clone());
+            let entry_body = Arc::new(entry);
+            let callee_body = Arc::new(called);
             let run = |shape: &ConstantShape| {
                 run_function(
-                    &entry,
+                    &entry_body,
                     shape,
                     Captures::default(),
                     target,
-                    &|copy| (copy == callee).then_some(&called),
+                    &mut |copy| (copy == callee).then(|| Arc::clone(&callee_body)),
                     None,
                 )
             };
@@ -1321,6 +1317,7 @@ mod tests {
             guard.lists.get(guard.blocks[block].instructions, 1),
         ));
 
+        let guard_body = Arc::new(guard);
         for flag in [0, 1] {
             let mut entry = returning(
                 function,
@@ -1329,6 +1326,7 @@ mod tests {
                     InstructionKind::Call {
                         callee: Callee::Function(callee),
                         signature: 0,
+                        may_store_loan: false,
                         arguments: Box::new([Operand::integer(Class::I8, flag)]),
                         result: None,
                     },
@@ -1345,7 +1343,7 @@ mod tests {
                 span,
             );
             entry.signature.result = Some(passing);
-            entry.signatures.push(guard.signature.clone());
+            entry.signatures.push(guard_body.signature.clone());
             let list = entry.blocks[block].instructions;
             let condition = entry.lists.get(list, 0);
             let capture = entry.lists.get(list, 1);
@@ -1373,11 +1371,11 @@ mod tests {
                 otherwise,
             };
             let outcome = run_function(
-                &entry,
+                &Arc::new(entry),
                 &ConstantShape::Bool,
                 Captures::new(1, &|_, bytes| bytes.fill(true)),
                 target,
-                &|copy| (copy == callee).then_some(&guard),
+                &mut |copy| (copy == callee).then(|| Arc::clone(&guard_body)),
                 None,
             );
             if flag == 0 {
@@ -1399,10 +1397,17 @@ mod tests {
         let module = ModuleId::from_index(0);
         let function = DefId { module, index: 0 };
         let span = Span::new(10, 16);
-        let body = returning(function, 0, [], span);
+        let body = Arc::new(returning(function, 0, [], span));
         let target = Machine::named("x86_64-linux").unwrap();
         let run = |shape: &ConstantShape| {
-            run_function(&body, shape, Captures::default(), target, &|_| None, None)
+            run_function(
+                &body,
+                shape,
+                Captures::default(),
+                target,
+                &mut |_| None,
+                None,
+            )
         };
         let array = |length, element| ConstantShape::Array {
             length,
