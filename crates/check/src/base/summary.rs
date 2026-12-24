@@ -8,6 +8,7 @@ use std::hash::Hash;
 use std::hash::Hasher;
 use std::sync::Arc;
 
+use arena::Id;
 use diagnostics::Diagnostic;
 use diagnostics::NoteKind;
 use ids::ConstArguments;
@@ -41,6 +42,19 @@ fn resolved_imports(modules: &[Module], module: ModuleId) -> impl Iterator<Item 
         .imports
         .iter()
         .map(|import| modules[import.module.index()].ast.file.path.as_str())
+}
+
+/// The signature check needs to know whether a body exists. Include its
+/// opening brace, but leave the contents to the body's own check.
+fn signature_text(tree: &ast::Tree, declaration: Id<ast::Decl>) -> Option<&str> {
+    let ast::Decl::Function(function) = &tree.decls[declaration] else {
+        return None;
+    };
+    let mut span = tree.decls.span(declaration);
+    if let Some(body) = function.body {
+        span.end = tree.blocks.span(body).start + 1;
+    }
+    Some(tree.file.slice(span))
 }
 
 impl ModuleChecks {
@@ -77,15 +91,15 @@ impl ModuleChecks {
             .map(|(result, kept)| (result.definition(), kept.reused))
     }
 
-    /// Each saved result and the declarations it read. Names and source
-    /// text can be checked directly against the current program.
+    /// Each saved result and the declarations and bodies it read.
+    /// Name lookups only need the current program.
     pub fn kept_results(
         &self,
     ) -> impl Iterator<Item = (Checking, impl Iterator<Item = Checking> + '_)> {
         self.results.iter().map(|(&result, kept)| {
-            let reads = kept.reads.keys().filter_map(|read| match *read {
-                Read::Declaration(copy) => Some(Checking::Declaration(copy)),
-                Read::Body(_) | Read::Found(..) | Read::Name(..) | Read::Names(..) => None,
+            let reads = kept.reads.iter().filter_map(|(read, _)| match *read {
+                Read::Result(result) => Some(result),
+                Read::Found(..) | Read::Name(..) | Read::Names(..) => None,
             });
             (result, reads)
         })
@@ -154,13 +168,24 @@ impl Tables {
 
     /// Whether `result` was checked or reused in this compile.
     pub fn is_settled(&self, result: Checking) -> bool {
-        let copy = result.copy();
-        if copy.arguments != ConstArguments::NONE && !self.copies.contains_key(&copy) {
-            return false; // not made or reused in this compile yet
-        }
-        let module = self.result_module(result).index();
-        self.module_checks[module].results.contains_key(&result)
-            || self.work[module].reads.contains_key(&result)
+        let Some(module) = self.instance_module(result.copy()) else {
+            return false;
+        };
+        self.module_checks[module.index()]
+            .results
+            .contains_key(&result)
+            || self.work[module.index()].reads.contains_key(&result)
+    }
+
+    /// Unchanged source alone cannot prove that a run gives the same value.
+    fn reused_body(&self, copy: DeclarationCopy) -> bool {
+        let Some(module) = self.instance_module(copy) else {
+            return false;
+        };
+        self.module_checks[module.index()]
+            .results
+            .get(&Checking::Body(copy))
+            .is_some_and(|kept| kept.reused)
     }
 
     /// Records that the result being built read `read`. Only a result
@@ -181,7 +206,14 @@ impl Tables {
 
     /// Records that the result being built read the face of `copy`.
     pub(crate) fn read_copy(&mut self, copy: DeclarationCopy) {
-        self.read(Read::Declaration(copy));
+        self.read(Read::Result(Checking::Declaration(copy)));
+    }
+
+    /// A compile-time run depends on each concrete body it reached.
+    pub fn record_run_bodies(&mut self, functions: impl IntoIterator<Item = DeclarationCopy>) {
+        for copy in functions {
+            self.read(Read::Result(Checking::Body(copy)));
+        }
     }
 }
 
@@ -236,12 +268,6 @@ impl Checker<'_, '_> {
         self.tables.read(Read::Names(module, owner));
     }
 
-    /// Records that a run at compile time of the result being built used
-    /// the body of `definition`.
-    pub(crate) fn read_body(&mut self, definition: DefId) {
-        self.tables.read(Read::Body(definition));
-    }
-
     /// Finishes the check of `module`: each result it built keeps its reads
     /// with their fingerprints, everything read being settled now.
     pub fn finish_module(&mut self, module: ModuleId) {
@@ -253,7 +279,7 @@ impl Checker<'_, '_> {
                 self.tables.work[module.index()].reads.insert(result, keys);
                 continue;
             }
-            let text = self.text_fingerprint(result.definition());
+            let text = self.text_fingerprint(result);
             let places = self.found_places(module, result);
             let reads = (keys.into_iter())
                 .map(|read| {
@@ -281,12 +307,8 @@ impl Checker<'_, '_> {
         });
     }
 
-    /// Whether the kept results `group` of `previous`, which read each
-    /// other, still hold: none was settled in this compile, each one's
-    /// declaration has the text it had and no cycle error, and each read
-    /// leaving the group gives the fingerprint it gave. A declaration read
-    /// that is not settled yet is checked first, for its face.
-    pub fn group_holds(&mut self, previous: &ModuleChecks, group: &FxHashSet<Checking>) -> bool {
+    /// Validate a whole group without starting new checks out of source order.
+    pub fn group_holds(&self, previous: &ModuleChecks, group: &FxHashSet<Checking>) -> bool {
         for &member in group {
             let kept = &previous.results[&member];
             let cycle = previous
@@ -307,7 +329,7 @@ impl Checker<'_, '_> {
                 .get(&member.copy())
                 .is_some_and(|&ty| self.tables.copy_failed(ty));
             if self.tables.is_settled(member)
-                || kept.text != self.text_fingerprint(member.definition())
+                || kept.text != self.text_fingerprint(member)
                 || cycle
                 || gone
                 || failed_copy
@@ -316,10 +338,19 @@ impl Checker<'_, '_> {
             }
         }
         for &member in group {
-            for (read, &fingerprint) in &previous.results[&member].reads {
-                if let Read::Declaration(copy) = *read {
-                    if group.contains(&Checking::Declaration(copy)) {
+            for (read, fingerprint) in &previous.results[&member].reads {
+                if let Read::Result(Checking::Body(copy)) = *read {
+                    if !self.tables.reused_body(copy) {
+                        return false;
+                    }
+                    continue;
+                }
+                if let Read::Result(result @ Checking::Declaration(copy)) = *read {
+                    if group.contains(&result) {
                         continue;
+                    }
+                    if copy.arguments == ConstArguments::NONE && !self.tables.is_settled(result) {
+                        return false;
                     }
                     // A caller must request an interrupted body again, even
                     // if its signature still matches. Failed uses report anew.
@@ -331,16 +362,8 @@ impl Checker<'_, '_> {
                     {
                         return false;
                     }
-                    // Settling makes no copy: one not made yet has a face
-                    // without its type, which holds only for a reader that
-                    // read it unmade, and so used nothing of it.
-                    if copy.arguments == ConstArguments::NONE
-                        && !self.tables.is_settled(Checking::Declaration(copy))
-                    {
-                        self.check_declaration(copy.definition);
-                    }
                 }
-                if self.fingerprint(read) != fingerprint {
+                if self.fingerprint(read) != *fingerprint {
                     return false;
                 }
             }
@@ -436,9 +459,9 @@ impl Checker<'_, '_> {
             .map_or(0, |entry| module.ast.decls.span(entry.declaration).start)
     }
 
-    /// A hash of `definition`'s text as it is written now, its attributes'
-    /// too, which its check reads (`check_attributes`), or of its absence.
-    fn text_fingerprint(&self, definition: DefId) -> u64 {
+    /// Hash the source and attributes checked by this result, or its absence.
+    fn text_fingerprint(&self, result: Checking) -> u64 {
+        let definition = result.definition();
         let module = &self.modules[definition.module.index()];
         let tree = &module.ast;
         let text = (module.declarations.get(definition.index)).map(|entry| {
@@ -446,21 +469,24 @@ impl Checker<'_, '_> {
             let attributes: Vec<&str> = (tree.children.lists.items(metadata.attributes))
                 .map(|attribute| tree.file.slice(tree.children.attributes.span(attribute)))
                 .collect();
-            (
-                attributes,
-                tree.file.slice(tree.decls.span(entry.declaration)),
-            )
+            let signature = match result {
+                Checking::Declaration(_) => signature_text(tree, entry.declaration),
+                Checking::Body(_) => None,
+            };
+            let text =
+                signature.unwrap_or_else(|| tree.file.slice(tree.decls.span(entry.declaration)));
+            (attributes, text)
         });
         let mut hasher = DefaultHasher::new();
         text.hash(&mut hasher);
         hasher.finish()
     }
 
-    /// A hash of what `read` reads now.
-    fn fingerprint(&self, read: &Read) -> u64 {
-        match read {
-            Read::Declaration(copy) => self.face(*copy),
-            Read::Body(definition) => self.text_fingerprint(*definition),
+    /// A body is validated by its own result, including all its reads.
+    fn fingerprint(&self, read: &Read) -> Option<u64> {
+        Some(match read {
+            Read::Result(Checking::Declaration(copy)) => self.face(*copy),
+            Read::Result(Checking::Body(_)) => return None,
             Read::Found(module, owner, definition) => {
                 let declared = &self.modules[definition.module.index()].declarations;
                 let found = (declared.get(definition.index)).and_then(|entry| {
@@ -486,12 +512,12 @@ impl Checker<'_, '_> {
                 list.hash(&mut hasher);
                 hasher.finish()
             }
-        }
+        })
     }
 
     /// A hash of which declaration or module a name stands for and that
     /// entry's text, or of its standing for nothing. The declaration's face
-    /// is read apart, when the reader uses it (`Read::Declaration`).
+    /// is read apart, when the reader uses it (`Checking::Declaration`).
     fn symbol_fingerprint(&self, symbol: Option<Symbol>) -> u64 {
         let modules = self.modules;
         let mut hasher = DefaultHasher::new();
@@ -545,17 +571,9 @@ impl Checker<'_, '_> {
         // signature, which its own checked type does not all show: an `in`
         // naming a parameter of open type.
         if !entry.copy_parameters.is_empty()
-            && let ast::Decl::Function(function) = &module.ast.decls[entry.declaration]
+            && let Some(written) = signature_text(&module.ast, entry.declaration)
         {
-            let end = function.body.map_or_else(
-                || module.ast.decls.span(entry.declaration).end,
-                |body| module.ast.blocks.span(body).start,
-            );
-            let written = Span {
-                start: module.ast.decls.span(entry.declaration).start,
-                end,
-            };
-            file.slice(written).hash(&mut hasher);
+            written.hash(&mut hasher);
         }
         let checked = if copy.arguments == ConstArguments::NONE {
             let checks = &self.tables.module_checks[definition.module.index()];

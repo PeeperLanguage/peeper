@@ -842,11 +842,69 @@ fn a_cycle_is_reported_once_with_its_path() {
 }
 
 #[test]
+fn a_constant_cycle_survives_an_unrelated_edit() {
+    let text =
+        include_str!("../../../../test_programs/constants/negative_check_constant_cycle.peep");
+    let main = ("app:main", text);
+    let broken = ("app:side", "fn Side() { let wrong: bool = 1; }");
+    let fixed = ("app:side", "fn Side() {}");
+    let reader = format!("const Reader = K;\n{text}");
+    let repaired = reader.replace("return K;", "return 1;");
+    let found = messages_kept_as_fresh(&[
+        &[main, broken],
+        &[main, fixed],
+        &[main],
+        &[("app:main", &reader)],
+        &[("app:main", &repaired)],
+        &[("app:main", &reader)],
+        &[main],
+    ]);
+    assert_eq!(found[0].len(), 4);
+    assert_eq!(
+        found[1],
+        [
+            "`First` depends on itself",
+            "`Active` depends on itself",
+            "`Earlier` depends on itself",
+        ]
+    );
+    assert_eq!(found[2], found[1]);
+    assert_eq!(found[3][1], "`K` depends on itself");
+    assert_eq!(found[4].len(), 2);
+    assert_eq!(found[5], found[3]);
+    assert_eq!(found[6], found[1]);
+}
+
+#[test]
+fn adding_or_reordering_a_skipped_call_matches_a_fresh_check() {
+    let read = "fn Read() -> i32 { return K; }";
+    let pick = "fn Pick(go: bool) -> i32 { if go { return Read(); } return 2; }";
+    let before = format!("{read} const K = Pick(false); {pick} fn main() {{}}");
+    let after = format!("const K = Pick(false); {read} {pick} fn main() {{}}");
+    let independent = format!("fn Read() -> i32 {{ return 1; }} {pick} fn main() {{}}");
+    let original = [("app:main", independent.as_str())];
+    let body_first = [("app:main", before.as_str())];
+    let constant_first = [("app:main", after.as_str())];
+    messages_kept_as_fresh(&[
+        &body_first,
+        &constant_first,
+        &original,
+        &constant_first,
+        &body_first,
+    ]);
+}
+
+#[test]
 fn two_copies_closing_the_same_cycle_report_it_once() {
     let text = "fn CallsBack<T>(T: type) -> bool { return Loop::<T>() == 1; }
 fn Loop<T>() -> i32 where T: CallsBack { return 0; }
 fn main() { Loop::<i32>(); Loop::<bool>(); }";
-    assert_eq!(messages_of(text), ["`Loop` depends on itself"]);
+    let one = text.replace("Loop::<i32>();", "");
+    let both = [("app:main", text)];
+    let found = messages_kept_as_fresh(&[&both, &[("app:main", &one)], &both]);
+    for messages in found {
+        assert_eq!(messages, ["`Loop` depends on itself"]);
+    }
 }
 
 #[test]
@@ -1127,11 +1185,12 @@ fn a_body_edit_checks_only_its_module() {
     );
     let (second, checked) = recompile(&[utils, OTHER, MAIN], first);
     assert_eq!(checked, ["app:utils"]);
-    let reused: Vec<String> = reused_files(&second);
+    // The edited module also keeps Add's signature.
     assert_eq!(
-        reused,
+        reused_files(&second),
         [
             "/peeper-build-test/src/other.peep",
+            "/peeper-build-test/src/utils.peep",
             "/peeper-build-test/src/main.peep"
         ]
     );
@@ -1171,6 +1230,66 @@ fn a_body_edit_checks_only_its_declaration() {
     let edited = three_functions("return b + a;", "", "return a - b;");
     let (_, checked) = rechecked_functions(&[("app:main", &edited)], results);
     assert_eq!(checked, ["Add"]);
+}
+
+#[test]
+fn a_body_edit_preserves_callers_in_either_order() {
+    let callers = "fn First() -> i32 { return Next(); }
+                   fn Next() -> i32 { return Common(); }
+                   fn Other() -> i32 { return Common(); }";
+    let common = "fn Common() -> i32 { return 1; } fn Id<T>(v: T) -> T { return v; }";
+    for text in [format!("{callers} {common}"), format!("{common} {callers}")] {
+        let (before, _) = rechecked_functions(&[("app:main", &text)], Results::reusable());
+        let edited = text.replace("return 1;", "return 2;");
+        let (after, checked) = rechecked_functions(&[("app:main", &edited)], before);
+        assert_eq!(checked, ["Common"]);
+        let nested = edited.replace("return 2;", "return Id(2);");
+        let (after_copy, checked) = rechecked_functions(&[("app:main", &nested)], after);
+        assert_eq!(checked, ["Common", "Id"]);
+        let changed = edited.replace("i32 { return 2;", "bool { return true;");
+        let files = [("app:main", changed.as_str())];
+        let program = load(&files);
+        let (invalid, _) = checked_modules(&program, after_copy);
+        let (fresh, _) = checked_modules(&program, Results::reusable());
+        assert_eq!(described(&program, &invalid), described(&program, &fresh));
+        assert_eq!(messages(&program, &invalid).len(), 2);
+    }
+}
+
+#[test]
+fn earlier_callers_wait_for_the_new_store() {
+    let original = "fn main() {
+        let z = 0; let mut y = 2; let mut r = &z;
+        Forward(&mut r, &y); y = 3; let read = r.*;
+    }
+    const K = Middle();
+    fn Middle() -> i32 { return 1; }
+    fn Forward(r: &mut &i32, y: &i32) { Store(r, y); }
+    fn Store(r: &mut &i32, y: &i32) {}";
+    let moved = format!("// before main\n{original}");
+    let same = moved.replace("{}", "{ let v = y; }");
+    // The constant builds Middle between two callers waiting for Store.
+    let interleaved = moved.replace("return 1;", "return 2;");
+    let store = moved.replace("{}", "{ r.* = y; }");
+    let all = &["main", "Middle", "Forward", "Store"][..];
+    let mut results = Results::reusable();
+    for (text, rebuilt, expected) in [
+        (original, all, &[][..]),
+        (moved.as_str(), &[], &[]),
+        (same.as_str(), &["Store"], &[]),
+        (interleaved.as_str(), &["Middle", "Store"], &[]),
+        (store.as_str(), all, &[STORE_CHANGED]),
+        (original, &["main", "Forward", "Store"], &[]),
+    ] {
+        let files = [("app:main", text)];
+        let (next, checked) = rechecked_functions(&files, results);
+        assert_eq!(checked, rebuilt, "{text}");
+        let program = load(&files);
+        let (fresh, _) = checked_modules(&program, Results::reusable());
+        assert_eq!(messages(&program, &next), expected);
+        assert_eq!(described(&program, &next), described(&program, &fresh));
+        results = next;
+    }
 }
 
 #[test]
@@ -3649,9 +3768,15 @@ fn a_copy_repeats_no_error_of_a_reused_function() {
         "app:main",
         "import \"app:list\";\nfn main() { list::Add(i32, 2); }",
     );
-    let (second, _) = recompile(&[list, edited], first);
-    let reused: Vec<String> = reused_files(&second);
-    assert_eq!(reused, ["/peeper-build-test/src/list.peep"]);
+    let (second, checked) = recompile(&[list, edited], first);
+    assert_eq!(checked, ["app:main"]);
+    assert_eq!(
+        reused_files(&second),
+        [
+            "/peeper-build-test/src/list.peep",
+            "/peeper-build-test/src/main.peep"
+        ]
+    );
     assert_eq!(messages(&load(&[list, edited]), &second), found);
 }
 
@@ -5292,14 +5417,15 @@ fn a_copy_without_callers_reports_nothing() {
 
 /// A constant that runs a function reads what that function reads.
 #[test]
-#[ignore = "known bug: a run function's read is its text only"]
 fn a_constant_reads_what_its_function_reads() {
-    let text = |x: &str| {
-        format!(
-            "const X = {x};\nfn val() -> i32 {{\n    return X;\n}}\nconst K = val();\nconst D = 1 / K;\nfn main() {{}}"
-        )
-    };
-    assert_edits_match_fresh(&text("1"), &text("0"));
+    let text = include_str!("../../../../test_programs/constants/run_dependent_constant.peep");
+    let zero = text.replace("Input = 1", "Input = 0");
+    let good = [("app:main", text)];
+    let bad = [("app:main", zero.as_str())];
+    let found = messages_kept_as_fresh(&[&good, &bad, &good]);
+    assert!(found[0].is_empty());
+    assert_eq!(found[1], ["division by zero"]);
+    assert!(found[2].is_empty());
 }
 
 #[test]

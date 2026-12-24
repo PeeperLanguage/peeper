@@ -11,21 +11,31 @@ use check::Tables;
 use flow::loans;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
+use ids::DefId;
 use ids::ModuleId;
 use machine::Machine;
 use model::program::Module;
-use model::thir;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 
-use crate::CheckedFunction;
 use crate::ModuleResults;
 use crate::Results;
-use crate::Reuse;
-use crate::build_pending_copies;
-use crate::compile_declaration;
+use crate::ReuseMode;
 use crate::session::Session;
 use crate::session::has_body;
+
+/// A reader reaches its declaration in source order. Once its checker
+/// inputs hold, its calls can wait in dependency order for loan summaries.
+pub(super) struct Reader {
+    pub(super) order: usize,
+    pub(super) group: Vec<Checking>,
+}
+
+pub(super) enum GroupDecision {
+    Restored,
+    Rebuild,
+    Wait(DeclarationCopy),
+}
 
 impl Results {
     /// The loader keeps the same source object only with its tree and
@@ -35,15 +45,15 @@ impl Results {
         modules: &[Module],
         target: &Machine,
         reached: &[bool],
-    ) -> Reuse {
+    ) -> ReuseMode {
         let Some(types) = &self.types else {
-            return Reuse::Disabled;
+            return ReuseMode::Disabled;
         };
-        if self.reuse == Reuse::Disabled
+        if self.reuse == ReuseMode::Disabled
             || types.target != target
             || self.modules.len() > modules.len()
         {
-            return Reuse::Disabled;
+            return ReuseMode::Disabled;
         }
         let mut unchanged = self.modules.len() == modules.len();
         for (index, cached) in self.modules.iter().enumerate() {
@@ -56,14 +66,14 @@ impl Results {
             if checks.file.path != file.path
                 || checks.resolution_changed(modules, ModuleId::from_index(index))
             {
-                return Reuse::Disabled;
+                return ReuseMode::Disabled;
             }
             unchanged &= reached[index] && Arc::ptr_eq(&checks.file, file);
         }
         if unchanged {
-            Reuse::WholeProgram
+            ReuseMode::WholeProgram
         } else {
-            Reuse::Declarations
+            ReuseMode::Declarations
         }
     }
 }
@@ -76,9 +86,14 @@ impl ModuleResults {
         }
     }
 
-    /// Other modules are already settled in import order. Only edges
-    /// within this module participate in its groups.
-    fn kept_groups(&self) -> impl Iterator<Item = Vec<Checking>> + use<> {
+    /// Restore independent groups first. Leave readers of a changed group
+    /// for their turn in the current program, when its new result may be ready.
+    pub(super) fn restore_unaffected(
+        &mut self,
+        tables: &mut Tables,
+        session: &mut Session<'_>,
+        previous: &loans::Analysis,
+    ) -> FxHashMap<DefId, Vec<Reader>> {
         let mut kept: Vec<_> = self.checks.kept_results().collect();
         kept.sort_by_key(|(result, _)| {
             (
@@ -112,82 +127,129 @@ impl ModuleResults {
                 (result, dependencies)
             })
             .unzip();
-        graphs::groups(&edges).into_iter().map(move |mut group| {
+        let mut waiting = FxHashMap::default();
+        let mut missing = vec![false; results.len()];
+        for (order, group) in graphs::groups(&edges).into_iter().enumerate() {
+            let blocked = group
+                .iter()
+                .any(|&i| edges[i].iter().any(|&dependency| missing[dependency]));
+            let mut members: Vec<_> = group.iter().map(|&i| results[i]).collect();
             // Register each copy's module before restoring its body.
-            group.sort_unstable_by_key(|&place| matches!(results[place], Checking::Body(_)));
-            group.into_iter().map(|place| results[place]).collect()
-        })
+            members.sort_unstable_by_key(|member| matches!(member, Checking::Body(_)));
+            if !blocked
+                && matches!(
+                    self.try_reuse(&members, tables, session, previous),
+                    GroupDecision::Restored
+                )
+            {
+                continue;
+            }
+            for i in group {
+                missing[i] = true;
+            }
+            // Only a surviving use can request a copy again.
+            if blocked
+                && let Some(root) = members
+                    .iter()
+                    .find(|r| r.copy().arguments == ConstArguments::NONE)
+            {
+                waiting
+                    .entry(root.definition())
+                    .or_insert_with(Vec::new)
+                    .push(Reader {
+                        order,
+                        group: members,
+                    });
+            }
+        }
+        waiting
     }
 
-    /// Reads inside a cycle hold together. Outside it, the current
-    /// declarations and the effects of every callee must both agree.
-    fn can_reuse(
-        &self,
+    /// Restore the whole group only when all its inputs are current.
+    pub(super) fn try_reuse(
+        &mut self,
         group: &[Checking],
         tables: &mut Tables,
         session: &mut Session<'_>,
         previous: &loans::Analysis,
-    ) -> bool {
+    ) -> GroupDecision {
         let modules = session.modules();
         let members: FxHashSet<_> = group.iter().copied().collect();
         if !Checker::new(modules, tables, session).group_holds(&self.checks, &members) {
-            return false;
+            return GroupDecision::Rebuild;
         }
-        let available = |function| has_body(modules, tables, function);
-        let mut calls = group.iter().flat_map(|&result| self.callees(result));
-        calls.all(|&callee| {
-            members.contains(&Checking::Body(callee))
-                || (!session.loans.pending(callee, available)
-                    && previous.summary(callee) == session.loans.summary(callee))
-        })
+        self.restore(
+            group,
+            |callee| members.contains(&Checking::Body(callee)),
+            tables,
+            session,
+            previous,
+        )
     }
-}
 
-/// Reuse a whole group or recheck it before its callers. A body kept
-/// after a failed check still carries the calls that can clear its errors.
-pub(super) fn settle_kept(
-    tables: &mut Tables,
-    session: &mut Session<'_>,
-    mut cached: ModuleResults,
-    previous: &loans::Analysis,
-    thir: &mut thir::Body,
-    use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
-) {
-    let modules = session.modules();
-    for group in cached.kept_groups() {
-        if cached.can_reuse(&group, tables, session, previous) {
-            for result in group {
-                Checker::new(modules, tables, session).reuse_result(&cached.checks, result);
-                if let Checking::Body(function) = result {
-                    if let Some(mut built) = cached.bodies.remove(&function) {
-                        built.thir = None;
-                        let module = tables.result_module(result).index();
-                        session.bodies[module].insert(function, built);
-                    }
-                    session.loans.restore(function, previous);
-                }
+    /// Constants can request a waiting caller on demand. Retry only
+    /// the remaining loan comparisons, callees before their callers.
+    pub(super) fn restore_callers(
+        &mut self,
+        mut dependency_order: Vec<(usize, usize)>,
+        tables: &mut Tables,
+        session: &mut Session<'_>,
+        previous: &loans::Analysis,
+    ) {
+        session.settle_loans(tables, loans::Scope::Ready);
+        dependency_order.sort_unstable_by_key(|&(order, _)| order);
+        for (_, position) in dependency_order {
+            let function = session.deferred[position];
+            let body = Checking::Body(function);
+            if !tables.is_settled(body) {
+                self.restore(
+                    &[body],
+                    |callee| callee == function,
+                    tables,
+                    session,
+                    previous,
+                );
             }
-            continue;
         }
-        for result in group {
-            if result.copy().arguments != ConstArguments::NONE {
+    }
+
+    fn restore(
+        &mut self,
+        group: &[Checking],
+        internal: impl Fn(DeclarationCopy) -> bool,
+        tables: &mut Tables,
+        session: &mut Session<'_>,
+        previous: &loans::Analysis,
+    ) -> GroupDecision {
+        let modules = session.modules();
+        let available = |function| has_body(modules, tables, function);
+        for &callee in group.iter().flat_map(|&result| self.callees(result)) {
+            if internal(callee) {
                 continue;
             }
-            match result {
-                Checking::Body(copy) => {
-                    let definition = copy.definition;
-                    let module = &modules[definition.module.index()];
-                    let Some(entry) = module.declarations.get(definition.index) else {
-                        continue; // the edit removed this declaration
-                    };
-                    compile_declaration(tables, session, definition, entry, thir, use_output);
+            if session.loans.pending(callee, available) {
+                if let [Checking::Body(function)] = group
+                    && function.arguments == ConstArguments::NONE
+                {
+                    return GroupDecision::Wait(*function);
                 }
-                Checking::Declaration(copy) => {
-                    Checker::new(modules, tables, session).check_declaration(copy.definition);
-                }
+                return GroupDecision::Rebuild;
+            }
+            if previous.summary(callee) != session.loans.summary(callee) {
+                return GroupDecision::Rebuild;
             }
         }
-        // Later groups can reuse their callers if the new loans are unchanged.
-        build_pending_copies(tables, session, thir, use_output);
+        for &result in group {
+            Checker::new(modules, tables, session).reuse_result(&self.checks, result);
+            if let Checking::Body(function) = result {
+                if let Some(mut built) = self.bodies.remove(&function) {
+                    built.thir = None;
+                    let module = tables.result_module(result).index();
+                    session.bodies[module].insert(function, built);
+                }
+                session.loans.restore(function, previous);
+            }
+        }
+        GroupDecision::Restored
     }
 }

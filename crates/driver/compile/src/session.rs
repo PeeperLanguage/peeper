@@ -42,6 +42,8 @@ pub struct Session<'p> {
     /// built it, which calls it: a module's machine code holds each copy it
     /// calls, and holds it once.
     handed: FxHashSet<(ModuleId, DeclarationCopy)>,
+    /// Waiting callers and subsequent output, in source order.
+    pub(super) deferred: Vec<DeclarationCopy>,
 }
 
 /// One concrete function. Its calls survive even when an error rules
@@ -50,7 +52,7 @@ pub struct Session<'p> {
 pub(super) struct Built {
     mir: Option<Arc<mir::Body>>,
     pub(super) calls: Box<[DeclarationCopy]>,
-    /// Only a body built early for constant evaluation awaits handoff.
+    /// A body built before its turn to be handed on.
     pub(super) thir: Option<Box<thir::Body>>,
 }
 
@@ -64,12 +66,21 @@ impl<'p> Session<'p> {
             loans: loans::Analysis::default(),
             debug_types: debug_info.then(TableDebugTypes::default),
             handed: FxHashSet::default(),
+            deferred: Vec::new(),
         }
     }
 
     /// The modules of the program compiled.
     pub(crate) fn modules(&self) -> &'p [program::Module] {
         self.modules
+    }
+
+    /// Keep a function once in source order. Reuse can visit its position
+    /// in dependency order without rearranging the output.
+    pub(super) fn defer(&mut self, function: DeclarationCopy) -> usize {
+        let position = self.deferred.len();
+        self.deferred.push(function);
+        position
     }
 
     /// Gives the function `function`, in the compile of the module being
@@ -86,6 +97,7 @@ impl<'p> Session<'p> {
         use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
     ) {
         let module = builder(tables, function);
+        let delayed = !self.deferred.is_empty();
         let built = if let Some(built) = self.bodies[module.index()].get_mut(&function) {
             let Some(kept) = built.thir.take() else {
                 return; // already handed on or no body
@@ -95,7 +107,7 @@ impl<'p> Session<'p> {
         } else if tables.is_settled(Checking::Body(function))
             && function.arguments == ConstArguments::NONE
         {
-            return; // reused from an earlier compile, not built (`settle_kept`)
+            return; // reused from an earlier compile without a body
         } else {
             let used_at = program::declared_name(self.modules, function.definition)
                 .0
@@ -108,6 +120,11 @@ impl<'p> Session<'p> {
         let Some(output) = use_output else {
             return;
         };
+        if delayed {
+            built.thir = Some(Box::new(std::mem::take(thir)));
+            self.defer(function);
+            return;
+        }
         let mir = built.mir.clone();
         let calls = mir.iter().flat_map(|mir| mir.named_functions()).collect();
         output(CheckedFunction {
@@ -136,10 +153,12 @@ impl<'p> Session<'p> {
         use_output: &mut dyn FnMut(CheckedFunction),
     ) {
         while let Some(copy) = calls.pop() {
-            if copy.arguments == ConstArguments::NONE || !tables.made_copy(copy) {
+            if copy.arguments == ConstArguments::NONE {
                 continue;
             }
-            let built_by = builder(tables, copy);
+            let Some(built_by) = tables.instance_module(copy) else {
+                continue;
+            };
             if built_by == module || !self.handed.insert((module, copy)) {
                 continue;
             }
@@ -232,16 +251,11 @@ impl<'p> Session<'p> {
         Some(built)
     }
 
-    /// Finish the functions a constant may run, or all remaining functions
-    /// at module end. A late error rules out execution just like an early one.
-    pub(super) fn settle_loans(
-        &mut self,
-        tables: &mut Tables,
-        reached: Option<&FxHashSet<DeclarationCopy>>,
-    ) {
+    /// A late error rules out execution just like an early one.
+    pub(super) fn settle_loans(&mut self, tables: &mut Tables, scope: loans::Scope<'_>) {
         let modules = self.modules;
         let pointer_bytes = tables.types.target.pointer_bytes();
-        let found = self.loans.settle(pointer_bytes, reached, |callee| {
+        let found = self.loans.settle(pointer_bytes, scope, |callee| {
             has_body(modules, tables, callee)
         });
         for (function, diagnostics) in found {
@@ -263,7 +277,7 @@ pub(super) fn has_body(
     tables: &Tables,
     function: DeclarationCopy,
 ) -> bool {
-    if function.arguments != ConstArguments::NONE && !tables.made_copy(function) {
+    if tables.instance_module(function).is_none() {
         return false;
     }
     let DefId { module, index } = function.definition;
@@ -343,7 +357,7 @@ impl check::ConstEvaluator for Session<'_> {
                 skipped_calls.extend_from_slice(&built.calls);
             }
         }
-        self.settle_loans(tables, Some(&reached));
+        self.settle_loans(tables, loans::Scope::Reached(&reached));
         // A rejected body still depends on its callees. Follow saved
         // edges for invalidation only, without preparing them to run.
         while let Some(next) = skipped_calls.pop() {
@@ -353,7 +367,7 @@ impl check::ConstEvaluator for Session<'_> {
                 skipped_calls.extend_from_slice(&built.calls);
             }
         }
-        Checker::new(modules, tables, self).record_run_bodies(reached);
+        tables.record_run_bodies(reached);
         let mir_of = |copy| {
             let built = self.bodies[builder(tables, copy).index()].get(&copy)?;
             built.mir.as_deref()

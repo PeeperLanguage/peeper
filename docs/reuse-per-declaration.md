@@ -77,8 +77,9 @@ declaration again.
 ### 3.2 A result per declaration, with its reads
 
 The sketch below records the original proposal. The implementation in
-part 3 keeps loan dependencies in the driver and compares summaries
-directly for each concrete function.
+[part 3](#part-3-copies-as-results-of-their-own) compares loan summaries
+in the driver. [Part 4](#part-4-bodies-kept-with-their-results) explains
+why a function's text alone cannot validate a compile-time run.
 
 ```text
 DeclarationResult { text: u64, start: u32, reads: [(Read, u64)], checked, diagnostics, body }
@@ -90,8 +91,8 @@ Read  Name(owner, name) | Names(owner) | Declaration(DefId) | Loans(DefId) | Bod
 - `reads` records each lookup and each declaration it read, in its own module
   too, with the fingerprint it found. `Declaration(def)` is the face others
   see: its type or signature, a constant's value, a function's loans. A
-  generic's face no longer includes its text (3.3). `Body(def)` is a function
-  whose body a run used; its fingerprint is the body's text.
+  generic's face no longer includes its text (3.3). The original
+  `Body(def)` fingerprint covered only the function's text.
 - `checked` is the type, signature or constant. The function's `body` keeps
   its diagnostics and MIR so a run of a reused function needs no new check
   (3.4). [editor-facts-kept.md](editor-facts-kept.md) covers the editor's facts.
@@ -148,14 +149,12 @@ becomes the result being built: a declaration, and for a function whether
 its signature or its body. `check_once` already switches it for a
 declaration checked on demand (`found.rs:155`); a copy does not switch it.
 
-**Two faces.** `Declaration(def)` is a declaration's signature, type or
-value. `Loans(def)` is a function's loan summary, read only by callers'
-bodies, whose flow diagnostics depend on it. Today `fingerprint` hashes the
-loans into the one face every reader sees (`summary.rs:255`).
+**What a caller uses.** The checker compares a function's signature. The
+driver also compares the borrowing effects that flow computed for its
+body. A constant that runs the function needs the body itself.
 
-**Deciding reuse.** A module's kept results are settled in one pass
-before the module is checked, in the order of the reads the compile before
-recorded:
+**Deciding reuse.** The previous compile's reads determine which results
+can be restored before checking the module.
 
 1. The kept results of the module (types, signatures, constants, bodies)
    and the reads among them make a graph. A read of another module names
@@ -167,24 +166,27 @@ recorded:
    result reads the other's face (`read_types` follows pointers,
    `found.rs:199`): a cycle of reads with no error. They are a group, as
    bodies that call each other are.
-3. A group is reused when every member's text hash is the same and every
-   read leaving the group gives the fingerprint it gave; else each member
-   is checked again then, so the groups after it read its new face.
-4. The module's check runs as now: it finds the settled results done, and
-   checks only declarations no kept result stands for.
+3. `restore_unaffected` validates groups whose dependencies are available.
+   It leaves the readers of changed results for the normal module walk.
+4. The module walk checks types first, then visits declarations in source
+   order. Before checking a waiting reader, it tests whether earlier work
+   has restored the inputs needed to reuse it. The checker validates each
+   group's inputs at most once. A group that reported a cycle must be
+   checked again.
 
-Nothing is validated while another result is half checked, so the stack
-sees no false cycle. Results are settled out of source order only when
-there are kept results; a CLI build starts fresh and keeps today's order.
-A kept result with a cycle error is never reused: the cycle is found
-again.
+An edit can introduce a dependency absent from the old graph. Starting
+new checks in the old graph's order could change which declaration first
+entered a cycle and where the error appeared.
 
 **Reads and fingerprints.** A check records the keys of its reads; their
 fingerprints are worked out when the module finishes, all it read being
 settled. A `Name` read's fingerprint says which declaration the name
-finds and that entry's text; the declaration's face is a `Declaration`
-read, recorded only when the result uses it. `Body(def)` is `def`'s text,
-`Loans(def)` its loan summary.
+finds and that entry's text. A declaration read compares the type, signature
+or value used. A body read requires the concrete body to have been restored.
+For a function signature, the checker hashes the attributes and the text
+through the opening brace, or the whole declaration when there is no body.
+This catches the addition or removal of a body. The body's own check uses
+the whole declaration, including the implementation.
 
 **Moving places.** Each kept result records where its declaration and
 any declaration containing a label, fix or generic use began. On reuse,
@@ -235,11 +237,8 @@ writes it, `linkonce_odr` (`llvm/src/body.rs:110`).
   is the copy itself, for its signature or type and for its body. A
   `Declaration` read names a copy the same way, so a user reads the face
   of the copy it uses.
-- **What a copy reads.** Its generic's text (`Read::Body` of the generic,
-  as a run reads a body), and what its own check looks up and reaches,
-  arguments' types included, as any result records. The generic's face no
-  longer hashes its whole text (`summary.rs`, `face`): only copies read
-  it.
+- **What a copy reads.** Its own text fingerprint covers the generic's
+  source. It records what its check looks up, including argument types.
 - **Made once, kept with its first user's module.** The tables keep one
   `copies` map for the session. A copy's kept result is stored with the
   module whose check made it first, so that module's settling pass settles
@@ -479,14 +478,23 @@ Built as planned, with these differences:
   schedules its body. Reuse keeps them in one group. If either changes,
   the first caller that still needs the copy requests it again. Restoring
   the signature alone could schedule work after the last caller was removed.
+  `Tables::instance_module` returns the source module for a declaration
+  and the module that made or restored a copy for this compile. A copy
+  known only to the previous compile has no current owner.
 - **Loans belong to the concrete body.** The driver records each function
   named in the caller's MIR once, including each copy's arguments. These edges
   survive a borrow error so undo can clear it. `compile::reuse` orders
   them together with the declaration reads supplied by the checker.
-  After rechecking a group, `settle_kept` builds the copies it requested.
-  Later callers can reuse their results if the callee summaries still
-  agree. A pending callee outside the group prevents reuse. A signature
-  alone differs from a body known to borrow nothing.
+  Before validating a waiting caller, `compile_module` builds copies
+  requested by earlier checks. An ordinary body in a group of its own
+  can wait for a later callee's summary if the checker has already
+  validated its inputs. `Session::defer` queues callers and subsequent
+  output in source order. The driver sorts only the waiting callers'
+  queue positions so it can compare summaries in dependency order.
+  If a constant already needed a waiting body, that new result stands.
+  A changed or still missing summary requires a rebuild. Copies and
+  groups of several results rebuild immediately when an outside callee
+  is pending.
 - **Diagnostics and generic uses serve different purposes.** Each module's
   `Diagnostics` keeps messages in emission order and indexes them by check.
   A `GenericUse` records where a check required a copy or an open type,
@@ -523,6 +531,13 @@ and the calls used to check reuse move together to the next compile.
 After an error the calls remain even when the MIR cannot run. Constants
 that reach a rejected body follow its saved calls for invalidation only.
 This lets an edit to a nested callee make the constant runnable again.
+
+For example, suppose `const K = Read();` and `Read` returns `Input`.
+Editing `Input` can change `K` without changing a character in `Read`.
+`Session::evaluate` passes the concrete functions it reached to
+`Tables::record_run_bodies`. The checker keeps each body in the same
+dependency graph as declarations. If a body had to be rebuilt, or depends
+on the constant being validated, the run must be checked again.
 
 All modules share the program's loan summaries in `loans::Analysis`. The previous
 summaries remain available while later modules validate their own calls.

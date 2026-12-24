@@ -169,6 +169,13 @@ pub struct Analysis {
     waiting: FxHashMap<DeclarationCopy, sync::Arc<mir::Body>>,
 }
 
+/// Before module end, a missing body can still arrive.
+pub enum Scope<'a> {
+    Reached(&'a FxHashSet<DeclarationCopy>),
+    Ready,
+    ModuleEnd,
+}
+
 impl Analysis {
     /// A body that has finished without MIR cannot produce a summary.
     pub fn unavailable(&mut self, function: DeclarationCopy) {
@@ -234,24 +241,24 @@ impl Analysis {
         loans.report_graph(diagnostics)
     }
 
-    /// Settle the bodies reached by a constant, or all remaining bodies
-    /// at module end. Only complete groups can supply a final summary.
+    /// Only complete groups can supply a final summary.
     pub fn settle(
         &mut self,
         pointer_bytes: u64,
-        reached: Option<&FxHashSet<DeclarationCopy>>,
+        scope: Scope<'_>,
         has_body: impl Fn(DeclarationCopy) -> bool,
     ) -> Vec<(DeclarationCopy, Vec<Diagnostic>)> {
-        if self.waiting.is_empty() && reached.is_some() {
+        let finished = matches!(scope, Scope::ModuleEnd);
+        if self.waiting.is_empty() && !finished {
             return Vec::new();
         }
-        let functions: Vec<_> = match reached {
-            Some(calls) => calls
+        let functions: Vec<_> = match scope {
+            Scope::Reached(calls) => calls
                 .iter()
                 .copied()
                 .filter(|call| self.waiting.contains_key(call))
                 .collect(),
-            None => self.waiting.keys().copied().collect(),
+            Scope::Ready | Scope::ModuleEnd => self.waiting.keys().copied().collect(),
         };
         let index_of: FxHashMap<_, _> = functions
             .iter()
@@ -259,15 +266,14 @@ impl Analysis {
             .enumerate()
             .map(|(index, copy)| (copy, index))
             .collect();
-        // A constant can mention a function still being built. Its
-        // callers must wait too, even through a recursive group.
+        // A caller of an unfinished body must wait, even through a cycle.
         let mut blocked = vec![false; functions.len()];
         let mut edges = vec![Vec::new(); functions.len()];
         for (index, function) in functions.iter().enumerate() {
             for callee in self.waiting[function].named_functions() {
                 if let Some(&to) = index_of.get(&callee) {
                     edges[index].push(to);
-                } else if reached.is_some() && self.pending(callee, &has_body) {
+                } else if !finished && self.pending(callee, &has_body) {
                     blocked[index] = true;
                 }
             }
@@ -286,13 +292,13 @@ impl Analysis {
             let cyclic = group.len() > 1 || edges[group[0]].contains(&group[0]);
             let members = group.iter().map(|&i| functions[i]);
             self.check_group(members.clone(), cyclic, pointer_bytes, &mut found);
-            if reached.is_some() {
+            if !finished {
                 for function in members {
                     self.waiting.remove(&function);
                 }
             }
         }
-        if reached.is_none() {
+        if finished {
             self.waiting = FxHashMap::default();
         }
         found

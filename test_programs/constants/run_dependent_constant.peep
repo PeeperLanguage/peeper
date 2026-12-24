@@ -1,0 +1,15 @@
+//@ run
+//@ exit-code: 12
+
+const Input = 1;
+
+fn Read() -> i32 {
+    return Input;
+}
+
+const Value = Read();
+const Result = 12 / Value;
+
+fn main() -> i32 {
+    return Result;
+}

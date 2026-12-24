@@ -8,4 +8,9 @@ fn Active() -> i32 { //~ error[T0013]: `Active` depends on itself
 }
 const K = Active(); //~ label: `K` uses `Active`, closing the cycle
 
+const Earlier = Later(); //~ error[T0013]: `Earlier` depends on itself
+fn Later() -> i32 {
+    return Earlier; //~ label: `Later` uses `Earlier`, closing the cycle
+}
+
 fn main() {}

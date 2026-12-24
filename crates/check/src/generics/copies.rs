@@ -199,6 +199,7 @@ impl Checker<'_, '_> {
             // No type yet: asked for again inside its own check, as a
             // `where` or a field can.
             let Some(ty) = self.tables.checked_copy_type(copy) else {
+                self.tables.read_copy(copy);
                 let mut frames = self.tables.stack.iter();
                 let start = (frames.position(|frame| frame.source == copy))
                     .expect("a copy without a type is being checked");

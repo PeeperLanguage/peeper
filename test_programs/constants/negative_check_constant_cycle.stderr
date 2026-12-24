@@ -21,4 +21,15 @@
 9 | const K = Active(); //~ label: `K` uses `Active`, closing the cycle
   |           -------- `K` uses `Active`, closing the cycle
 
-Compilation failed with 2 error(s)
+[T0013]: `Earlier` depends on itself
+   --> src/main.peep:11:7
+   |
+11 | const Earlier = Later(); //~ error[T0013]: `Earlier` depends on itself
+   |       ^^^^^^^   ------- `Earlier` uses `Later`
+   |       |
+   |       `Earlier` is defined here
+12 | fn Later() -> i32 {
+13 |     return Earlier; //~ label: `Later` uses `Earlier`, closing the cycle
+   |            ------- `Later` uses `Earlier`, closing the cycle
+
+Compilation failed with 3 error(s)

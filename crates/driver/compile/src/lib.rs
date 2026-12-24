@@ -33,6 +33,7 @@ use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::semantic_types::Types;
 use model::thir;
+use reuse::GroupDecision;
 use runtime_abi::abi::PANIC_EXIT_CODE;
 use runtime_abi::messages::panic_text;
 use rustc_hash::FxHashMap;
@@ -56,13 +57,13 @@ pub struct Results {
     types: Option<Types>,
     /// A startup error from `run_hosted`, outside the reusable modules.
     entry_error: Option<Diagnostic>,
-    reuse: Reuse,
+    reuse: ReuseMode,
 }
 
 /// A one-off build records no reads. An editor can reuse individual
 /// declarations after an edit or keep the whole check on an unchanged save.
 #[derive(Default, PartialEq, Eq)]
-enum Reuse {
+enum ReuseMode {
     #[default]
     Disabled,
     Declarations,
@@ -75,7 +76,7 @@ impl Results {
     /// can reuse what it did not change.
     pub fn reusable() -> Results {
         Results {
-            reuse: Reuse::Declarations,
+            reuse: ReuseMode::Declarations,
             ..Results::default()
         }
     }
@@ -97,7 +98,7 @@ impl Results {
     /// checking it again. Only tests read it: it is how a test outside this
     /// crate sees that an edit leaves what it does not touch unchecked.
     pub fn reused(&self) -> impl Iterator<Item = DefId> + '_ {
-        let all = self.reuse == Reuse::WholeProgram;
+        let all = self.reuse == ReuseMode::WholeProgram;
         self.modules
             .iter()
             .flatten()
@@ -311,7 +312,7 @@ pub fn run(
     debug_info: bool,
     mut use_output: Option<&mut dyn FnMut(CheckedFunction)>,
 ) -> Results {
-    let reusable = previous.reuse != Reuse::Disabled;
+    let reusable = previous.reuse != ReuseMode::Disabled;
     if !program.checkable {
         return if reusable {
             Results::reusable()
@@ -325,7 +326,7 @@ pub fn run(
         reached[id.index()] = true;
     }
     let reuse = previous.reuse_for(modules, target, &reached);
-    if reuse == Reuse::WholeProgram {
+    if reuse == ReuseMode::WholeProgram {
         return Results {
             entry_error: None,
             reuse,
@@ -333,7 +334,7 @@ pub fn run(
         };
     }
     let (types, mut kept) = match previous.types {
-        Some(mut types) if reuse == Reuse::Declarations => {
+        Some(mut types) if reuse == ReuseMode::Declarations => {
             types.begin_reuse();
             (types, previous.modules)
         }
@@ -346,19 +347,15 @@ pub fn run(
     for &id in &program.order {
         let cached = kept.get_mut(id.index()).and_then(Option::take);
         Checker::new(modules, &mut tables, &mut session).begin_module(id);
-        if let Some(cached) = cached {
-            reuse::settle_kept(
-                &mut tables,
-                &mut session,
-                cached,
-                &previous.loans,
-                &mut thir,
-                &mut use_output,
-            );
-        }
-        let mut checker = Checker::new(modules, &mut tables, &mut session);
-        checker.declare_types(id);
-        compile_module(&mut tables, &mut session, id, &mut thir, &mut use_output);
+        compile_module(
+            &mut tables,
+            &mut session,
+            id,
+            cached,
+            &previous.loans,
+            &mut thir,
+            &mut use_output,
+        );
         Checker::new(modules, &mut tables, &mut session).finish_module(id);
     }
     let (checks, types) = tables.into_checks_and_types();
@@ -380,9 +377,9 @@ pub fn run(
         types: Some(types),
         entry_error: None,
         reuse: if reusable {
-            Reuse::Declarations
+            ReuseMode::Declarations
         } else {
-            Reuse::Disabled
+            ReuseMode::Disabled
         },
     }
 }
@@ -467,16 +464,50 @@ fn compile_module<'p>(
     tables: &mut Tables,
     session: &mut Session<'p>,
     module: ModuleId,
+    mut cached: Option<ModuleResults>,
+    previous: &loans::Analysis,
     thir: &mut thir::Body,
     use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
 ) {
     let modules = session.modules();
-    for (index, entry) in modules[module.index()].declarations.in_order() {
+    // New dependencies can change which declaration first reaches a cycle.
+    // Restore proven groups early, but start new checks only in source order.
+    let mut waiting = cached
+        .as_mut()
+        .map(|old| old.restore_unaffected(tables, session, previous))
+        .unwrap_or_default();
+    Checker::new(modules, tables, session).declare_types(module);
+    let mut dependency_order = Vec::new();
+    'declarations: for (index, entry) in modules[module.index()].declarations.in_order() {
         let definition = DefId { module, index };
+        if let Some(cached) = &mut cached
+            && let Some(groups) = waiting.remove(&definition)
+        {
+            // Earlier checks can give a caller the same signature and loans.
+            build_pending_copies(tables, session, thir, use_output);
+            for reader in groups {
+                if let GroupDecision::Wait(function) =
+                    cached.try_reuse(&reader.group, tables, session, previous)
+                {
+                    let position = session.defer(function);
+                    dependency_order.push((reader.order, position));
+                    continue 'declarations;
+                }
+            }
+        }
         compile_declaration(tables, session, definition, entry, thir, use_output);
     }
     build_pending_copies(tables, session, thir, use_output);
-    session.settle_loans(tables, None);
+    if let Some(cached) = &mut cached
+        && !dependency_order.is_empty()
+    {
+        cached.restore_callers(dependency_order, tables, session, previous);
+        for function in std::mem::take(&mut session.deferred) {
+            session.hand_on(tables, function, thir, use_output);
+        }
+        build_pending_copies(tables, session, thir, use_output);
+    }
+    session.settle_loans(tables, loans::Scope::ModuleEnd);
 }
 
 /// Build only copies requested by this compile. Each body may request more.

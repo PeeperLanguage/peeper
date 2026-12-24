@@ -1,9 +1,8 @@
-//! Expressions the session runs at compile time and the bodies they read.
+//! Expressions the session runs at compile time.
 
 use arena::Id;
 use diagnostics::Diagnostic;
 use eval::interpreter;
-use ids::DeclarationCopy;
 use model::entries;
 use model::thir;
 use source::Span;
@@ -11,14 +10,6 @@ use source::Span;
 use crate::Checker;
 
 impl Checker<'_, '_> {
-    /// Records that a run at compile time of the result being built needed
-    /// the bodies of `functions`, so it is checked again when one changes.
-    pub fn record_run_bodies(&mut self, functions: impl IntoIterator<Item = DeclarationCopy>) {
-        for copy in functions {
-            self.read_body(copy.definition);
-        }
-    }
-
     /// The value of the checked expression `expression` of `body`, run at
     /// compile time by the session; `None` when it cannot be, reported.
     pub(crate) fn evaluate_constant(

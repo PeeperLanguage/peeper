@@ -342,7 +342,10 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   session for a run through `check::ConstEvaluator`, and `check` no longer calls
   `lower` or `flow` (2026-12-06, which replaces the owner's 2026-10-26
   choice that check call them). A body built early for a constant keeps
-  its THIR until handoff. The session prepares reachable functions and
+  its THIR until handoff. When a caller waits for a later function, the
+  session also holds back subsequent output to keep source order. Only
+  builds requesting output retain THIR for this delay.
+  The session prepares reachable functions and
   settles complete loan groups before the interpreter reads their MIR.
   Rejected bodies have no executable MIR. Their saved calls still matter
   for invalidation. Calling a function still being checked during evaluation
@@ -353,9 +356,13 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
 ## Reuse between compiles and the language server
 
 The driver now [reuses results per declaration and concrete copy](reuse-per-declaration.md#9-what-was-built).
-The checker validates declaration reads. The driver compares the loan
-summaries of concrete callees and reuses a function copy's signature and
-body together. Only a current use can request a new copy.
+The checker validates declarations and the exact function bodies reached
+by compile-time evaluation. A constant can reuse a run only if those bodies
+were themselves reused. For runtime calls, an unchanged caller can wait
+until the driver can compare the callee's loan summary. The driver restores
+a function copy's signature and body together. It starts new checks in
+the normal module walk, so the current program determines where a cycle
+starts. Only a current use can request a new copy.
 
 <details>
 <summary>Previous module cache and its measurements</summary>
@@ -778,9 +785,12 @@ supported"): it would outlive what it borrows unseen. A function whose
 summary stores may not be called through its address, as a function value
 or an interface's method (T0043), since that call has no summary. The
 session passes MIR and body availability to `loans::Analysis::check_function`.
-Before a constant runs, `Analysis::settle` checks the complete groups
-it reaches, callees first. Recursive groups repeat until summaries stop
-changing. The same pass finishes outstanding checks at module end.
+Before a constant runs, `Analysis::settle` checks the complete groups it
+reaches (`Scope::Reached`). Before comparing waiting callers, the driver
+asks flow to finish all complete groups (`Scope::Ready`). Both leave groups
+that depend on unfinished bodies pending. At module end (`Scope::ModuleEnd`)
+flow finishes the remaining checks. In each case callees come first and
+recursive groups repeat until summaries stop changing.
 The driver compares each concrete callee's summary when deciding
 whether to reuse a caller after an edit. Nothing
 goes through a raw pointer to a value that holds a reference nor takes its

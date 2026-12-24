@@ -171,15 +171,15 @@ pub struct ModuleChecks {
     copies: FxHashMap<DeclarationCopy, TypeId>,
 }
 
-/// What one result read, kept between compiles: it is reused while its
-/// declaration's text and each read's fingerprint are the same.
+/// What one result read, kept between compiles.
 struct Kept {
     /// A hash of its declaration's text.
     text: u64,
     /// Start of each declaration containing a diagnostic, generic use or
     /// editor fact. Reuse shifts those positions when a declaration moves.
     places: Vec<(DefId, u32)>,
-    reads: FxHashMap<Read, u64>,
+    /// Bodies must themselves be reused. Other reads have a fingerprint.
+    reads: Box<[(Read, Option<u64>)]>,
     /// What an editor is told about its text (`editor_facts`), when facts
     /// are recorded: find references and the like read them.
     facts: Vec<Fact>,
@@ -196,10 +196,8 @@ struct ModuleResolution {
 /// What a result reads, by a key that outlives a compile.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Read {
-    /// The face of a declaration or copy: its type, signature or value.
-    Declaration(DeclarationCopy),
-    /// A function's text, whose body a run at compile time used.
-    Body(DefId),
+    /// A declaration's type, signature or value, or a body needed at compile time.
+    Result(Checking),
     /// That a name of the owner in a module stands for the declaration it
     /// found: the declaration's own name, looked up there now, finds it.
     Found(ModuleId, scope::Owner, DefId),
@@ -262,15 +260,21 @@ impl Tables {
         self.records_reads
     }
 
+    /// A plain declaration uses its source module. A saved copy may
+    /// have no owner yet if this compile hasn't requested it.
+    pub fn instance_module(&self, copy: DeclarationCopy) -> Option<ModuleId> {
+        if copy.arguments == ConstArguments::NONE {
+            return Some(copy.definition.module);
+        }
+        self.copies.get(&copy).map(|copied| copied.kept_in)
+    }
+
     /// Declarations and open projections belong to their source module.
     /// A concrete copy stays with the module that made it.
     pub fn result_module(&self, result: Checking) -> ModuleId {
         let copy = result.copy();
-        if copy.arguments == ConstArguments::NONE {
-            return copy.definition.module;
-        }
-        if let Some(copied) = self.copies.get(&copy) {
-            return copied.kept_in;
+        if let Some(module) = self.instance_module(copy) {
+            return module;
         }
         assert!(
             self.types.arguments_open(copy.arguments),
@@ -285,12 +289,6 @@ impl Tables {
     pub(crate) fn checked_copy_type(&self, copy: DeclarationCopy) -> Option<TypeId> {
         let copied = self.copies.get(&copy)?;
         (self.module_checks[copied.kept_in.index()].copies.get(&copy)).copied()
-    }
-
-    /// Whether this compile made or reused `copy`, a copy of a declaration
-    /// with type or `const` parameters.
-    pub fn made_copy(&self, copy: DeclarationCopy) -> bool {
-        self.copies.contains_key(&copy)
     }
 }
 
