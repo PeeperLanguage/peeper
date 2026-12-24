@@ -17,7 +17,7 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
-use crate::base::builder;
+use crate::builder;
 use crate::destructure;
 use crate::pattern;
 

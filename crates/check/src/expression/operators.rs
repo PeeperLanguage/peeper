@@ -20,7 +20,7 @@ use tree::ast;
 use tree::operators::BinaryOp;
 use tree::operators::UnaryOp;
 
-use crate::base::builder;
+use crate::builder;
 use crate::expression::unsuffixed_literal;
 
 impl builder::ThirBuilder<'_, '_, '_> {

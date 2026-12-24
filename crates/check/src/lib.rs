@@ -2,16 +2,23 @@
 //! the value of each constant, built into THIR in one walk per body
 //! (docs/ir-design.md). It starts with each module's scope.
 
-mod base;
+mod builder;
 mod concepts;
 mod conformance;
+mod constants;
 mod declaration;
 mod destructure;
+mod editor;
 mod expression;
 pub mod fold;
 mod functions;
 mod generics;
 mod pattern;
+mod reporting;
+mod results;
+mod reuse;
+mod scope;
+mod stack;
 mod statement;
 
 #[cfg(test)]
@@ -20,25 +27,23 @@ mod testing;
 use std::sync::Arc;
 
 use arena::Id;
-use base::found::Declaration;
-use base::reporting::Diagnostics;
-use base::scope;
-use base::stack::Frame;
 use eval::interpreter;
 use generics::uses::GenericUse;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
 use ids::ModuleId;
-use model::thir;
-
 use model::editor_facts::Fact;
 use model::semantic_types::TypeId;
 use model::semantic_types::Types;
+use model::thir;
+use reporting::Diagnostics;
+use results::Declaration;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 use source::SourceFile;
 use source::Span;
+use stack::Frame;
 
 /// The tables a compile's checks fill: what each declaration's check
 /// found, by module, the one type table of every module, which a compile
@@ -65,7 +70,7 @@ pub struct Tables {
     deferred_signatures: FxHashMap<DeclarationCopy, TypeId>,
     /// Open arguments need checked parts only for this compile. Each user
     /// inherits their reads instead of keeping a result for every nesting.
-    open_part_types: FxHashMap<DeclarationCopy, OpenParts>,
+    open_part_types: FxHashMap<DeclarationCopy, reuse::OpenParts>,
     /// What a reusable compile or a cursor query found about each declaration.
     facts: Option<FxHashMap<Checking, Vec<Fact>>>,
     /// Only a cursor query needs locals from a constant or a `where` clause.
@@ -113,12 +118,7 @@ struct TableWork {
     read_types: FxHashSet<(Checking, TypeId)>,
     /// What each result checked in the module read; fingerprinted when the
     /// module finishes, everything read being settled then.
-    reads: FxHashMap<Checking, FxHashSet<Read>>,
-}
-
-struct OpenParts {
-    parts: Box<[Option<TypeId>]>,
-    reads: FxHashSet<Read>,
+    reads: FxHashMap<Checking, FxHashSet<reuse::Read>>,
 }
 
 /// What a check builds: the type, signature or value of a declaration or
@@ -155,11 +155,11 @@ pub struct ModuleChecks {
     /// same drops every kept result (`resolution_changed`).
     pub file: Arc<SourceFile>,
     /// Set when this check is finished for reuse.
-    resolution: Option<ModuleResolution>,
+    resolution: Option<reuse::ModuleResolution>,
     /// A stable slot for each module declaration. Bodies are checked separately.
     declarations: Vec<Option<Declaration>>,
     /// Each result checked or reused in the module.
-    results: FxHashMap<Checking, Kept>,
+    results: FxHashMap<Checking, reuse::Kept>,
     /// Checked fields or payloads without a layout, in declaration order.
     open_parts: FxHashMap<u32, Arc<[Option<TypeId>]>>,
     diagnostics: Diagnostics,
@@ -169,44 +169,6 @@ pub struct ModuleChecks {
     /// found, once that check ends: the module that made it first
     /// (`Copied::kept_in`).
     copies: FxHashMap<DeclarationCopy, TypeId>,
-}
-
-/// What one result read, kept between compiles.
-struct Kept {
-    /// A hash of its declaration's text.
-    text: u64,
-    /// Start of each declaration containing a diagnostic, generic use or
-    /// editor fact. Reuse shifts those positions when a declaration moves.
-    places: Vec<(DefId, u32)>,
-    /// Bodies need their own reuse check. Failed copies cannot be reused.
-    /// Only comparable reads have a fingerprint.
-    reads: Box<[(Read, Option<u64>)]>,
-    /// What an editor is told about its text (`editor_facts`), when facts
-    /// are recorded: find references and the like read them.
-    facts: Vec<Fact>,
-    /// Taken from a compile before, not checked in this one.
-    reused: bool,
-}
-
-/// Stable identities of a module and the files its imports resolved to.
-struct ModuleResolution {
-    path: String,
-    imports: Box<[String]>,
-}
-
-/// What a result reads, by a key that outlives a compile.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Read {
-    /// A declaration's type, signature or value, or a body needed at compile time.
-    Result(Checking),
-    /// That a name of the owner in a module stands for the declaration it
-    /// found: the declaration's own name, looked up there now, finds it.
-    Found(ModuleId, scope::Owner, DefId),
-    /// What a name of the owner stands for in a module, here not a
-    /// declaration: nothing, or an import (`utils` of the module).
-    Name(ModuleId, scope::Owner, Box<str>),
-    /// Every name of the owner in a module.
-    Names(ModuleId, scope::Owner),
 }
 
 impl Tables {
@@ -245,20 +207,6 @@ impl Tables {
             declaration_body: None,
             stack: Vec::new(),
         }
-    }
-}
-
-impl Tables {
-    /// Records facts for an editor query. Between declarations only
-    /// import aliases have a meaning, so there is no body to keep.
-    pub fn record_at(&mut self, cursor: Option<(DefId, u32)>) {
-        self.facts.get_or_insert_default();
-        self.cursor = cursor;
-    }
-
-    /// Whether the compile keeps dependencies for the next edit.
-    pub fn records_reads(&self) -> bool {
-        self.records_reads
     }
 
     /// A plain declaration uses its source module. A saved copy may

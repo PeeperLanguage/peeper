@@ -16,8 +16,9 @@ use model::thir;
 use source::Span;
 use tree::ast;
 
-use crate::base::builder;
-use crate::base::scope;
+use crate::builder;
+use crate::reporting;
+use crate::scope;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// Without a known signature, even `&x` could be a value or a type.
@@ -256,13 +257,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
             arguments.len() == all
         };
         if !arity_matches {
-            let message = crate::base::reporting::argument_count_message(
-                text,
-                "argument",
-                all,
-                variadic,
-                arguments.len(),
-            );
+            let message =
+                reporting::argument_count_message(text, "argument", all, variadic, arguments.len());
             self.checker
                 .error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
             callee = None;

@@ -1,18 +1,34 @@
 //! What an editor is told about the text: each name's meaning and each
 //! expression's type (`editor_facts::Fact`), recorded during checking.
 
+mod names;
+
 use ids::ConstArguments;
 use ids::DeclarationCopy;
+use ids::DefId;
 use ids::ModuleId;
 use model::editor_facts::Fact;
 use model::editor_facts::FactKind;
 use model::program::ImportId;
+use model::semantic_types;
 use model::thir::Body;
+use model::thir::Local;
 use model::thir::Symbol;
 use source::Span;
 
 use crate::Checker;
 use crate::Checking;
+use crate::Tables;
+use crate::builder;
+
+impl Tables {
+    /// Records facts for an editor query. Between declarations only
+    /// import aliases have a meaning, so there is no body to keep.
+    pub fn record_at(&mut self, cursor: Option<(DefId, u32)>) {
+        self.facts.get_or_insert_default();
+        self.cursor = cursor;
+    }
+}
 
 impl Checker<'_, '_> {
     /// Records the fact `kind` at `span` (`record`) for a query at a place
@@ -33,6 +49,38 @@ impl Checker<'_, '_> {
                 .entry(frame.result)
                 .or_default()
                 .push(Fact { span, kind });
+        }
+    }
+
+    /// Keep the arguments and signature as written at this call.
+    /// Only editor facts need a separate id for a signature with aliases.
+    pub(crate) fn record_copy(
+        &mut self,
+        name_end: u32,
+        copy: DeclarationCopy,
+        signature: semantic_types::TypeId,
+        named: Option<&semantic_types::Type>,
+    ) {
+        let frame = self.frame();
+        if frame.source.arguments != ConstArguments::NONE {
+            return;
+        }
+        let by = frame.result;
+        let Some(facts) = self.tables.facts.as_mut().and_then(|all| all.get_mut(&by)) else {
+            return; // none are recorded
+        };
+        if self.tables.types.signature_failed(signature) {
+            return;
+        }
+        // The facts of the call's arguments were recorded after its name's.
+        if let Some(fact) = facts.iter_mut().rfind(|fact| {
+            fact.span.end == name_end
+                && matches!(fact.kind, FactKind::Name(Symbol::Function(id)) if id == copy.definition)
+        }) {
+            fact.kind = FactKind::Copy {
+                function: copy,
+                ty: named.map_or(signature, |ty| self.tables.types.intern(ty.clone())),
+            };
         }
     }
 
@@ -111,5 +159,46 @@ impl Checker<'_, '_> {
             })
             .chain(aliases)
             .collect()
+    }
+}
+
+impl builder::ThirBuilder<'_, '_, '_> {
+    /// Links signature facts to the parameters that actually bound in the
+    /// body, in source order, and records accepted `const` value parameters
+    /// that had no signature fact. Rejected parameters remain signature facts.
+    pub(crate) fn record_body_parameters(&mut self, definition: DefId) {
+        let Some(by_result) = &mut self.checker.tables.facts else {
+            return;
+        };
+        // The signature's facts, which its own result found.
+        let signature = Checking::Declaration(DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        });
+        if let Some(facts) = by_result.get_mut(&signature) {
+            let variables = self
+                .names
+                .iter()
+                .filter_map(|declared| match declared.local {
+                    local @ Local::Variable(_) => Some((self.body.declared_at(local), local)),
+                    Local::Constant(_) => None,
+                });
+            let mut variables = variables.peekable();
+            for fact in facts.iter_mut() {
+                if matches!(fact.kind, FactKind::Parameter { .. })
+                    && let Some(&(span, local)) = variables.peek()
+                    && fact.span == span
+                {
+                    fact.kind = FactKind::BoundParameter(local);
+                    variables.next();
+                }
+            }
+        }
+        for declared in &self.names {
+            if let local @ Local::Constant(_) = declared.local {
+                let span = self.body.declared_at(local);
+                self.checker.record(span, FactKind::BoundParameter(local));
+            }
+        }
     }
 }

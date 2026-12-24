@@ -134,31 +134,6 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Records that the result being built read the declaration of each
-    /// declared type that `ty` reaches: in its parts, its fields and its
-    /// signatures, through pointers too. A change to any of them checks the
-    /// result again.
-    pub(crate) fn read_types(&mut self, ty: Option<TypeId>) {
-        let Some(by) = self.tables.building() else {
-            return;
-        };
-        if !self.tables.records_reads {
-            return;
-        }
-        let mut pending: Vec<TypeId> = ty.into_iter().collect();
-        while let Some(ty) = pending.pop() {
-            let module = self.tables.result_module(by).index();
-            let work = &mut self.tables.work[module];
-            if !work.read_types.insert((by, ty)) {
-                continue;
-            }
-            if let Some(copy) = self.tables.types.written_declaration(ty) {
-                self.read_declaration(copy);
-            }
-            pending.extend(self.tables.types.reached(ty));
-        }
-    }
-
     /// Makes `module` the one being compiled: a copy made between its
     /// results is its own.
     pub fn begin_module(&mut self, module: ModuleId) {

@@ -28,14 +28,53 @@ use tree::ast;
 
 use crate::Checker;
 use crate::Checking;
-use crate::Kept;
 use crate::ModuleChecks;
-use crate::ModuleResolution;
-use crate::OpenParts;
-use crate::Read;
 use crate::Tables;
-use crate::base::found::Declaration;
-use crate::base::scope;
+use crate::results::Declaration;
+use crate::scope;
+
+/// What one result read, kept between compiles.
+pub(super) struct Kept {
+    /// A hash of its declaration's text.
+    text: u64,
+    /// Start of each declaration containing a diagnostic, generic use or
+    /// editor fact. Reuse shifts those positions when a declaration moves.
+    places: Vec<(DefId, u32)>,
+    /// Bodies need their own reuse check. Failed copies cannot be reused.
+    /// Only comparable reads have a fingerprint.
+    reads: Box<[(Read, Option<u64>)]>,
+    /// What an editor is told about its text (`editor_facts`), when facts
+    /// are recorded: find references and the like read them.
+    facts: Vec<Fact>,
+    /// Taken from a compile before, not checked in this one.
+    reused: bool,
+}
+
+/// Stable identities of a module and the files its imports resolved to.
+pub(super) struct ModuleResolution {
+    path: String,
+    imports: Box<[String]>,
+}
+
+/// What a result reads, by a key that outlives a compile.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Read {
+    /// A declaration's type, signature or value, or a body needed at compile time.
+    Result(Checking),
+    /// That a name of the owner in a module stands for the declaration it
+    /// found: the declaration's own name, looked up there now, finds it.
+    Found(ModuleId, scope::Owner, DefId),
+    /// What a name of the owner stands for in a module, here not a
+    /// declaration: nothing, or an import (`utils` of the module).
+    Name(ModuleId, scope::Owner, Box<str>),
+    /// Every name of the owner in a module.
+    Names(ModuleId, scope::Owner),
+}
+
+pub(super) struct OpenParts {
+    parts: Box<[Option<TypeId>]>,
+    reads: FxHashSet<Read>,
+}
 
 fn resolved_imports(modules: &[Module], module: ModuleId) -> impl Iterator<Item = &str> {
     modules[module.index()]
@@ -107,6 +146,11 @@ impl ModuleChecks {
 }
 
 impl Tables {
+    /// Whether the compile keeps dependencies for the next edit.
+    pub fn records_reads(&self) -> bool {
+        self.records_reads
+    }
+
     /// The declaration already resolved these types. Keep them for readers
     /// of its face without giving the bare name a layout or type arguments.
     pub(crate) fn keep_open_parts(&mut self, parts: impl Iterator<Item = Option<TypeId>>) {
@@ -227,6 +271,31 @@ impl<'p> Checker<'_, 'p> {
             Type::Struct { .. } | Type::Enum { .. }
         ) {
             self.read_types(Some(ty));
+        }
+    }
+
+    /// Records that the result being built read the declaration of each
+    /// declared type that `ty` reaches: in its parts, its fields and its
+    /// signatures, through pointers too. A change to any of them checks the
+    /// result again.
+    pub(crate) fn read_types(&mut self, ty: Option<TypeId>) {
+        let Some(by) = self.tables.building() else {
+            return;
+        };
+        if !self.tables.records_reads {
+            return;
+        }
+        let mut pending: Vec<TypeId> = ty.into_iter().collect();
+        while let Some(ty) = pending.pop() {
+            let module = self.tables.result_module(by).index();
+            let work = &mut self.tables.work[module];
+            if !work.read_types.insert((by, ty)) {
+                continue;
+            }
+            if let Some(copy) = self.tables.types.written_declaration(ty) {
+                self.read_declaration(copy);
+            }
+            pending.extend(self.tables.types.reached(ty));
         }
     }
 

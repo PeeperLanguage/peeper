@@ -26,8 +26,8 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
-use crate::base::builder;
-use crate::base::scope;
+use crate::builder;
+use crate::scope;
 
 /// The most references and slices a struct or an array holds, however deep.
 // shortcut: the loan check keeps each one apart, so a struct that holds the
@@ -229,7 +229,7 @@ impl Checker<'_, '_> {
         let span = self.module().ast.decls.span(declaration);
         let mut builder =
             builder::ThirBuilder::new(self, &mut body, builder::LeaveTarget::ConstantValue, span);
-        let checked = builder.check_const_statement(declaration);
+        let checked = builder.check_const_initializer(declaration);
         self.record_declaration_body(span, body);
         let (constant, _) = checked?;
         match constant {

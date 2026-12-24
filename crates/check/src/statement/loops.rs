@@ -18,7 +18,7 @@ use source::Span;
 use tree::ast;
 use tree::ast::Ident;
 
-use crate::base::builder;
+use crate::builder;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `close_block` for a loop's `body`, in which `break` and `continue`

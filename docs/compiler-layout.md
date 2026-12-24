@@ -61,10 +61,14 @@ syntax/parser       lib.rs engine; RULES (token → parse function, built once);
                     expression.rs, statement.rs, declaration.rs, types.rs:
                     the rules; concepts/: one file per concept (arrays.rs,
                     pipes.rs, ...)
-check               lib.rs the Checker; base/: what every part uses (scopes,
-                    type tables, reports); expression.rs, statement.rs,
-                    declaration.rs: the dispatch; concepts/: one file per
-                    concept, as in the parser
+check               lib.rs defines Checker and Tables. builder, scope, stack,
+                    results and reporting support the whole checker.
+                    expression, statement and declaration dispatch to the
+                    feature modules in concepts/ and their own submodules.
+                    statement/locals.rs checks local bindings. constants.rs
+                    checks compile-time expressions. editor.rs records facts
+                    and answers cursor queries. reuse.rs tracks reads and
+                    validates saved results after edits.
 model               the data between phases: semantic_types (list, table,
                     facts), thir, mir, layout (size, alignment, how a value
                     is held), machine, constant, program.

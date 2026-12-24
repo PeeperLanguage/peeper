@@ -3,7 +3,7 @@
 //! the built-in type `range[T]`, so the phases after it know nothing of this
 //! file.
 
-use crate::base::builder;
+use crate::builder;
 use arena::Id;
 use bigint::Limbs;
 use mir::constant;

@@ -12,8 +12,8 @@ use model::thir;
 use source::Span;
 
 use crate::Checker;
-use crate::base::scope;
 use crate::generics::FunctionUse;
+use crate::scope;
 
 /// A conformance either proves the signatures match or also supplies the
 /// method table used by lowering. Only the latter has checked `where`.

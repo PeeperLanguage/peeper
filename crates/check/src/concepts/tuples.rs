@@ -6,7 +6,7 @@
 //! know nothing of this file.
 
 use crate::Checker;
-use crate::base::builder;
+use crate::builder;
 use crate::destructure;
 use arena::Id;
 use arena::List;

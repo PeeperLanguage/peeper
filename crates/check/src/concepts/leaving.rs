@@ -10,7 +10,7 @@ use source::Span;
 use tree::ast;
 use tree::operators::BinaryOp;
 
-use crate::base::builder;
+use crate::builder;
 
 /// `return` or `return value`, at `span`: it leaves the innermost function,
 /// whose result the value is checked against, and no value run at compile

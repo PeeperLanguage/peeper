@@ -5,8 +5,9 @@
 //! or in another module. Its imports come first. Names of the prelude
 //! (`core:global`) are not copied in; a lookup that misses goes on to the
 //! prelude's exported names.
-
-mod editor;
+//!
+//! Checks use `Checker::name_in` and `Checker::names_in` to record dependencies.
+//! Reuse calls `name_of` and `names_of` to validate reads without recording them.
 
 use arena::Id;
 use arena::List;
@@ -263,7 +264,7 @@ impl<'p> Checker<'_, 'p> {
     /// (`Box::<i32>::`), which its declaration holds; with that type, which
     /// gives an alias's arguments too (`IntBox::`). `None` for any other
     /// name, or a type without functions.
-    fn names_after(
+    pub(crate) fn names_after(
         &mut self,
         symbol: Option<Symbol>,
         given: Option<semantic_types::TypeId>,

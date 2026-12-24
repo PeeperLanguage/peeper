@@ -16,7 +16,7 @@ use super::copies::SignatureCheck;
 use crate::Checker;
 use crate::Checking;
 use crate::ModuleChecks;
-use crate::base::stack::Frame;
+use crate::stack::Frame;
 
 /// A result required a copy or an open type check at this place.
 #[derive(Clone, Copy, Debug)]

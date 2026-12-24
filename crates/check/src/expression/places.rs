@@ -19,7 +19,7 @@ use tree::ast;
 use tree::ast::Ident;
 use tree::ast::WrittenRange;
 
-use crate::base::builder;
+use crate::builder;
 use crate::concepts::arrays;
 use crate::concepts::slices;
 use crate::concepts::structs;

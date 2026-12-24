@@ -5,7 +5,7 @@
 //! a `match` becomes tests and blocks, so the phases after it know nothing
 //! of `match`.
 
-use crate::base::builder;
+use crate::builder;
 use arena::Id;
 use arena::List;
 use ids::DeclarationCopy;

@@ -13,7 +13,7 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
-use crate::base::builder;
+use crate::builder;
 use crate::generics::FunctionUse;
 
 impl Checker<'_, '_> {

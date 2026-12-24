@@ -1,8 +1,8 @@
 //! Printing: `print(values)` and `println(values)` checked into calls of the
 //! prelude's print functions, so no later phase knows of them.
 
-use crate::base::builder;
-use crate::base::scope;
+use crate::builder;
+use crate::scope;
 use mir::constant;
 use model::semantic_types;
 use model::thir;

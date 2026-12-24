@@ -1,8 +1,6 @@
 //! Functions: a function's type from its signature, what its declaration
-//! may hold, its body (`bodies`), calls (`calls`) and the `#[builtin]`
-//! functions (`builtin`). A method is a function with an owner.
+//! may hold, calls and built-in functions. A method is a function with an owner.
 
-pub(crate) mod bodies;
 pub(crate) mod builtin;
 pub(crate) mod calls;
 

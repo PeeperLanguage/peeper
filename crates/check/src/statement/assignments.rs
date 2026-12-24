@@ -12,7 +12,7 @@ use source::Span;
 use tree::ast;
 use tree::operators::BinaryOp;
 
-use crate::base::builder;
+use crate::builder;
 use crate::expression::borrows::PlaceUse;
 
 impl builder::ThirBuilder<'_, '_, '_> {

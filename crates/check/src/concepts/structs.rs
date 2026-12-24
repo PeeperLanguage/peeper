@@ -6,7 +6,7 @@
 //! this file. Which values have fields, the dispatch decides
 //! (`expression/places.rs`).
 
-use crate::base::builder;
+use crate::builder;
 use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;

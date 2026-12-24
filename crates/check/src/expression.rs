@@ -23,7 +23,7 @@ use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
 
-use crate::base::builder;
+use crate::builder;
 use crate::conformance::Conformance;
 
 /// The value of a constant as an expression: each copy's, when only its

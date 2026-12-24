@@ -10,8 +10,8 @@ use model::semantic_types;
 use model::semantic_types::TypeId;
 use model::thir::Symbol;
 
-use super::Owner;
 use crate::Checker;
+use crate::scope::Owner;
 
 impl<'p> Checker<'_, 'p> {
     /// The names `resolve_global` finds in `definition`, with what each

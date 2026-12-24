@@ -2,6 +2,7 @@
 //! blocks declare.
 
 mod assignments;
+mod locals;
 mod loops;
 
 use std::num::NonZeroU32;
@@ -31,11 +32,11 @@ use tree::ast::Ident;
 
 use crate::Checker;
 use crate::Checking;
-use crate::base::builder;
-use crate::base::builder::BindingSite;
-use crate::base::found::Declaration;
+use crate::builder;
+use crate::builder::BindingSite;
 use crate::concepts::leaving;
 use crate::functions::Signature;
+use crate::results::Declaration;
 
 impl Checker<'_, '_> {
     /// Puts in `body` the THIR of the function `copy`, given its checked
@@ -142,45 +143,6 @@ impl Checker<'_, '_> {
 }
 
 impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
-    /// Links signature facts to the parameters that actually bound in the
-    /// body, in source order, and records accepted `const` value parameters
-    /// that had no signature fact. Rejected parameters remain signature facts.
-    fn record_body_parameters(&mut self, definition: ids::DefId) {
-        let Some(by_result) = &mut self.checker.tables.facts else {
-            return;
-        };
-        // The signature's facts, which its own result found.
-        let signature = Checking::Declaration(ids::DeclarationCopy {
-            definition,
-            arguments: ConstArguments::NONE,
-        });
-        if let Some(facts) = by_result.get_mut(&signature) {
-            let variables = self
-                .names
-                .iter()
-                .filter_map(|declared| match declared.local {
-                    local @ Local::Variable(_) => Some((self.body.declared_at(local), local)),
-                    Local::Constant(_) => None,
-                });
-            let mut variables = variables.peekable();
-            for fact in facts.iter_mut() {
-                if matches!(fact.kind, FactKind::Parameter { .. })
-                    && let Some(&(span, local)) = variables.peek()
-                    && fact.span == span
-                {
-                    fact.kind = FactKind::BoundParameter(local);
-                    variables.next();
-                }
-            }
-        }
-        for declared in &self.names {
-            if let local @ Local::Constant(_) = declared.local {
-                let span = self.body.declared_at(local);
-                self.checker.record(span, FactKind::BoundParameter(local));
-            }
-        }
-    }
-
     /// Bind value parameters in the current block. A `const` parameter
     /// gets its value from the active copy. The original declaration knows
     /// only its type. Type parameters resolve as types (`resolve_global`).
@@ -681,7 +643,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     value,
                 } => self.check_let_statement(mutable, name, ty, value, visible_after(value)),
                 ast::Stmt::Const(declaration) => {
-                    let (value, uses) = match self.check_const_statement(declaration) {
+                    let (value, uses) = match self.check_const_initializer(declaration) {
                         Some((value, uses)) => (Some(value), uses),
                         None => (None, None),
                     };

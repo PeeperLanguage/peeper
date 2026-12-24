@@ -23,7 +23,7 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
-use crate::base::builder;
+use crate::builder;
 use copies::SignatureCheck;
 
 /// What a call or an interface conversion needs from a closed function.

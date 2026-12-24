@@ -3,7 +3,7 @@
 //! (`Conversion::ToOptional`), and `none` is one (`check_none`).
 
 use crate::Checker;
-use crate::base::builder;
+use crate::builder;
 use crate::destructure;
 use crate::pattern;
 use arena::Id;

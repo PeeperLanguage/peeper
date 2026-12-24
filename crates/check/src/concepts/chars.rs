@@ -1,7 +1,7 @@
 //! Character literals: `'x'` and `b'x'`. Refused by the checker until a
 //! character has a type.
 
-use crate::base::builder;
+use crate::builder;
 use model::thir;
 use source::Span;
 

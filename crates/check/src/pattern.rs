@@ -13,7 +13,7 @@ use source::Span;
 use tree::ast;
 use tree::operators;
 
-use crate::base::builder;
+use crate::builder;
 use crate::concepts::enums;
 use crate::concepts::optionals;
 use crate::destructure;

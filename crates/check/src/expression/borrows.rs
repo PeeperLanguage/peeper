@@ -12,7 +12,7 @@ use model::thir::Variable;
 use source::Span;
 use tree::ast;
 
-use crate::base::builder;
+use crate::builder;
 
 /// Assignment needs storage for the whole value. A mutable borrow only
 /// needs permission to change the value it reaches.

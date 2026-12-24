@@ -19,7 +19,7 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
-use crate::base::builder;
+use crate::builder;
 use crate::concepts::arrays;
 use crate::concepts::structs;
 use crate::concepts::tuples;

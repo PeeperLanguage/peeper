@@ -13,18 +13,17 @@ use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
 use ids::ModuleId;
-use model::editor_facts::FactKind;
 use model::entries;
 use model::semantic_types;
-use model::thir::Symbol;
 use rustc_hash::FxHashSet;
 use source::Span;
 use tree::ast;
 
 use crate::Checker;
 use crate::Checking;
-use crate::base::stack::Frame;
 use crate::generics::FunctionUse;
+use crate::reporting;
+use crate::stack::Frame;
 
 /// A copy of a declaration with type or `const` parameters (`Tables::copies`).
 /// How it was reached, its nesting, holds only for a copy made in this
@@ -450,13 +449,7 @@ impl Checker<'_, '_> {
         let message = if count == 0 {
             format!("`{name}` takes no type arguments")
         } else {
-            crate::base::reporting::argument_count_message(
-                name,
-                "type argument",
-                count,
-                false,
-                given,
-            )
+            reporting::argument_count_message(name, "type argument", count, false, given)
         };
         self.error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
     }
@@ -515,38 +508,6 @@ impl Checker<'_, '_> {
                 .label(user, used_at, "")
                 .label(copy.definition, span, "");
             self.report(diagnostic);
-        }
-    }
-
-    /// Keep the arguments and signature as written at this call.
-    /// Only editor facts need a separate id for a signature with aliases.
-    pub(super) fn record_copy(
-        &mut self,
-        name_end: u32,
-        copy: DeclarationCopy,
-        signature: semantic_types::TypeId,
-        named: Option<&semantic_types::Type>,
-    ) {
-        let frame = self.frame();
-        if frame.source.arguments != ConstArguments::NONE {
-            return;
-        }
-        let by = frame.result;
-        let Some(facts) = self.tables.facts.as_mut().and_then(|all| all.get_mut(&by)) else {
-            return; // none are recorded
-        };
-        if self.tables.types.signature_failed(signature) {
-            return;
-        }
-        // The facts of the call's arguments were recorded after its name's.
-        if let Some(fact) = facts.iter_mut().rfind(|fact| {
-            fact.span.end == name_end
-                && matches!(fact.kind, FactKind::Name(Symbol::Function(id)) if id == copy.definition)
-        }) {
-            fact.kind = FactKind::Copy {
-                function: copy,
-                ty: named.map_or(signature, |ty| self.tables.types.intern(ty.clone())),
-            };
         }
     }
 }

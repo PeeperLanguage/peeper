@@ -134,7 +134,7 @@ runs may need a check then.
 
 Code that constructs a result piece by piece. The `builder` in
 [check_element](../crates/check/src/concepts/arrays.rs) is a
-[ThirBuilder](../crates/check/src/base/builder.rs). It records what each
+[ThirBuilder](../crates/check/src/builder.rs). It records what each
 expression means while checking the function.
 
 ## Call
