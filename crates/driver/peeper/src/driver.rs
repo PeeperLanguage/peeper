@@ -271,16 +271,14 @@ fn compile<'p>(
 ) -> (Report, Vec<llvm::Module<'p>>, Dumps<'p>) {
     let mut dumped = Dumps::new(program, dumps);
     let (ll, results) = if links || dumped.wants_ll() {
-        let dump = |function, thir: &_, mir: &_, types: &_| dumped.add(function, thir, mir, types);
-        peeper::write_program(program, target, mode, links, dump)
+        let mut dump = |checked: &compile::CheckedFunction| dumped.add(checked);
+        let bodies = dumps
+            .iter()
+            .any(|kind| matches!(kind, Dump::Thir | Dump::Mir));
+        peeper::write_program(program, target, mode, links, bodies.then_some(&mut dump))
     } else {
-        let mut dump = |checked: compile::CheckedFunction| {
-            if let (Some(thir), Some(mir)) = (checked.thir, &checked.mir) {
-                dumped.add(checked.function, thir, mir, checked.types);
-            }
-        };
-        let output: Option<&mut dyn FnMut(compile::CheckedFunction)> =
-            (!dumps.is_empty()).then_some(&mut dump);
+        let mut dump = |checked: compile::CheckedFunction| dumped.add(&checked);
+        let output = (!dumps.is_empty()).then_some(compile::Output::WithThir(&mut dump));
         let results = compile::run(program, target, compile::Results::default(), false, output);
         (Vec::new(), results)
     };

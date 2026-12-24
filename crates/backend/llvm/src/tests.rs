@@ -56,7 +56,7 @@ fn program_ll(text: &str, target: &str) -> HashMap<String, String> {
                 target,
                 compile::Results::default(),
                 true, // a debug build
-                Some(&mut |checked| {
+                Some(compile::Output::Mir(&mut |checked| {
                     queue.add(
                         checked.module,
                         checked.function,
@@ -73,7 +73,7 @@ fn program_ll(text: &str, target: &str) -> HashMap<String, String> {
                         },
                         checked.debug_types,
                     );
-                }),
+                })),
             )
         },
     );

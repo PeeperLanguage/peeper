@@ -121,14 +121,19 @@ struct ModuleResults {
     bodies: FxHashMap<DeclarationCopy, session::Built>,
 }
 
+/// What a consumer needs after a function passes through flow.
+pub enum Output<'a> {
+    Mir(&'a mut dyn FnMut(CheckedFunction)),
+    WithThir(&'a mut dyn FnMut(CheckedFunction)),
+}
+
 /// A function body or one of its copies, ready for `run` to hand on.
 pub struct CheckedFunction<'c> {
     pub function: DeclarationCopy,
     /// The module whose output it goes in: its own, or, for a copy, the one
     /// that built it and each other that calls it.
     pub module: ModuleId,
-    /// Its checked body, on its first hand-off; `None` when a copy's body
-    /// goes to another module that calls it, to be written there only.
+    /// The checked tree when requested, only on the first hand-off.
     pub thir: Option<&'c thir::Body>,
     /// Its path-checked MIR, `None` when checking it found an error.
     pub mir: Option<Arc<mir::Body>>,
@@ -158,11 +163,11 @@ pub fn interpret(
         program,
         target,
         false,
-        Some(&mut |checked| {
+        Some(Output::Mir(&mut |checked| {
             if let Some(body) = checked.mir {
                 bodies.insert(checked.function, body);
             }
-        }),
+        })),
     );
     let Some((main, _)) = entry else {
         return (results, None);
@@ -279,22 +284,20 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Report 
 /// `target`, or `Results::default()`) whose text is unchanged
 /// and whose reads find what they found keeps its diagnostics, and its
 /// bodies are not checked again. Each function with a body goes to
-/// `use_output` in declaration order, module by module, after its checks finish;
-/// its THIR is dropped then, and its MIR, shared with `use_output`, is kept
-/// to the compile's end for runs at compile time. Without `use_output`,
-/// nothing is gathered for it. Integers as wide as a
+/// `output` in declaration order, module by module, after its checks finish.
+/// Only a consumer requesting THIR keeps the tree until delivery. MIR stays
+/// available until the end of the compile for runs at compile time.
+/// Integers as wide as a
 /// pointer (`isize`, `usize`) have
 /// `target`'s `pointer_bits` bits. A program with a missing module or an
 /// import cycle (`Program::checkable`) is not checked: its errors would
-/// follow from those, so it finds nothing. `use_output` is a `dyn`, so that this and
-/// the checking and lowering it runs are built once, here, not again in each
-/// crate that calls it with a closure of its own.
-pub fn run(
-    program: &model::program::Program,
+/// follow from those, so it finds nothing.
+pub fn run<'p>(
+    program: &'p model::program::Program,
     target: &'static Machine,
     previous: Results,
     debug_info: bool,
-    mut use_output: Option<&mut dyn FnMut(CheckedFunction)>,
+    output: Option<Output<'p>>,
 ) -> Results {
     let reusable = previous.reuse != ReuseMode::Disabled;
     if !program.checkable {
@@ -325,7 +328,7 @@ pub fn run(
         _ => (Types::new(target), Vec::new()),
     };
     let mut tables = Tables::new(modules, types, reusable);
-    let mut session = Session::new(modules, debug_info);
+    let mut session = Session::new(modules, debug_info, output);
     // One THIR body for every function, so its memory is reused.
     let mut thir = thir::Body::default();
     for &id in &program.order {
@@ -338,7 +341,6 @@ pub fn run(
             cached,
             &previous.loans,
             &mut thir,
-            &mut use_output,
         );
         Checker::new(modules, &mut tables, &mut session).finish_module(id);
     }
@@ -372,13 +374,13 @@ pub fn run(
 /// Gives `main` and whether it returns an exit code when the program can
 /// start. A library has no entry module, and a program with errors cannot
 /// start. Reports an invalid `main` outside the reusable module checks.
-pub fn run_hosted(
-    program: &model::program::Program,
+pub fn run_hosted<'p>(
+    program: &'p model::program::Program,
     target: &'static Machine,
     debug_info: bool,
-    use_output: Option<&mut dyn FnMut(CheckedFunction)>,
+    output: Option<Output<'p>>,
 ) -> (Results, Option<(DefId, bool)>) {
-    let mut results = run(program, target, Results::default(), debug_info, use_output);
+    let mut results = run(program, target, Results::default(), debug_info, output);
     let entry = hosted_entry(program, &mut results);
     (results, entry)
 }
@@ -451,7 +453,6 @@ fn compile_module<'p>(
     mut cached: Option<ModuleResults>,
     previous: &loans::Analysis,
     thir: &mut thir::Body,
-    use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
 ) {
     let modules = session.modules();
     // New dependencies can change which declaration first reaches a cycle.
@@ -468,7 +469,7 @@ fn compile_module<'p>(
             && let Some(groups) = waiting.remove(&definition)
         {
             // Earlier checks can give a caller the same signature and loans.
-            build_pending_copies(tables, session, thir, use_output);
+            build_pending_copies(tables, session, thir);
             for reader in groups {
                 if let GroupDecision::Wait(function) =
                     cached.try_reuse(&reader.group, tables, session, previous)
@@ -479,29 +480,24 @@ fn compile_module<'p>(
                 }
             }
         }
-        compile_declaration(tables, session, definition, entry, thir, use_output);
+        compile_declaration(tables, session, definition, entry, thir);
     }
-    build_pending_copies(tables, session, thir, use_output);
+    build_pending_copies(tables, session, thir);
     if let Some(cached) = &mut cached
         && !dependency_order.is_empty()
     {
         cached.restore_callers(dependency_order, tables, session, previous);
-        session.resume_deferred(tables, thir, use_output);
-        build_pending_copies(tables, session, thir, use_output);
+        session.resume_deferred(tables, thir);
+        build_pending_copies(tables, session, thir);
     }
     session.settle_loans(tables, loans::Scope::ModuleEnd);
-    session.resume_deferred(tables, thir, use_output);
+    session.resume_deferred(tables, thir);
 }
 
 /// Build only copies requested by this compile. Each body may request more.
-fn build_pending_copies(
-    tables: &mut Tables,
-    session: &mut Session<'_>,
-    thir: &mut thir::Body,
-    use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
-) {
+fn build_pending_copies(tables: &mut Tables, session: &mut Session<'_>, thir: &mut thir::Body) {
     while let Some(copy) = tables.next_copy() {
-        session.hand_on(tables, copy, thir, use_output);
+        session.hand_on(tables, copy, thir);
     }
 }
 
@@ -514,7 +510,6 @@ fn compile_declaration<'p>(
     definition: DefId,
     entry: &Entry,
     thir: &mut thir::Body,
-    use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
 ) {
     let modules = session.modules();
     let EntryKind::Function(_) = entry.kind else {
@@ -526,7 +521,7 @@ fn compile_declaration<'p>(
         arguments: ConstArguments::NONE,
     };
     if entry.copy_parameters.is_empty() {
-        session.hand_on(tables, function, thir, use_output);
+        session.hand_on(tables, function, thir);
         return;
     }
     // Report errors common to every copy even when the function is never called.

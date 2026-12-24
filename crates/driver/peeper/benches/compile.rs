@@ -80,7 +80,7 @@ fn main() {
         load.push(start.elapsed());
         assert!(program.checkable, "{:?}", program.diagnostics);
         let start = Instant::now();
-        let (ll, results) = peeper::write_program(&program, target, mode, true, |_, _, _, _| {});
+        let (ll, results) = peeper::write_program(&program, target, mode, true, None);
         let text: usize = ll.iter().map(|module| module.text().len()).sum();
         compile.push(start.elapsed());
         let report = compile::reported(&program, &results);

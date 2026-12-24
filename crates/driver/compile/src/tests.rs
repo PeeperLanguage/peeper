@@ -3,6 +3,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use super::CheckedFunction;
+use super::Output;
 use super::Results;
 use super::reported;
 use super::run;
@@ -559,9 +560,9 @@ fn hosted_entry_validation_is_separate_from_lowering_and_reuse() {
         x86_64(),
         Results::reusable(),
         false,
-        Some(&mut |checked| {
+        Some(Output::Mir(&mut |checked| {
             lowered += usize::from(checked.mir.is_some());
-        }),
+        })),
     );
     let entry = super::hosted_entry(&program, &mut first);
     assert_eq!(lowered, 1);
@@ -601,11 +602,11 @@ fn hosted_compile_builds_main_after_its_module_moves() {
         &program,
         x86_64(),
         false,
-        Some(&mut |checked| {
+        Some(Output::Mir(&mut |checked| {
             if Some(checked.module) == program.entry && checked.mir.is_some() {
                 lowered_main = Some(checked.function.definition);
             }
-        }),
+        })),
     );
     assert!(messages(&program, &hosted).is_empty());
     let (definition, exit_code) = entry.expect("the hosted build found main");
@@ -661,14 +662,50 @@ fn a_function_whose_path_checks_fail_gives_no_mir() {
         x86_64(),
         Results::reusable(),
         false,
-        Some(&mut |checked| {
+        Some(Output::Mir(&mut |checked| {
             lowered.push(checked.mir.is_some());
-        }),
+        })),
     );
     let shown = messages(&program, &results);
     assert_eq!(shown.len(), 1, "{shown:?}");
     lowered.sort();
     assert_eq!(lowered, [false, true]); // `broken` has none, `main` has one
+}
+
+#[test]
+fn mir_output_keeps_early_and_delayed_bodies_without_their_trees() {
+    let text = "const K = Early();
+        fn Early() -> i32 { return 1; }
+        fn Bad(mut y: i32) -> i32 {
+            let z = 0; let mut r = &z;
+            Store(&mut r, &y); y = 3; return r.*;
+        }
+        fn main() -> i32 { return K; }
+        fn Store(r: &mut &i32, v: &i32) { r.* = v; }";
+    let program = load(&[("app:main", text)]);
+    let mut bodies = Vec::new();
+    let results = run(
+        &program,
+        x86_64(),
+        Results::default(),
+        false,
+        Some(Output::Mir(&mut |checked| {
+            let (name, file) =
+                model::program::declared_name(&program.modules, checked.function.definition);
+            assert!(checked.thir.is_none());
+            bodies.push((name.text(file), checked.mir.is_some()));
+        })),
+    );
+    assert_eq!(messages(&program, &results), [STORE_CHANGED]);
+    assert_eq!(
+        bodies,
+        [
+            ("Early", true),
+            ("Bad", false),
+            ("main", true),
+            ("Store", true)
+        ]
+    );
 }
 
 #[test]
@@ -688,7 +725,7 @@ fn output_waits_for_borrow_checks_and_keeps_function_order() {
             x86_64(),
             previous,
             false,
-            Some(&mut |checked| {
+            Some(Output::WithThir(&mut |checked| {
                 let (name, file) =
                     model::program::declared_name(&program.modules, checked.function.definition);
                 let name = name.text(file);
@@ -699,7 +736,7 @@ fn output_waits_for_borrow_checks_and_keeps_function_order() {
                     "{name}"
                 );
                 bodies.push(name);
-            }),
+            })),
         );
         assert_eq!(messages(&program, &results), [STORE_CHANGED, STORE_CHANGED]);
         assert_eq!(bodies, order);
@@ -743,14 +780,14 @@ fn output_waits_for_copies_built_in_a_later_module() {
             x86_64(),
             Results::default(),
             true,
-            Some(&mut |checked| {
+            Some(Output::WithThir(&mut |checked| {
                 let (name, file) =
                     model::program::declared_name(&program.modules, checked.function.definition);
                 if checked.thir.is_none() && name.text(file) == "Read" {
                     assert!(checked.mir.is_some());
                     sent += 1;
                 }
-            }),
+            })),
         );
         assert_eq!(reported_codes(&program, &results), expected);
         assert_eq!(sent, copies);
@@ -795,7 +832,7 @@ fn a_failed_unused_constant_blocks_its_body_in_either_order() {
             x86_64(),
             Results::reusable(),
             false,
-            Some(&mut |checked| {
+            Some(Output::WithThir(&mut |checked| {
                 let (name, file) =
                     model::program::declared_name(&program.modules, checked.function.definition);
                 bodies.push((
@@ -803,7 +840,7 @@ fn a_failed_unused_constant_blocks_its_body_in_either_order() {
                     checked.thir.unwrap().has_errors,
                     checked.mir.is_some(),
                 ));
-            }),
+            })),
         );
         bodies.sort();
         assert_eq!(
@@ -838,12 +875,12 @@ fn an_imported_copy_checks_its_own_errors_before_evaluation_and_lowering() {
             x86_64(),
             Results::reusable(),
             false,
-            Some(&mut |checked| {
+            Some(Output::WithThir(&mut |checked| {
                 if checked.function.arguments != ConstArguments::NONE {
                     assert_eq!(Some(checked.module), program.entry);
                     copies.push((checked.thir.unwrap().has_errors, checked.mir.is_some()));
                 }
-            }),
+            })),
         );
         assert_eq!(copies, [(true, false)], "{statement}");
         assert_eq!(
@@ -1117,9 +1154,9 @@ fn an_invalid_declaration_lowers_nothing_using_it() {
         x86_64(),
         Results::reusable(),
         false,
-        Some(&mut |checked| {
+        Some(Output::Mir(&mut |checked| {
             lowered += usize::from(checked.mir.is_some());
-        }),
+        })),
     );
     let extern_shape = "write `#[extern(\"name\")]` once, with the C function's name";
     assert_eq!(
@@ -1144,12 +1181,12 @@ fn checked_modules(loaded: &model::program::Program, previous: Results) -> (Resu
         x86_64(),
         previous,
         false,
-        Some(&mut |CheckedFunction { module, .. }| {
+        Some(Output::Mir(&mut |CheckedFunction { module, .. }| {
             let path = &loaded.modules[module.index()].path;
             if !checked.contains(path) {
                 checked.push(path.clone());
             }
-        }),
+        })),
     );
     (results, checked)
 }
@@ -1298,12 +1335,12 @@ fn rechecked_functions(modules: &[(&str, &str)], previous: Results) -> (Results,
         x86_64(),
         previous,
         false,
-        Some(&mut |CheckedFunction { function, .. }| {
+        Some(Output::Mir(&mut |CheckedFunction { function, .. }| {
             checked.push(model::program::declared_path(
                 &program.modules,
                 function.definition,
             ));
-        }),
+        })),
     );
     (results, checked)
 }
@@ -1465,7 +1502,7 @@ fn a_copy_used_by_two_modules_is_made_once() {
         x86_64(),
         Results::reusable(),
         false,
-        Some(&mut |function: CheckedFunction| {
+        Some(Output::WithThir(&mut |function: CheckedFunction| {
             if function.function.arguments == ConstArguments::NONE {
                 return;
             }
@@ -1473,7 +1510,7 @@ fn a_copy_used_by_two_modules_is_made_once() {
                 Some(_) => checked += 1,
                 None => handed.push(function.module),
             }
-        }),
+        })),
     );
     assert_eq!(checked, 1, "`Wrap<i32>` is checked once");
     assert_eq!(
@@ -1713,9 +1750,9 @@ fn a_compile_for_another_target_reuses_nothing() {
         i686,
         first,
         false,
-        Some(&mut |CheckedFunction { module, .. }| {
+        Some(Output::Mir(&mut |CheckedFunction { module, .. }| {
             checked.push(loaded.modules[module.index()].path.clone());
-        }),
+        })),
     );
     assert_eq!(checked, ["app:main"]);
 }
@@ -2471,12 +2508,12 @@ fn a_failed_signature_cannot_run_even_when_the_result_type_matches() {
         x86_64(),
         Results::reusable(),
         false,
-        Some(&mut |checked| {
+        Some(Output::WithThir(&mut |checked| {
             let (name, file) =
                 model::program::declared_name(&program.modules, checked.function.definition);
             assert_eq!(checked.thir.unwrap().has_errors, checked.mir.is_none());
             bodies.push((name.text(file), checked.mir.is_some()));
-        }),
+        })),
     );
     bodies.sort();
     assert_eq!(
@@ -3022,13 +3059,13 @@ fn an_edited_callee_changes_the_runtime_value_of_an_aggregate_constant() {
             x86_64(),
             previous,
             false,
-            Some(&mut |checked| {
+            Some(Output::Mir(&mut |checked| {
                 if model::program::declared_path(&program.modules, checked.function.definition)
                     == "main"
                 {
                     mir = checked.mir;
                 }
-            }),
+            })),
         );
         assert!(
             messages(&program, &results).is_empty(),
@@ -3602,11 +3639,11 @@ fn generic_copies_do_not_repeat_the_return_hint() {
         x86_64(),
         Results::default(),
         false,
-        Some(&mut |checked| {
+        Some(Output::Mir(&mut |checked| {
             if checked.function.arguments != ConstArguments::NONE {
                 copies += 1;
             }
-        }),
+        })),
     );
     assert_eq!(copies, 2);
     let diagnostics = results.checks(program.entry.unwrap()).emitted_diagnostics();
@@ -3950,12 +3987,12 @@ fn Unused<T>(T: type, given: T) -> i32 { return Half(i32) + missing + given; }";
         x86_64(),
         Results::reusable(),
         false,
-        Some(&mut |CheckedFunction { function, .. }| {
+        Some(Output::Mir(&mut |CheckedFunction { function, .. }| {
             built.push(model::program::declared_path(
                 &program.modules,
                 function.definition,
             ));
-        }),
+        })),
     );
     assert_eq!(messages(&program, &found), ["unknown name `missing`"]);
     assert_eq!(built, ["main"]);
@@ -4685,14 +4722,14 @@ fn checked_bodies(text: &str) -> (Vec<String>, Vec<String>) {
         x86_64(),
         Results::reusable(),
         false,
-        Some(&mut |checked| {
+        Some(Output::WithThir(&mut |checked| {
             if checked.module == main
                 && let Some(thir) = checked.thir
             {
                 let unnamed = |_| -> &str { unreachable!("the bodies name no function") };
                 bodies.push(thir.text(checked.types, unnamed));
             }
-        }),
+        })),
     );
     (bodies, messages(&program, &results))
 }
@@ -4752,12 +4789,12 @@ fn main_mir(text: &str) -> (String, std::sync::Arc<mir::Body>) {
         x86_64(),
         Results::reusable(),
         false,
-        Some(&mut |checked| {
+        Some(Output::Mir(&mut |checked| {
             let path = model::program::declared_path(&program.modules, checked.function.definition);
             if path == "main" {
                 main = checked.mir;
             }
-        }),
+        })),
     );
     assert!(
         messages(&program, &results).is_empty(),
@@ -5233,9 +5270,9 @@ fn an_alias_argument_makes_the_same_copy() {
         x86_64(),
         Results::default(),
         false,
-        Some(&mut |checked| {
+        Some(Output::Mir(&mut |checked| {
             copies += usize::from(checked.function.arguments != ConstArguments::NONE);
-        }),
+        })),
     );
     assert_eq!(messages(&program, &results), Vec::<String>::new());
     assert_eq!(copies, 1);

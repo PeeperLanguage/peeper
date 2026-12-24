@@ -30,6 +30,7 @@ use rustc_hash::FxHashSet;
 use source::Span;
 
 use crate::CheckedFunction;
+use crate::Output;
 
 /// What the phases after checking made of a compile's bodies.
 pub struct Session<'p> {
@@ -39,6 +40,7 @@ pub struct Session<'p> {
     pub(super) loans: loans::Analysis,
     /// The compile's debug types, in a debug build alone.
     debug_types: Option<TableDebugTypes>,
+    output: Option<Output<'p>>,
     /// Each copy given to the output of a module other than the one that
     /// built it, which calls it: a module's machine code holds each copy it
     /// calls, and holds it once.
@@ -53,16 +55,26 @@ pub struct Session<'p> {
 pub(super) struct Built {
     mir: Option<Arc<mir::Body>>,
     pub(super) calls: Box<[DeclarationCopy]>,
-    /// A body built before its turn to be handed on.
-    pub(super) thir: Option<Box<thir::Body>>,
+    /// A constant built this body early, or its output is waiting for flow.
+    pub(super) pending: Option<Pending>,
+}
+
+pub(super) enum Pending {
+    Mir,
+    WithThir(Box<thir::Body>),
 }
 
 impl<'p> Session<'p> {
     /// Nothing built yet of `modules`; with `debug_info`, each function
     /// built also gets what a debugger shows of its variables.
-    pub fn new(modules: &'p [program::Module], debug_info: bool) -> Session<'p> {
+    pub fn new(
+        modules: &'p [program::Module],
+        debug_info: bool,
+        output: Option<Output<'p>>,
+    ) -> Session<'p> {
         Session {
             modules,
+            output,
             bodies: (0..modules.len()).map(|_| FxHashMap::default()).collect(),
             loans: loans::Analysis::default(),
             debug_types: debug_info.then(TableDebugTypes::default),
@@ -86,15 +98,26 @@ impl<'p> Session<'p> {
 
     /// Retry in source order. A caller rebuilt after reuse can still
     /// need a later borrow check before its MIR is final.
-    pub(super) fn resume_deferred(
-        &mut self,
-        tables: &mut Tables,
-        thir: &mut thir::Body,
-        use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
-    ) {
+    pub(super) fn resume_deferred(&mut self, tables: &mut Tables, thir: &mut thir::Body) {
         for function in std::mem::take(&mut self.deferred) {
-            self.hand_on(tables, function, thir, use_output);
+            self.hand_on(tables, function, thir);
         }
+    }
+
+    fn keep_for_output(
+        &mut self,
+        module: ModuleId,
+        function: DeclarationCopy,
+        thir: &mut thir::Body,
+    ) -> &Built {
+        let built = self.bodies[module.index()]
+            .get_mut(&function)
+            .expect("a checked body has a build result");
+        built.pending = self.output.as_ref().map(|output| match output {
+            Output::Mir(_) => Pending::Mir,
+            Output::WithThir(_) => Pending::WithThir(Box::new(std::mem::take(thir))),
+        });
+        built
     }
 
     /// Build once, then hand on the checked body and its cross-module copies.
@@ -104,14 +127,14 @@ impl<'p> Session<'p> {
         tables: &mut Tables,
         function: DeclarationCopy,
         thir: &mut thir::Body,
-        use_output: &mut Option<&mut dyn FnMut(CheckedFunction)>,
     ) {
         let module = builder(tables, function);
         if let Some(built) = self.bodies[module.index()].get_mut(&function) {
-            let Some(kept) = built.thir.take() else {
-                return; // already handed on or no body
-            };
-            *thir = *kept;
+            match built.pending.take() {
+                None => return,
+                Some(Pending::Mir) => {}
+                Some(Pending::WithThir(kept)) => *thir = *kept,
+            }
         } else if tables.is_settled(Checking::Body(function))
             && function.arguments == ConstArguments::NONE
         {
@@ -120,28 +143,42 @@ impl<'p> Session<'p> {
             let used_at = program::declared_name(self.modules, function.definition)
                 .0
                 .span;
-            if self.build(tables, function, used_at, thir).is_none() {
+            if !self.build(tables, function, used_at, thir) {
                 return;
             }
         }
-        let Some(output) = use_output else {
+        if self.output.is_none() {
             return;
-        };
-        let built = self.bodies[module.index()]
-            .get_mut(&function)
-            .expect("a checked body has a build result");
+        }
         // Output includes copies from other modules whose checks may still be pending.
         if !self.deferred.is_empty() || !self.loans.is_settled() {
-            built.thir = Some(Box::new(std::mem::take(thir)));
+            self.keep_for_output(module, function, thir);
             self.defer(function);
             return;
         }
-        let mir = built.mir.clone();
+        let mir = self.bodies[module.index()][&function].mir.clone();
         let calls = mir.iter().flat_map(|mir| mir.named_functions()).collect();
-        output(CheckedFunction {
+        self.emit(tables, module, function, Some(thir), mir);
+        self.hand_on_copies(tables, module, calls);
+    }
+
+    fn emit(
+        &mut self,
+        tables: &Tables,
+        module: ModuleId,
+        function: DeclarationCopy,
+        thir: Option<&thir::Body>,
+        mir: Option<Arc<mir::Body>>,
+    ) {
+        let (write, thir) = match &mut self.output {
+            Some(Output::Mir(write)) => (write, None),
+            Some(Output::WithThir(write)) => (write, thir),
+            None => return,
+        };
+        write(CheckedFunction {
             function,
             module,
-            thir: Some(thir),
+            thir,
             mir,
             types: &tables.types,
             debug_types: self
@@ -149,11 +186,10 @@ impl<'p> Session<'p> {
                 .as_ref()
                 .map(|debug_types| &debug_types.table),
         });
-        self.hand_on_copies(tables, module, calls, *output);
     }
 
     /// Gives each copy of `calls`, and each copy those call, that a module
-    /// other than `module` built, to `use_output` for `module` too, once:
+    /// other than `module` built, to the output for `module` too, once:
     /// built once for the program, a copy is written into each module that
     /// calls it (docs/reuse-per-declaration.md, 3.3).
     fn hand_on_copies(
@@ -161,7 +197,6 @@ impl<'p> Session<'p> {
         tables: &Tables,
         module: ModuleId,
         mut calls: Vec<DeclarationCopy>,
-        use_output: &mut dyn FnMut(CheckedFunction),
     ) {
         while let Some(copy) = calls.pop() {
             if copy.arguments == ConstArguments::NONE {
@@ -181,17 +216,7 @@ impl<'p> Session<'p> {
                 continue;
             }
             calls.extend(mir.named_functions());
-            use_output(CheckedFunction {
-                function: copy,
-                module,
-                thir: None,
-                mir: Some(Arc::clone(mir)),
-                types: &tables.types,
-                debug_types: self
-                    .debug_types
-                    .as_ref()
-                    .map(|debug_types| &debug_types.table),
-            });
+            self.emit(tables, module, copy, None, Some(Arc::clone(mir)));
         }
     }
 
@@ -205,7 +230,7 @@ impl<'p> Session<'p> {
         function: DeclarationCopy,
         used_at: Span,
         thir: &mut thir::Body,
-    ) -> Option<&mut Built> {
+    ) -> bool {
         let modules = self.modules;
         let module = builder(tables, function).index();
         // Checking a reused body again would duplicate its diagnostics.
@@ -218,7 +243,7 @@ impl<'p> Session<'p> {
         if !checker.check_body(function, signature, used_at, thir) {
             self.loans.unavailable(function);
             self.bodies[module].insert(function, Built::default());
-            return None;
+            return false;
         }
         let types = &tables.types;
         let mir = lower::lower_function(
@@ -262,7 +287,7 @@ impl<'p> Session<'p> {
             built.calls = calls.into_iter().collect();
         }
         built.mir = mir.filter(|_| !failed);
-        Some(built)
+        true
     }
 
     /// Prepare a body for execution. Calls behind branches can wait until
@@ -286,19 +311,18 @@ impl<'p> Session<'p> {
             if !reached.insert(next) {
                 continue;
             }
-            let module = builder(tables, next).index();
-            let built = if let Some(built) = self.bodies[module].get(&next) {
+            let module = builder(tables, next);
+            let built = if let Some(built) = self.bodies[module.index()].get(&next) {
                 built
             } else {
                 if tables.is_checking(next) {
                     continue;
                 }
                 let mut thir = thir::Body::default();
-                let Some(built) = self.build(tables, next, span, &mut thir) else {
+                if !self.build(tables, next, span, &mut thir) {
                     continue;
-                };
-                built.thir = Some(Box::new(thir));
-                built
+                }
+                self.keep_for_output(module, next, &mut thir)
             };
             let Some(callee) = &built.mir else {
                 skipped_calls.extend_from_slice(&built.calls);

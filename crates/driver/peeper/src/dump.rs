@@ -5,10 +5,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use ids::DeclarationCopy;
 use model::semantic_types::Naming;
-use model::semantic_types::Types;
-use model::thir;
 
 /// An IR `peeper -dump` writes, one file per module.
 #[derive(Clone, Copy)]
@@ -54,31 +51,27 @@ impl<'p> Dumps<'p> {
         self.kinds.iter().any(|kind| matches!(kind, Dump::Ll))
     }
 
-    /// Adds the THIR and MIR of `function`, a function or a copy of one, to
-    /// the dumps of the module that declares it.
-    pub fn add(
-        &mut self,
-        function: DeclarationCopy,
-        thir: &thir::Body,
-        mir: &mir::Body,
-        types: &Types,
-    ) {
+    /// Dump each body once, even when multiple modules need its MIR.
+    pub fn add(&mut self, checked: &compile::CheckedFunction) {
+        let (Some(thir), Some(mir)) = (checked.thir, &checked.mir) else {
+            return;
+        };
         let modules = &self.program.modules;
         let name = |naming| match naming {
             Naming::Declaration(definition) => model::program::declared_path(modules, definition),
             Naming::Parameter { .. } => model::program::named_text(modules, naming).to_owned(),
         };
-        let copy_name = |copy| model::program::copy_name(modules, types, copy);
-        let module = function.definition.module.index();
+        let copy_name = |copy| model::program::copy_name(modules, checked.types, copy);
+        let module = checked.function.definition.module.index();
         let texts = &mut self.texts[module];
         for (text, kind) in texts.iter_mut().zip(self.kinds) {
             let body = match kind {
-                Dump::Thir => thir.text(types, name),
+                Dump::Thir => thir.text(checked.types, name),
                 Dump::Mir => mir.text(copy_name),
                 Dump::Ll => continue,
             };
             text.push_str("fn ");
-            text.push_str(&copy_name(function));
+            text.push_str(&copy_name(checked.function));
             text.push_str(":\n");
             text.push_str(&body);
         }

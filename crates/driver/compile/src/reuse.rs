@@ -243,7 +243,7 @@ impl ModuleResults {
             Checker::new(modules, tables, session).reuse_result(&self.checks, result);
             if let Checking::Body(function) = result {
                 if let Some(mut built) = self.bodies.remove(&function) {
-                    built.thir = None;
+                    built.pending = None;
                     let module = tables.result_module(result).index();
                     session.bodies[module].insert(function, built);
                 }

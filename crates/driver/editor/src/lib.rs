@@ -251,7 +251,7 @@ pub fn rename<'p>(
             semantic_types::builtin::names_a_builtin_type(new_name) || {
                 let types = semantic_types::Types::new(machine);
                 let mut tables = Tables::new(modules, types, false);
-                let mut session = Session::new(modules, false);
+                let mut session = Session::new(modules, false, None);
                 let mut checker = Checker::new(modules, &mut tables, &mut session);
                 let definition = owner.definition();
                 checker.begin_module(definition.module);
@@ -599,7 +599,7 @@ impl<'p> Found<'p> {
         let types = semantic_types::Types::new(target);
         let mut tables = Tables::new(modules, types, false);
         tables.record_at(declaration.map(|definition| (definition, offset)));
-        let mut session = Session::new(modules, false);
+        let mut session = Session::new(modules, false, None);
         let mut checker = Checker::new(modules, &mut tables, &mut session);
         checker.begin_module(module);
         if program.checkable {
