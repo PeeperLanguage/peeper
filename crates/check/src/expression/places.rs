@@ -88,19 +88,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let ty = self.body.exprs[array].ty;
         let index = self.add_expr(index, Some(self.checker.tables.types.usize));
         let types = &self.checker.tables.types;
-        if types[ty].elements().is_some() {
-            if let Type::Range { .. } = types[self.body.exprs[index].ty] {
-                let index_span = self.body.exprs.span(index);
-                self.checker
-                    .not_supported(index_span, "range values as indexes");
-                return Expr::INVALID;
+        if let Some((element, length)) = types[ty].elements() {
+            if arrays::valid_index(self, ty, index, length) {
+                self.make_place(array);
+                let kind = ExprKind::Index { array, index };
+                return Expr { ty: element, kind };
             }
-            return arrays::check_element(self, array, index);
-        }
-        if types[ty].is_decided_per_copy() {
+        } else if types[ty].is_decided_per_copy() {
             return Expr::UNDECIDED;
-        }
-        if ty != TypeId::INVALID {
+        } else if ty != TypeId::INVALID {
             let message = format!("`{}` cannot be indexed", self.checker.type_text(ty));
             let span = self.body.exprs.span(array);
             self.checker

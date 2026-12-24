@@ -141,46 +141,47 @@ pub(crate) fn check_length(
     }
 }
 
-/// `array[index]`, written at `span`: the element at the checked integer
-/// `index` of `array`, a checked array or slice in a place. A constant index
-/// must be inside an array; a slice's must be at least 0 and fit a `u64`,
-/// and is checked when the program runs.
-pub(crate) fn check_element(
+/// Check constant indexes against the known length. A slice's upper
+/// bound is checked at runtime, but a negative index is always invalid.
+pub(crate) fn valid_index(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    array: Id<thir::Expr>,
+    ty: semantic_types::TypeId,
     index: Id<thir::Expr>,
-) -> thir::Expr {
-    let ty = builder.body.exprs[array].ty;
-    let (element, length) = builder.checker.tables.types[ty]
-        .elements()
-        .expect("only an array or a slice is indexed");
-    let Some(integer) = builder.integer_index(index) else {
-        return thir::Expr::INVALID;
-    };
-    // A negative constant, or one past `u64`, is outside every slice.
-    if let thir::ExprKind::Constant(constant::Value::Integer(value)) =
-        &builder.body.exprs[index].kind
+    length: Option<u64>,
+) -> bool {
+    if let semantic_types::Type::Range { .. } =
+        builder.checker.tables.types[builder.body.exprs[index].ty]
     {
-        let position = bigint::to_u64(integer.bits, integer.signed, value);
-        if position.is_none_or(|at| length.is_some_and(|length| at >= length)) {
-            let index_span = builder.body.exprs.span(index);
-            let written = builder.checker.module().ast.file.slice(index_span);
-            let viewed = builder.checker.type_text(ty);
-            let message = match length {
-                Some(length) => {
-                    format!("index `{written}` is outside `{viewed}`, whose length is {length}")
-                }
-                None => format!("index `{written}` is outside every `{viewed}`"),
-            };
-            builder
-                .checker
-                .error(diagnostics::INVALID_OPERATION, message, index_span);
-            return thir::Expr::INVALID;
-        }
+        let span = builder.body.exprs.span(index);
+        builder
+            .checker
+            .not_supported(span, "range values as indexes");
+        return false;
     }
-    builder.make_place(array);
-    let kind = thir::ExprKind::Index { array, index };
-    thir::Expr { ty: element, kind }
+    let Some(integer) = builder.integer_index(index) else {
+        return false;
+    };
+    let thir::ExprKind::Constant(constant::Value::Integer(value)) = &builder.body.exprs[index].kind
+    else {
+        return true;
+    };
+    let position = bigint::to_u64(integer.bits, integer.signed, value);
+    if position.is_some_and(|at| length.is_none_or(|length| at < length)) {
+        return true;
+    }
+    let span = builder.body.exprs.span(index);
+    let written = builder.checker.module().ast.file.slice(span);
+    let viewed = builder.checker.type_text(ty);
+    let message = match length {
+        Some(length) => {
+            format!("index `{written}` is outside `{viewed}`, whose length is {length}")
+        }
+        None => format!("index `{written}` is outside every `{viewed}`"),
+    };
+    builder
+        .checker
+        .error(diagnostics::INVALID_OPERATION, message, span);
+    false
 }
 
 /// Every position in an array has the same element type, even before
