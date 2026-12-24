@@ -91,7 +91,7 @@ pub(crate) fn check_range(
     };
     let step = check_range_step(builder, step, step_type, span);
     if ty == semantic_types::TypeId::INVALID {
-        return thir::Expr::INVALID;
+        return builder.failed_expr(ty, &[start.into(), end.into(), step.into()]);
     }
 
     thir::Expr {

@@ -3,6 +3,7 @@
 
 use arena::Id;
 use model::layout;
+use model::semantic_types::TypeId;
 use model::thir;
 use source::Span;
 
@@ -28,7 +29,9 @@ impl Lowering<'_> {
         for statement in self.thir.children.lists.items(statements) {
             self.lower_statement(statement)?;
         }
-        if let Some(tail) = tail {
+        if let Some(tail) = tail
+            && !self.lower_incomplete(tail)?
+        {
             let temporaries = self.declared.len();
             match into {
                 Some(place) if !self.thir.never_arrives(tail) => {
@@ -66,7 +69,11 @@ impl Lowering<'_> {
 
     /// Computes `value`, whose value is not used, after the slots up to
     /// `temporaries` in `declared`.
-    fn lower_dropped(&mut self, value: Id<thir::Expr>, temporaries: usize) -> Option<()> {
+    pub(super) fn lower_dropped(
+        &mut self,
+        value: Id<thir::Expr>,
+        temporaries: usize,
+    ) -> Option<()> {
         let (place, moved) = match self.lower_branch(value)? {
             Some(Value::Memory(place)) => (place, None),
             Some(Value::Moving(place, read)) => (place.clone(), Some((place, read))),
@@ -132,8 +139,8 @@ impl Lowering<'_> {
         span: Span,
     ) -> Option<mir::Terminator> {
         let value = match value {
-            Some(value) => self.lower_result(value)?,
-            None => None,
+            Some(value) if !self.lower_incomplete(value)? => self.lower_result(value)?,
+            _ => None,
         };
         self.emit_scope_ends(0, span);
         Some(mir::Terminator::Return { value, span })
@@ -170,8 +177,24 @@ impl Lowering<'_> {
             // The temporaries the statement makes come after this in `declared`;
             // they end with it.
             let temporaries = self.declared.len();
+            if self.thir.has_errors {
+                let value = match self.thir.stmts[statement] {
+                    thir::Stmt::Let { value, .. } => value,
+                    thir::Stmt::Expression(value) | thir::Stmt::Move(value) => Some(value),
+                    thir::Stmt::Loop { condition, .. } => condition,
+                    thir::Stmt::ForRange { range, .. } => Some(range),
+                };
+                if let Some(value) = value
+                    && self.lower_incomplete(value)?
+                {
+                    return Some(());
+                }
+            }
             match self.thir.stmts[statement] {
                 thir::Stmt::Let { variable, value } => {
+                    if self.thir.has_errors && self.thir.variables[variable].ty == TypeId::INVALID {
+                        return Some(());
+                    }
                     let declared = self.slot_of(variable);
                     // In scope before its value, which a leave partway
                     // through ends it with; the value's temporaries end first.

@@ -189,6 +189,69 @@ fn a_bad_field_cannot_take_an_earlier_binding() {
     }
 }
 
+#[test]
+fn hover_waits_for_a_pending_module_constant() {
+    let text = include_str!("../../../../test_programs/loans/run_pending_module.peep");
+    let target = Machine::named("x86_64-linux").unwrap();
+    for source in [text, &text.replace("X != 7", "X == 7")] {
+        let program = load(source, &[]);
+        for (line, column) in [(4, 7), (14, 16), (26, 27)] {
+            let hover = super::hover(&[main_module(&program)], line, column, target).unwrap();
+            assert_eq!(hover.contains("i32 = 7"), source == text, "{hover}");
+        }
+    }
+}
+
+#[test]
+fn hover_for_a_pending_reader_distinguishes_skipped_and_executed_calls() {
+    let text = include_str!("../../../../test_programs/loans/negative_pending_reader.peep");
+    let skipped = text.replace("&b, true", "&b, false");
+    let target = Machine::named("x86_64-linux").unwrap();
+    for (source, known) in [(text, false), (&skipped, true)] {
+        let program = load(source, &[]);
+        let hover = super::hover(&[main_module(&program)], 1, 7, target).unwrap();
+        assert_eq!(hover.contains("i32 = 9"), known, "{hover}");
+    }
+}
+
+#[test]
+fn hover_drops_indirect_readers_of_a_rejected_constant() {
+    let text = include_str!("../../../../test_programs/loans/run_pending_module.peep");
+    let target = Machine::named("x86_64-linux").unwrap();
+    for (prefix, expected) in [
+        (
+            "fn D() { let unused = X; const Q = Y; }\nconst Y = X;",
+            "i32 = 7",
+        ),
+        (
+            "const Q = Gate();\nfn Gate() -> i32 where X: Accept { return 9; }
+             fn Accept(n: i32) -> bool { return n == 7; }",
+            "i32 = 9",
+        ),
+    ] {
+        let column = prefix.find("Q =").unwrap() + 1;
+        for source in [text, &text.replace("X != 7", "X == 7")] {
+            let program = load(&format!("{prefix}\n{source}"), &[]);
+            let hover = super::hover(&[main_module(&program)], 1, column, target).unwrap();
+            assert_eq!(hover.contains(expected), source == text, "{hover}");
+        }
+    }
+}
+
+#[test]
+fn hover_waits_for_a_pending_store() {
+    let text = include_str!("../../../../test_programs/loans/negative_pending_store.peep");
+    let target = Machine::named("x86_64-linux").unwrap();
+    let value = |source: &str| {
+        let program = load(source, &[]);
+        super::hover(&[main_module(&program)], 2, 11, target).unwrap()
+    };
+    let accepted = value(&text.replace("X == 0", "X != 0"));
+    assert!(accepted.contains("i32 = 0"), "{accepted}");
+    let rejected = value(text);
+    assert!(!rejected.contains("i32 = 0"), "{rejected}");
+}
+
 /// A local in a constant's block has a hover, where it is declared and
 /// where it is used, from the body the constant's value was checked in.
 #[test]

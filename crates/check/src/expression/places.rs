@@ -54,7 +54,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return Expr::UNDECIDED;
         }
         if viewed == TypeId::INVALID {
-            return Expr::INVALID;
+            return self.failed_expr(TypeId::INVALID, &[value.into()]);
         }
         // Through a raw pointer, what it reaches is checked first.
         let place = self.through_pointer(value, span);
@@ -102,7 +102,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.checker
                 .error(diagnostics::INVALID_OPERATION, message, span);
         }
-        Expr::INVALID
+        self.failed_expr(TypeId::INVALID, &[array.into(), index.into()])
     }
 
     /// The integer type of the checked index `index`; `None` after an error,

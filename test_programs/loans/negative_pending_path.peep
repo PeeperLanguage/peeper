@@ -1,0 +1,13 @@
+const X: i32 = {
+    let z = 7;
+    let mut y = 2;
+    let mut r = &z;
+    Put(&mut r, &y);
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    let a = r.*;
+    1 / (a - 3)
+};
+
+fn Put(r: &mut &i32, v: &i32) { r.* = v; }
+
+fn main() -> i32 { return X; }

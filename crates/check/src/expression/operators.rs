@@ -231,23 +231,24 @@ impl builder::ThirBuilder<'_, '_, '_> {
         self.in_constant = in_constant && !skips_right;
         let right = self.check_binary_right(op, left.ty, left_operand, right_operand, op_span);
         self.in_constant = in_constant;
-        let Some(right) = right else {
-            return Expr::INVALID;
-        };
-        let ty = if comparison {
-            TypeId::BOOL
-        } else if op.short_circuits() {
-            self.choice_type([left.ty, right.ty], Some(left.ty))
-        } else {
-            left.ty
+        // Even a failed operation can have operands with independent effects.
+        let (right, ty) = match right {
+            Err(right) => (right, TypeId::INVALID),
+            Ok(right) if comparison => (right, TypeId::BOOL),
+            Ok(right) if op.short_circuits() => {
+                let ty = self.choice_type([left.ty, right.ty], Some(left.ty));
+                (right, ty)
+            }
+            Ok(right) => (right, left.ty),
         };
         if skips_right && ty == left.ty {
             return left;
         }
         // An offset of `none` is an address. Comparisons through references
         // or by parts need the same element operations as at run time.
-        if let (ExprKind::Constant(left_value), ExprKind::Constant(right_value)) =
-            (&left.kind, &right.kind)
+        if ty != TypeId::INVALID
+            && let (ExprKind::Constant(left_value), ExprKind::Constant(right_value)) =
+                (&left.kind, &right.kind)
             && !matches!((op, left_value), (BinaryOp::Add, constant::Value::Null))
             && self.checker.tables.types[left.ty].compares_held()
         {
@@ -275,7 +276,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 
     /// Validates `op` and converts its right operand for a checked left type.
-    /// `None` means a diagnostic was reported. The caller owns the binary result.
+    /// On failure keep the checked operand for recovery, without applying `op`.
     pub(crate) fn check_binary_right(
         &mut self,
         op: BinaryOp,
@@ -283,7 +284,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         left_operand: Id<ast::Expr>,
         right_operand: Id<ast::Expr>,
         op_span: Span,
-    ) -> Option<Expr> {
+    ) -> Result<Expr, Expr> {
         let left_span = self.checker.module().ast.exprs.span(left_operand);
         let left_type = self.checker.tables.types[left].clone();
         let shift = matches!(op, BinaryOp::ShiftLeft | BinaryOp::ShiftRight);
@@ -349,7 +350,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
         };
         if left == TypeId::INVALID {
-            return None;
+            return Err(right);
         }
         // An error in the right operand does not make the left one fit.
         if !left_fits {
@@ -361,10 +362,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 diagnostic = self.explain_uncompared(diagnostic, left);
             }
             self.checker.report(diagnostic);
-            return None;
+            return Err(right);
         }
         if right.ty == TypeId::INVALID {
-            return None;
+            return Err(right);
         }
         let right_span = self.checker.module().ast.exprs.span(right_operand);
         let right_type = &self.checker.tables.types[right.ty];
@@ -381,7 +382,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 |ty| matches!(types[ty], Type::Integer(_)),
             );
             self.checker.report(diagnostic);
-            return None;
+            return Err(right);
         }
         if let ExprKind::Constant(value) = &right.kind
             && let Some(message) =
@@ -389,9 +390,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         {
             self.checker
                 .error(diagnostics::INVALID_OPERATION, message, right_span);
-            return None;
+            return Err(right);
         }
-        Some(right)
+        Ok(right)
     }
 
     /// The error for `op`, marked at `span`, applied to `operand` of the

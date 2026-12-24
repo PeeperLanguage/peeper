@@ -21,6 +21,7 @@ use rustc_hash::FxHashSet;
 use source::Span;
 use tree::ast;
 
+use super::uses::GenericUse;
 use crate::Checker;
 use crate::Checking;
 use crate::generics::FunctionUse;
@@ -50,6 +51,9 @@ pub(crate) struct Copied {
 #[derive(Default)]
 pub(crate) struct GenericExpansions {
     pending: Vec<DeclarationCopy>,
+    /// Pending bodies without callers and the copies that could revive them.
+    unused: FxHashSet<DeclarationCopy>,
+    recheck_callers: bool,
     /// New requests can come and go above these blocked bodies.
     blocked: Range<usize>,
     /// Maps each stopped expansion root to the start of the branch that
@@ -58,6 +62,15 @@ pub(crate) struct GenericExpansions {
     stopped_roots: FxHashMap<DeclarationCopy, DeclarationCopy>,
     /// A resumed copy can still carry errors from the interrupted check.
     resumed: FxHashSet<DeclarationCopy>,
+}
+
+impl GenericExpansions {
+    /// A new or restored use can reach a previously withdrawn request.
+    pub(crate) fn request(&mut self, used: &GenericUse) {
+        if self.unused.contains(&used.copy) {
+            self.recheck_callers = true;
+        }
+    }
 }
 
 /// A declaration that keeps making new copies of itself, even indirectly,
@@ -169,7 +182,7 @@ impl Checker<'_, '_> {
 
     /// Preparing a body reads its signature. The source use that requested
     /// a copy already checked its constraints and owns its call site.
-    pub fn body_signature(
+    pub(crate) fn body_signature(
         &mut self,
         copy: DeclarationCopy,
         used_at: Span,
@@ -178,10 +191,7 @@ impl Checker<'_, '_> {
         if copy.arguments == ConstArguments::NONE {
             return own;
         }
-        let signature = self
-            .tables
-            .checked_copy_type(copy)
-            .expect("a function copy has a signature before its body is requested");
+        let signature = self.copy_result(copy, used_at);
         self.read_copy_type(copy, signature);
         signature
     }
@@ -199,16 +209,7 @@ impl Checker<'_, '_> {
             return own;
         }
         if self.tables.copies.contains_key(&copy) {
-            // No type yet: asked for again inside its own check, as a
-            // `where` or a field can.
-            let Some(ty) = self.tables.checked_copy_type(copy) else {
-                self.tables.read_copy(copy);
-                let mut frames = self.tables.stack.iter();
-                let start = (frames.position(|frame| frame.source == copy))
-                    .expect("a copy without a type is being checked");
-                self.report_cycle(start, used_at);
-                return semantic_types::TypeId::INVALID;
-            };
+            let ty = self.copy_result(copy, used_at);
             if self.tables.blocked_by_limit(copy)
                 && let Some(by) = self.tables.building()
                 && !self.tables.blocked_by_limit(by.copy())
@@ -222,11 +223,6 @@ impl Checker<'_, '_> {
             model::program::entry(self.modules, copy.definition).kind,
             entries::EntryKind::Function(_)
         );
-        let check: fn(&mut Self, DefId) -> semantic_types::TypeId = if has_body {
-            |checker, definition| checker.check_function(definition).call_type()
-        } else {
-            Checker::check_type_declaration
-        };
         // A signature read belongs to the caller's expansion, even if
         // another call already made a copy of that signature.
         let (depth, parent, root) = self
@@ -263,6 +259,44 @@ impl Checker<'_, '_> {
                 false_constraints: Vec::new(),
             },
         );
+        let ty = self.check_copy(copy, used_at, kept_in);
+        self.use_copy(copy, ty, used_at, written);
+        if has_body && !self.tables.types.signature_failed(ty) {
+            self.tables.deferred_signatures.remove(&copy);
+            self.tables.expansions.pending.push(copy);
+        }
+        ty
+    }
+
+    /// A copy keeps its place in the expansion when a rejected constant
+    /// invalidates its constraints. Only the first reader rechecks it.
+    pub(crate) fn copy_result(
+        &mut self,
+        copy: DeclarationCopy,
+        used_at: Span,
+    ) -> semantic_types::TypeId {
+        if let Some(ty) = self.tables.checked_copy_type(copy) {
+            return ty;
+        }
+        if let Some(start) = self
+            .tables
+            .stack
+            .iter()
+            .position(|frame| frame.source == copy)
+        {
+            self.tables.read_result(Checking::Declaration(copy));
+            self.report_cycle(start, used_at);
+            return semantic_types::TypeId::INVALID;
+        }
+        self.check_copy(copy, used_at, self.tables.copies[&copy].kept_in)
+    }
+
+    fn check_copy(
+        &mut self,
+        copy: DeclarationCopy,
+        used_at: Span,
+        kept_in: ModuleId,
+    ) -> semantic_types::TypeId {
         // Its own check is a result of its own, which a later compile may
         // reuse whole (docs/reuse-per-declaration.md, 3.3).
         // What it is given is part of it: each argument's type, a value's
@@ -286,16 +320,16 @@ impl Checker<'_, '_> {
                 for ty in given {
                     checker.read_types(Some(ty));
                 }
-                check(checker, copy.definition)
+                match model::program::entry(checker.modules, copy.definition).kind {
+                    entries::EntryKind::Function(_) => {
+                        checker.check_function(copy.definition).call_type()
+                    }
+                    _ => checker.check_type_declaration(copy.definition),
+                }
             })
         });
         // Keep a failed copy too so its first live use can show the error.
         (self.tables.module_checks[kept_in.index()].copies).insert(copy, ty);
-        self.use_copy(copy, ty, used_at, written);
-        if has_body && !self.tables.types.signature_failed(ty) {
-            self.tables.deferred_signatures.remove(&copy);
-            self.tables.expansions.pending.push(copy);
-        }
         ty
     }
 
@@ -349,7 +383,7 @@ impl Checker<'_, '_> {
         }
         let parts = self.part_types_given(given, span);
         if parts.contains(&Some(semantic_types::TypeId::INVALID)) {
-            self.tables.read_copy(given);
+            self.tables.read_result(Checking::Declaration(given));
             return semantic_types::TypeId::INVALID;
         }
         named
@@ -595,6 +629,17 @@ impl crate::Tables {
         }
     }
 
+    pub(crate) fn withdraw_calls(&mut self, by: Checking) {
+        let module = self.result_module(by).index();
+        if self.module_checks[module]
+            .generic_uses
+            .remove(&by)
+            .is_some()
+        {
+            self.expansions.recheck_callers = !self.expansions.pending.is_empty();
+        }
+    }
+
     /// Failed copies keep their diagnostics for this compile only. A function
     /// can also keep its usable parameter and result types.
     pub(crate) fn copy_failed(&self, ty: semantic_types::TypeId) -> bool {
@@ -606,8 +651,25 @@ impl crate::Tables {
     /// Take the newest ready body. Leave blocked siblings in their original
     /// order and skip them on the next search.
     pub fn next_copy(&mut self) -> Option<DeclarationCopy> {
+        if self.expansions.recheck_callers {
+            let unused = &mut self.expansions.unused;
+            unused.clear();
+            unused.extend(&self.expansions.pending);
+            let nested = super::uses::visit_live(self.module_checks.iter(), |_, uses| {
+                for used in uses {
+                    unused.remove(&used.copy);
+                }
+            });
+            if !unused.is_empty() {
+                // A later caller can reach a pending body through a cached signature.
+                unused.extend(nested.into_keys().map(Checking::copy));
+            }
+            self.expansions.recheck_callers = false;
+            self.expansions.blocked = 0..0;
+        }
+        let ready = |&copy| !self.expansions.unused.contains(&copy) && !self.blocked_by_limit(copy);
         let pending = &self.expansions.pending;
-        if !self.blocked_by_limit(*pending.last()?) {
+        if ready(pending.last()?) {
             return self.expansions.pending.pop();
         }
         let blocked = &self.expansions.blocked;
@@ -616,9 +678,7 @@ impl crate::Tables {
         } else {
             pending.len() - 1
         };
-        let index = pending[..end]
-            .iter()
-            .rposition(|&copy| !self.blocked_by_limit(copy));
+        let index = pending[..end].iter().rposition(ready);
         let next = index.map(|i| self.expansions.pending.remove(i));
         self.expansions.blocked = index.unwrap_or(0)..self.expansions.pending.len();
         next
@@ -651,5 +711,54 @@ impl crate::Tables {
     /// to an interrupted expansion.
     pub(crate) fn affected_by_limit(&self, copy: DeclarationCopy) -> bool {
         self.blocked_by_limit(copy) || self.expansions.resumed.contains(&copy)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::with_functions;
+    use model::thir;
+
+    #[test]
+    fn a_later_use_of_a_checked_copy_revives_its_pending_calls() {
+        let ((), diagnostics) = with_functions(
+            "fn Leaf<T>(x: T) {}
+             fn Wrap<T>(x: T) { Leaf(x); }
+             fn First() { Wrap(1); }
+             fn Other() { Leaf(true); }
+             fn Last() { Wrap(1); }",
+            |checker, functions| {
+                let [leaf, wrap, first, other, last] = functions else {
+                    panic!("expected five functions");
+                };
+                let check = |checker: &mut Checker, copy, span| {
+                    checker
+                        .check_body(copy, span, &mut thir::Body::default())
+                        .unwrap();
+                };
+                let own = |definition| DeclarationCopy {
+                    definition,
+                    arguments: ConstArguments::NONE,
+                };
+                check(checker, own(first.0), first.1);
+                let parent = checker.tables.next_copy().unwrap();
+                assert_eq!(parent.definition, wrap.0);
+                check(checker, parent, wrap.1);
+                checker.tables.withdraw_calls(Checking::Body(own(first.0)));
+                assert_eq!(checker.tables.next_copy(), None);
+                check(checker, own(other.0), other.1);
+                assert!(!checker.tables.expansions.recheck_callers);
+                let unrelated = checker.tables.next_copy().unwrap();
+                assert_eq!(unrelated.definition, leaf.0);
+                assert_eq!(checker.tables.next_copy(), None);
+                check(checker, own(last.0), last.1);
+                let revived = checker.tables.next_copy().unwrap();
+                assert_eq!(revived.definition, leaf.0);
+                assert_ne!(revived, unrelated);
+                assert_eq!(checker.tables.next_copy(), None);
+            },
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
     }
 }

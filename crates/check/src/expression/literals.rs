@@ -160,7 +160,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
                 let found = self.body.exprs[value].ty;
                 let element = *element.get_or_insert(found);
-                if found != element {
+                if hint.is_some() && found != element {
                     let checked = self.body.exprs[value].clone();
                     let coerced = self
                         .coerce(checked, entry, element)

@@ -35,26 +35,36 @@ impl ModuleChecks {
 }
 
 impl Tables {
-    /// Attach later diagnostics to their body. An error rules out running its MIR.
-    pub fn record_body_diagnostics(
-        &mut self,
-        copy: DeclarationCopy,
-        diagnostics: Vec<Diagnostic>,
-    ) -> bool {
+    /// Attach later diagnostics to their body.
+    pub fn record_body_diagnostics(&mut self, copy: DeclarationCopy, diagnostics: Vec<Diagnostic>) {
         let body = Checking::Body(copy);
         let module = self.result_module(body).index();
-        let mut failed = false;
         for diagnostic in diagnostics {
-            failed |= diagnostic.is_error();
             self.module_checks[module]
                 .diagnostics
                 .push(body, diagnostic);
         }
-        failed
     }
 }
 
 impl Diagnostics {
+    /// Nested checks interleave their messages with the result being replaced.
+    pub(crate) fn discard(&mut self, by: Checking) {
+        let Some(removed) = self.by_check.remove(&by) else {
+            return;
+        };
+        for index in self.by_check.values_mut().flatten() {
+            *index -= removed.partition_point(|old| old < index);
+        }
+        let mut positions = removed.into_iter().peekable();
+        let mut index = 0;
+        self.emitted.retain(|_| {
+            let keep = positions.next_if_eq(&index).is_none();
+            index += 1;
+            keep
+        });
+    }
+
     pub(crate) fn push(&mut self, check: Checking, diagnostic: Diagnostic) {
         self.by_check
             .entry(check)

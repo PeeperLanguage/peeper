@@ -35,7 +35,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         let ty = self.body.exprs[target].ty;
         let value = if let Some(op) = op {
-            let right = self.check_binary_right(op, ty, written_target, value, op_span)?;
+            let right = self
+                .check_binary_right(op, ty, written_target, value, op_span)
+                .ok()?;
             self.body
                 .add(right, self.checker.module().ast.exprs.span(value))
         } else {
@@ -79,7 +81,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
         };
         // Its error was reported, or what it sets, each copy decides.
-        if let ExprKind::Invalid | ExprKind::Undecided = self.body.exprs[place].kind {
+        if let ExprKind::Invalid(_) | ExprKind::Undecided = self.body.exprs[place].kind {
             return None;
         }
         let (start, decider) = self.place_root(place);

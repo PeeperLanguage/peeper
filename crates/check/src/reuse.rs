@@ -206,7 +206,8 @@ impl Tables {
     pub(crate) fn begin_reads(&mut self, result: Checking) {
         if self.records_reads {
             let module = self.result_module(result).index();
-            self.work[module].reads.insert(result, FxHashSet::default());
+            // A retry must still depend on what invalidated the first result.
+            self.work[module].reads.entry(result).or_default();
         }
     }
 
@@ -235,28 +236,59 @@ impl Tables {
     /// Records that the result being built read `read`. Only a result
     /// reads: a check settling kept results is not kept itself.
     fn read(&mut self, read: Read) {
-        if !self.records_reads {
-            return;
-        }
-        let Some(by) = self.building() else {
-            return;
-        };
-        let module = self.result_module(by).index();
-        let work = &mut self.work[module];
-        if let Some(reads) = work.reads.get_mut(&by) {
+        if let Some(by) = self.building()
+            && let Some(reads) = self.reads_for(by)
+        {
             reads.insert(read);
         }
     }
 
-    /// Records that the result being built read the face of `copy`.
-    pub(crate) fn read_copy(&mut self, copy: DeclarationCopy) {
-        self.read(Read::Result(Checking::Declaration(copy)));
+    fn reads_for(&mut self, by: Checking) -> Option<&mut FxHashSet<Read>> {
+        if !self.records_reads {
+            return None;
+        }
+        let module = self.result_module(by).index();
+        self.work[module].reads.get_mut(&by)
+    }
+
+    /// Remember which unfinished results can change this decision. A
+    /// borrow check can consume a callee's effects even on a skipped call.
+    pub fn read_pending(&mut self, by: Checking, reads: impl Fn(Checking) -> bool) -> bool {
+        let mut pending = false;
+        for (&root, readers) in &mut self.pending_readers {
+            if by != root && (reads(root) || readers.iter().copied().any(&reads)) {
+                pending = true;
+                if !readers.contains(&by) {
+                    readers.push(by);
+                }
+            }
+        }
+        pending
+    }
+
+    pub fn read_result(&mut self, used: Checking) {
+        if !self.pending_readers.is_empty()
+            && let Some(by) = self.building()
+        {
+            self.read_pending(by, |input| input == used);
+        }
+        if self.records_reads && matches!(used, Checking::Declaration(_)) {
+            self.read(Read::Result(used));
+        }
     }
 
     /// A compile-time run depends on each concrete body it reached.
-    pub fn record_run_bodies(&mut self, functions: impl IntoIterator<Item = DeclarationCopy>) {
-        for copy in functions {
-            self.read(Read::Result(Checking::Body(copy)));
+    pub fn record_run_bodies(
+        &mut self,
+        by: Checking,
+        functions: impl IntoIterator<Item = DeclarationCopy>,
+    ) {
+        if let Some(reads) = self.reads_for(by) {
+            reads.extend(
+                functions
+                    .into_iter()
+                    .map(|copy| Read::Result(Checking::Body(copy))),
+            );
         }
     }
 }
@@ -265,7 +297,7 @@ impl<'p> Checker<'_, 'p> {
     /// A struct or enum already includes its parts and layout in its face.
     /// Signatures also depend on the layout of the types they name.
     pub(crate) fn read_copy_type(&mut self, copy: DeclarationCopy, ty: TypeId) {
-        self.tables.read_copy(copy);
+        self.tables.read_result(Checking::Declaration(copy));
         if !matches!(
             self.tables.types[ty],
             Type::Struct { .. } | Type::Enum { .. }
@@ -308,9 +340,9 @@ impl<'p> Checker<'_, 'p> {
                 arguments: ConstArguments::NONE,
                 ..copy
             };
-            self.tables.read_copy(own);
+            self.tables.read_result(Checking::Declaration(own));
         } else {
-            self.tables.read_copy(copy);
+            self.tables.read_result(Checking::Declaration(copy));
         }
     }
 
@@ -500,6 +532,7 @@ impl<'p> Checker<'_, 'p> {
         }
         if let Some(mut uses) = previous.generic_uses.get(&result).cloned() {
             for used in &mut uses {
+                self.tables.expansions.request(used);
                 move_span(used.owner, &mut used.span, &shifts);
             }
             checks.generic_uses.insert(result, uses);

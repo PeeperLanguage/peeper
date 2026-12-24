@@ -16,6 +16,7 @@ use super::module;
 use super::reported;
 use super::with_checker;
 use crate::Checker;
+use crate::Checking;
 
 /// The type of every function and type declaration of `text`, as type
 /// text, and the diagnostics.
@@ -46,6 +47,32 @@ fn declared_types(text: &str) -> (Vec<String>, Vec<Reported>) {
 }
 
 // Declarations.
+
+#[test]
+fn pending_constants_are_private_until_their_input_is_validated() {
+    let (_, _, errors) = with_checker("const X = 7; const Y = X;", |checker, module| {
+        let x = DefId { module, index: 0 };
+        let y = DefId { module, index: 1 };
+        let at = program::entry(checker.modules, x).name.span;
+        checker
+            .tables
+            .defer_result(Checking::Declaration(DeclarationCopy {
+                definition: x,
+                arguments: ConstArguments::NONE,
+            }));
+        checker.check_declaration(y);
+        for id in [x, y] {
+            assert!(checker.constant(id, at).is_none());
+        }
+        checker
+            .tables
+            .finish_results(&mut Vec::new(), |_| false, |_| unreachable!());
+        for id in [x, y] {
+            assert!(checker.constant(id, at).is_some());
+        }
+    });
+    assert!(errors.is_empty(), "{errors:?}");
+}
 
 #[test]
 fn errors_are_located() {
@@ -138,13 +165,11 @@ fn body_reports(text: &str) -> Vec<Reported> {
                 module: main,
                 index: index as u32,
             };
-            let signature = checker.declared_type(definition, function.name.span);
             checker.check_body(
                 DeclarationCopy {
                     definition,
                     arguments: ConstArguments::NONE,
                 },
-                signature,
                 function.name.span,
                 &mut thir::Body::default(),
             );
@@ -263,8 +288,9 @@ import \"app:utils\";";
     };
     let tree = &modules[1].ast;
     let name = tree.decls[tree.declarations().nth(2).unwrap()].name().span;
-    let signature = checker.declared_type(function.definition, name);
-    assert!(checker.check_body(function, signature, name, &mut thir::Body::default()));
+    checker
+        .check_body(function, name, &mut thir::Body::default())
+        .unwrap();
     let reported: Vec<&str> = (checker.tables.module_checks.iter())
         .flat_map(|module| module.emitted_diagnostics())
         .map(|diagnostic| diagnostic.message.as_str())

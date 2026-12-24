@@ -65,6 +65,7 @@ impl Checker<'_, '_> {
             },
         };
         let module = self.tables.result_module(frame.result).index();
+        self.tables.expansions.request(&usage);
         self.tables.module_checks[module]
             .generic_uses
             .entry(frame.result)
@@ -136,32 +137,14 @@ fn first_uses<'a>(
     types: &Types,
 ) -> FxHashMap<DeclarationCopy, &'a GenericUse> {
     let mut sites: Vec<&GenericUse> = Vec::new();
-    let mut nested = FxHashMap::default();
-    for (&by, uses) in checks.flat_map(|module| &module.generic_uses) {
-        if by.copy().arguments == ConstArguments::NONE {
-            sites.extend(uses);
-        } else {
-            nested.insert(by, uses.as_slice());
-        }
-    }
-
-    // Each live body and signature contributes its written sites once.
-    // Only open parts inherit the site that requested their parent.
     let mut parts = FxHashMap::default();
-    let mut pending: Vec<_> = sites.iter().map(|used| used.copy).collect();
-    while let Some(copy) = pending.pop() {
-        for result in [Checking::Declaration(copy), Checking::Body(copy)] {
-            let Some(uses) = nested.remove(&result) else {
-                continue;
-            };
-            pending.extend(uses.iter().map(|used| used.copy));
-            if types.arguments_open(copy.arguments) {
-                parts.insert(copy, uses);
-            } else {
-                sites.extend(uses);
-            }
+    visit_live(checks, |copy, uses| {
+        if types.arguments_open(copy.arguments) {
+            parts.insert(copy, uses);
+        } else {
+            sites.extend(uses);
         }
-    }
+    });
 
     // The module storing a reused copy need not contain its source text.
     let mut order = vec![0; program.modules.len()];
@@ -176,6 +159,7 @@ fn first_uses<'a>(
         )
     });
     let mut first = FxHashMap::default();
+    let mut pending = Vec::new();
     for site in sites {
         pending.push(site.copy);
         while let Some(copy) = pending.pop() {
@@ -186,6 +170,32 @@ fn first_uses<'a>(
         }
     }
     first
+}
+
+/// Visit each live signature and body once. Return the uses left unreachable.
+pub(super) fn visit_live<'a>(
+    checks: impl Iterator<Item = &'a ModuleChecks>,
+    mut visit: impl FnMut(DeclarationCopy, &'a [GenericUse]),
+) -> FxHashMap<Checking, &'a [GenericUse]> {
+    let mut pending = Vec::new();
+    let mut nested = FxHashMap::default();
+    for (&by, uses) in checks.flat_map(|module| &module.generic_uses) {
+        if by.copy().arguments == ConstArguments::NONE {
+            visit(by.copy(), uses);
+            pending.extend(uses.iter().map(|used| used.copy));
+        } else {
+            nested.insert(by, uses.as_slice());
+        }
+    }
+    while let Some(copy) = pending.pop() {
+        for result in [Checking::Declaration(copy), Checking::Body(copy)] {
+            if let Some(uses) = nested.remove(&result) {
+                visit(copy, uses);
+                pending.extend(uses.iter().map(|used| used.copy));
+            }
+        }
+    }
+    nested
 }
 
 impl GenericUse {

@@ -1,0 +1,22 @@
+fn Active(out: &mut &i32, other: &i32) -> i32 {
+    const X: i32 = {
+        let z = 0;
+        let mut y = 2;
+        let mut r = &z;
+        Put(&mut r, &y, false);
+        y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+        r.*
+    };
+    MaybeStore(X == 0, out, other);
+    return X;
+}
+
+fn Put(r: &mut &i32, v: &i32, again: bool) {
+    if again { let ignored = Active(r, v); }
+}
+
+fn MaybeStore(const write: bool, out: &mut &i32, other: &i32) {
+    if write { out.* = other; }
+}
+
+fn main() {}

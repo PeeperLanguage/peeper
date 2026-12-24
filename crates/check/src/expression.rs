@@ -43,6 +43,14 @@ pub(crate) fn constant_expr(constant: Option<CheckedConstant>) -> Expr {
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
+    /// Keep evaluated operands for loan checking, even if the operation failed.
+    pub(crate) fn failed_expr(&mut self, ty: TypeId, operands: &[std::num::NonZeroU32]) -> Expr {
+        Expr {
+            ty,
+            kind: ExprKind::Invalid(self.body.children.lists.add(operands)),
+        }
+    }
+
     /// `expression` (`check_expr`), added to the body.
     pub(crate) fn add_expr(
         &mut self,
@@ -116,11 +124,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
         span: Span,
         to: TypeId,
     ) -> Result<Expr, TypeId> {
-        if expr.ty == TypeId::INVALID || to == TypeId::INVALID {
-            return Ok(Expr::INVALID);
+        // A failed result can still contain a block with valid statements.
+        if expr.ty == to || expr.ty == TypeId::INVALID {
+            return Ok(expr);
         }
-        if expr.ty == to {
-            return Ok(expr); // most values already have the type: skip the lookup
+        if to == TypeId::INVALID {
+            return Ok(Expr::INVALID);
         }
         let found = expr.ty;
         let conversion = self.checker.tables.types.conversion(found, to);
@@ -314,7 +323,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return checked;
         }
         crate::concepts::leaving::report_never_value(self, &checked, expression);
-        Expr::INVALID
+        // The missing value is an error, but the exit still ends this path.
+        let exit = self
+            .body
+            .add(checked, self.checker.module().ast.exprs.span(expression));
+        self.failed_expr(TypeId::INVALID, &[exit.into()])
     }
 
     /// `expression`, which may leave and so give no value (`check_expr`

@@ -74,9 +74,6 @@ pub(crate) fn check_tuple_literal(
         values.push(field.into());
     }
     let ty = tuple_type(builder.checker, part_types.into(), span);
-    if ty == semantic_types::TypeId::INVALID {
-        return thir::Expr::INVALID;
-    }
     thir::Expr {
         ty,
         kind: thir::ExprKind::RecordLiteral(builder.body.children.lists.add(&values)),

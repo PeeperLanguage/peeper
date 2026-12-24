@@ -26,17 +26,15 @@ fn bodies(text: &str) -> (Vec<String>, Vec<Reported>) {
                 index: index as u32,
             };
             let mut body = Body::default();
-            let signature = checker.declared_type(definition, function.name.span);
             let checked = checker.check_body(
                 DeclarationCopy {
                     definition,
                     arguments: ConstArguments::NONE,
                 },
-                signature,
                 function.name.span,
                 &mut body,
             );
-            if checked && !body.has_errors {
+            if checked.is_some() && !body.has_errors {
                 bodies.push(body);
             }
         }
@@ -390,13 +388,11 @@ fn notes(text: &str) -> Vec<(String, Option<String>)> {
             module: main,
             index: 0,
         };
-        let signature = checker.declared_type(definition, function.name.span);
         checker.check_body(
             DeclarationCopy {
                 definition,
                 arguments: ConstArguments::NONE,
             },
-            signature,
             function.name.span,
             &mut Body::default(),
         );

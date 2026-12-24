@@ -40,7 +40,8 @@ impl Frame {
 }
 
 impl Tables {
-    pub(crate) fn building(&self) -> Option<Checking> {
+    /// The result that owns work requested by the current check.
+    pub fn building(&self) -> Option<Checking> {
         self.stack.last().map(|frame| frame.result)
     }
 

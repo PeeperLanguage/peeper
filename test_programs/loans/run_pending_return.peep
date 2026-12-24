@@ -1,0 +1,24 @@
+//@ run
+//@ exit-code: 7
+
+fn First(a: &i32, b: &i32) -> &i32 {
+    const X = {
+        let z = 7;
+        let mut y = 2;
+        let t = Pick(&z, &y, false);
+        y = 3;
+        t.*
+    };
+    return a;
+}
+
+fn Pick(a: &i32, b: &i32, again: bool) -> &i32 {
+    if again { return First(a, b); }
+    return a;
+}
+
+fn main() -> i32 {
+    let a = 7;
+    let b = 2;
+    return First(&a, &b).*;
+}

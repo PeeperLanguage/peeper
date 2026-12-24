@@ -616,10 +616,11 @@ impl<'p> Found<'p> {
                             definition,
                             arguments: ConstArguments::NONE,
                         };
-                        let signature = checker.declared_type(definition, name);
                         // Without a checked body, no local its names stand
                         // for is declared (`other_facts`).
-                        if checker.check_body(function, signature, name, &mut body) {
+                        let checked = session.check_tree(&mut tables, function, name, &mut body);
+                        let mut checker = Checker::new(modules, &mut tables, &mut session);
+                        if checked {
                             checker.declaration_facts(&mut body)
                         } else {
                             checker.other_facts(module)

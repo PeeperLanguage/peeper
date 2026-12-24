@@ -35,9 +35,8 @@
 //! What they do not do:
 //!
 //! - No type, name or operator rules, and no constant folding: the checker did
-//!   those while building THIR. A function whose checking reported an error
-//!   is not lowered at all (`lower::lower_function`), so these checks never
-//!   repeat or follow from an earlier error.
+//!   those while building THIR. When a constant still needs borrow effects
+//!   from a broken body, only the loan check sees its complete operations.
 //! - No changes to the MIR, and no fixes: they only report.
 //! - No branch evaluation. Functions keep both sides of every branch.
 //!   For a constant expression the interpreter supplies the executed path.
@@ -60,33 +59,54 @@ pub mod returned_addresses;
 pub mod unreachable;
 pub mod variable_state;
 
-/// Check the entry expression on the path taken by the interpreter.
-/// Callees already have their own checks over all paths. Keep only the
-/// instructions needed by the backward loan check, including repeats.
+/// A recursive callee needs the enclosing body before it can tell us
+/// which references it keeps. Save one visit per nonempty block until then.
+pub struct ConstantPath {
+    blocks: Vec<Id<mir::Block>>,
+    /// A callee can halt partway through the block without an entry exit.
+    last_block_len: usize,
+    exit: Option<mir::EntryExit>,
+    /// Stopping on an unset read does not rule out an earlier borrow conflict.
+    read_errors: Vec<Diagnostic>,
+}
+
+/// Check variables as the interpreter runs. With complete callee summaries,
+/// check loans immediately and keep only the instructions that matter.
+/// Otherwise the executed prefix needs checking even when the run failed.
 pub fn check_constant<T, E>(
     body: &mir::Body,
-    analysis: &loans::Analysis,
+    analysis: Option<&loans::Analysis>,
     pointer_bytes: u64,
     diagnostics: &mut Vec<Diagnostic>,
     run: impl FnOnce(Option<mir::EntryCheck<'_>>) -> Result<Option<T>, E>,
-) -> Result<Option<T>, E> {
+) -> (Result<Option<T>, E>, Option<ConstantPath>) {
     let first = diagnostics.len();
     let failed = |errors: &[Diagnostic]| errors[first..].iter().any(Diagnostic::is_error);
-    let mut watched = Vec::new();
+    let mut watched = if analysis.is_none() {
+        vec![true; body.instructions.len()]
+    } else {
+        Vec::new()
+    };
     let mut variables = variable_state::constant(body, diagnostics, &mut watched);
-    let summary = |callee| analysis.summary(callee);
-    let loans = loans::Loans::constant(body, pointer_bytes, &summary, diagnostics, &mut watched);
+    let summary = |callee| analysis.and_then(|ready| ready.summary(callee));
+    let loans = if analysis.is_some() {
+        loans::Loans::constant(body, pointer_bytes, &summary, diagnostics, &mut watched)
+    } else {
+        None
+    };
     if failed(diagnostics) {
-        return Ok(None);
+        return (Ok(None), None);
     }
-    if variables.is_none() && loans.is_none() {
-        return run(None);
+    if variables.is_none() && loans.is_none() && analysis.is_some() {
+        return (run(None), None);
     }
     let mut path = Vec::new();
+    let mut blocks = Vec::new();
+    let mut last_block_len = 0;
     let mut exit = None;
     let result = run(Some(mir::EntryCheck {
         watched: &watched,
-        visit: &mut |id| {
+        visit: &mut |block, position, id| {
             if let Some(check) = &mut variables
                 && !check(id, diagnostics)
             {
@@ -94,6 +114,11 @@ pub fn check_constant<T, E>(
             }
             if loans.is_some() {
                 path.push(id);
+            } else if analysis.is_none() {
+                if position == 0 {
+                    blocks.push(block);
+                }
+                last_block_len = position + 1;
             }
             true
         },
@@ -106,13 +131,20 @@ pub fn check_constant<T, E>(
         variable_state::check_other_reads(body, block, position, check, diagnostics);
     }
     if let Some(loans) = loans {
-        loans.report_run(path, exit, diagnostics);
+        loans.report_run(path, exit.take(), diagnostics);
     }
-    if failed(diagnostics) {
+    let result = if failed(diagnostics) {
         Ok(None)
     } else {
         result
-    }
+    };
+    let pending = analysis.is_none().then(|| ConstantPath {
+        blocks,
+        last_block_len,
+        exit,
+        read_errors: diagnostics.split_off(first),
+    });
+    (result, pending)
 }
 
 /// A successful graph check covers all iterations without keeping history.

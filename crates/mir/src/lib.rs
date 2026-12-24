@@ -433,7 +433,7 @@ pub struct Instruction {
 /// Only the entry frame reports its exit, even if a callee also fails.
 pub struct EntryCheck<'a> {
     pub watched: &'a [bool],
-    pub visit: &'a mut dyn FnMut(Id<Instruction>) -> bool,
+    pub visit: &'a mut dyn FnMut(Id<Block>, usize, Id<Instruction>) -> bool,
     pub exit: &'a mut Option<EntryExit>,
 }
 

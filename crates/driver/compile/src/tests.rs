@@ -3225,6 +3225,323 @@ fn a_generic_body_edit_reaches_constants_before_they_run() {
     assert_eq!(found[2..], found[..2]);
 }
 
+#[test]
+fn pending_store_follows_the_selected_copy_across_edits() {
+    let text = include_str!("../../../../test_programs/loans/negative_pending_store.peep");
+    let safe = text.replace("X == 0", "X != 0");
+    let empty = text.replace("out.* = other;", "");
+    let rejected = [("app:main", text)];
+    let accepted = [("app:main", safe.as_str())];
+    let edited = [("app:main", empty.as_str())];
+    let found = messages_kept_as_fresh(&[&accepted, &rejected, &edited, &rejected, &accepted]);
+    assert_eq!(found[1], [STORE_CHANGED]);
+    assert_eq!(found[3], found[1]);
+    for index in [0, 2, 4] {
+        assert!(found[index].is_empty(), "{found:?}");
+    }
+}
+
+#[test]
+fn a_pending_constant_never_publishes_a_rejected_value() {
+    let text = include_str!("../../../../test_programs/loans/negative_pending_store.peep");
+    let broken = include_str!("../../../../test_programs/loans/negative_pending_calculation.peep");
+    let module = include_str!("../../../../test_programs/loans/run_pending_module.peep")
+        .replace("X != 7", "X == 7");
+    let shared =
+        format!("{text}fn Other(out: &mut &i32, v: &i32) {{ MaybeStore(true, out, v); }}\n");
+    for source in [text, &shared, broken, &module] {
+        let program = load(&[("app:main", source)]);
+        let mut bodies = Vec::new();
+        let results = run(
+            &program,
+            x86_64(),
+            Results::reusable(),
+            false,
+            Some(Output::WithThir(&mut |checked| {
+                let (name, file) =
+                    model::program::declared_name(&program.modules, checked.function.definition);
+                let name = name.text(file);
+                if name == "Active" && source != module {
+                    let constants = &checked.thir.unwrap().constants;
+                    assert!(constants[constants.ids().next().unwrap()].value.is_none());
+                }
+                bodies.push((name, checked.mir.is_some()));
+            })),
+        );
+        assert_eq!(messages(&program, &results), [STORE_CHANGED]);
+        let mut expected = vec![("Active", false), ("Put", true), ("main", source != module)];
+        if source == shared {
+            expected.extend([("Other", true), ("MaybeStore", true)]);
+        }
+        assert_eq!(bodies, expected);
+    }
+}
+
+#[test]
+fn pending_store_preserves_other_flow_errors() {
+    let text = include_str!("../../../../test_programs/loans/negative_pending_store.peep");
+    let unset = text.replace("return X;", "let k: i32; return k + X;");
+    let safe = unset.replace("X == 0", "X != 0");
+    let found = messages_kept_as_fresh(&[&[("app:main", &safe)], &[("app:main", &unset)]]);
+    let missing = "`k` is used before it is set";
+    assert_eq!(found[0], [missing]);
+    assert_eq!(found[1], [STORE_CHANGED, missing]);
+    let module = include_str!("../../../../test_programs/loans/run_pending_module.peep")
+        .replace("X != 7", "X == 7")
+        .replacen("return X;", "let k: i32; return k + X;", 1);
+    assert_eq!(messages_of(&module), [STORE_CHANGED, missing]);
+}
+
+#[test]
+fn pending_store_survives_a_failed_calculation_in_either_order() {
+    let text = include_str!("../../../../test_programs/loans/negative_pending_calculation.peep");
+    let other = text
+        .replace("    const D = 1 / X;\n", "")
+        .replace("return D;", "const D = 1 / X; return D;");
+    let division = "division by zero";
+    for source in [text, &other] {
+        let safe = source.replace("X == 0", "X != 0");
+        let unknown = source.replace("X == 0", "D == 0");
+        let independent = source.replace("1 / X", "1 / 0");
+        let bad = [("app:main", source)];
+        let found = messages_kept_as_fresh(&[
+            &bad,
+            &[("app:main", &safe)],
+            &[("app:main", &independent)],
+            &bad,
+        ]);
+        assert_eq!(found[0], [STORE_CHANGED]);
+        assert_eq!(found[1], [division]);
+        assert_eq!(found[2], [STORE_CHANGED, division]);
+        assert_eq!(found[3], found[0]);
+        if source == text {
+            assert_eq!(messages_of(&unknown), [division]);
+        }
+    }
+    let nested = text
+        .replace("const D", "if X == 0 { const D")
+        .replace("return D;", "return D; } return X;");
+    assert_eq!(messages_of(&nested), [STORE_CHANGED]);
+    let initializer = text
+        .replace("const D", "let a = { const D")
+        .replace("return D;", "D }; return X;");
+    assert_eq!(messages_of(&initializer), [STORE_CHANGED]);
+    assert_eq!(
+        messages_of(&initializer.replace("let a =", "return")),
+        [STORE_CHANGED]
+    );
+    let pick = include_str!("../../../../test_programs/loans/run_pending_return.peep");
+    let broken = pick.replacen("return a;", "const D = 1 / (X - 7); return a;", 1);
+    assert_eq!(messages_of(&broken), [division]);
+}
+
+#[test]
+fn pending_module_constant_follows_the_chosen_call_in_either_order() {
+    let text = include_str!("../../../../test_programs/loans/run_pending_module.peep");
+    let (constant, rest) = text[text.find("const X").unwrap()..]
+        .split_once("fn Active")
+        .unwrap();
+    let last = format!("fn Active{rest}\n{constant}");
+    for source in [text, &last] {
+        let bad = source.replace("X != 7", "X == 7");
+        let cycle = source.replace("&y, false", "&y, true");
+        let changed = bad.replace("out.* = other;", "");
+        let accepted = [("app:main", source)];
+        let rejected = [("app:main", bad.as_str())];
+        let found = messages_kept_as_fresh(&[
+            &accepted,
+            &rejected,
+            &[("app:main", &changed)],
+            &rejected,
+            &[("app:main", &cycle)],
+            &accepted,
+        ]);
+        assert!(found[0].is_empty(), "{found:?}");
+        assert_eq!(found[1], [STORE_CHANGED]);
+        assert!(found[2].is_empty(), "{found:?}");
+        assert_eq!(found[3], found[1]);
+        assert_eq!(found[4].len(), 1);
+        assert!(found[4][0].ends_with("depends on itself"), "{found:?}");
+        assert_eq!(found[5], found[0]);
+    }
+}
+
+#[test]
+fn pending_module_constant_waits_for_its_readers() {
+    let text = include_str!("../../../../test_programs/loans/run_pending_module.peep");
+    for (reader, value) in [
+        ("const W = V; const V = X;", "W"),
+        ("fn Read() -> i32 { return X; }", "Read()"),
+    ] {
+        let safe = format!("{reader}\n{text}").replace("X != 7", &format!("{value} != 7"));
+        let bad = safe.replace("!= 7", "== 7");
+        let before = [("app:main", safe.as_str())];
+        let found = messages_kept_as_fresh(&[&before, &[("app:main", &bad)], &before]);
+        assert!(found[0].is_empty(), "{found:?}");
+        assert_eq!(found[1], [STORE_CHANGED]);
+        assert_eq!(found[2], found[0]);
+    }
+    let failed = format!("const D = 1 / (X - 7);\n{text}").replacen("return X;", "return D;", 1);
+    assert_eq!(messages_of(&failed), ["division by zero"]);
+    assert_eq!(
+        messages_of(&failed.replace("!= 7", "== 7")),
+        [STORE_CHANGED]
+    );
+    let bad = text.replace("!= 7", "== 7");
+    let broken = format!("const Y = {{ let q: bool = 1; X }};\n{bad}");
+    assert_eq!(
+        messages_of(&broken),
+        [
+            "mismatched types: expected `bool`, found `i32`",
+            STORE_CHANGED
+        ]
+    );
+    let open = format!("fn Unused<T>(x: T) -> i32 {{ return X; }}\n{bad}");
+    assert_eq!(messages_of(&open), [STORE_CHANGED]);
+}
+
+#[test]
+fn pending_reads_reach_constraints_and_failed_calls() {
+    let text = include_str!("../../../../test_programs/loans/run_pending_module.peep");
+    for (reader, error) in [
+        (
+            "fn Gate() where X: Reject {}\nfn Reject(n: i32) -> bool { return n != 7; }",
+            "`X: Reject` is false",
+        ),
+        (
+            "const D = 1 / (Read() - 7);\nfn Read() -> i32 { return X; }",
+            "this expression cannot be evaluated at compile time",
+        ),
+        (
+            "fn Call() { Gate(3); }
+             fn Gate(const n: i32) where n: Above(X) {}
+             fn Above(const n: i32, const limit: i32) -> bool { return n > limit; }",
+            "`n: Above(X)` is false for `Gate<3>`",
+        ),
+        (
+            "fn D() { let unused = X; const Q = 1 / (Y - 7); }\nconst Y = X;",
+            "division by zero",
+        ),
+    ] {
+        let safe = format!("{reader}\n{text}");
+        let bad = text.replace("X != 7", "X == 7");
+        let first = format!("{reader}\n{bad}");
+        let last = format!("{bad}\n{reader}");
+        let accepted = [("app:main", safe.as_str())];
+        let found = messages_kept_as_fresh(&[
+            &accepted,
+            &[("app:main", &first)],
+            &[("app:main", &last)],
+            &accepted,
+        ]);
+        assert_eq!(found[0], [error]);
+        assert_eq!(found[1], [STORE_CHANGED]);
+        assert_eq!(found[2], found[1]);
+        assert_eq!(found[3], found[0]);
+    }
+}
+
+#[test]
+fn pending_reader_loses_only_errors_from_the_rejected_value() {
+    let text = include_str!("../../../../test_programs/loans/negative_pending_reader.peep");
+    let (reader, rest) = text.split_once("const X").unwrap();
+    let last = format!("const X{rest}\n{reader}");
+    let other = text.replace("y = 7;", "y = 8;");
+    let found = messages_kept_as_fresh(&[
+        &[("app:main", text)],
+        &[("app:main", &other)],
+        &[("app:main", text)],
+        &[("app:main", &last)],
+    ]);
+    for errors in found {
+        assert_eq!(errors, [STORE_CHANGED]);
+    }
+    let independent = text.replace("X == 7", "true");
+    assert_eq!(
+        messages_of(&independent),
+        [
+            "`b` is changed while a reference to it is still in use",
+            STORE_CHANGED
+        ]
+    );
+}
+
+#[test]
+fn pending_reader_checks_the_surviving_path_after_a_skipped_call() {
+    let text = include_str!("../../../../test_programs/loans/negative_pending_reader.peep");
+    let skipped = text.replace("&b, true", "&b, false");
+    let recursive = skipped
+        .replace("let z = 5;", "let z = 7;")
+        .replace("Set(&mut r, &y);", "Pass(&mut r, &y, false);");
+    for source in [skipped, recursive] {
+        let source = format!("{source}\nconst Q = 1 / (Y - 9);");
+        assert_eq!(messages_of(&source), [STORE_CHANGED, "division by zero"]);
+    }
+}
+
+#[test]
+fn pending_path_keeps_earlier_conflicts_when_execution_stops() {
+    let text = include_str!("../../../../test_programs/loans/negative_pending_path.peep");
+    let (constant, rest) = text.split_once("fn Put").unwrap();
+    for source in [text, &format!("fn Put{rest}\n{constant}")] {
+        assert_eq!(messages_of(source), [STORE_CHANGED]);
+        let unset = source.replace("1 / (a - 3)", "let q: i32; a + q");
+        assert_eq!(
+            messages_of(&unset),
+            [STORE_CHANGED, "`q` is used before it is set"]
+        );
+        let halted = format!("{source}\nfn Fail(n: i32) -> i32 {{ return 1 / n; }}");
+        assert_eq!(
+            messages_of(&halted.replace("1 / (a - 3)", "Fail(a - 3)")),
+            [STORE_CHANGED]
+        );
+        let before_read =
+            halted.replace("let a = r.*;\n    1 / (a - 3)", "let unused = Fail(0); r.*");
+        assert_eq!(
+            messages_of(&before_read),
+            ["this expression cannot be evaluated at compile time"]
+        );
+    }
+}
+
+#[test]
+fn pending_store_discards_only_the_dependent_conflict() {
+    let text = include_str!("../../../../test_programs/loans/negative_pending_store.peep");
+    let used = text.replace(
+        "MaybeStore(X == 0, out, other);",
+        "out.* = other;
+         let l = 1; let mut s = &l; let mut k = 2;
+         MaybeStore(X == 0, &mut s, &k); k = 4; let value = s.*;",
+    );
+    assert_eq!(messages_of(&used), [STORE_CHANGED]);
+    let independent = used.replace("X == 0", "true");
+    assert_eq!(
+        messages_of(&independent),
+        [
+            STORE_CHANGED,
+            "`k` is changed while a reference to it is still in use"
+        ]
+    );
+}
+
+#[test]
+fn pending_return_uses_only_the_parameters_that_can_reach_it() {
+    let text = include_str!("../../../../test_programs/loans/run_pending_return.peep");
+    let second = text.replacen("return a;", "return b;", 1);
+    let cycle = text.replace("&y, false", "&y, true");
+    let first = [("app:main", text)];
+    let found = messages_kept_as_fresh(&[
+        &first,
+        &[("app:main", &second)],
+        &[("app:main", &cycle)],
+        &first,
+    ]);
+    assert!(found[0].is_empty(), "{found:?}");
+    assert_eq!(found[1], [STORE_CHANGED]);
+    assert_eq!(found[2], ["`First` depends on itself"]);
+    assert_eq!(found[3], found[0]);
+}
+
 /// Store is still used by Live. Only calling Wrap again should expose its error.
 #[test]
 fn a_generic_body_edit_does_not_rebuild_an_unused_caller() {
@@ -5601,4 +5918,93 @@ fn call_origins_count_only_runtime_parameters() {
     };
     assert_eq!(call.parameters.len(), 3);
     assert_eq!(call.origins.as_ref(), [0, 2]);
+}
+
+#[test]
+fn a_failed_operand_keeps_independent_stores() {
+    let text = include_str!("../../../../test_programs/loans/negative_pending_operand.peep");
+    let store = "{ MaybeStore(X == 0, out, other); 1 }";
+    let original = format!("Sum({store}, 1 / X)");
+    assert!(text.contains(&original));
+    for expression in [
+        original.clone(),
+        format!("Sum(1 / X, {store})"),
+        format!("[{store}, 1 / X][0]"),
+        format!("[1 / X, {store}][1]"),
+        format!("({store}, 1 / X).0"),
+        format!("Pair::{{ a = {store}, b = 1 / X }}.a"),
+        format!("[{store}, 4][(1i32 / X) as usize]"),
+        format!("{{ let unused = {store}..(1 / X); 1 }}"),
+        format!("{{ let a: ?i32 = {store}; a }} orelse (1 / X)"),
+    ] {
+        let source = text.replace(&original, &expression) + "\nstruct Pair { a: i32, b: i32 }";
+        let safe = source.replace("X == 0", "X != 0");
+        let errors = messages_kept_as_fresh(&[
+            &[("app:main", &safe)],
+            &[("app:main", &source)],
+            &[("app:main", &safe)],
+        ]);
+        assert_eq!(errors[0], ["division by zero"], "{expression}");
+        assert_eq!(errors[1], [STORE_CHANGED], "{expression}");
+        assert_eq!(errors[2], errors[0], "{expression}");
+    }
+    // An invalid condition cannot select the store.
+    let conditional = text.replace(&original, &format!("if 1 / X == 0 {store} else {{ 2 }}"));
+    let early = text.replace(&original, &format!("Sum({{ return 1; }}, {store})"));
+    let late = text.replace(&original, &format!("Sum({store}, {{ return 1; }})"));
+    let range = text.replace(&original, &format!("{{ let k = 0..1; [{store}, 2][k] }}"));
+    let errors = messages_kept_as_fresh(&[
+        &[("app:main", &conditional)],
+        &[("app:main", &early)],
+        &[("app:main", &late)],
+        &[("app:main", &range)],
+    ]);
+    let never = "the `never` type does not produce a value";
+    assert_eq!(errors[0], ["division by zero"]);
+    assert_eq!(errors[1], [never]);
+    assert_eq!(errors[2], [STORE_CHANGED, never]);
+    assert_eq!(
+        errors[3],
+        [STORE_CHANGED, "range values as indexes are not supported"]
+    );
+}
+
+#[test]
+fn failed_return_values_keep_nested_stores_and_end_the_path() {
+    let text = include_str!("../../../../test_programs/loans/negative_pending_calculation.peep");
+    let around_store = |before: &str, after: &str| {
+        text.replace("return D;", after)
+            .replace("const D = 1 / X;", before)
+    };
+    let nested = around_store("return { { const D = 1 / X;", "D } };");
+    let unreachable = around_store("return 1 / X;", "");
+    let then = around_store("return if other.* == 0 {", "X } else { 1 / X };");
+    let otherwise = around_store("let a = if other.* == 0 { 1 / X } else {", "X }; return X;");
+    let left = around_store("return {", "1 } / X;");
+    let right = around_store("return (1 / X) + {", "1 };");
+    let condition = around_store(
+        "return if other.* == 0 && {",
+        "1 / X == 7 } { 1 } else { 2 };",
+    );
+    let found = messages_kept_as_fresh(&[
+        &[("app:main", &nested)],
+        &[("app:main", &unreachable)],
+        &[("app:main", &then)],
+        &[("app:main", &otherwise)],
+        &[("app:main", &left)],
+        &[("app:main", &right)],
+        &[("app:main", &condition)],
+    ]);
+    assert_eq!(
+        found,
+        [
+            [STORE_CHANGED],
+            ["division by zero"],
+            [STORE_CHANGED],
+            [STORE_CHANGED],
+            [STORE_CHANGED],
+            [STORE_CHANGED],
+            [STORE_CHANGED]
+        ]
+    );
 }

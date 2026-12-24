@@ -1,8 +1,8 @@
 //! The session of one compile: it holds what the phases after checking make
 //! of the compile's bodies, and decides when they make it. A checker asks it
 //! for a value at compile time (`check::ConstEvaluator`); the compile asks it for
-//! each function in order (`hand_on`). Each body is checked, lowered and
-//! path-checked once, by whichever comes first.
+//! each function in order (`hand_on`). The first request builds the body.
+//! A late constant failure can invalidate the remainder of its checked tree.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -11,6 +11,7 @@ use arena::Id;
 use check::Checker;
 use check::Checking;
 use check::Tables;
+use diagnostics::Diagnostic;
 use eval::interpreter;
 use flow::loans;
 use ids::ConstArguments;
@@ -38,6 +39,12 @@ pub struct Session<'p> {
     /// By the module whose compile builds them (`builder`).
     pub(super) bodies: Vec<FxHashMap<DeclarationCopy, Built>>,
     pub(super) loans: loans::Analysis,
+    /// Only calls back into an unfinished body can delay a constant.
+    waiting_constants: Vec<WaitingConstant>,
+    /// A retry replaces checker messages. Attach independent flow errors afterwards.
+    pending_flow: Vec<(DeclarationCopy, Vec<Diagnostic>)>,
+    /// Replay a rejected demand at its original site without executing it again.
+    rejected: FxHashMap<(Checking, Span), Vec<Diagnostic>>,
     /// The compile's debug types, in a debug build alone.
     debug_types: Option<TableDebugTypes>,
     output: Option<Output<'p>>,
@@ -47,6 +54,23 @@ pub struct Session<'p> {
     handed: FxHashSet<(ModuleId, DeclarationCopy)>,
     /// Waiting callers and subsequent output, in source order.
     pub(super) deferred: Vec<DeclarationCopy>,
+}
+
+struct WaitingConstant {
+    owner: Checking,
+    span: Span,
+    entry: Option<(Arc<mir::Body>, flow::ConstantPath)>,
+    /// Executed callees whose bodies can still fail their own checks.
+    calls: Vec<DeclarationCopy>,
+}
+
+impl WaitingConstant {
+    fn dependencies(&self) -> impl Iterator<Item = DeclarationCopy> {
+        self.entry
+            .iter()
+            .flat_map(|(body, ..)| loans::dependencies(body))
+            .chain(self.calls.iter().copied())
+    }
 }
 
 /// One concrete function. Its calls survive even when an error rules
@@ -77,6 +101,9 @@ impl<'p> Session<'p> {
             output,
             bodies: (0..modules.len()).map(|_| FxHashMap::default()).collect(),
             loans: loans::Analysis::default(),
+            waiting_constants: Vec::new(),
+            pending_flow: Vec::new(),
+            rejected: FxHashMap::default(),
             debug_types: debug_info.then(TableDebugTypes::default),
             handed: FxHashSet::default(),
             deferred: Vec::new(),
@@ -145,6 +172,9 @@ impl<'p> Session<'p> {
                 .span;
             if !self.build(tables, function, used_at, thir) {
                 return;
+            }
+            if !self.waiting_constants.is_empty() {
+                self.validate_constants(tables, Some((function, thir)));
             }
         }
         if self.output.is_none() {
@@ -220,6 +250,31 @@ impl<'p> Session<'p> {
         }
     }
 
+    /// Editor requests and generic declarations need only the checked tree.
+    /// A concrete body can still supply effects for a waiting constant.
+    pub fn check_tree(
+        &mut self,
+        tables: &mut Tables,
+        function: DeclarationCopy,
+        used_at: Span,
+        thir: &mut thir::Body,
+    ) -> bool {
+        let mut checker = Checker::new(self.modules, tables, self);
+        let Some(signature) = checker.check_body(function, used_at, thir) else {
+            return false;
+        };
+        if !self.waiting_constants.is_empty() {
+            if program::entry(self.modules, function.definition)
+                .copy_parameters
+                .is_empty()
+            {
+                self.finish_body(tables, function, signature, used_at, thir);
+            }
+            self.validate_constants(tables, Some((function, thir)));
+        }
+        true
+    }
+
     /// Checks the body of the function `function`, asked for at `used_at`,
     /// into `thir`, lowers it, runs the path checks and its loan check, and
     /// records the result. A checked body with errors still has THIR.
@@ -231,43 +286,86 @@ impl<'p> Session<'p> {
         used_at: Span,
         thir: &mut thir::Body,
     ) -> bool {
-        let modules = self.modules;
         let module = builder(tables, function).index();
         // Checking a reused body again would duplicate its diagnostics.
         assert!(
             !tables.is_settled(Checking::Body(function)),
             "a body is built once a compile"
         );
-        let mut checker = Checker::new(modules, tables, self);
-        let signature = checker.body_signature(function, used_at);
-        if !checker.check_body(function, signature, used_at, thir) {
+        let mut checker = Checker::new(self.modules, tables, self);
+        let Some(signature) = checker.check_body(function, used_at, thir) else {
             self.loans.unavailable(function);
             self.bodies[module].insert(function, Built::default());
             return false;
+        };
+        self.finish_body(tables, function, signature, used_at, thir);
+        true
+    }
+
+    fn finish_body(
+        &mut self,
+        tables: &mut Tables,
+        function: DeclarationCopy,
+        signature: semantic_types::TypeId,
+        used_at: Span,
+        thir: &mut thir::Body,
+    ) {
+        let modules = self.modules;
+        let module = builder(tables, function).index();
+        let waiting = tables.is_provisional(Checking::Body(function));
+        let incomplete = thir.has_errors;
+        let mir = if incomplete && !waiting {
+            None
+        } else {
+            lower::lower_function(
+                thir,
+                function.definition,
+                signature,
+                &tables.types,
+                modules,
+                self.debug_types.as_mut().filter(|_| !incomplete),
+            )
+            .map(Arc::new)
+        };
+        if waiting && let Some(body) = &mir {
+            // Use the selected calls even if flow later rules out execution.
+            // The body itself cannot run during this preparation.
+            self.bodies[module].entry(function).or_default();
+            let mut reached = FxHashSet::from_iter([function]);
+            let mut skipped = Vec::new();
+            for callee in loans::dependencies(body) {
+                if !self.prepare(tables, used_at, callee, &mut reached, &mut skipped) {
+                    self.loans.unavailable(function);
+                    return;
+                }
+            }
         }
         let types = &tables.types;
-        let mir = lower::lower_function(
-            thir,
-            function.definition,
-            signature,
-            types,
-            modules,
-            self.debug_types.as_mut(),
-        )
-        .map(Arc::new);
         let mut found = Vec::new();
+        let mut failed = incomplete;
         match &mir {
             Some(mir) => {
-                let semantic_types::Type::Function { result, .. } = &types[signature] else {
-                    unreachable!("a checked body has a function type")
-                };
-                flow::variable_state::report_variable_state_errors(mir, &mut found);
-                flow::unreachable::warn_unreachable_code(mir, &mut found);
                 let pointer_bytes = types.target.pointer_bytes();
-                flow::returned_addresses::report_returned_addresses(mir, pointer_bytes, &mut found);
-                // The missing-return label points at the closing brace.
-                let result_text = || program::type_text(modules, types, *result);
-                flow::missing_return::report_missing_return(mir, result_text, &mut found);
+                if !incomplete {
+                    let semantic_types::Type::Function { result, .. } = &types[signature] else {
+                        unreachable!("a checked body has a function type")
+                    };
+                    flow::variable_state::report_variable_state_errors(mir, &mut found);
+                    flow::unreachable::warn_unreachable_code(mir, &mut found);
+                    flow::returned_addresses::report_returned_addresses(
+                        mir,
+                        pointer_bytes,
+                        &mut found,
+                    );
+                    // The missing-return label points at the closing brace.
+                    let result_text = || program::type_text(modules, types, *result);
+                    flow::missing_return::report_missing_return(mir, result_text, &mut found);
+                    if waiting && !found.is_empty() {
+                        failed = found.iter().any(Diagnostic::is_error);
+                        self.pending_flow
+                            .push((function, std::mem::take(&mut found)));
+                    }
+                }
                 self.loans.check_function(
                     function,
                     mir,
@@ -278,7 +376,6 @@ impl<'p> Session<'p> {
             }
             None => self.loans.unavailable(function),
         }
-        let failed = tables.record_body_diagnostics(function, found);
         let built = self.bodies[module].entry(function).or_default();
         if tables.records_reads()
             && let Some(mir) = &mir
@@ -287,7 +384,191 @@ impl<'p> Session<'p> {
             built.calls = calls.into_iter().collect();
         }
         built.mir = mir.filter(|_| !failed);
-        true
+        self.record_flow(tables, function, found);
+        if waiting {
+            self.settle_loans(tables, loans::Scope::Ready);
+            if incomplete {
+                self.loans.unavailable(function);
+            }
+        }
+    }
+
+    /// A skipped callee can depend on the outermost reader of a module
+    /// constant. Finish the reader before asking for those callees.
+    fn prepare_module_constants(&mut self, tables: &mut Tables) -> FxHashSet<DeclarationCopy> {
+        let mut affected = FxHashSet::default();
+        let mut next = 0;
+        while let Some(check) = self.waiting_constants.get(next) {
+            next += 1;
+            let owner @ Checking::Declaration(_) = check.owner else {
+                continue;
+            };
+            let span = check.span;
+            let needed: Vec<_> = check.dependencies().collect();
+            let mut reached = FxHashSet::default();
+            let mut skipped = Vec::new();
+            for function in needed {
+                if !self.prepare(tables, span, function, &mut reached, &mut skipped) {
+                    self.rejected.insert((owner, span), Vec::new());
+                    break;
+                }
+            }
+            tables.record_run_bodies(owner, reached.iter().copied());
+            if tables.read_pending(
+                owner,
+                |input| matches!(input, Checking::Body(copy) if reached.contains(&copy)),
+            ) {
+                affected.extend(reached);
+            }
+        }
+        affected
+    }
+
+    /// Execution itself can finish the last callee. Only an unfinished
+    /// borrow check needs to keep the path and its result private.
+    fn check_or_defer(
+        &mut self,
+        tables: &mut Tables,
+        check: WaitingConstant,
+        errors: &mut Vec<Diagnostic>,
+    ) -> bool {
+        if check.dependencies().any(|callee| {
+            self.loans
+                .pending(callee, |f| has_body(self.modules, tables, f))
+        }) {
+            tables.defer_result(check.owner);
+            self.waiting_constants.push(check);
+            return true;
+        }
+        if let Some((body, path)) = check.entry {
+            self.loans
+                .check_path(&body, path, tables.types.target.pointer_bytes(), errors);
+        }
+        !errors.iter().any(Diagnostic::is_error)
+            && check.calls.iter().all(|&callee| {
+                self.bodies[builder(tables, callee).index()][&callee]
+                    .mir
+                    .is_some()
+            })
+    }
+
+    fn validate_constants(
+        &mut self,
+        tables: &mut Tables,
+        mut current: Option<(DeclarationCopy, &mut thir::Body)>,
+    ) {
+        let modules = self.modules;
+        let affected = self.prepare_module_constants(tables);
+        self.settle_loans(tables, loans::Scope::Ready);
+        let mut retry = Vec::new();
+        for check in std::mem::take(&mut self.waiting_constants) {
+            let owner = check.owner;
+            let key = (owner, check.span);
+            if !self.rejected.contains_key(&key) {
+                let mut errors = Vec::new();
+                if self.check_or_defer(tables, check, &mut errors) {
+                    continue;
+                }
+                self.rejected.insert(key, errors);
+            }
+            if !retry.contains(&owner) {
+                retry.push(owner);
+            }
+        }
+        tables.finish_results(
+            &mut retry,
+            |owner| {
+                self.waiting_constants
+                    .iter()
+                    .any(|check| check.owner == owner)
+            },
+            |reader| self.rejected.retain(|(owner, _), _| *owner != reader),
+        );
+        for &reader in &retry {
+            if let Checking::Body(owner) = reader
+                && let Some(built) = self.bodies[builder(tables, owner).index()].get_mut(&owner)
+            {
+                built.mir = None;
+                self.loans.unavailable(owner);
+            }
+        }
+        if !retry.is_empty() && !affected.is_empty() {
+            for function in affected {
+                if let Some(mir) = self.bodies[builder(tables, function).index()]
+                    .get(&function)
+                    .and_then(|built| built.mir.as_ref())
+                {
+                    self.loans.reconsider(function, mir);
+                }
+            }
+            self.settle_loans(tables, loans::Scope::Ready);
+        }
+        for reader in retry {
+            let Checking::Body(owner) = reader else {
+                Checker::new(modules, tables, self).retry_declaration(reader.copy());
+                continue;
+            };
+            if let Some((function, thir)) = &mut current
+                && owner == *function
+            {
+                self.retry_body(tables, owner, thir);
+            } else {
+                let mut nested = thir::Body::default();
+                self.retry_body(tables, owner, &mut nested);
+                self.keep_for_output(builder(tables, owner), owner, &mut nested);
+            }
+        }
+        for (function, diagnostics) in std::mem::take(&mut self.pending_flow) {
+            tables.record_body_diagnostics(function, diagnostics);
+        }
+    }
+
+    /// Only surviving calls can still cause a borrow error. This recovery
+    /// body supplies neither executable MIR nor a summary.
+    fn retry_body(&mut self, tables: &mut Tables, owner: DeclarationCopy, thir: &mut thir::Body) {
+        let modules = self.modules;
+        let name = program::declared_name(modules, owner.definition).0.span;
+        let mut checker = Checker::new(modules, tables, self);
+        let Some(signature) = checker.check_body(owner, name, thir) else {
+            thir.clear();
+            return;
+        };
+        if self.bodies[builder(tables, owner).index()].contains_key(&owner)
+            && let Some(mir) = lower::lower_function(
+                thir,
+                owner.definition,
+                signature,
+                &tables.types,
+                modules,
+                None,
+            )
+        {
+            let mut found = Vec::new();
+            self.loans
+                .check_now(&mir, tables.types.target.pointer_bytes(), &mut found);
+            tables.record_body_diagnostics(owner, found);
+        }
+    }
+
+    /// Execution can need this body before its uncalled dependencies.
+    fn load_body(
+        &mut self,
+        tables: &mut Tables,
+        span: Span,
+        function: DeclarationCopy,
+    ) -> Option<&Built> {
+        let module = builder(tables, function);
+        if self.bodies[module.index()].contains_key(&function) {
+            return self.bodies[module.index()].get(&function);
+        }
+        if tables.is_checking(function) {
+            return None;
+        }
+        let mut thir = thir::Body::default();
+        if !self.build(tables, function, span, &mut thir) {
+            return None;
+        }
+        Some(self.keep_for_output(module, function, &mut thir))
     }
 
     /// Prepare a body for execution. Calls behind branches can wait until
@@ -311,18 +592,8 @@ impl<'p> Session<'p> {
             if !reached.insert(next) {
                 continue;
             }
-            let module = builder(tables, next);
-            let built = if let Some(built) = self.bodies[module.index()].get(&next) {
-                built
-            } else {
-                if tables.is_checking(next) {
-                    continue;
-                }
-                let mut thir = thir::Body::default();
-                if !self.build(tables, next, span, &mut thir) {
-                    continue;
-                }
-                self.keep_for_output(module, next, &mut thir)
+            let Some(built) = self.load_body(tables, span, next) else {
+                continue;
             };
             let Some(callee) = &built.mir else {
                 skipped_calls.extend_from_slice(&built.calls);
@@ -342,14 +613,26 @@ impl<'p> Session<'p> {
             has_body(modules, tables, callee)
         });
         for (function, diagnostics) in found {
-            if tables.record_body_diagnostics(function, diagnostics) {
-                let module = builder(tables, function).index();
-                let built = self.bodies[module]
-                    .get_mut(&function)
-                    .expect("a waiting body was built");
-                built.mir = None;
-            }
+            self.record_flow(tables, function, diagnostics);
         }
+    }
+
+    fn record_flow(
+        &mut self,
+        tables: &mut Tables,
+        function: DeclarationCopy,
+        diagnostics: Vec<Diagnostic>,
+    ) {
+        if diagnostics.is_empty() {
+            return;
+        }
+        if diagnostics.iter().any(Diagnostic::is_error) {
+            self.bodies[builder(tables, function).index()]
+                .get_mut(&function)
+                .expect("a checked body was built")
+                .mir = None;
+        }
+        tables.record_body_diagnostics(function, diagnostics);
     }
 }
 
@@ -371,6 +654,12 @@ pub(super) fn has_body(
 }
 
 impl check::ConstEvaluator for Session<'_> {
+    fn finish_constants(&mut self, tables: &mut Tables) {
+        if !self.waiting_constants.is_empty() {
+            self.validate_constants(tables, None);
+        }
+    }
+
     /// Check the entry expression along the path taken by the interpreter.
     fn evaluate(
         &mut self,
@@ -383,6 +672,17 @@ impl check::ConstEvaluator for Session<'_> {
     ) -> Result<Option<interpreter::Evaluation>, interpreter::Failure> {
         let modules = self.modules;
         let span = body.exprs.span(expression);
+        let owner = tables.building();
+        let module_value = matches!(owner, Some(Checking::Declaration(copy)) if
+            matches!(program::entry(modules, copy.definition).kind, EntryKind::Constant));
+        if !self.rejected.is_empty()
+            && let Some(owner) = owner
+            && let Some(errors) = self.rejected.remove(&(owner, span))
+        {
+            let mut checker = Checker::new(modules, tables, self);
+            errors.into_iter().for_each(|error| checker.report(error));
+            return Ok(None);
+        }
         let ty = body.exprs[expression].ty;
         let mut remaining = constant::AGGREGATE_BUDGET + constant::AGGREGATE_VALUE_COST;
         let depth = constant::MAX_AGGREGATE_DEPTH;
@@ -411,24 +711,53 @@ impl check::ConstEvaluator for Session<'_> {
         let mut skipped_calls = Vec::new();
         // The entry check keeps its summaries while the interpreter can
         // ask the session to prepare more bodies.
-        let mut entry_loans = loans::Analysis::default();
+        let mut entry_loans = Some(loans::Analysis::default());
         for function in loans::dependencies(&mir) {
-            if !self.prepare(tables, span, function, &mut reached, &mut skipped_calls) {
+            if !module_value
+                && !self.prepare(tables, span, function, &mut reached, &mut skipped_calls)
+            {
                 return Ok(None);
             }
-            entry_loans.restore(function, &self.loans);
+            if (module_value || matches!(owner, Some(Checking::Body(_))))
+                && self
+                    .loans
+                    .pending(function, |f| has_body(modules, tables, f))
+            {
+                entry_loans = None;
+            } else if let Some(ready) = &mut entry_loans {
+                ready.restore(function, &self.loans);
+            }
         }
         let target = tables.types.target;
         // Looking up a callee and copying a captured argument are separate
         // interpreter operations. Only the first can start another check.
         let shared = RefCell::new(&mut *tables);
+        let mut calls = Vec::new();
         let mut mir_of = |copy| {
             let mut current = shared.borrow_mut();
-            if !self.prepare(&mut current, span, copy, &mut reached, &mut skipped_calls) {
+            if module_value {
+                if current.blocked_by_limit(copy) {
+                    return None;
+                }
+                reached.insert(copy);
+                let built = self.load_body(&mut current, span, copy)?;
+                if built.mir.is_none() {
+                    skipped_calls.extend_from_slice(&built.calls);
+                }
+            } else if !self.prepare(&mut current, span, copy, &mut reached, &mut skipped_calls) {
                 return None;
             }
             let module = builder(&current, copy).index();
-            self.bodies[module].get(&copy)?.mir.clone()
+            current.read_result(Checking::Body(copy));
+            // An active function has no MIR. The checker already reports
+            // that cycle, and no result from the function needs validation.
+            let mir = self.bodies[module].get(&copy)?.mir.clone()?;
+            if !self.loans.is_settled()
+                && self.loans.pending(copy, |f| has_body(modules, &current, f))
+            {
+                calls.push(copy);
+            }
+            Some(mir)
         };
         let mark_bytes = |index: usize, bytes: &mut [bool]| {
             let ty = body.variables[captures[index]].ty;
@@ -436,9 +765,9 @@ impl check::ConstEvaluator for Session<'_> {
         };
         let runtime_variables = interpreter::Captures::new(captures.len(), &mark_bytes);
         let mut found = Vec::new();
-        let evaluated = flow::check_constant(
+        let (mut evaluated, path) = flow::check_constant(
             &mir,
-            &entry_loans,
+            entry_loans.as_ref(),
             target.pointer_bytes(),
             &mut found,
             |check| {
@@ -461,7 +790,23 @@ impl check::ConstEvaluator for Session<'_> {
                 skipped_calls.extend_from_slice(&built.calls);
             }
         }
-        tables.record_run_bodies(reached);
+        if let Some(owner) = owner {
+            tables.record_run_bodies(owner, reached);
+        }
+        if (path.is_some() || !calls.is_empty())
+            && let Some(owner) = owner
+            && (module_value || matches!(owner, Checking::Body(_)))
+        {
+            let check = WaitingConstant {
+                owner,
+                span,
+                entry: path.map(|path| (mir, path)),
+                calls,
+            };
+            if !self.check_or_defer(tables, check, &mut found) {
+                evaluated = Ok(None);
+            }
+        }
         let mut checker = Checker::new(modules, tables, self);
         found.into_iter().for_each(|found| checker.report(found));
         evaluated

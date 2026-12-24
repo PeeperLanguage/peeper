@@ -1,0 +1,12 @@
+[T0037]: `y` is changed while a reference to it is still in use
+   --> src/main.peep:15:5
+   |
+13 |     let mut r = &z;
+14 |     Set(&mut r, &y);
+   |                 -- reference made here
+15 |     y = 7; //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |     ^^^^^ changed here
+16 |     r.*
+   |     --- reference used later here
+
+Compilation failed with 1 error(s)

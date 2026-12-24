@@ -1,0 +1,31 @@
+const Y = {
+    let z = 9;
+    let mut b = 2;
+    let mut r = &z;
+    Pass(&mut r, &b, true);
+    b = 3;
+    r.*
+};
+
+const X = {
+    let z = 5;
+    let mut y = 2;
+    let mut r = &z;
+    Set(&mut r, &y);
+    y = 7; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    r.*
+};
+
+fn Set(r: &mut &i32, v: &i32) { r.* = v; }
+
+fn Pass(r: &mut &i32, v: &i32, run: bool) {
+    if run { Relay(r, v); }
+}
+
+fn Relay(r: &mut &i32, v: &i32) { Maybe(X == 7, r, v); }
+
+fn Maybe(const write: bool, r: &mut &i32, v: &i32) {
+    if write { r.* = v; }
+}
+
+fn main() {}

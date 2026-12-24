@@ -1,8 +1,9 @@
 //! What the check of each of a module's declarations found, by its slot,
-//! and asking for it: each module-scope declaration is checked once, the
-//! first time anything asks, as its own module's work. Its results are in
+//! and asking for it. A declaration is checked on first use in its own
+//! module. A rejected constant can invalidate its readers. Results are in
 //! the compile's one type table, so any module reads them as they are.
 
+use arena::graphs;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
@@ -58,6 +59,18 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// Rebuild a withdrawn declaration, unless another reader already asked for it.
+    pub fn retry_declaration(&mut self, copy: DeclarationCopy) {
+        if copy.arguments == ConstArguments::NONE {
+            self.check_declaration(copy.definition);
+        } else if self.tables.copies.contains_key(&copy) {
+            let name = model::program::entry(self.modules, copy.definition)
+                .name
+                .span;
+            self.copy_result(copy, name);
+        }
+    }
+
     /// The type declared by a type, alias, function or method.
     pub fn declared_type(&mut self, definition: DefId, used_at: Span) -> TypeId {
         self.check_once(definition, used_at)
@@ -65,7 +78,7 @@ impl Checker<'_, '_> {
             .unwrap_or(TypeId::INVALID)
     }
 
-    /// The value of a module constant, absent after a reported error.
+    /// Top-level requests, including hover, see only validated constants.
     pub fn constant(&mut self, definition: DefId, used_at: Span) -> Option<Constant> {
         let Declaration::Constant(value) = self.check_once(definition, used_at)? else {
             unreachable!("a constant name resolves to a constant declaration")
@@ -80,7 +93,6 @@ impl Checker<'_, '_> {
             definition,
             arguments: ConstArguments::NONE,
         };
-        self.tables.read_copy(own);
         let (module, index) = (definition.module.index(), definition.index as usize);
         if self.tables.module_checks[module].declarations[index].is_none() {
             if let Some(start) = self
@@ -89,6 +101,7 @@ impl Checker<'_, '_> {
                 .iter()
                 .position(|frame| frame.source.definition == definition)
             {
+                self.tables.read_result(Checking::Declaration(own));
                 self.report_cycle(start, used_at);
                 return None;
             }
@@ -97,10 +110,21 @@ impl Checker<'_, '_> {
                 self.in_result(Checking::Declaration(own), used_at, Self::check_slot)
             });
             self.tables.module_checks[module].declarations[index] = Some(checked);
+            if !self.tables.pending_readers.is_empty() && self.tables.building().is_none() {
+                self.evaluator.finish_constants(self.tables);
+            }
         }
+        // Its first check may itself have discovered an unfinished value.
+        let declaration = Checking::Declaration(own);
+        self.tables.read_result(declaration);
         let result = self.tables.module_checks[module].declarations[index].as_ref();
         let ty = match result? {
-            Declaration::Constant(value) => value.as_ref().map(|constant| constant.ty),
+            Declaration::Constant(value) => {
+                if self.tables.building().is_none() && self.tables.is_provisional(declaration) {
+                    return None;
+                }
+                value.as_ref().map(|constant| constant.ty)
+            }
             other => other.declared_type(),
         };
         self.read_types(ty);
@@ -164,10 +188,88 @@ impl Checker<'_, '_> {
 }
 
 impl crate::Tables {
+    /// Multiple expressions in one result can need the same final decision.
+    pub fn defer_result(&mut self, by: Checking) {
+        self.pending_readers.entry(by).or_default();
+    }
+
+    pub fn is_provisional(&self, by: Checking) -> bool {
+        self.pending_readers.contains_key(&by)
+            || self
+                .pending_readers
+                .values()
+                .any(|readers| readers.contains(&by))
+    }
+
+    /// Clear the whole affected set before rechecking even the first reader.
+    /// Otherwise a reader can still see an invalid value through another reader.
+    pub fn finish_results(
+        &mut self,
+        retry: &mut Vec<Checking>,
+        waiting: impl Fn(Checking) -> bool,
+        mut withdraw: impl FnMut(Checking),
+    ) {
+        // Only the initial entries have failures the session could replay.
+        let failed = retry.len();
+        let mut inputs = Vec::new();
+        let mut i = 0;
+        while i < retry.len() {
+            if let Some(readers) = self.pending_readers.remove(&retry[i]) {
+                for reader in readers {
+                    match retry.iter().position(|&by| by == reader) {
+                        None => retry.push(reader),
+                        Some(j) if i < failed && j < failed => {
+                            inputs.resize_with(failed, Vec::new);
+                            inputs[j].push(i);
+                        }
+                        Some(_) => {}
+                    }
+                }
+            }
+            i += 1;
+        }
+        // A failure that relied on another rejected group needs a fresh
+        // decision. Keep failures inside a cycle so the retry can finish.
+        for group in graphs::groups(&inputs) {
+            if group
+                .iter()
+                .any(|&i| inputs[i].iter().any(|j| !group.contains(j)))
+            {
+                for i in group {
+                    withdraw(retry[i]);
+                }
+            }
+        }
+        for &by in retry.iter() {
+            self.discard_result(by);
+        }
+        self.pending_readers.retain(|by, _| waiting(*by));
+    }
+
+    /// Replace observations of a result whose input failed late. Keep the
+    /// original reads so that an edit to that input can fix the failure.
+    fn discard_result(&mut self, by: Checking) {
+        if let Some(facts) = &mut self.facts {
+            facts.remove(&by);
+        }
+        self.withdraw_calls(by);
+        let module = self.result_module(by).index();
+        let checks = &mut self.module_checks[module];
+        if let Checking::Declaration(copy) = by {
+            if copy.arguments == ConstArguments::NONE {
+                checks.declarations[copy.definition.index as usize] = None;
+            } else {
+                checks.copies.remove(&copy);
+            }
+        }
+        checks.diagnostics.discard(by);
+    }
+
     /// What checking each module found, by module id, and the compile's
     /// type table their results are in, which a compile that reuses them
     /// starts from (`Checker::group_holds`).
     pub fn into_checks_and_types(self) -> (Vec<crate::ModuleChecks>, semantic_types::Types) {
+        debug_assert!(self.pending_readers.is_empty());
         (self.module_checks, self.types)
     }
 }

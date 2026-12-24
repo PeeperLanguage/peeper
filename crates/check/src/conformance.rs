@@ -241,8 +241,7 @@ mod tests {
                         arguments: ConstArguments::NONE,
                     };
                     let mut body = Body::default();
-                    let signature = checker.declared_type(definition, span);
-                    assert!(checker.check_body(copy, signature, span, &mut body));
+                    checker.check_body(copy, span, &mut body).unwrap();
                     assert!(!body.has_errors);
                     let tables: Vec<_> = body
                         .exprs

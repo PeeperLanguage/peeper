@@ -72,11 +72,11 @@ pub(crate) fn check_array_literal(
             .error(diagnostics::MISSING_TYPE, message, span);
         return thir::Expr::INVALID;
     };
-    let Some(count) = count.filter(|_| element != semantic_types::TypeId::INVALID) else {
-        return thir::Expr::INVALID;
-    };
-    let Some(ty) = builder.array_literal_type(element, length, count, span) else {
-        return thir::Expr::INVALID;
+    let Some(ty) = count
+        .filter(|_| element != semantic_types::TypeId::INVALID)
+        .and_then(|count| builder.array_literal_type(element, length, count, span))
+    else {
+        return builder.failed_expr(semantic_types::TypeId::INVALID, &parts);
     };
     thir::Expr {
         ty,

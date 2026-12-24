@@ -39,45 +39,39 @@ use crate::functions::Signature;
 use crate::results::Declaration;
 
 impl Checker<'_, '_> {
-    /// Puts in `body` the THIR of the function `copy`, given its checked
-    /// `signature` and use at `used_at`. Records its facts, as the body's
-    /// one check, when the compile keeps them (`Checker::record`), and sets
-    /// `has_errors` when the body has an error (`Body`);
-    /// what `body` held is dropped, its memory kept. False, with `body`
-    /// untouched, for a function without a body or usable signature.
-    /// A failed constraint leaves the parameter and result types known,
-    /// but prevents lowering. A generic given nothing is checked
-    /// as its signature is, each type parameter standing for itself and no
-    /// value for a `const` one (`own_arguments`): what its body names is
-    /// found, and it reports what is wrong whatever those are.
+    /// Check `copy` with its current signature and return that signature
+    /// for lowering. Without a body or usable parameter types, leave
+    /// `body` untouched and return `None`. A failed constraint still lets
+    /// us check the body, but the call signature stays invalid.
+    /// A generic declaration is checked with its own parameters, so
+    /// errors common to every copy are found even without a caller.
     pub fn check_body(
         &mut self,
         copy: DeclarationCopy,
-        signature: TypeId,
         used_at: Span,
         body: &mut Body,
-    ) -> bool {
+    ) -> Option<TypeId> {
+        let call_type = self.body_signature(copy, used_at);
         let DeclarationCopy {
             definition,
             arguments,
         } = copy;
-        let invalid_signature = self.tables.types.signature_failed(signature);
-        let signature = if signature == TypeId::INVALID && arguments == ConstArguments::NONE {
+        let signature = if call_type == TypeId::INVALID && arguments == ConstArguments::NONE {
             let checks = &self.tables.module_checks[definition.module.index()];
             let Some(Declaration::Function(Signature::FailedConstraint(ty))) =
                 checks.declarations[definition.index as usize]
             else {
-                return false;
+                return None;
             };
             ty
         } else {
-            signature
+            call_type
         };
         let Type::Function {
             parameters, result, ..
         } = &self.tables.types[signature]
         else {
-            return false; // the signature's error was reported
+            return None; // the signature's error was reported
         };
         let (parameters, result) = (parameters.clone(), *result);
         let by = Checking::Body(copy);
@@ -128,17 +122,17 @@ impl Checker<'_, '_> {
             true
         });
         if !has_body {
-            return false;
+            return None;
         }
         // A part of the signature that failed was reported with the signature,
         // and so was what a call of another function with such a signature
         // leaves here: an invalid expression, with nothing reported again.
-        body.has_errors |= invalid_signature
+        body.has_errors |= self.tables.types.signature_failed(call_type)
             || self.tables.module_checks[module]
                 .diagnostics
                 .has_error_since(by, before)
             || body.exprs.ids().any(|id| body.exprs[id].is_invalid());
-        true
+        Some(call_type)
     }
 }
 

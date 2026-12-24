@@ -52,7 +52,8 @@ enum Numbering<'a> {
 }
 
 /// Lowers the body of the function of the type `function`, written in
-/// `declaration`, for the target of `types`; `None` for a body with errors.
+/// `declaration`, for the target of `types`. A body with errors supplies
+/// only the borrow effects of complete statements and must never run.
 /// Its variables and result get debug types only given `debug_types`, the
 /// compile's, which a debug build alone makes. `modules` names types and C
 /// functions.
@@ -64,7 +65,7 @@ pub fn lower_function(
     modules: &[program::Module],
     debug_types: Option<&mut TableDebugTypes>,
 ) -> Option<mir::Body> {
-    if body.has_errors {
+    if types.signature_failed(function) {
         return None;
     }
     let semantic_types::Type::Function { result, .. } = types[function] else {
@@ -321,17 +322,23 @@ impl<'t> Lowering<'t> {
     }
 
     /// The slot of `variable`, in the first debug scope and without a debug
-    /// type, which a function's slots then get; `None` for a variable whose
-    /// type is invalid.
+    /// type, which a function's slots then get.
     fn variable_slot(&mut self, variable: &thir::Variable) -> Option<mir::Slot> {
-        if variable.ty == semantic_types::TypeId::INVALID {
-            return None;
-        }
-        let (size, align) = layout::layout(self.types, variable.ty);
+        let (size, align, holders) = if variable.ty == semantic_types::TypeId::INVALID {
+            // Preserve slot numbers in a partial function. No complete
+            // operation can refer to a variable without a type.
+            if !matches!(self.numbering, Numbering::Function) {
+                return None;
+            }
+            (0, 1, Box::default())
+        } else {
+            let (size, align) = layout::layout(self.types, variable.ty);
+            (size, align, self.holders(variable.ty).into())
+        };
         Some(mir::Slot {
             size,
             align,
-            holders: self.holders(variable.ty).into(),
+            holders,
             debug_type: None,
             debug_scope: self.debug_scope,
             mutable: variable.mutable,

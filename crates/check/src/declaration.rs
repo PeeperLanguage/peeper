@@ -26,6 +26,7 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
+use crate::Checking;
 use crate::builder;
 use crate::scope;
 
@@ -457,10 +458,11 @@ impl Checker<'_, '_> {
         };
         // Only the declaration can introduce an owned interface. Any
         // substituted type was itself checked as an argument.
-        self.tables.read_copy(DeclarationCopy {
-            definition,
-            arguments: ConstArguments::NONE,
-        });
+        self.tables
+            .read_result(Checking::Declaration(DeclarationCopy {
+                definition,
+                arguments: ConstArguments::NONE,
+            }));
         let module = definition.module.index();
         if self.tables.module_checks[module]
             .declaration_type(definition.index)

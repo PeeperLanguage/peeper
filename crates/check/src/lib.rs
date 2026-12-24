@@ -60,6 +60,8 @@ pub struct Tables {
     compiling: ModuleId,
     /// Whether each result records its reads for a later compile.
     records_reads: bool,
+    /// Readers of unfinished values in this compile, even without incremental reuse.
+    pending_readers: FxHashMap<Checking, Vec<Checking>>,
     /// Each copy of a declaration with type or `const` parameters that
     /// this compile made or reused: one for the program, made by the first
     /// module that uses it (docs/reuse-per-declaration.md, 3.3).
@@ -106,6 +108,9 @@ pub trait ConstEvaluator {
         captures: &[Id<thir::Variable>],
         temporaries: &[Id<thir::Variable>],
     ) -> Result<Option<interpreter::Evaluation>, interpreter::Failure>;
+
+    /// The outermost declaration can now supply values to waiting checks.
+    fn finish_constants(&mut self, _: &mut Tables) {}
 }
 
 /// Work collected while checking one module.
@@ -198,6 +203,7 @@ impl Tables {
             work: (0..modules.len()).map(|_| TableWork::default()).collect(),
             compiling: ModuleId::from_index(0),
             records_reads: reusable,
+            pending_readers: FxHashMap::default(),
             copies: FxHashMap::default(),
             expansions: generics::copies::GenericExpansions::default(),
             deferred_signatures: FxHashMap::default(),

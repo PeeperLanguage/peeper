@@ -54,8 +54,8 @@ impl<'t> Lowering<'t> {
             let ty = expr.ty;
             Some(match &expr.kind {
                 _ if ty == semantic_types::TypeId::INVALID => return None,
-                thir::ExprKind::Invalid => {
-                    unreachable!("a body with an invalid value has errors and is not lowered")
+                thir::ExprKind::Invalid(_) => {
+                    unreachable!("lowering skips operations with invalid operands")
                 }
                 thir::ExprKind::Undecided => {
                     unreachable!("only a generic declaration's own check, never lowered, has it")
@@ -1403,7 +1403,8 @@ impl<'t> Lowering<'t> {
         self.block = fallback_block;
         // The fallback's temporaries end with it, as it may not run.
         let temporaries = self.declared.len();
-        if let Some(fallback) = self.lower_branch(fallback)?
+        if !self.lower_incomplete(fallback)?
+            && let Some(fallback) = self.lower_branch(fallback)?
             && let Some(result) = &result
         {
             self.put(result.clone(), fallback, ty, fallback_span);
@@ -1414,6 +1415,49 @@ impl<'t> Lowering<'t> {
         Some(match result {
             Some(result) => self.read(result, ty, span),
             None => Value::Nothing,
+        })
+    }
+
+    /// Preserve effects without producing a value for the failed operation.
+    pub(super) fn lower_incomplete(&mut self, value: Id<thir::Expr>) -> Option<bool> {
+        let Some(operands) = self.thir.recovery_operands(value) else {
+            return Some(false);
+        };
+        source::grow_stack(|| {
+            let start = self.declared.len();
+            for part in operands {
+                let span = self.thir.exprs.span(part);
+                match self.thir.exprs[part].kind {
+                    thir::ExprKind::Block(_) | thir::ExprKind::If { .. } => {
+                        self.lower_block_or_if(part, None)?;
+                    }
+                    thir::ExprKind::Binary { op, left, right } if op.short_circuits() => {
+                        self.lower_short_circuit(
+                            op,
+                            left,
+                            right,
+                            semantic_types::TypeId::VOID,
+                            span,
+                        )?;
+                    }
+                    thir::ExprKind::OrElse {
+                        holds,
+                        value,
+                        fallback,
+                    } => {
+                        self.lower_or_else(
+                            holds,
+                            value,
+                            fallback,
+                            semantic_types::TypeId::VOID,
+                            span,
+                        )?;
+                    }
+                    _ => self.lower_dropped(part, start)?,
+                }
+            }
+            self.close_scopes(start, self.thir.exprs.span(value));
+            Some(true)
         })
     }
 
@@ -1478,6 +1522,7 @@ impl<'t> Lowering<'t> {
             // Its temporaries end with it, as it may not run.
             let temporaries = self.declared.len();
             match into {
+                _ if self.lower_incomplete(otherwise)? => {}
                 Some(place) if !self.thir.never_arrives(otherwise) => {
                     self.lower_store(otherwise, place, otherwise_span)?;
                 }
@@ -1564,7 +1609,8 @@ impl<'t> Lowering<'t> {
             otherwise,
         });
         self.block = right_block;
-        if let Some(right) = self.lower_branch(right)?
+        if !self.lower_incomplete(right)?
+            && let Some(right) = self.lower_branch(right)?
             && let Some(result) = result
         {
             let right = right.register();

@@ -55,8 +55,8 @@ pub struct Body {
     /// folded.
     pub constants: Arena<LocalConstant>,
     pub children: Children,
-    /// Blocks lowering after a body error, an invalid signature or expression,
-    /// or a failed required constant, even if the error was reported elsewhere.
+    /// Blocks execution even if the error was reported in a different body.
+    /// Independent statements can still supply borrow effects.
     pub has_errors: bool,
 }
 
@@ -173,7 +173,7 @@ impl Expr {
     /// An expression whose error was already reported.
     pub const INVALID: Expr = Expr {
         ty: TypeId::INVALID,
-        kind: ExprKind::Invalid,
+        kind: ExprKind::Invalid(List::EMPTY),
     };
 
     /// A value each copy computes its own way (`ExprKind::Undecided`), of a
@@ -186,7 +186,7 @@ impl Expr {
     /// A failed call can keep its result type. A variable can keep its
     /// binding even when its declared type failed.
     pub fn is_invalid(&self) -> bool {
-        self.ty == TypeId::INVALID || matches!(self.kind, ExprKind::Invalid)
+        self.ty == TypeId::INVALID || matches!(self.kind, ExprKind::Invalid(_))
     }
 }
 
@@ -362,8 +362,8 @@ pub enum ExprKind {
     /// of a `const` parameter. Its type is what is known of it,
     /// else `Type::Undecided`.
     Undecided,
-    /// After an error, reported.
-    Invalid,
+    /// The operation failed. Its checked operands can still have effects.
+    Invalid(List<Expr>),
 }
 
 /// `name = value` in a struct literal, the field by its index in declaration
@@ -508,6 +508,56 @@ impl Body {
     /// Whether no value of `expression` arrives: its type is `never`.
     pub fn never_arrives(&self, expression: Id<Expr>) -> bool {
         self.exprs[expression].ty == TypeId::NEVER
+    }
+
+    /// If a value fails, keep its complete operands in evaluation order.
+    /// Branches and returns lower their own contents on the paths they take.
+    pub fn recovery_operands(&self, value: Id<Expr>) -> Option<Vec<Id<Expr>>> {
+        if !self.has_errors {
+            return None;
+        }
+        let mut kept = Vec::new();
+        self.collect_operands(value, &mut Vec::new(), &mut kept)
+            .then_some(kept)
+    }
+
+    fn collect_operands(
+        &self,
+        value: Id<Expr>,
+        parts: &mut Vec<Id<Expr>>,
+        kept: &mut Vec<Id<Expr>>,
+    ) -> bool {
+        source::grow_stack(|| {
+            let expr = &self.exprs[value];
+            let start = parts.len();
+            let before = kept.len();
+            let mut failed = expr.is_invalid() || matches!(expr.kind, ExprKind::Undecided);
+            if !matches!(expr.kind, ExprKind::Return(_)) {
+                self.push_parts(&expr.kind, parts);
+            }
+            let choice = match expr.kind {
+                ExprKind::If { .. } | ExprKind::OrElse { .. } => true,
+                ExprKind::Binary { op, .. } => op.short_circuits(),
+                _ => false,
+            };
+            for i in start..parts.len() {
+                let broken = self.collect_operands(parts[i], parts, kept);
+                if choice && i == start && (broken || self.exprs[parts[i]].ty != TypeId::BOOL) {
+                    // No condition can choose a branch.
+                    parts.truncate(start);
+                    return true;
+                }
+                failed |= broken;
+            }
+            parts.truncate(start);
+            // A complete parent already evaluates its operands. A choice
+            // must keep its branches together even if one of them failed.
+            if !failed || choice || matches!(expr.kind, ExprKind::Block(_)) {
+                kept.truncate(before);
+                kept.push(value);
+            }
+            failed
+        })
     }
 
     /// Discard eager arithmetic, keeping its operands in evaluation order.
@@ -863,8 +913,7 @@ impl Body {
             | ExprKind::Block(_)
             | ExprKind::Break
             | ExprKind::Continue
-            | ExprKind::Undecided
-            | ExprKind::Invalid => {}
+            | ExprKind::Undecided => {}
             ExprKind::Return(value) | ExprKind::Variant { payload: value, .. } => {
                 pending.extend(value);
             }
@@ -909,7 +958,8 @@ impl Body {
             ExprKind::Call {
                 arguments: parts, ..
             }
-            | ExprKind::ArrayLiteral(parts) => pending.extend(self.children.lists.items(parts)),
+            | ExprKind::ArrayLiteral(parts)
+            | ExprKind::Invalid(parts) => pending.extend(self.children.lists.items(parts)),
         }
     }
 
@@ -1321,7 +1371,7 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
             ExprKind::Break => self.out.push_str("break"),
             ExprKind::Continue => self.out.push_str("continue"),
             ExprKind::Undecided => self.out.push_str("undecided"),
-            ExprKind::Invalid => self.out.push_str("invalid"),
+            ExprKind::Invalid(_) => self.out.push_str("invalid"),
         }
     }
 }

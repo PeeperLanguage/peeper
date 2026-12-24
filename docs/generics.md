@@ -143,9 +143,10 @@ conversion ask for the same kind of check (`FunctionUse`).
   This includes a closed call needed at compile time and a method needed
   to prove an interface bound.
 
-When the driver prepares a body, `Checker::body_signature` reads the
-signature already checked for the call. Preparing the body adds no call
-label or second `where` error.
+`Checker::check_body` gets the current signature for the requested copy.
+A rejected constant can invalidate a `where` check. The first reader
+then rechecks the signature without scheduling a second body. Preparing
+the body adds no call label or second `where` error.
 
 Expansion stops when one branch would make more than 64 copies of one
 declaration. A separate diagnostic limits total nesting to 256 copies,

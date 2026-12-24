@@ -1,4 +1,4 @@
-//! A compile of a program: checks every declaration, each once, in the
+//! A compile of a program: checks every declaration in the
 //! order declarations ask for each other (docs/ir-design.md), and lowers each
 //! function. What each declaration's check finds is kept in `check::Tables`,
 //! so a declaration is checked the first time anything needs it; what the
@@ -525,11 +525,10 @@ fn compile_declaration<'p>(
         return;
     }
     // Report errors common to every copy even when the function is never called.
-    let settled = tables.is_settled(Checking::Body(function));
-    let mut checker = Checker::new(modules, tables, session);
-    let signature = checker.declared_type(definition, entry.name.span);
-    if !settled {
-        checker.check_body(function, signature, entry.name.span, thir);
+    if tables.is_settled(Checking::Body(function)) {
+        Checker::new(modules, tables, session).check_declaration(definition);
+    } else {
+        session.check_tree(tables, function, entry.name.span, thir);
     }
 }
 

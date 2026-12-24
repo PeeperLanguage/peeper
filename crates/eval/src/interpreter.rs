@@ -638,9 +638,9 @@ impl<'f> Interpreter<'f> {
             for (index, id) in instructions.enumerate().skip(done) {
                 let counted = self.count_steps(1);
                 counted.map_err(|message| self.fail(message, self.span_of(id)))?;
-                let rejected = entry
-                    .as_mut()
-                    .is_some_and(|check| check.watched[id.index()] && !(check.visit)(id));
+                let rejected = entry.as_mut().is_some_and(|check| {
+                    check.watched[id.index()] && !(check.visit)(block_id, index, id)
+                });
                 let mut stopped = |error| {
                     if let Some(check) = &mut entry {
                         *check.exit = Some(mir::EntryExit::Failed {

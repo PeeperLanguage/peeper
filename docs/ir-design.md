@@ -340,10 +340,10 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   recursion. If an independent caller requests the very branch that hit
   the recursive limit, that branch keeps the cutoff and the original
   caller can finish its other checks. Generics owns this decision.
-- A function's body is built (THIR, MIR, the path checks) once per compile
-  by the compile's session (`compile::session`), for the compile's walk or
-  for a call run at compile time, whichever comes first; a check asks the
-  session for a run through `check::ConstEvaluator`, and `check` no longer calls
+- The session (`compile::session`) builds a function's body on first use,
+  either during the compile's walk or for a call run at compile time.
+  A check asks the session for a run through `check::ConstEvaluator`.
+  The checker no longer calls
   `lower` or `flow` (2026-12-06, which replaces the owner's 2026-10-26
   choice that check call them). When reuse or borrow checking waits for a
   later function, the session holds subsequent output in source order.
@@ -361,12 +361,26 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   only the latter can receive a reference. An array element, record
   field or variant payload follows the same rule.
   Executing a call to a function still being checked is a cycle (T0013).
-  A dependency needed for the borrow check can still cause an early
-  cycle error on an untaken branch.
-- The session settles complete loan groups before execution. It clears
-  a rejected body's MIR and keeps its calls for invalidation. An incomplete
-  group can still leave a constant without the borrow information it needs.
-  A program with errors cannot start.
+  A call on a skipped branch can still matter for the function's borrow
+  effects. A module constant and its readers finish computing their values
+  before the session prepares those calls.
+- When a constant needs the borrow effects of a function still being checked,
+  flow keeps the executed blocks and where execution stopped in the last
+  block. A later failure, even inside a callee, cannot hide an earlier
+  conflict. Once the selected callees are ready, the loan checker checks
+  only the executed path.
+- Only tracked readers can use a value awaiting a borrow check. A reader
+  can depend on a declaration, an executed call or the borrow effects of
+  a skipped call. Top-level requests wait for validation.
+- If a value fails, the checker withdraws dependent results, diagnostics,
+  facts and generic requests before retrying any reader. Only failures
+  independent of other rejected groups can be replayed. The session
+  discards affected MIR and asks flow to recalculate borrow effects for
+  surviving callers. Original dependencies still count for future edits.
+- If a separate error blocks execution, a waiting constant can still need
+  evidence of a store or the origin of a return. Lowering keeps complete
+  operations for the loan check alone. An invalid operand cannot select a
+  call. No partial body goes to the interpreter or output.
 
 ## Reuse between compiles and the language server
 
@@ -551,9 +565,8 @@ fn f(a: i32) -> i32 { let b = a * 2; if b > 3 { return b; } return 0; }
     fall off at `}`
 ```
 
-Path checks are dataflow passes over the blocks that share one fixed-point
-helper; a function whose checking already reported an error is not
-path-checked, since its errors would only follow from the first. The LLVM
+Path checks share one fixed-point algorithm over the blocks. Only the
+loan check can use a partial body as described above. The LLVM
 writer and the interpreter both read MIR; nothing below MIR reads THIR or a
 type. Nothing removes what the path checks needed: a block no path reaches
 (`bb3`, `bb4` above) stays in the MIR, the LLVM writer leaves it out and jumps
@@ -566,8 +579,7 @@ with no code that runs; on each path, the first branch met names its condition
 ("if this is false, nothing is returned"), and the first block with
 code names its last instruction ("this path ends without returning"). When the
 end block itself has code, only the end is named, since one `return`
-there fixes every path. `Checker::check_body` gives no THIR for a body whose check
-reported an error, so such a function is neither lowered nor path-checked.
+there fixes every path. A body with checking errors skips this check.
 
 The variable state check
 (`flow::variable_state::report_variable_state_errors`) is forward dataflow

@@ -197,6 +197,13 @@ impl Analysis {
         self.summaries.insert(function, None);
     }
 
+    /// A callee lost its tentative body. Recompute the caller's effects
+    /// from the same MIR, in the ordinary group order.
+    pub fn reconsider(&mut self, function: DeclarationCopy, body: &sync::Arc<mir::Body>) {
+        self.summaries.remove(&function);
+        self.waiting.insert(function, sync::Arc::clone(body));
+    }
+
     /// Whether a caller still has to wait for this function's summary.
     pub fn pending(
         &self,
@@ -210,6 +217,30 @@ impl Analysis {
     /// than the signature alone.
     pub fn summary(&self, function: DeclarationCopy) -> Option<&LoanSummary> {
         self.summaries.get(&function).and_then(Option::as_ref)
+    }
+
+    /// Reuse the actual execution, including repeated blocks and skipped calls.
+    pub fn check_path(
+        &self,
+        body: &mir::Body,
+        path: crate::ConstantPath,
+        pointer_bytes: u64,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let summary = |callee| self.summary(callee);
+        if let Some(loans) = Loans::new(body, pointer_bytes, &summary, diagnostics) {
+            let mut ids = Vec::new();
+            for (index, &block) in path.blocks.iter().enumerate() {
+                let lines = body.blocks[block].instructions;
+                if index + 1 == path.blocks.len() && path.last_block_len < lines.len() {
+                    ids.extend(body.lists.items(lines).take(path.last_block_len));
+                } else {
+                    ids.extend_from_slice(&loans.lines[block.index()]);
+                }
+            }
+            loans.report_run(ids, path.exit, diagnostics);
+        }
+        diagnostics.extend(path.read_errors);
     }
 
     /// A reused body brings back its previous result, including the
@@ -240,7 +271,7 @@ impl Analysis {
 
     /// Check one body with the available summaries. Without a summary
     /// a call uses the origins in its signature.
-    fn check_now(
+    pub fn check_now(
         &self,
         body: &mir::Body,
         pointer_bytes: u64,
