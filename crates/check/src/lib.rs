@@ -178,7 +178,8 @@ struct Kept {
     /// Start of each declaration containing a diagnostic, generic use or
     /// editor fact. Reuse shifts those positions when a declaration moves.
     places: Vec<(DefId, u32)>,
-    /// Bodies must themselves be reused. Other reads have a fingerprint.
+    /// Bodies need their own reuse check. Failed copies cannot be reused.
+    /// Only comparable reads have a fingerprint.
     reads: Box<[(Read, Option<u64>)]>,
     /// What an editor is told about its text (`editor_facts`), when facts
     /// are recorded: find references and the like read them.

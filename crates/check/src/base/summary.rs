@@ -217,7 +217,7 @@ impl Tables {
     }
 }
 
-impl Checker<'_, '_> {
+impl<'p> Checker<'_, 'p> {
     /// A struct or enum already includes its parts and layout in its face.
     /// Signatures also depend on the layout of the types they name.
     pub(crate) fn read_copy_type(&mut self, copy: DeclarationCopy, ty: TypeId) {
@@ -245,27 +245,36 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Records that the result being built looked up `name` of `owner` in
-    /// `module`, found or not. A compile that keeps no reads makes no copy
-    /// of the name.
-    pub(crate) fn read_name(&mut self, module: ModuleId, owner: scope::Owner, name: &str) {
+    /// Keep a declaration by its stable slot. Other lookups, including
+    /// misses, need the spelling so an edit can change the answer.
+    pub(crate) fn name_in(
+        &mut self,
+        module: ModuleId,
+        owner: scope::Owner,
+        name: &str,
+    ) -> Option<Symbol> {
+        let found = scope::name_of(self.modules, module, owner, name);
         if !self.tables.records_reads {
-            return;
+            return found;
         }
-        self.tables.read(Read::Name(module, owner, name.into()));
+        let read = match found {
+            Some(Symbol::Function(id) | Symbol::Type(id) | Symbol::Constant(id)) => {
+                Read::Found(module, owner, id)
+            }
+            _ => Read::Name(module, owner, name.into()),
+        };
+        self.tables.read(read);
+        found
     }
 
-    /// Records that the result being built looked up a name of `owner` in
-    /// `module` and found the declaration `definition`: kept by its id, as
-    /// most lookups find one.
-    pub(crate) fn read_found(&mut self, module: ModuleId, owner: scope::Owner, definition: DefId) {
-        self.tables.read(Read::Found(module, owner, definition));
-    }
-
-    /// Records that the result being built read every name of `owner` in
-    /// `module`, as "did you mean" does.
-    pub(crate) fn read_names(&mut self, module: ModuleId, owner: scope::Owner) {
+    /// Suggestions depend on the whole set of visible names.
+    pub(crate) fn names_in(
+        &mut self,
+        module: ModuleId,
+        owner: scope::Owner,
+    ) -> impl Iterator<Item = (&'p str, Symbol)> + use<'p> {
         self.tables.read(Read::Names(module, owner));
+        scope::names_of(self.modules, module, owner)
     }
 
     /// Finishes the check of `module`: each result it built keeps its reads
@@ -352,18 +361,12 @@ impl Checker<'_, '_> {
                     if copy.arguments == ConstArguments::NONE && !self.tables.is_settled(result) {
                         return false;
                     }
-                    // A caller must request an interrupted body again, even
-                    // if its signature still matches. Failed uses report anew.
-                    if self.tables.affected_by_limit(copy)
-                        || self
-                            .tables
-                            .checked_copy_type(copy)
-                            .is_some_and(|ty| self.tables.copy_failed(ty))
-                    {
+                    // A caller must request an interrupted body again.
+                    if self.tables.affected_by_limit(copy) {
                         return false;
                     }
                 }
-                if self.fingerprint(read) != *fingerprint {
+                if fingerprint.is_none() || self.fingerprint(read) != *fingerprint {
                     return false;
                 }
             }
@@ -464,20 +467,21 @@ impl Checker<'_, '_> {
         let definition = result.definition();
         let module = &self.modules[definition.module.index()];
         let tree = &module.ast;
-        let text = (module.declarations.get(definition.index)).map(|entry| {
-            let metadata = tree.decls[entry.declaration].metadata();
-            let attributes: Vec<&str> = (tree.children.lists.items(metadata.attributes))
-                .map(|attribute| tree.file.slice(tree.children.attributes.span(attribute)))
-                .collect();
-            let signature = match result {
-                Checking::Declaration(_) => signature_text(tree, entry.declaration),
-                Checking::Body(_) => None,
-            };
-            let text =
-                signature.unwrap_or_else(|| tree.file.slice(tree.decls.span(entry.declaration)));
-            (attributes, text)
-        });
         let mut hasher = DefaultHasher::new();
+        let Some(entry) = module.declarations.get(definition.index) else {
+            return hasher.finish();
+        };
+        let attributes = tree.decls[entry.declaration].metadata().attributes;
+        attributes.len().hash(&mut hasher);
+        for attribute in tree.children.lists.items(attributes) {
+            let span = tree.children.attributes.span(attribute);
+            tree.file.slice(span).hash(&mut hasher);
+        }
+        let signature = match result {
+            Checking::Declaration(_) => signature_text(tree, entry.declaration),
+            Checking::Body(_) => None,
+        };
+        let text = signature.unwrap_or_else(|| tree.file.slice(tree.decls.span(entry.declaration)));
         text.hash(&mut hasher);
         hasher.finish()
     }
@@ -485,7 +489,7 @@ impl Checker<'_, '_> {
     /// A body is validated by its own result, including all its reads.
     fn fingerprint(&self, read: &Read) -> Option<u64> {
         Some(match read {
-            Read::Result(Checking::Declaration(copy)) => self.face(*copy),
+            Read::Result(Checking::Declaration(copy)) => self.declaration_fingerprint(*copy)?,
             Read::Result(Checking::Body(_)) => return None,
             Read::Found(module, owner, definition) => {
                 let declared = &self.modules[definition.module.index()].declarations;
@@ -557,12 +561,12 @@ impl Checker<'_, '_> {
     /// type). A type is fed by its id: results are reused only with the type
     /// table they were made in, where an id is one type. A declared type's
     /// id is its declaration, not what it holds, which its own face covers.
-    fn face(&self, copy: DeclarationCopy) -> u64 {
+    fn declaration_fingerprint(&self, copy: DeclarationCopy) -> Option<u64> {
         let definition = copy.definition;
         let module = &self.modules[definition.module.index()];
         let mut hasher = DefaultHasher::new();
         let Some(entry) = module.declarations.get(definition.index) else {
-            return hasher.finish(); // gone: no slot, entry or type is hashed
+            return Some(hasher.finish()); // gone: no slot, entry or type is hashed
         };
         let file = &module.ast.file;
         definition.index.hash(&mut hasher);
@@ -592,7 +596,12 @@ impl Checker<'_, '_> {
             open.parts.hash(&mut hasher);
             None
         } else {
-            self.tables.checked_copy_type(copy)
+            let ty = self.tables.checked_copy_type(copy);
+            // A failed use must report its error again at the current call.
+            if ty.is_some_and(|ty| self.tables.copy_failed(ty)) {
+                return None;
+            }
+            ty
         };
         if let Some(ty) = checked {
             ty.hash(&mut hasher);
@@ -610,7 +619,7 @@ impl Checker<'_, '_> {
                 self.tables.types.representation(ty).hash(&mut hasher);
             }
         }
-        hasher.finish()
+        Some(hasher.finish())
     }
 }
 

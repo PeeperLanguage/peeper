@@ -36,34 +36,6 @@ pub(crate) enum Owner {
 }
 
 impl<'p> Checker<'_, 'p> {
-    /// What `name` of `owner` stands for in `module` alone (`name_of`),
-    /// read for the module being checked (`read_name`).
-    pub(crate) fn name_in(&mut self, module: ModuleId, owner: Owner, name: &str) -> Option<Symbol> {
-        let found = name_of(self.modules, module, owner, name);
-        match found {
-            Some(
-                Symbol::Function(definition)
-                | Symbol::Type(definition)
-                | Symbol::Constant(definition),
-            ) => {
-                self.read_found(module, owner, definition);
-            }
-            _ => self.read_name(module, owner, name),
-        }
-        found
-    }
-
-    /// Every name of `owner` in `module` with what it stands for (`names_of`),
-    /// read for the module being checked (`read_names`).
-    pub(crate) fn names_in(
-        &mut self,
-        module: ModuleId,
-        owner: Owner,
-    ) -> impl Iterator<Item = (&'p str, Symbol)> + use<'p> {
-        self.read_names(module, owner);
-        names_of(self.modules, module, owner)
-    }
-
     /// The type the module being checked declares as `name`, which can have
     /// functions (`fn Point::name`, `Entry::is_type`); `None` for any other
     /// name. A type here is always this module's: imports bring in modules,
@@ -440,7 +412,7 @@ pub(super) fn name_of(
 /// Every name of `owner` in `module` of `modules` with what it stands for,
 /// imports first, in no order otherwise; a name declared again, or an
 /// import's, comes once for each.
-pub(crate) fn names_of(
+pub(super) fn names_of(
     modules: &[model::program::Module],
     module: ModuleId,
     owner: Owner,

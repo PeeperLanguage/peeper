@@ -126,20 +126,17 @@ starts fresh.
 | `resolution`: the module's imports | stays: a changed import list drops the kept table, as `resolution_changed` does now (`compile/src/lib.rs:228`) |
 | `TableWork` (copies, conformance) | stays per module until part 3; `read_types` becomes each result's |
 
-**Reads that are missing today.** Every read goes through
-`Checker::read` (`summary.rs:85`), which files it under the module being
-checked. `read_declaration`, `read_name` and `read_names` skip that module
-(`summary.rs:61`, `:69`), and so does `read_types` (`found.rs:203`),
-because the module was checked again whole. Lookups of the module's own
-names go through `name_in(self.current_module(), …)` (`scope.rs:62`,
-`:118`). Part 2 drops the skips and files each read and diagnostic under the
-result the work belongs to, which a frame records when it is pushed: a
-declaration's own check belongs to it, so one checked on demand inside
-another records its own reads and the asker records `Declaration` of it
-(`check_once`, `found.rs:143`); a copy's check belongs to the result of
-the frame that asked for the copy, since copies are made per use until
-part 3. A label still names the frame's `definition`, whose text it is
-in.
+**Which check owns a read.** `Tables::read` records dependencies under
+the active result, including reads within the same module. If checking
+`A` requests `B`, then `A` records a dependency on `B` and `B` records
+its own reads. A diagnostic label still points to the source it describes.
+
+**Name lookups.** `scope::name_of` and `scope::names_of` resolve names.
+During checking, `Checker::name_in` records a declaration by its stable
+slot. For other answers, including a miss, it saves the spelling so a
+later declaration or import can change the answer. `Checker::names_in`
+records a dependency on the full list used for suggestions. Validation
+uses the same scope functions without recording new dependencies.
 
 **Two results for a function.** Its signature is one result
 (`check_once`, `found.rs:135`), like a type or a constant; its body is
@@ -178,11 +175,12 @@ An edit can introduce a dependency absent from the old graph. Starting
 new checks in the old graph's order could change which declaration first
 entered a cycle and where the error appeared.
 
-**Reads and fingerprints.** A check records the keys of its reads; their
-fingerprints are worked out when the module finishes, all it read being
-settled. A `Name` read's fingerprint says which declaration the name
-finds and that entry's text. A declaration read compares the type, signature
-or value used. A body read requires the concrete body to have been restored.
+**Reads and fingerprints.** Once the module finishes, the checker hashes
+the answer to each lookup and the type, signature or value used for each
+declaration. A failed generic copy has no reusable fingerprint. Its caller
+must check again so the error refers to the current use. A body read
+requires the concrete body to have been restored.
+
 For a function signature, the checker hashes the attributes and the text
 through the opening brace, or the whole declaration when there is no body.
 This catches the addition or removal of a body. The body's own check uses
