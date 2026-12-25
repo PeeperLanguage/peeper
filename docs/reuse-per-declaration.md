@@ -2,6 +2,9 @@
 
 Status: **approved 2026-12-07; 3.1 revised the same day (spans stay file offsets).**
 
+Start with [what was built](#9-what-was-built) for the implementation.
+The earlier sections describe the original problem and design options.
+
 ## 1. The problem
 
 A compile reuses whole modules, so one edit checks a whole module again, and

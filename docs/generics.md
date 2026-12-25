@@ -124,6 +124,10 @@ the function's own type is the pattern, the argument's type the actual
 (`Types::find_parameters`). `Box<T>` against `Box<i32>`, `&[]T` against
 `&[3]i32` and nested copies all find `T` the same way.
 
+The expected result type does not supply missing type arguments. For
+`fn Zero<T>() -> T`, write `let x: i32 = Zero::<i32>();`. The annotation
+alone in `let x: i32 = Zero();` leaves `T` unknown.
+
 An open call makes no function copy. It checks dependent parameter and
 result types in the callee's scope. A bare type parameter takes its bound
 value type directly. Composite types are read as written. A `const` value's

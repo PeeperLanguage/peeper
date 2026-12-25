@@ -3,6 +3,9 @@
 Status: **approved 2026-12-08; 3.3 revised the same day: a hover is cheap
 (4.4 ms), so the requests at the cursor keep their own check.**
 
+Start with [what was built](#10-what-was-built) for the implementation.
+The earlier sections describe the original problem and design options.
+
 ## 1. The problem
 
 Each editor request checks again what the last compile already checked,

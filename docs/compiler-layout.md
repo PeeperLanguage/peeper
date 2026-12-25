@@ -69,14 +69,12 @@ check               lib.rs defines Checker and Tables. builder, scope, stack,
                     checks compile-time expressions. editor.rs records facts
                     and answers cursor queries. reuse.rs tracks reads and
                     validates saved results after edits.
-model               the data between phases: semantic_types (list, table,
-                    facts), thir, mir, layout (size, alignment, how a value
-                    is held), machine, constant, program.
-                    semantic_types.rs holds the list, the shapes and one
-                    match per question; a type with logic of its own has a
-                    file in semantic_types/ (integers.rs, structs.rs, ...),
-                    the small ones share primitive.rs; conversions.rs
-                    decides every conversion
+model               loaded program and names, THIR, semantic types, layout,
+                    editor facts and arithmetic. semantic_types.rs defines
+                    the type table. Its submodules handle individual types
+                    and conversions.
+mir                 MIR bodies, instructions and constant values
+base/machine        target machines and calling conventions
 lower               engine and dispatch over core THIR nodes
 flow, eval          MIR only
 backend/llvm        MIR only

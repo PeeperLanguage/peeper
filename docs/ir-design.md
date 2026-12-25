@@ -106,25 +106,25 @@ enum variants, function types) are `model` data, written by check.
 | `mir` | data only: MIR graphs; `constant` (constant values) |
 | `ids` | the ids every phase shares: `ModuleId`, `DefId`, `ConstArguments`, `DeclarationCopy` |
 | `machine` | the machines a program is checked and built for |
-| `check` | the checker: scopes, name lookup, building THIR, writing signatures; the declaration tables (`Checker`); folding operators and `as` on constants (`fold`: `binary`, `unary`, `convert`, `known_trap`) |
+| `check` | the checker: scopes, name lookup, building THIR, writing signatures; the declaration tables (`Tables`); folding operators and `as` on constants (`fold`: `binary`, `unary`, `convert`, `known_trap`) |
 | `eval` | what each MIR operation gives on register values (`operations`), which folding computes with; the MIR interpreter (`interpreter::run_function` for a constant's call, `interpreter::program::run` for a whole program) |
 | `runtime_abi` | what a running program does as seen from outside, shared by `llvm` and `eval`: streams and the exit code, runtime function names, panic messages, number text. The two `runtime/` files the runtime library needs too are read from there by `#[path]`, as that library is built with no crates |
 | `lower` | lowering from THIR; the MIR operation of each operator and `as` (`arithmetic`) |
 | `llvm` | LLVM text for a module; running clang and the linker |
-| `compile` | a compile: walks the modules in order, reuses unchanged ones, lowers each body |
+| `compile` | coordinates checking, reuse per declaration and concrete copy, and lowering |
 
-A `project::Module` holds only what loading read and never changes. What a
-compile finds (each module's `Scope`, types, declaration results, diagnostics)
-is kept apart, in `check::Tables`, in vectors indexed by `ModuleId`, and
-everything links by id. `Tables::new` collects every module's scope, after
-every module is loaded. So its checks take `&mut self` and nothing needs a `RefCell`:
-holding a type across a check is a compile error, not a run-time panic. A
-scope holds declarations; a name it
-does not hold is looked up in its parent's, so a module's scope has the
-prelude's as its parent. A name stands for a `model::thir::Symbol`: a module,
-function, constant or type of a module scope, or a body's local or `const`.
+During loading, [module_names](../crates/driver/project/src/names.rs)
+indexes each module's declarations. The [loaded module](../crates/model/src/program.rs)
+keeps that index with its syntax tree. The [checker](../crates/check/src/scope.rs)
+resolves names using local scopes, imports, module declarations and the
+prelude's exported names. A resolved name is a `model::thir::Symbol`.
 
-The typed arenas `Arena`, `Id` and `List` live in one small crate (`pkg/arena`)
+[Tables](../crates/check/src/lib.rs) holds the type table and a `ModuleChecks`
+entry per `ModuleId`. Within each module, [reuse](../crates/check/src/reuse.rs)
+validates saved results against what each check read. See [reuse between
+compiles](#reuse-between-compiles-and-the-language-server).
+
+The typed arenas `Arena`, `Id` and `List` live in one small crate (`crates/base/arena`)
 used by the syntax tree, THIR and MIR. The `Node` trait is generic over the
 container that holds the arenas (`trait Node { type Container; fn arena(c: &mut
 Self::Container) -> &mut Arena<Self>; }`), and the `nodes!` macro takes the
@@ -149,7 +149,7 @@ body and a MIR body each list their arenas once with it.
   tables are vectors indexed by it: no hashing on the hot path.
 - **Constants.** A constant value is an integer of any width (1 to 2^23 bits,
   held as 64-bit limbs, inline up to 128 bits; the arithmetic is the
-  `pkg/bigint` crate's, which works like LLVM's APInt), a float, `bool`,
+  `crates/base/bigint` crate's, which works like LLVM's APInt), a float, `bool`,
   `char`, string bytes, an aggregate (struct fields, enum variant and payload,
   array elements), or a reference, which holds the value it refers to (a
   slice, its elements), never an address. Integer arithmetic wraps to the type's width, as the fixtures
