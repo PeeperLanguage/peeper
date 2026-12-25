@@ -1,0 +1,34 @@
+[P0002]: expected `==` in condition, found `=`
+  --> src/main.peep:2:10
+  |
+1 | fn test(x: i32, y: i32, ready: bool) {
+2 |     if x = y && ready {} //~ error[P0002]: expected `==` in condition, found `=`
+  |          ^
+  |
+  = help: compare with `==`
+  |
+2 |     if x == y && ready {} //~ error[P0002]: expected `==` in condition, found `=`
+
+[P0002]: expected `==` in condition, found `=`
+  --> src/main.peep:4:19
+  |
+3 |     //~ help: compare with `==`
+4 |     if ready && x = y {} //~ error[P0002]: expected `==` in condition, found `=`
+  |                   ^
+  |
+  = help: compare with `==`
+  |
+4 |     if ready && x == y {} //~ error[P0002]: expected `==` in condition, found `=`
+
+[P0002]: expected `==` in condition, found `=`
+  --> src/main.peep:6:10
+  |
+5 |     //~ help: compare with `==`
+6 |     if x = y {} //~ error[P0002]: expected `==` in condition, found `=`
+  |          ^
+  |
+  = fix: compare with `==`
+  |
+6 |     if x == y {} //~ error[P0002]: expected `==` in condition, found `=`
+
+Compilation failed with 3 error(s)

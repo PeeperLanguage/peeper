@@ -2,5 +2,7 @@ fn main() {
     let a: ?bool = true;
     let mut b = false;
     if a orelse b = true {} //~ error[P0002]: expected `==` in condition, found `=`
+    //~ help: compare with `==`
+    if (a orelse b) = true {} //~ error[P0002]: expected `==` in condition, found `=`
     //~ fix: compare with `==`
 }

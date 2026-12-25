@@ -5,8 +5,19 @@
 4 |     if a orelse b = true {} //~ error[P0002]: expected `==` in condition, found `=`
   |                   ^
   |
-  = fix: compare with `==`
+  = help: compare with `==`
   |
 4 |     if a orelse b == true {} //~ error[P0002]: expected `==` in condition, found `=`
 
-Compilation failed with 1 error(s)
+[P0002]: expected `==` in condition, found `=`
+  --> src/main.peep:6:21
+  |
+5 |     //~ help: compare with `==`
+6 |     if (a orelse b) = true {} //~ error[P0002]: expected `==` in condition, found `=`
+  |                     ^
+  |
+  = fix: compare with `==`
+  |
+6 |     if (a orelse b) == true {} //~ error[P0002]: expected `==` in condition, found `=`
+
+Compilation failed with 2 error(s)

@@ -157,20 +157,64 @@ impl Parser {
                 );
                 return self.add(self.last_end, Expr::Invalid);
             };
+            // Nested blocks, match arms and full expressions such as call
+            // arguments have their own assignments. Only the operators
+            // continuing this condition inherit comparison recovery.
+            let outer = self.condition_start.take();
             let left = read(self);
-            self.expr_rest(left, min)
+            if min != Precedence::Lowest {
+                self.condition_start = outer;
+            }
+            let value = self.expr_rest(left, min);
+            self.condition_start = outer;
+            value
         })
     }
 
     /// Continues an expression from its already-read left side. Block-led
     /// statements and match arms first read the block to check its boundary.
     pub(crate) fn expr_rest(&mut self, mut left: Id<Expr>, min: Precedence) -> Id<Expr> {
-        while let Some((precedence, read)) = RULES.infix[self.tok().kind as usize]
-            && precedence > min
-        {
-            left = read(self, left);
+        while let Some((precedence, read)) = RULES.infix[self.tok().kind as usize] {
+            if precedence > min {
+                left = read(self, left);
+            } else if let Some(start) = self.condition_start
+                && min < BinaryOp::EqualTo.precedence()
+                && self.at(TokenKind::Assign)
+                && !self.recovering
+            {
+                left = self.recover_comparison(left, start);
+            } else {
+                break;
+            }
         }
         left
+    }
+
+    /// Read `=` at equality precedence. Only a complete comparison spanning
+    /// the condition is safe to edit without asking about grouping.
+    fn recover_comparison(&mut self, left: Id<Expr>, start: u32) -> Id<Expr> {
+        let at = self.tok().span;
+        let before = self.errors.len();
+        let comparison = binary(self, left);
+        let whole = self.start_of(left) == start
+            && self.tree.exprs[left].precedence() > BinaryOp::EqualTo.precedence()
+            && self.at(TokenKind::LeftBrace)
+            && self.errors.len() == before;
+        let error = Diagnostic::new(
+            diagnostics::EXPECTED_TOKEN,
+            "expected `==` in condition, found `=`",
+        )
+        .label(&self.tree.file, at, "");
+        let help = "compare with `==`";
+        let fixes = vec![self.fix(at, "==")];
+        let error = if whole {
+            error.help(help, fixes)
+        } else {
+            error.guess(help, fixes)
+        };
+        // Keep the operator error even if its right operand failed to parse.
+        self.errors.insert(before, error);
+        comparison
     }
 
     /// Reads the current token as an expression without children.
@@ -276,7 +320,10 @@ fn parentheses(p: &mut Parser) -> Id<Expr> {
 /// left: a - b - c is (a - b) - c.
 fn binary(p: &mut Parser, left: Id<Expr>) -> Id<Expr> {
     let token = p.next();
-    let op = RULES.binary[token.kind as usize].expect("binary is the rule of operator tokens only");
+    let op = match token.kind {
+        TokenKind::Assign => BinaryOp::EqualTo,
+        _ => RULES.binary[token.kind as usize].expect("binary is the rule of operator tokens only"),
+    };
     let right = p.expr(op.precedence());
     p.add(
         p.start_of(left),

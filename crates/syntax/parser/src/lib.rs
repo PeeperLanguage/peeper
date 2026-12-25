@@ -176,6 +176,7 @@ pub fn parse(file: &Arc<SourceFile>) -> (Tree, Vec<Diagnostic>) {
         tokens,
         pos: 0,
         last_end: 0,
+        condition_start: None,
         lex_errors: errors.len(),
         errors,
         recovering: false,
@@ -191,6 +192,9 @@ pub(crate) struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     last_end: u32, // end of the last token read
+    /// Start of the current `if` condition, to distinguish a comparison
+    /// of the whole condition from one inside a larger expression.
+    condition_start: Option<u32>,
     errors: Vec<Diagnostic>,
     lex_errors: usize,           // errors[..lex_errors] are the lexer's
     recovering: bool,            // an error was reported and the parser is not yet in step again

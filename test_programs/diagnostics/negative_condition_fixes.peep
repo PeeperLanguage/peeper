@@ -1,0 +1,11 @@
+fn test(x: i32, y: i32, ready: bool) {
+    if x = y && ready {} //~ error[P0002]: expected `==` in condition, found `=`
+    //~ help: compare with `==`
+    if ready && x = y {} //~ error[P0002]: expected `==` in condition, found `=`
+    //~ help: compare with `==`
+    if x = y {} //~ error[P0002]: expected `==` in condition, found `=`
+    //~ fix: compare with `==`
+    if ready && x == y {}
+}
+
+fn main() {}

@@ -8,7 +8,6 @@ use tree::ast::Block;
 use tree::ast::Expr;
 use tree::ast::Metadata;
 use tree::ast::Stmt;
-use tree::operators::BinaryOp;
 use tree::operators::Precedence;
 
 use crate::Parser;
@@ -228,31 +227,9 @@ fn let_statement(p: &mut Parser) -> Id<Stmt> {
 pub(crate) fn if_expression(p: &mut Parser) -> Id<Expr> {
     source::grow_stack(|| {
         let start = p.next().span.start;
-        let mut condition = p.expr(Precedence::Assign);
-        let t = p.tok();
-        if t.kind == TokenKind::Assign {
-            p.next();
-            let fix = p.fix(t.span, "==");
-            p.repair(
-                Diagnostic::new(
-                    diagnostics::EXPECTED_TOKEN,
-                    "expected `==` in condition, found `=`",
-                )
-                .label(&p.tree.file, t.span, "")
-                .help("compare with `==`", vec![fix]),
-            );
-            let right = p.expr(Precedence::Assign);
-            let left_start = p.tree.exprs.span(condition).start;
-            condition = p.add(
-                left_start,
-                Expr::Binary {
-                    op: BinaryOp::EqualTo,
-                    op_span: t.span,
-                    left: condition,
-                    right,
-                },
-            );
-        }
+        p.condition_start = Some(p.tok().span.start);
+        let condition = p.expr(Precedence::Assign);
+        p.condition_start = None;
         let then = p.body("if");
         let mut otherwise = None;
         if p.at(TokenKind::Else) {
@@ -333,6 +310,7 @@ fn for_statement(p: &mut Parser) -> Id<Stmt> {
 mod tests {
     use crate::testing;
     use crate::tests::dump_of;
+    use crate::tests::fixed;
     use crate::tests::one_error;
 
     /// A `return` without a value needs only its `;`, and none as a block's
@@ -450,25 +428,47 @@ mod tests {
         assert_eq!(dump_of(text), want);
     }
 
-    /// `if a = b` is read as the comparison it was meant to be.
+    /// Recovery must read the same tree as the proposed edit.
     #[test]
     fn assignment_in_condition_is_read_as_equal_to() {
-        let (tree, _) = testing::parse_text("fn f() { if a = b {} }");
-        let condition = tree
-            .exprs
-            .ids()
-            .find_map(|expr| match tree.exprs[expr] {
-                tree::ast::Expr::If { condition, .. } => Some(condition),
-                _ => None,
-            })
-            .expect("an if expression");
-        assert!(matches!(
-            tree.exprs[condition],
-            tree::ast::Expr::Binary {
-                op: tree::operators::BinaryOp::EqualTo,
-                ..
-            }
-        ));
+        for (condition, sure) in [
+            ("a = b", true),
+            ("a + b = c * d", true),
+            ("(a && b) = (c || d)", true),
+            ("a = b && c", false),
+            ("a && b = c", false),
+            ("a orelse b = c", false),
+            ("a = b == c", false),
+            ("a == b = c", false),
+        ] {
+            let text = format!("fn f() {{ if {condition} {{}} }}");
+            let (tree, errors) = testing::parse_text(&text);
+            assert_eq!(errors.len(), 1, "{text}: {errors:?}");
+            let edited = fixed(&text, &errors[0]);
+            assert_eq!(edited, text.replace(" = ", " == "));
+            assert_eq!(crate::dump::dump(&tree, false), dump_of(&edited), "{text}");
+            assert_eq!(errors[0].notes[0].has_sure_fix(), sure, "{text}");
+        }
+    }
+
+    #[test]
+    fn nested_assignments_do_not_compare() {
+        let text = "fn f() {
+            if test(a && b = c) {}
+            if { a = b; true } {}
+            if match a { _ => { true } && b = c } {}
+        }";
+        let errors = testing::messages(text);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn missing_operand_keeps_both_errors() {
+        let (_, errors) = testing::parse_text("fn f() { if a = ; }");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors[0].message, "expected `==` in condition, found `=`");
+        assert!(!errors[0].notes[0].has_sure_fix());
+        assert_eq!(errors[1].message, "expected expression, found `;`");
     }
 
     #[test]
