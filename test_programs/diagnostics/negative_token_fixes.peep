@@ -1,0 +1,13 @@
+struct Point { x: i32 }
+
+fn get(p: Point) -> i32 {
+    let .{x=y} = p; //~ error[P0002]: a destructure field is renamed with `as`
+    //~ fixed: let .{x as y} = p;
+    return+y; //~ error[P0003]: `+` is not a prefix operator
+    //~ fixed: return y;
+}
+
+fn main() {
+    let .{x as y} = Point::{ x = 1 };
+    get(Point::{ x = y });
+}

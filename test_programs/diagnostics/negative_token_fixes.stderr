@@ -1,0 +1,23 @@
+[P0002]: a destructure field is renamed with `as`
+  --> src/main.peep:4:12
+  |
+3 | fn get(p: Point) -> i32 {
+4 |     let .{x=y} = p; //~ error[P0002]: a destructure field is renamed with `as`
+  |            ^
+  |
+  = fix: write `x as name`
+  |
+4 |     let .{x as y} = p; //~ error[P0002]: a destructure field is renamed with `as`
+
+[P0003]: `+` is not a prefix operator
+  --> src/main.peep:6:11
+  |
+5 |     //~ fixed: let .{x as y} = p;
+6 |     return+y; //~ error[P0003]: `+` is not a prefix operator
+  |           ^
+  |
+  = fix: remove it; `+x` is just `x`
+  |
+6 |     return y; //~ error[P0003]: `+` is not a prefix operator
+
+Compilation failed with 2 error(s)

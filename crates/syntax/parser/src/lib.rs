@@ -254,13 +254,27 @@ impl Parser {
         self.tree.file.slice(t.span)
     }
 
-    pub(crate) fn fix(&self, span: Span, new_text: &str) -> Fix {
+    /// Keep words separate when replacing a token (`x=y` → `x as y`) or
+    /// removing one (`return+x` → `return x`).
+    pub(crate) fn fix(&self, span: Span, replacement: &str) -> Fix {
+        let text = &self.tree.file.text;
+        let word = |c: char| c == '_' || c.is_alphanumeric();
+        let left = text[..span.start as usize].ends_with(word);
+        let right = text[span.end as usize..].starts_with(word);
+        let mut new_text = String::new();
+        if left && (replacement.starts_with(word) || replacement.is_empty() && right) {
+            new_text.push(' ');
+        }
+        new_text.push_str(replacement);
+        if right && replacement.ends_with(word) {
+            new_text.push(' ');
+        }
         Fix {
             at: Origin {
                 owner: Owner::File(self.tree.file.clone()),
                 span,
             },
-            new_text: new_text.to_string(),
+            new_text,
         }
     }
 

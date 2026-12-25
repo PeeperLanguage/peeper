@@ -379,6 +379,26 @@ mod tests {
     }
 
     #[test]
+    fn fixes_keep_words_separate() {
+        let root = temp_dir("fix-words");
+        let text = b"struct S { x: i32 }
+fn get(s: S) -> i32 { let .{x=y} = s; return+y; }
+fn main() { let mut mut /* keep */ x = 1; get(S::{ x = x }); }
+";
+        write(&root, &[("app.peep", text)]);
+        let file = root.join("app.peep");
+        let (code, out) = checked(&file, Path::new(""), true);
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "struct S { x: i32 }
+fn get(s: S) -> i32 { let .{x as y} = s; return y; }
+fn main() { let mut /* keep */ x = 1; get(S::{ x = x }); }
+"
+        );
+    }
+
+    #[test]
     fn lists_each_help_once_at_its_first_edit() {
         let root = temp_dir("fix-help");
         let text = b"fn f() -> i32 { 1 }\nfn g() -> i32 { 2 }\n";
