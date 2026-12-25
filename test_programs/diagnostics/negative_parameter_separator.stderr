@@ -1,0 +1,82 @@
+[P0002]: expected `:` after a name or `,` between parameters
+  --> src/main.peep:1:10
+  |
+1 | fn twice(n i32) -> i32 { //~ error[P0002]: expected `:` after a name or `,` between parameters
+  |          ^ --- treated as a second parameter
+  |          |
+  |          read as a type, leaving this parameter unnamed
+  |
+  = help: name the parameter with `:`
+  |
+1 | fn twice(n: i32) -> i32 { //~ error[P0002]: expected `:` after a name or `,` between parameters
+  |
+  = help: separate two parameters with `,`
+  |
+1 | fn twice(n, i32) -> i32 { //~ error[P0002]: expected `:` after a name or `,` between parameters
+
+[T0002]: unknown type `n`
+  --> src/main.peep:1:10
+  |
+1 | fn twice(n i32) -> i32 { //~ error[P0002]: expected `:` after a name or `,` between parameters
+  |          ^
+
+[T0002]: unknown name `n`
+  --> src/main.peep:4:12
+  |
+3 |     //~ error[T0002]: unknown type `n`
+4 |     return n + n; //~ error[T0002]: unknown name `n`
+  |            ^
+
+[T0002]: unknown name `n`
+  --> src/main.peep:4:16
+  |
+3 |     //~ error[T0002]: unknown type `n`
+4 |     return n + n; //~ error[T0002]: unknown name `n`
+  |                ^
+
+[P0002]: expected `:` after a name or `,` between parameters
+  --> src/main.peep:8:12
+  |
+8 | fn unnamed(i32 bool) {} //~ error[P0002]: expected `:` after a name or `,` between parameters
+  |            ^^^ ---- treated as a second parameter
+  |            |
+  |            read as a type, leaving this parameter unnamed
+  |
+  = help: name the parameter with `:`
+  |
+8 | fn unnamed(i32: bool) {} //~ error[P0002]: expected `:` after a name or `,` between parameters
+  |
+  = help: separate two parameters with `,`
+  |
+8 | fn unnamed(i32, bool) {} //~ error[P0002]: expected `:` after a name or `,` between parameters
+
+[P0002]: expected `,`
+  --> src/main.peep:9:16
+  |
+8 | fn unnamed(i32 bool) {} //~ error[P0002]: expected `:` after a name or `,` between parameters
+9 | fn named(a: i32 b: bool) {} //~ error[P0002]: expected `,`
+  |                ^
+  |
+  = fix: add missing `,`
+  |
+9 | fn named(a: i32, b: bool) {} //~ error[P0002]: expected `,`
+
+[T0006]: `twice` takes 2 arguments, but 1 was given
+   --> src/main.peep:13:5
+   |
+12 | fn main() {
+13 |     twice(1); //~ error[T0006]: `twice` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:16:22
+   |
+15 |     named(1, false);
+16 |     let other: i32 = false; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                      ^^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+16 |     let other: i32 = false as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+Compilation failed with 8 error(s)

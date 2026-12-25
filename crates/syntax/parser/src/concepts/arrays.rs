@@ -1,6 +1,7 @@
 //! Arrays: `[N]T` and the array literal `[ ... ]`. A literal's entries may
 //! spread (`values...`), which a call to a `...` parameter takes too.
 
+use crate::ListSite;
 use crate::Parser;
 use crate::RULES;
 use crate::Rules;
@@ -82,7 +83,7 @@ fn array_literal(p: &mut Parser) -> Id<ast::Expr> {
     let entries = p.delimited(
         TokenKind::LeftBracket,
         TokenKind::RightBracket,
-        false,
+        ListSite::Plain,
         expression::starts_expression,
         expression::spreadable,
     );

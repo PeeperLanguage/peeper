@@ -12,6 +12,7 @@ use token::TokenKind;
 use tree::ast;
 use tree::operators;
 
+use crate::ListSite;
 use crate::Parser;
 use crate::Rules;
 
@@ -30,7 +31,7 @@ fn struct_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
     let fields = p.delimited(
         TokenKind::LeftBrace,
         TokenKind::RightBrace,
-        true,
+        ListSite::Declaration,
         is_name,
         |p| {
             let start = p.tok().span.start;
@@ -67,7 +68,7 @@ fn literal(p: &mut Parser, start: u32) -> Id<ast::Expr> {
     let fields = p.delimited(
         TokenKind::LeftBrace,
         TokenKind::RightBrace,
-        false,
+        ListSite::Plain,
         is_name,
         |p| {
             let field_start = p.tok().span.start;

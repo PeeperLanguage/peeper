@@ -339,6 +339,29 @@ fn missing_commas_are_repaired() {
     assert_eq!(&text[..second], "fn f(a: i32 b: i32) { g(a b");
 }
 
+#[test]
+fn ambiguous_parameter_separators_are_guesses() {
+    for text in [
+        "fn f(n i32) {}",
+        "type F = fn(n i32);",
+        "fn f(const n i32) {}",
+    ] {
+        let (_, errors) = testing::parse_text(text);
+        assert_eq!(errors.len(), 1, "{text}");
+        let notes = &errors[0].notes;
+        assert_eq!(notes.len(), 2, "{text}");
+        for (note, separator) in notes.iter().zip([":", ","]) {
+            assert!(!note.has_sure_fix());
+            let [fix] = note.fixes() else {
+                panic!("one edit per alternative");
+            };
+            let mut edited = text.to_owned();
+            edited.replace_range(fix.at.span.range(), &fix.new_text);
+            assert_eq!(edited, text.replace("n i32", &format!("n{separator} i32")));
+        }
+    }
+}
+
 /// A missing closer on a later line points back at what is still open.
 #[test]
 fn unclosed_marks_the_opener() {

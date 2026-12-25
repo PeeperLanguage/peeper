@@ -1,0 +1,17 @@
+fn twice(n i32) -> i32 { //~ error[P0002]: expected `:` after a name or `,` between parameters
+    //~ label: treated as a second parameter
+    //~ error[T0002]: unknown type `n`
+    return n + n; //~ error[T0002]: unknown name `n`
+    //~ error[T0002]: unknown name `n`
+}
+
+fn unnamed(i32 bool) {} //~ error[P0002]: expected `:` after a name or `,` between parameters
+fn named(a: i32 b: bool) {} //~ error[P0002]: expected `,`
+//~ fix: add missing `,`
+
+fn main() {
+    twice(1); //~ error[T0006]: `twice` takes 2 arguments, but 1 was given
+    unnamed(1, true);
+    named(1, false);
+    let other: i32 = false; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+}

@@ -7,6 +7,7 @@ use arena::Id;
 use token::TokenKind;
 use tree::ast;
 
+use crate::ListSite;
 use crate::Parser;
 use crate::Rules;
 
@@ -23,7 +24,7 @@ fn interface_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
     let methods = p.delimited(
         TokenKind::LeftBrace,
         TokenKind::RightBrace,
-        true,
+        ListSite::Declaration,
         |kind| kind == TokenKind::Fn,
         |p| {
             let start = p.next().span.start;

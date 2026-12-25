@@ -11,6 +11,7 @@ use tree::operators;
 use arena::Id;
 use token::TokenKind;
 
+use crate::ListSite;
 use crate::Parser;
 use crate::Rules;
 
@@ -29,7 +30,7 @@ fn enum_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
     let variants = p.delimited(
         TokenKind::LeftBrace,
         TokenKind::RightBrace,
-        true,
+        ListSite::Declaration,
         is_name,
         |p| {
             let start = p.tok().span.start;

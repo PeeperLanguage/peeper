@@ -11,6 +11,7 @@ use tree::ast;
 use tree::ast::Param;
 use tree::ast::Type;
 
+use crate::ListSite;
 use crate::Parser;
 use crate::RULES;
 
@@ -200,7 +201,9 @@ impl Parser {
     /// Reads `<T, U>`, the types a generic name is given, from its `<`.
     pub(crate) fn type_arguments(&mut self) -> List<Type> {
         let open = self.next();
-        let arguments = self.items(TokenKind::Greater, false, starts_type, |p| p.type_expr());
+        let arguments = self.items(TokenKind::Greater, ListSite::Plain, starts_type, |p| {
+            p.type_expr()
+        });
         self.close_angle(open);
         arguments
     }

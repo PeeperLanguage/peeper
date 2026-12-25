@@ -21,6 +21,7 @@ use tree::ast::Type;
 use tree::ast::TypeDecl;
 use tree::operators::Precedence;
 
+use crate::ListSite;
 use crate::Parser;
 use crate::RULES;
 use crate::Rules;
@@ -177,7 +178,7 @@ impl Parser {
             arguments = self.delimited(
                 TokenKind::LeftParen,
                 TokenKind::RightParen,
-                false,
+                ListSite::Plain,
                 starts_expression,
                 |p| p.expr(Precedence::Lowest),
             );
@@ -265,7 +266,7 @@ impl Parser {
             arguments = self.delimited(
                 TokenKind::LeftParen,
                 TokenKind::RightParen,
-                false,
+                ListSite::Plain,
                 starts_expression,
                 |p| p.expr(Precedence::Lowest),
             );
@@ -301,7 +302,12 @@ impl Parser {
             return List::EMPTY;
         }
         let open = self.next();
-        let names = self.items(TokenKind::Greater, false, is_name, Self::name_node);
+        let names = self.items(
+            TokenKind::Greater,
+            ListSite::Plain,
+            is_name,
+            Self::name_node,
+        );
         self.close_angle(open);
         names
     }
@@ -448,6 +454,46 @@ impl Parser {
         Some(name)
     }
 
+    /// Recover `n i32` as two parameters, but let the programmer choose
+    /// between `n: i32` and `n, i32`. In `T n: U` only the comma fits.
+    pub(super) fn report_ambiguous_parameter(&mut self, start: usize) -> bool {
+        let Some((name, prefix)) = self.tokens[start..self.pos].split_last() else {
+            return false;
+        };
+        if name.kind != TokenKind::Ident
+            || !starts_type(self.tok().kind)
+            || self.at(TokenKind::Ident) && self.ahead(1).kind == TokenKind::Colon
+            || !prefix.iter().all(|t| {
+                matches!(
+                    t.kind,
+                    TokenKind::DocComment | TokenKind::Const | TokenKind::Mut
+                )
+            })
+        {
+            return false;
+        }
+        let at = self.here();
+        self.repair(
+            Diagnostic::new(
+                diagnostics::EXPECTED_TOKEN,
+                "expected `:` after a name or `,` between parameters",
+            )
+            .label(
+                &self.tree.file,
+                name.span,
+                "read as a type, leaving this parameter unnamed",
+            )
+            .label(
+                &self.tree.file,
+                self.tok().span,
+                "treated as a second parameter",
+            )
+            .guess("name the parameter with `:`", vec![self.fix(at, ":")])
+            .guess("separate two parameters with `,`", vec![self.fix(at, ",")]),
+        );
+        true
+    }
+
     /// Reads `(parameters) -> Type in origins`, each parameter with
     /// `parameter`, into a signature with the `type_parameters` read before
     /// it and no constraints. The result and the origins of a returned
@@ -461,7 +507,7 @@ impl Parser {
         let parameters = self.delimited(
             TokenKind::LeftParen,
             TokenKind::RightParen,
-            false,
+            ListSite::Parameters,
             starts_parameter,
             parameter,
         );
@@ -492,7 +538,7 @@ impl Parser {
                 origins = self.delimited(
                     TokenKind::LeftParen,
                     TokenKind::RightParen,
-                    false,
+                    ListSite::Plain,
                     |kind| is_name(kind) || kind == TokenKind::SelfValue,
                     Self::origin,
                 );

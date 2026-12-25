@@ -9,6 +9,7 @@ use token::TokenKind;
 use tree::ast::Pattern;
 use tree::operators::Precedence;
 
+use crate::ListSite;
 use crate::Parser;
 use crate::is_name;
 
@@ -28,7 +29,7 @@ impl Parser {
         let fields = self.delimited(
             TokenKind::LeftBrace,
             TokenKind::RightBrace,
-            false,
+            ListSite::Plain,
             |kind| is_name(kind) || matches!(kind, TokenKind::Ellipsis | TokenKind::Mut),
             |p| {
                 let (field_token, mutable) = p.pattern_start(site);
@@ -69,7 +70,7 @@ impl Parser {
         let elements = self.delimited(
             TokenKind::LeftBracket,
             TokenKind::RightBracket,
-            false,
+            ListSite::Plain,
             starts_part,
             |p| p.pattern(site, Some(&mut has_rest)),
         );

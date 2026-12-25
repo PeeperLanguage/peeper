@@ -8,6 +8,7 @@ use token::TokenKind;
 use tree::ast;
 use tree::operators;
 
+use crate::ListSite;
 use crate::Parser;
 use crate::Rules;
 
@@ -26,7 +27,7 @@ fn print(p: &mut Parser) -> Id<ast::Expr> {
         values: p.delimited(
             TokenKind::LeftParen,
             TokenKind::RightParen,
-            false,
+            ListSite::Plain,
             expression::starts_expression,
             |p| p.expr(operators::Precedence::Lowest),
         ),

@@ -187,6 +187,13 @@ pub fn parse(file: &Arc<SourceFile>) -> (Tree, Vec<Diagnostic>) {
     (p.tree, p.errors)
 }
 
+/// Which separators can be recovered in a comma-separated list.
+pub(crate) enum ListSite {
+    Plain,
+    Declaration,
+    Parameters,
+}
+
 pub(crate) struct Parser {
     pub tree: Tree, // the tree being built
     tokens: Vec<Token>,
@@ -434,17 +441,17 @@ impl Parser {
     /// Reads the items of a list up to `close`, separated by commas. `item`
     /// reads one item and `starts_item` tells whether a token can begin one.
     /// Extra commas are accepted (they are a matter of style, left to a lint).
-    /// Two mistakes are read as if the comma were there, and each kind is
-    /// reported once per list:
+    /// Definite separator fixes are grouped once per list. Ambiguous
+    /// parameter separators need an individual choice.
     ///   - an item that follows another without a comma, when the list's own
     ///     close comes next at this depth;
     ///   - a `;` between the items of a `{ }` list: always in a declaration's
-    ///     body (`in_declaration`), and in an expression's braces when they end
+    ///     body (`ListSite::Declaration`), and in an expression's braces when they end
     ///     the expression (`;`, `,` or `)` follows the `}`).
     fn items<T>(
         &mut self,
         close: TokenKind,
-        in_declaration: bool,
+        site: ListSite,
         starts_item: fn(TokenKind) -> bool,
         mut item: impl FnMut(&mut Self) -> Id<T>,
     ) -> List<T> {
@@ -458,6 +465,7 @@ impl Parser {
             if !starts_item(self.tok().kind) {
                 break; // neither the close nor the end of file starts an item
             }
+            let start = self.pos;
             let id = item(self);
             self.list_items.push(id.into());
             let t = self.tok();
@@ -466,7 +474,7 @@ impl Parser {
             }
             if t.kind == TokenKind::Semicolon
                 && close == TokenKind::RightBrace
-                && self.semicolon_separates(in_declaration)
+                && self.semicolon_separates(matches!(site, ListSite::Declaration))
             {
                 let text = if self.ahead(1).kind == TokenKind::RightBrace {
                     ""
@@ -482,6 +490,9 @@ impl Parser {
             if starts_item(t.kind)
                 && (close == TokenKind::Greater || self.tokens[self.closer_ahead()].kind == close)
             {
+                if matches!(site, ListSite::Parameters) && self.report_ambiguous_parameter(start) {
+                    continue;
+                }
                 missing.push(self.fix(self.here(), ","));
                 continue;
             }
@@ -517,14 +528,14 @@ impl Parser {
         &mut self,
         open: TokenKind,
         close: TokenKind,
-        in_declaration: bool,
+        site: ListSite,
         starts_item: fn(TokenKind) -> bool,
         item: impl FnMut(&mut Self) -> Id<T>,
     ) -> List<T> {
         let Some(open) = self.expect(open) else {
             return List::EMPTY;
         };
-        let items = self.items(close, in_declaration, starts_item, item);
+        let items = self.items(close, site, starts_item, item);
         self.close(close, open);
         items
     }
@@ -546,7 +557,12 @@ impl Parser {
             self.close(TokenKind::RightParen, open);
             return (missing, false);
         }
-        let items = self.items(TokenKind::RightParen, false, starts_item, &mut item);
+        let items = self.items(
+            TokenKind::RightParen,
+            ListSite::Plain,
+            starts_item,
+            &mut item,
+        );
         let last = self.tokens[self.pos - 1].kind;
         self.close(TokenKind::RightParen, open);
         if items.len() > 1 || last == TokenKind::Comma {

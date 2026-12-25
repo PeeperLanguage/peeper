@@ -17,6 +17,7 @@ use tree::operators::BinaryOp;
 use tree::operators::Precedence;
 use tree::operators::UnaryOp;
 
+use crate::ListSite;
 use crate::Parser;
 use crate::RULES;
 use crate::Rules;
@@ -372,7 +373,7 @@ fn call_arguments(p: &mut Parser, callee: Id<Expr>, type_arguments: List<Type>) 
     let arguments = p.delimited(
         TokenKind::LeftParen,
         TokenKind::RightParen,
-        false,
+        ListSite::Plain,
         starts_expression,
         spreadable,
     );
