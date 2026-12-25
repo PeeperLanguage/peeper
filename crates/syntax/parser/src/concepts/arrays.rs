@@ -120,6 +120,7 @@ mod tests {
     //! errors.
 
     use crate::testing;
+    use crate::tests::one_error;
     use arena::Id;
     use tree::ast;
 
@@ -240,15 +241,11 @@ mod tests {
     /// `]` is missing.
     #[test]
     fn separators() {
-        let text = "fn f() { let v = [1 2]; }";
-        let (_, errors) = testing::parse_text(text);
-        assert_eq!(errors.len(), 1, "{errors:?}");
-        assert_eq!(errors[0].message, "expected `,`");
-        let mut fixed = text.to_string();
-        for fix in errors[0].notes[0].fixes().iter().rev() {
-            fixed.replace_range(fix.at.span.range(), &fix.new_text);
-        }
-        assert_eq!(fixed, "fn f() { let v = [1, 2]; }");
+        one_error(
+            "fn f() { let v = [1 2]; }",
+            "expected `,`",
+            Some("fn f() { let v = [1, 2]; }"),
+        );
         assert_eq!(
             testing::messages("fn f() {\n    let v = [4, 5, 6;\n    return;\n}"),
             ["expected `]`, found `;`"]

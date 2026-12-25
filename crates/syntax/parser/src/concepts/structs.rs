@@ -99,30 +99,10 @@ mod tests {
     //! Reading structs.
 
     use crate::testing;
+    use crate::tests::one_error;
     use arena::Id;
-    use diagnostics::Diagnostic;
     use source::Span;
     use tree::ast;
-
-    /// `text` with the fixes of the first help of `d` applied.
-    fn fixed(text: &str, d: &Diagnostic) -> String {
-        let mut text = text.to_string();
-        for fix in d.notes[0].fixes().iter().rev() {
-            text.replace_range(fix.at.span.range(), &fix.new_text);
-        }
-        text
-    }
-
-    /// Checks that `text` gives exactly one error, `message`, and that its fix
-    /// (when `want_fixed` is given) gives `want_fixed`.
-    fn one_error(text: &str, message: &str, want_fixed: Option<&str>) {
-        let (_, errors) = testing::parse_text(text);
-        let got: Vec<_> = errors.iter().map(|e| e.message.as_str()).collect();
-        assert_eq!(got, [message], "{text:?}");
-        if let Some(want) = want_fixed {
-            assert_eq!(fixed(text, &errors[0]), want, "{text:?}");
-        }
-    }
 
     fn written(tree: &ast::Tree, span: Span) -> &str {
         tree.file.slice(span)
