@@ -74,7 +74,7 @@ fn NeverRuns(a: ?i32) {
     match a {
         ?n => {}
         none => {}
-        ?m => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        ?m => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
     }
 }
 
@@ -84,7 +84,7 @@ const Five: ?i32 = 5;
 fn ConstThenValue(a: ?i32) {
     match a {
         Five => {}
-        ?5 => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        ?5 => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
         none => {}
         _ => {}
     }

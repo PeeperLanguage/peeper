@@ -4,6 +4,7 @@
 //! `pattern` and the type itself say; `match` names no type.
 
 use std::num;
+use std::slice;
 
 use rustc_hash::FxHashSet;
 
@@ -38,11 +39,15 @@ enum Split<'m> {
 /// before it, and of `_` after the last. Each pattern is split by what it
 /// tells apart, and a part that only `_` tests in a row matches every value.
 fn matches_more(rows: &[Vec<&pattern::Matches>], row: &[&pattern::Matches]) -> bool {
+    // Once no earlier pattern matches this prefix, the rest cannot change the answer.
+    if rows.is_empty() {
+        return true;
+    }
+    let Some(&first) = row.first() else {
+        return false;
+    };
     // A part at a time: a pattern of many parts is a deep recursion.
     source::grow_stack(|| {
-        let Some(&first) = row.first() else {
-            return rows.is_empty();
-        };
         let firsts = || rows.iter().map(|row| row[0]);
         let shape = |parts: &[(u64, pattern::Matches)]| {
             let mut places: Vec<u64> = parts.iter().map(|&(place, _)| place).collect();
@@ -250,8 +255,7 @@ fn check_arms(
     target: &mut Option<semantic_types::TypeId>,
 ) -> Vec<Arm> {
     let tree = &builder.checker.module().ast;
-    // What each arm whose pattern has no error matches, in order.
-    let mut arm_matches: Vec<pattern::Matches> = Vec::new();
+    let mut reachable = Vec::with_capacity(arms.len());
     let mut pattern_failed = false;
     let mut checked = Vec::with_capacity(arms.len());
     for arm in tree.children.lists.items(arms) {
@@ -288,15 +292,7 @@ fn check_arms(
                 bindings,
                 matches,
             }) => {
-                let rows: Vec<Vec<&pattern::Matches>> =
-                    arm_matches.iter().map(|matches| vec![matches]).collect();
-                if !matches_more(&rows, &[&matches]) {
-                    let message = "this arm never runs: the arms before it match all it matches";
-                    builder
-                        .checker
-                        .error(diagnostics::UNREACHABLE_ARM, message, pattern_span);
-                }
-                arm_matches.push(matches);
+                record_coverage(builder.checker, &mut reachable, pattern_span, matches);
                 (
                     test,
                     destructure::with_whole_moved(builder, subject, bindings),
@@ -310,13 +306,16 @@ fn check_arms(
     let Some(subject) = subject.filter(|_| !pattern_failed) else {
         return checked;
     };
-    let missing = missing_cases(builder.checker, subject.value_type, &arm_matches);
+    let missing = missing_cases(builder.checker, subject.value_type, &reachable);
     if !missing.is_empty() {
         let message = format!("`match` does not handle {}", missing.join(", "));
         builder.checker.report(
             Diagnostic::new(diagnostics::MISSING_CASE, message)
                 .label(builder.checker.current_declaration(), subject_span, "")
-                .help("add an arm for each, or a last `_` arm", Vec::new()),
+                .help(
+                    "handle the missing values or add a final `_` arm",
+                    Vec::new(),
+                ),
         );
     } else if let Some(last) = checked.last_mut() {
         last.test = None;
@@ -324,23 +323,51 @@ fn check_arms(
     checked
 }
 
-/// What of the values of `ty` the arms matching `arm_matches` leave out, as
-/// text: every value, when no arm tests a case of it or it has none; else
-/// each case left out, or matched only in part, by the name its type gives
-/// it.
+fn arm_rows(arms: &[(Span, pattern::Matches)]) -> Vec<Vec<&pattern::Matches>> {
+    arms.iter().map(|(_, matches)| vec![matches]).collect()
+}
+
+fn record_coverage(
+    checker: &mut Checker<'_, '_>,
+    reachable: &mut Vec<(Span, pattern::Matches)>,
+    span: Span,
+    matches: pattern::Matches,
+) {
+    let rows = arm_rows(reachable);
+    if matches_more(&rows, &[&matches]) {
+        reachable.push((span, matches));
+        return;
+    }
+
+    let owner = checker.current_declaration();
+    let message = "unreachable pattern: earlier arms cover every value it matches";
+    let mut error = Diagnostic::new(diagnostics::UNREACHABLE_ARM, message).label(owner, span, "");
+    // Several arms together can cover a pattern that none covers alone.
+    if let Some(index) = rows
+        .iter()
+        .position(|row| rows.len() == 1 || !matches_more(slice::from_ref(row), &[&matches]))
+    {
+        error = error.label(owner, reachable[index].0, "already matched here");
+    }
+    checker.report(error);
+}
+
+/// Name the missing value or cases when possible, otherwise name the type.
 fn missing_cases(
     checker: &Checker<'_, '_>,
     ty: semantic_types::TypeId,
-    arm_matches: &[pattern::Matches],
+    reachable: &[(Span, pattern::Matches)],
 ) -> Vec<String> {
-    let rows: Vec<Vec<&pattern::Matches>> =
-        arm_matches.iter().map(|matches| vec![matches]).collect();
+    let rows = arm_rows(reachable);
     if !matches_more(&rows, &[EVERY]) {
         return Vec::new();
     }
-    let tests_cases =
-        (arm_matches.iter()).any(|matches| matches!(matches, pattern::Matches::Case { .. }));
-    if !tests_cases {
+    if let [(_, only)] = reachable
+        && let Some(missing) = only.other_value()
+    {
+        return vec![format!("`{missing}`")];
+    }
+    if !matches!(reachable.first(), Some((_, pattern::Matches::Case { .. }))) {
         return vec![format!("every `{}`", checker.type_text(ty))];
     }
     // Named by the type, not an alias of it, as the user writes a case.

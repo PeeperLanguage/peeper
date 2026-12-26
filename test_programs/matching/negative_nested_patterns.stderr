@@ -46,6 +46,6 @@
 19 |     match pairs { //~ error[T0046]: `match` does not handle every `[2](i32, bool)`
    |           ^^^^^
    |
-   = help: add an arm for each, or a last `_` arm
+   = help: handle the missing values or add a final `_` arm
 
 Compilation failed with 6 error(s)

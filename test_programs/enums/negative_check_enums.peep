@@ -48,11 +48,11 @@ fn main() {
     }
     match d {
         _ => {}
-        Shape::Empty => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        Shape::Empty => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
     }
     match d {
         Shape::Empty => {}
-        Shape::Empty => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        Shape::Empty => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
         _ => {}
     }
     let g = Shape::Square; //~ error[T0002]: unknown name `Square` in type `Shape`

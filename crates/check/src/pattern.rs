@@ -40,6 +40,19 @@ pub(crate) enum Matches {
     },
 }
 
+impl Matches {
+    /// The only other value when a value pattern splits its domain in two.
+    pub(crate) fn other_value(&self) -> Option<bool> {
+        match self {
+            Self::Value {
+                value: constant::Value::Bool(b),
+                of: Some(2),
+            } => Some(!b),
+            _ => None,
+        }
+    }
+}
+
 /// A pattern checked against a value: its test, `None` when it matches every
 /// value; the statements that set the names it gives; and what it matches.
 pub(crate) struct CheckedPattern {

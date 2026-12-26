@@ -31,7 +31,7 @@ fn Covered(p: ((bool, bool), bool)) {
     match p {
         ((true, _), _) => {}
         ((false, _), true) => {}
-        ((false, true), true) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        ((false, true), true) => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
         _ => {}
     }
 }
@@ -40,7 +40,7 @@ fn Values(p: (i32, i32)) {
     match p {
         (0, _) => {}
         (_, 0) => {}
-        (0, 0) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        (0, 0) => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
         _ => {}
     }
 }
@@ -48,7 +48,7 @@ fn Values(p: (i32, i32)) {
 fn Floats(x: (f64, bool)) {
     match x {
         (0.0, _) => {}
-        (-0.0, true) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        (-0.0, true) => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
         _ => {}
     }
 }
@@ -58,7 +58,7 @@ const PAIR: [2]bool = [true, true];
 fn Constant(a: [2]bool) {
     match a {
         [true, _] => {}
-        PAIR => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        PAIR => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
         _ => {}
     }
 }

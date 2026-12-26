@@ -17,7 +17,7 @@ fn Unlisted(n: i32) {
 }
 
 fn HalfBool(b: bool) {
-    match b { //~ error[T0046]: `match` does not handle every `bool`
+    match b { //~ error[T0046]: `match` does not handle `false`
         true => {}
     }
 }
@@ -25,7 +25,7 @@ fn HalfBool(b: bool) {
 fn Twice(n: i32) {
     match n {
         1 => {}
-        1 => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        1 => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
         _ => {}
     }
 }
@@ -34,7 +34,7 @@ fn AfterAll(b: bool) {
     match b {
         true => {}
         false => {}
-        _ => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        _ => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
     }
 }
 
@@ -84,7 +84,7 @@ fn ThroughAlias(s: Form) {
 fn NegativeZero(f: f64) {
     match f {
         0.0 => {}
-        -0.0 => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        -0.0 => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
         _ => {}
     }
 }
@@ -97,8 +97,26 @@ fn SliceValues(values: &[]f64) {
     match values {
         One => {}
         Two => {}
-        Negative => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        Negative => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
         _ => {}
+    }
+}
+
+fn Repeated(b: bool) {
+    match b { //~ error[T0046]: `match` does not handle `true`
+        false => {}
+        false => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
+    }
+}
+
+fn AfterErrors(b: bool) {
+    match b {
+        true => {}
+        false => {} //~ label: already matched here
+        _ => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
+        _ => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
+        1 => {} //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+        false => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
     }
 }
 

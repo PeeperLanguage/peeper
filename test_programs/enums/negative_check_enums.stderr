@@ -61,20 +61,24 @@
 46 |     match d { //~ error[T0046]: `match` does not handle `Shape::Circle`
    |           ^
    |
-   = help: add an arm for each, or a last `_` arm
+   = help: handle the missing values or add a final `_` arm
 
-[T0047]: this arm never runs: the arms before it match all it matches
+[T0047]: unreachable pattern: earlier arms cover every value it matches
    --> src/main.peep:51:9
    |
+49 |     match d {
 50 |         _ => {}
-51 |         Shape::Empty => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         - already matched here
+51 |         Shape::Empty => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
    |         ^^^^^^^^^^^^
 
-[T0047]: this arm never runs: the arms before it match all it matches
+[T0047]: unreachable pattern: earlier arms cover every value it matches
    --> src/main.peep:55:9
    |
+53 |     match d {
 54 |         Shape::Empty => {}
-55 |         Shape::Empty => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         ------------ already matched here
+55 |         Shape::Empty => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
    |         ^^^^^^^^^^^^
 
 [T0002]: unknown name `Square` in type `Shape`

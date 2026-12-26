@@ -113,11 +113,13 @@
 36 |         (true as i32, _) => {} //~ error[T0001]: mismatched types: expected `i32`, found `bool`
    |               ++ +++
 
-[T0047]: this arm never runs: the arms before it match all it matches
+[T0047]: unreachable pattern: earlier arms cover every value it matches
    --> src/main.peep:41:9
    |
+39 |     match t {
 40 |         (_, _) => {}
-41 |         (1, _) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         ------ already matched here
+41 |         (1, _) => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
    |         ^^^^^^
 
 [T0046]: `match` does not handle every `(i32, bool)`
@@ -127,7 +129,7 @@
 43 |     match t { //~ error[T0046]: `match` does not handle every `(i32, bool)`
    |           ^
    |
-   = help: add an arm for each, or a last `_` arm
+   = help: handle the missing values or add a final `_` arm
 
 [T0035]: cannot move a field out of its struct or tuple
    --> src/main.peep:51:17

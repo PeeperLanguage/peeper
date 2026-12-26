@@ -93,7 +93,7 @@
 61 |     match a { //~ error[T0046]: `match` does not handle `none`
    |           ^
    |
-   = help: add an arm for each, or a last `_` arm
+   = help: handle the missing values or add a final `_` arm
 
 [T0046]: `match` does not handle all of `?_`
    --> src/main.peep:67:11
@@ -102,20 +102,25 @@
 67 |     match a { //~ error[T0046]: `match` does not handle all of `?_`
    |           ^
    |
-   = help: add an arm for each, or a last `_` arm
+   = help: handle the missing values or add a final `_` arm
 
-[T0047]: this arm never runs: the arms before it match all it matches
+[T0047]: unreachable pattern: earlier arms cover every value it matches
    --> src/main.peep:77:9
    |
+74 |     match a {
+75 |         ?n => {}
+   |         -- already matched here
 76 |         none => {}
-77 |         ?m => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+77 |         ?m => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
    |         ^^
 
-[T0047]: this arm never runs: the arms before it match all it matches
+[T0047]: unreachable pattern: earlier arms cover every value it matches
    --> src/main.peep:87:9
    |
+85 |     match a {
 86 |         Five => {}
-87 |         ?5 => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         ---- already matched here
+87 |         ?5 => {} //~ error[T0047]: unreachable pattern: earlier arms cover every value it matches
    |         ^^
 
 Compilation failed with 15 error(s)
