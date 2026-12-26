@@ -628,6 +628,37 @@ fn a_tree_with_a_hole_is_checked_but_reports_only_its_syntax_error() {
     assert!(codes.iter().all(|code| code.starts_with('P')), "{codes:?}");
 }
 
+#[test]
+fn incomplete_let_during_a_constant_edit() {
+    let valid = [("app:main", "const X = { let a: i64 = 5; a }; fn main() {}")];
+    let editing = [("app:main", "const X = { let a: i64 = ; a }; fn main() {}")];
+    let found = messages_kept_as_fresh(&[&valid, &editing, &valid]);
+    assert!(found[0].is_empty());
+    assert_eq!(found[1], ["expected expression, found `;`"]);
+    assert!(found[2].is_empty());
+}
+
+#[test]
+fn incomplete_let_type_blocks_only_its_own_body() {
+    let program = load(&[("app:main", "fn broken() { let a: ; } fn main() {}")]);
+    let mut lowered = Vec::new();
+    let results = run(
+        &program,
+        x86_64(),
+        Results::reusable(),
+        true,
+        Some(Output::Mir(&mut |checked| {
+            if checked.mir.is_some() {
+                let (name, file) =
+                    model::program::declared_name(&program.modules, checked.function.definition);
+                lowered.push(name.text(file));
+            }
+        })),
+    );
+    assert_eq!(reported_codes(&program, &results), ["P0011"]);
+    assert_eq!(lowered, ["main"]);
+}
+
 /// A syntax error the parser read past is the loader's, not the checker's,
 /// and still leaves the program with no entry point.
 #[test]

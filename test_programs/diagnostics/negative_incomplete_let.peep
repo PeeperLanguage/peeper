@@ -1,0 +1,8 @@
+const X: i64 = {
+    let a: i64 = ; //~ error[P0002]: expected expression, found `;`
+    a
+};
+
+fn main() {
+    let b: ; //~ error[P0011]: expected type, found `;`
+}

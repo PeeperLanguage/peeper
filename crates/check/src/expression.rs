@@ -339,7 +339,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         mut target: Option<TypeId>,
     ) -> Expr {
         // A long chain of operators, calls or parentheses is a deep recursion.
-        source::grow_stack(|| {
+        let checked = source::grow_stack(|| {
             let tree = &self.checker.module().ast;
             let span = tree.exprs.span(expression);
             // A literal can supply the T in ?T. A choice passes the full
@@ -551,7 +551,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
                 ast::Expr::Cast { value, ty } => self.check_cast(value, ty, span),
             }
-        })
+        });
+        // The parser or another declaration may own the error. A constant
+        // can reach lowering before the enclosing function is finished.
+        self.body.has_errors |= checked.is_invalid();
+        checked
     }
 
     /// The expression `&value`, or `&mut value` when `mutable`, at `span`.

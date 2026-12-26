@@ -40,6 +40,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 (semantic_types::TypeId::INVALID, None)
             }
         };
+        // A declaration without an initializer has no expression to flag.
+        self.body.has_errors |= ty == semantic_types::TypeId::INVALID;
         let declared_variable = thir::Variable {
             ty,
             mutable,

@@ -1,0 +1,15 @@
+[P0002]: expected expression, found `;`
+  --> src/main.peep:2:18
+  |
+1 | const X: i64 = {
+2 |     let a: i64 = ; //~ error[P0002]: expected expression, found `;`
+  |                  ^ expected an expression here
+
+[P0011]: expected type, found `;`
+  --> src/main.peep:7:12
+  |
+6 | fn main() {
+7 |     let b: ; //~ error[P0011]: expected type, found `;`
+  |            ^ expected a type here
+
+Compilation failed with 2 error(s)

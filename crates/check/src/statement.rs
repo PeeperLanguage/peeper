@@ -124,14 +124,10 @@ impl Checker<'_, '_> {
         if !has_body {
             return None;
         }
-        // A part of the signature that failed was reported with the signature,
-        // and so was what a call of another function with such a signature
-        // leaves here: an invalid expression, with nothing reported again.
         body.has_errors |= self.tables.types.signature_failed(call_type)
             || self.tables.module_checks[module]
                 .diagnostics
-                .has_error_since(by, before)
-            || body.exprs.ids().any(|id| body.exprs[id].is_invalid());
+                .has_error_since(by, before);
         Some(call_type)
     }
 }
