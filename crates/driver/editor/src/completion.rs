@@ -527,7 +527,7 @@ fn implicit_arguments(
     let matches_site = |id| {
         let span = tree.exprs.span(id);
         match tree.exprs[id] {
-            ast::Expr::Name => !empty && span == name,
+            ast::Expr::Name { .. } => !empty && span == name,
             ast::Expr::Selector { field, .. } => field.span == name,
             ast::Expr::Path(_) => {
                 span.start <= name.start

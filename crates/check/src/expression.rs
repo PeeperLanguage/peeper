@@ -162,7 +162,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return mismatch;
         };
         let suffix = format!(" as {target}");
-        let fixes = self.append_fixes(expression, &suffix, Precedence::Cast);
+        let Some(fixes) = self.append_fixes(expression, &suffix, Precedence::Cast) else {
+            return mismatch;
+        };
         let help = match conversion {
             Conversion::Retype => format!("add `as {target}` to change the type explicitly"),
             _ => format!("add `as {target}` to convert, which can change the value"),
@@ -468,7 +470,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     self.check_expr(literal, Some(TypeId::INVALID));
                     Expr::INVALID
                 }
-                ast::Expr::Name => {
+                ast::Expr::Name { .. } => {
                     let symbol = self.resolve(span);
                     self.check_symbol_value(symbol, span)
                 }
@@ -576,7 +578,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         });
         let place = self.add_expr(value, target);
         let named = tree.unparenthesized(value);
-        if let ast::Expr::Name | ast::Expr::Path(_) = tree.exprs[named]
+        if let ast::Expr::Name { .. } | ast::Expr::Path(_) = tree.exprs[named]
             && let Expr {
                 ty,
                 kind: ExprKind::Constant(_),
@@ -653,30 +655,37 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if !accepts(target) {
             return diagnostic;
         }
-        let fixes = self.append_fixes(operand, ".*", Precedence::Call);
+        let Some(fixes) = self.append_fixes(operand, ".*", Precedence::Call) else {
+            return diagnostic;
+        };
         diagnostic.help("add `.*` to use the value it points to", fixes)
     }
 
     /// The fixes that write `suffix`, an operator of the precedence
     /// `precedence`, after `operand`, in parentheses when it would join only
     /// the operand's last part: `&n.*` reads `n`, so `&n` needs `(&n).*`.
+    /// A position that requires a name cannot take an operator.
     fn append_fixes(
         &self,
         operand: Id<ast::Expr>,
         suffix: &str,
         precedence: Precedence,
-    ) -> Vec<Fix> {
+    ) -> Option<Vec<Fix>> {
         let tree = &self.checker.module().ast;
+        let expression = &tree.exprs[operand];
+        if matches!(expression, ast::Expr::Name { name_only: true }) {
+            return None;
+        }
         let span = tree.exprs.span(operand);
         let owner = self.checker.current_declaration();
-        if tree.exprs[operand].precedence() >= precedence {
+        Some(if expression.precedence() >= precedence {
             vec![Fix::insert(owner, span.end, suffix)]
         } else {
             vec![
                 Fix::insert(owner, span.start, "("),
                 Fix::insert(owner, span.end, format!("){suffix}")),
             ]
-        }
+        })
     }
 }
 

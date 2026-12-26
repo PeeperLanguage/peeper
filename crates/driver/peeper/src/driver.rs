@@ -400,6 +400,25 @@ fn main() {}
     }
 
     #[test]
+    fn fixes_the_argument_but_preserves_the_constraint_subject() {
+        let file = temp_dir("fix-constraint").join("app.peep");
+        let text = "const One = 1;
+const Ref = &One;
+fn same(a: i32, b: i32) -> bool { return a == b; }
+fn f() where Ref: same(Ref) {}
+fn main() {}
+";
+        std::fs::write(&file, text).unwrap();
+        let (code, out) = checked(&file, Path::new(""), true);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            text.replace("same(Ref)", "same(Ref.*)")
+        );
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains("expected `i32`, found `&i32`"), "{out}");
+    }
+
+    #[test]
     fn fixes_only_valid_operator_dereferences() {
         let root = temp_dir("fix-operators");
         let file = root.join("app.peep");

@@ -37,7 +37,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             argument = inner;
         }
         match tree.exprs[argument] {
-            ast::Expr::Name => {
+            ast::Expr::Name { .. } => {
                 self.resolve(tree.exprs.span(argument));
             }
             ast::Expr::Path(path) => {
@@ -91,7 +91,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut receiver = None;
         let mut written_owner = None;
         let found = match tree.exprs[callee] {
-            ast::Expr::Name => {
+            ast::Expr::Name { .. } => {
                 let symbol = match self.resolve(callee_span) {
                     // Their errors were reported.
                     Some(thir::Symbol::Local(thir::Local::Constant(constant)))

@@ -103,7 +103,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let tree = &self.checker.module().ast;
         let span = tree.exprs.span(target);
         let symbol = match tree.exprs[target] {
-            ast::Expr::Name => self.resolve(span)?,
+            ast::Expr::Name { .. } => self.resolve(span)?,
             ast::Expr::Path(path) => self.checker.resolve_value_path(path)?.0,
             // `*p = x;`: reported as a type, with the `p.*` help.
             ast::Expr::Type(_) => {

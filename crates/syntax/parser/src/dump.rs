@@ -576,7 +576,7 @@ impl<'t> Dumper<'t> {
                 None,
                 vec![Item::Type(path), Item::Expr(value)],
             ),
-            Expr::Name => ("name reference", None, vec![]),
+            Expr::Name { .. } => ("name reference", None, vec![]),
             Expr::Number => ("number literal", None, vec![]),
             Expr::None => ("none literal", None, vec![]),
             Expr::Bool(_) => ("bool literal", None, vec![]),

@@ -253,13 +253,13 @@ impl Parser {
     fn constraint(&mut self) -> Id<Constraint> {
         let start = self.tok().span.start;
         let subject = self.name();
-        let subject = self.tree.add(Expr::Name, subject.span);
+        let subject = self.tree.add(Expr::Name { name_only: true }, subject.span);
         self.expect(TokenKind::Colon);
         let bound = if self.at(TokenKind::Ident) {
             name_or_path(self)
         } else {
             let missing = self.name(); // reported
-            self.tree.add(Expr::Name, missing.span)
+            self.tree.add(Expr::Name { name_only: false }, missing.span)
         };
         let mut arguments = List::EMPTY;
         if self.at(TokenKind::LeftParen) {

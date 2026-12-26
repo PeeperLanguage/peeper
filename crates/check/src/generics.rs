@@ -101,7 +101,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn written_type_argument(&mut self, argument: Id<ast::Expr>) -> TypeId {
         let tree = &self.checker.module().ast;
         let written = tree.exprs.span(argument);
-        if let ast::Expr::Name = tree.exprs[argument]
+        if let ast::Expr::Name { .. } = tree.exprs[argument]
             && let name = tree.file.slice(written)
             && let Some(&builder::Declared { local, .. }) = self.local_binding(name)
             && self.checker.resolve_global(name).is_none()

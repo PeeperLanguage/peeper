@@ -1,0 +1,22 @@
+fn positive(const n: i32) -> bool { return n > 0; }
+fn same(a: i32, b: i32) -> bool { return a == b; }
+fn many(values: ...i32) -> bool { return true; }
+
+const One: i32 = 1;
+const Ref = &One;
+const Values = [1, 2];
+
+fn bounded(const flag: bool)
+where
+    flag: positive(), //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    Ref: positive(), //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+    Values: many(), //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+    One: same(flag), //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    One: same(Ref) //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+{}
+
+fn main() {
+    bounded(true);
+    positive(true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    many(Values); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+}

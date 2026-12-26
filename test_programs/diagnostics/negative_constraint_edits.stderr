@@ -1,0 +1,87 @@
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:11:5
+   |
+ 1 | fn positive(const n: i32) -> bool { return n > 0; }
+   |             ------------ parameter declared here
+...
+10 | where
+11 |     flag: positive(), //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |     ^^^^
+
+[T0001]: mismatched types: expected `i32`, found `&i32`
+   --> src/main.peep:12:5
+   |
+ 1 | fn positive(const n: i32) -> bool { return n > 0; }
+   |             ------------ parameter declared here
+...
+11 |     flag: positive(), //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+12 |     Ref: positive(), //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+   |     ^^^
+
+[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   --> src/main.peep:13:5
+   |
+12 |     Ref: positive(), //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+13 |     Values: many(), //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |     ^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:14:15
+   |
+ 1 | fn positive(const n: i32) -> bool { return n > 0; }
+ 2 | fn same(a: i32, b: i32) -> bool { return a == b; }
+   |                 ------ parameter declared here
+...
+13 |     Values: many(), //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+14 |     One: same(flag), //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |               ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+14 |     One: same(flag as i32), //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                    ++ +++
+
+[T0001]: mismatched types: expected `i32`, found `&i32`
+   --> src/main.peep:15:15
+   |
+ 1 | fn positive(const n: i32) -> bool { return n > 0; }
+ 2 | fn same(a: i32, b: i32) -> bool { return a == b; }
+   |                 ------ parameter declared here
+...
+14 |     One: same(flag), //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+15 |     One: same(Ref) //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+   |               ^^^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+15 |     One: same(Ref.*) //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+   |                  ++
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:20:14
+   |
+ 1 | fn positive(const n: i32) -> bool { return n > 0; }
+   |             ------------ parameter declared here
+...
+19 |     bounded(true);
+20 |     positive(true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |              ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+20 |     positive(true as i32); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                   ++ +++
+
+[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   --> src/main.peep:21:10
+   |
+20 |     positive(true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+21 |     many(Values); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |          ^^^^^^
+   |
+   = fix: add `...` to spread its values
+   |
+21 |     many(Values...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |                +++
+
+Compilation failed with 7 error(s)

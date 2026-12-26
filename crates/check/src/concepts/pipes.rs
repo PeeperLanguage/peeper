@@ -37,7 +37,7 @@ pub(crate) fn check_pipe(
             field,
         } = tree.exprs[target]
             && let local = tree.unparenthesized(before)
-            && matches!(tree.exprs[local], ast::Expr::Name)
+            && matches!(tree.exprs[local], ast::Expr::Name { .. })
             && builder
                 .innermost
                 .contains_key(tree.file.slice(tree.exprs.span(local)))

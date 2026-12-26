@@ -650,7 +650,7 @@ impl Checker<'_, '_> {
             let span = tree.exprs.span(expression);
             match tree.exprs[expression] {
                 ast::Expr::Type(ty) | ast::Expr::Path(ty) => self.resolve_type(ty),
-                ast::Expr::Name => self.named_type_at(span),
+                ast::Expr::Name { .. } => self.named_type_at(span),
                 ast::Expr::Parentheses(inner) => self.expression_type(inner),
                 ast::Expr::Tuple(parts) => {
                     let parts = (tree.children.lists.items(parts))
@@ -668,7 +668,7 @@ impl Checker<'_, '_> {
                     while let ast::Expr::Parentheses(inner) = tree.exprs[named] {
                         named = inner;
                     }
-                    if let ast::Expr::Name = tree.exprs[named]
+                    if let ast::Expr::Name { .. } = tree.exprs[named]
                         && let Some(view) = self.text_view(mutable, tree.exprs.span(named), span)
                     {
                         return view;
@@ -677,7 +677,7 @@ impl Checker<'_, '_> {
                     self.reference_to(mutable, resolved, target)
                 }
                 ast::Expr::Index { value, index }
-                    if let ast::Expr::Name = tree.exprs[value]
+                    if let ast::Expr::Name { .. } = tree.exprs[value]
                         && tree.file.slice(tree.exprs.span(value))
                             == semantic_types::builtin::RANGE =>
                 {

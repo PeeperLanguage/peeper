@@ -235,7 +235,7 @@ impl Parser {
 
 /// Reads `self`, the name of a type's function's first parameter.
 fn self_name(p: &mut Parser) -> Id<Expr> {
-    p.leaf(Expr::Name)
+    p.leaf(Expr::Name { name_only: false })
 }
 
 /// Reads a name; or, when a path or type arguments follow it, a path
@@ -243,7 +243,7 @@ fn self_name(p: &mut Parser) -> Id<Expr> {
 /// (`Point::{...}`).
 pub(crate) fn name_or_path(p: &mut Parser) -> Id<Expr> {
     if p.ahead(1).kind != TokenKind::ColonColon {
-        return p.leaf(Expr::Name);
+        return p.leaf(Expr::Name { name_only: false });
     }
     let path = p.expression_path();
     let start = p.tree.types.span(path).start;
@@ -356,7 +356,7 @@ fn call(p: &mut Parser, callee: Id<Expr>) -> Id<Expr> {
         if let Type::Generic { name, arguments } = p.tree.types[last] {
             type_arguments = arguments;
             callee = if before.is_empty() {
-                p.tree.add(Expr::Name, name.span)
+                p.tree.add(Expr::Name { name_only: false }, name.span)
             } else {
                 let last = p.tree.add(Type::Name, name.span);
                 let items: Vec<_> = before.iter().chain([&last]).map(|&s| s.into()).collect();

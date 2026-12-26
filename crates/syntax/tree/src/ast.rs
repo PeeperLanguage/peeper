@@ -515,8 +515,9 @@ pub enum Pattern {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Expr {
-    /// a use of a declared name; its text is its span
-    Name,
+    /// A name, spelled by its span. In `where n: Positive()`, only a name
+    /// can stand in place of `n`.
+    Name { name_only: bool },
     /// a path such as `a::B` or `Box::<T>::new`; the type is a `Type::Path` or a
     /// `Type::Generic`
     Path(Id<Type>),
@@ -641,7 +642,7 @@ impl Expr {
             Expr::Binary { op, .. } => op.precedence(),
             Expr::Unary { .. } | Expr::Reference { .. } => Precedence::Prefix,
             Expr::Cast { .. } => Precedence::Cast,
-            Expr::Name
+            Expr::Name { .. }
             | Expr::Path(_)
             | Expr::Number
             | Expr::None

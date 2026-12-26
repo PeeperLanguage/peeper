@@ -618,7 +618,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     // cast can also yield a Variable, but takes its value.
                     if matches!(checked.kind, ExprKind::Variable(_))
                         && !checked.is_invalid()
-                        && matches!(tree.exprs[tree.unwrapped(value)], ast::Expr::Name)
+                        && matches!(tree.exprs[tree.unwrapped(value)], ast::Expr::Name { .. })
                     {
                         return None;
                     }

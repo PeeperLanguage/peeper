@@ -215,7 +215,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let types = &self.checker.tables.types;
         let spread = "add `...` to spread its values";
         // `...` takes the whole expression before it, so nothing is wrapped.
-        let fixes = self.append_fixes(written, "...", Precedence::Lowest);
+        let Some(fixes) = self.append_fixes(written, "...", Precedence::Lowest) else {
+            return mismatch;
+        };
         let found = self.body.exprs[value].ty;
         if let Type::Reference { .. } = types[found] {
             let lends = alone_in.is_some_and(|parameter| {
