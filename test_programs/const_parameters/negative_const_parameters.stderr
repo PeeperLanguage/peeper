@@ -149,6 +149,10 @@
 [T0006]: `Size` takes 1 argument, but 2 were given
    --> src/main.peep:62:23
    |
+ 1 | // Type arguments and compile-time values have different rules.
+ 2 | fn Size<T>(T: type) -> usize {
+   |    ---- declared here
+...
 61 |     println(Size(Missing)); //~ error[T0002]: unknown type `Missing`
 62 |     println(Size(i32, 1)); //~ error[T0006]: `Size` takes 1 argument, but 2 were given
    |                       ^ unexpected argument

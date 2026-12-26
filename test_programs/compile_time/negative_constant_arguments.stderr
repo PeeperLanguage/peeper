@@ -166,6 +166,10 @@
 [T0006]: `Takes` takes 2 arguments, but 3 were given
     --> src/main.peep:118:45
     |
+114 | fn NoValue() {}
+115 | fn Takes<T>(const a: T, b: i32) {}
+    |    ----- declared here
+...
 117 | fn Recover(x: i32) {
 118 |     Takes::<i32>(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
     |                                             ^ unexpected argument
@@ -180,6 +184,10 @@
 [T0006]: `Takes` takes 2 arguments, but 3 were given
     --> src/main.peep:120:38
     |
+114 | fn NoValue() {}
+115 | fn Takes<T>(const a: T, b: i32) {}
+    |    ----- declared here
+...
 119 |     //~ error[T0001]: mismatched types: expected `i32`, found `void`
 120 |     Takes(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
     |                                      ^ unexpected argument

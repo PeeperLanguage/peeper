@@ -47,6 +47,12 @@
 17 |     size_of(Node, Node); //~ error[T0006]: `size_of` takes 1 argument, but 2 were given
    |                   ^^^^ unexpected argument
 
+   --> <libraries>/core/src/global.peep:6:4
+   |
+ 5 | #[builtin]
+ 6 | fn size_of<T>(T: type) -> usize;
+   |    ------- declared here
+
 [T0006]: `align_of` takes 1 argument, but 0 were given
    --> src/main.peep:19:5
    |

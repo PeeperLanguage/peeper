@@ -36,7 +36,7 @@ use crate::scope;
 
 /// What one result read, kept between compiles.
 pub(super) struct Kept {
-    /// A hash of its declaration's text.
+    /// Its source and the signatures containing its other source positions.
     text: u64,
     /// Start of each declaration containing a diagnostic, generic use or
     /// editor fact. Reuse shifts those positions when a declaration moves.
@@ -404,8 +404,10 @@ impl<'p> Checker<'_, 'p> {
                 self.tables.work[module.index()].reads.insert(result, keys);
                 continue;
             }
-            let text = self.text_fingerprint(result);
             let places = self.found_places(module, result);
+            let text = self
+                .text_fingerprint(result, &places)
+                .expect("fresh source positions have declarations");
             let reads = (keys.into_iter())
                 .map(|read| {
                     let fingerprint = self.fingerprint(&read);
@@ -440,13 +442,6 @@ impl<'p> Checker<'_, 'p> {
                 .diagnostics
                 .for_check(member)
                 .any(|diagnostic| diagnostic.code == diagnostics::CIRCULAR_DEPENDENCY);
-            let modules = self.modules;
-            let gone = (kept.places.iter()).any(|&(definition, _)| {
-                (modules[definition.module.index()]
-                    .declarations
-                    .get(definition.index))
-                .is_none()
-            });
             // A copy with an error is made again: what its use reports, as a
             // false `where`, is worked out anew (`use_copy`).
             let failed_copy = previous
@@ -454,9 +449,8 @@ impl<'p> Checker<'_, 'p> {
                 .get(&member.copy())
                 .is_some_and(|&ty| self.tables.copy_failed(ty));
             if self.tables.is_settled(member)
-                || kept.text != self.text_fingerprint(member)
+                || self.text_fingerprint(member, &kept.places) != Some(kept.text)
                 || cycle
-                || gone
                 || failed_copy
             {
                 return false;
@@ -579,28 +573,33 @@ impl<'p> Checker<'_, 'p> {
             .map_or(0, |entry| module.ast.decls.span(entry.declaration).start)
     }
 
-    /// Hash the source and attributes checked by this result, or its absence.
-    fn text_fingerprint(&self, result: Checking) -> u64 {
-        let definition = result.definition();
-        let module = &self.modules[definition.module.index()];
-        let tree = &module.ast;
+    /// Moving a declaration shifts its labels together. Editing `fn Take`
+    /// to `fn   Take` moves the name within it, so its label needs a fresh check.
+    fn text_fingerprint(&self, result: Checking, places: &[(DefId, u32)]) -> Option<u64> {
         let mut hasher = DefaultHasher::new();
-        let Some(entry) = module.declarations.get(definition.index) else {
-            return hasher.finish();
-        };
-        let attributes = tree.decls[entry.declaration].metadata().attributes;
-        attributes.len().hash(&mut hasher);
-        for attribute in tree.children.lists.items(attributes) {
-            let span = tree.children.attributes.span(attribute);
-            tree.file.slice(span).hash(&mut hasher);
+        for &(definition, _) in places {
+            let module = &self.modules[definition.module.index()];
+            let tree = &module.ast;
+            let entry = module.declarations.get(definition.index)?;
+            let own = definition == result.definition();
+            if own {
+                let attributes = tree.decls[entry.declaration].metadata().attributes;
+                attributes.len().hash(&mut hasher);
+                for attribute in tree.children.lists.items(attributes) {
+                    let span = tree.children.attributes.span(attribute);
+                    tree.file.slice(span).hash(&mut hasher);
+                }
+            }
+            let signature = if own && matches!(result, Checking::Body(_)) {
+                None
+            } else {
+                signature_text(tree, entry.declaration)
+            };
+            let text =
+                signature.unwrap_or_else(|| tree.file.slice(tree.decls.span(entry.declaration)));
+            text.hash(&mut hasher);
         }
-        let signature = match result {
-            Checking::Declaration(_) => signature_text(tree, entry.declaration),
-            Checking::Body(_) => None,
-        };
-        let text = signature.unwrap_or_else(|| tree.file.slice(tree.decls.span(entry.declaration)));
-        text.hash(&mut hasher);
-        hasher.finish()
+        Some(hasher.finish())
     }
 
     /// A body is validated by its own result, including all its reads.

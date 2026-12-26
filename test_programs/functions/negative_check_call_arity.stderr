@@ -1,6 +1,9 @@
 [T0006]: `add` takes 2 arguments, but 3 were given
   --> src/main.peep:6:25
   |
+1 | fn add(a: i32, b: i32) -> i32 { //~ label: declared here
+  |    --- declared here
+...
 5 | fn main() {
 6 |     let sum = add(1, 2, 3); //~ error[T0006]: `add` takes 2 arguments, but 3 were given
   |                         ^ unexpected argument
@@ -15,6 +18,9 @@
 [T0006]: `add` takes 2 arguments, but 4 were given
    --> src/main.peep:11:9
    |
+ 1 | fn add(a: i32, b: i32) -> i32 { //~ label: declared here
+   |    --- declared here
+...
 10 |     add(1, 2,
 11 |         3, //~ error[T0006]: `add` takes 2 arguments, but 4 were given
    |         ^ unexpected argument
@@ -26,4 +32,15 @@
 13 |         missing //~ error[T0002]: unknown name `missing`
    |         ^^^^^^^
 
-Compilation failed with 4 error(s)
+[T0006]: `s.set` takes 1 argument, but 2 were given
+   --> src/main.peep:24:14
+   |
+18 |     fn clear(&self),
+19 |     fn set(&self, value: i32), //~ label: declared here
+   |        --- declared here
+...
+23 |     s.set(1);
+24 |     s.set(1, 2); //~ error[T0006]: `s.set` takes 1 argument, but 2 were given
+   |              ^ unexpected argument
+
+Compilation failed with 5 error(s)

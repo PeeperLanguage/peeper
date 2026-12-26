@@ -1,4 +1,4 @@
-fn add(a: i32, b: i32) -> i32 {
+fn add(a: i32, b: i32) -> i32 { //~ label: declared here
     return a + b;
 }
 
@@ -12,4 +12,14 @@ fn main() {
         //~ label: unexpected argument
         missing //~ error[T0002]: unknown name `missing`
     );
+}
+
+iface Sink {
+    fn clear(&self),
+    fn set(&self, value: i32), //~ label: declared here
+}
+
+fn use_sink(s: &Sink) {
+    s.set(1);
+    s.set(1, 2); //~ error[T0006]: `s.set` takes 1 argument, but 2 were given
 }

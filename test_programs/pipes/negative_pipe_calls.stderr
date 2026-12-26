@@ -1,6 +1,9 @@
 [T0006]: `one` takes 1 argument, but 2 were given
   --> src/main.peep:6:14
   |
+1 | fn one(value: i32) -> i32 {
+  |    --- declared here
+...
 5 | fn main() {
 6 |     1 |> one(2); //~ error[T0006]: `one` takes 1 argument, but 2 were given
   |              ^ unexpected argument

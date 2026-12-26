@@ -1785,6 +1785,29 @@ fn a_compile_for_another_target_reuses_nothing() {
 }
 
 #[test]
+fn a_call_label_follows_the_name_inside_an_imported_signature() {
+    let main = (
+        "app:main",
+        "import \"app:lib\"; fn valid() { lib::Take(1); } fn main() { lib::Take(1, 2); }",
+    );
+    let old = ("app:lib", "fn Take(n: i32) {}");
+    let (mut results, _) = rechecked_functions(&[old, main], Results::reusable());
+    for (text, expected) in [
+        ("fn    Take(n: i32) {}", &["Take", "main"][..]),
+        ("\n\nfn    Take(n: i32) {}", &[]),
+        ("\n\nfn    Take(n: i32) { let x = n; }", &["Take"]),
+    ] {
+        let files = [("app:lib", text), main];
+        let (next, checked) = rechecked_functions(&files, results);
+        let report = reported(&load(&files), &next);
+        let (file, span) = report.sources.locate(&report.diagnostics[0].labels[1].at);
+        assert_eq!(file.slice(span), "Take");
+        assert_eq!(checked, expected, "{text}");
+        results = next;
+    }
+}
+
+#[test]
 fn a_signature_edit_checks_its_importers() {
     let (first, _) = recompile(&[UTILS, OTHER, MAIN], Results::reusable());
     let utils = (

@@ -128,7 +128,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     #[expect(clippy::too_many_arguments, reason = "each is one fact of the call")]
     pub(crate) fn copy_called(
         &mut self,
-        definition: DefId,
+        (definition, entry): (DefId, &entries::Entry),
         pattern: TypeId,
         type_arguments: List<ast::Type>,
         arguments: &[Id<ast::Expr>],
@@ -141,7 +141,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         span: Span,
     ) -> (Option<DeclarationCopy>, TypeId, Option<Type>) {
         let modules = self.checker.modules;
-        let entry = model::program::entry(modules, definition);
         let function_entry = entry.function();
         let Type::Function {
             parameters,

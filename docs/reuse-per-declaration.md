@@ -196,6 +196,12 @@ declaration's start. This also moves editor facts. A missing declaration
 prevents reuse. Shifting in the source map would also move positions
 that a fresh check already recorded at their new offsets.
 
+Adding spaces between `fn` and `Take` moves the name while the declaration
+still starts at the same byte. A result that points there also hashes the
+function signature, so the checker refreshes the label. A caller with no
+such position can still reuse its result. For other kinds of declaration,
+the hash covers the whole declaration.
+
 **Tests.** `checked_modules` (`compile/src/tests.rs:813`) lists checked
 modules, and 37 asserts compare such lists; they list declarations
 instead. New tests: a body edit checks one declaration; a comment between
