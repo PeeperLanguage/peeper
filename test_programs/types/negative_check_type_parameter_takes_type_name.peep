@@ -3,7 +3,7 @@
 // another type than the one it reads as. A declaration can't take a
 // built-in type's name either. Each is reported once, however many copies
 // are asked for, none included.
-struct Point { x: i32 }
+struct Point { x: i32 } //~ hint[T0003]: the type is declared here
 
 struct Box<T> { value: T }
 

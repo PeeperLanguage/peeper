@@ -26,7 +26,7 @@ use crate::DEBOUNCE;
 use crate::HeldText;
 use crate::checked::Published;
 use crate::convert;
-use crate::convert::lsp_diagnostics;
+use crate::convert::file_diagnostics;
 use crate::convert::workspace_edit;
 use crate::server::Server;
 use crate::server::file_path;
@@ -255,8 +255,7 @@ impl Server {
                 continue; // not an absolute path
             };
             let mut quick_fixes = HashMap::new();
-            let mut diagnostics = Vec::new();
-            for diagnostic in &in_file {
+            let entries = in_file.iter().map(|&diagnostic| {
                 let fixes = convert::quick_fixes(
                     diagnostic,
                     &report.sources,
@@ -268,8 +267,9 @@ impl Server {
                     quick_fixes.insert(self.last_fix_id, fixes);
                     self.last_fix_id
                 });
-                diagnostics.extend(lsp_diagnostics(diagnostic, &report.sources, fix_id));
-            }
+                (diagnostic, fix_id)
+            });
+            let diagnostics = file_diagnostics(&uri, &report.sources, entries);
             let params = PublishDiagnosticsParams {
                 uri,
                 diagnostics,

@@ -8,7 +8,7 @@
    --> src/main.peep:14:8
    |
  5 | // are asked for, none included.
- 6 | struct Point { x: i32 }
+ 6 | struct Point { x: i32 } //~ hint[T0003]: the type is declared here
    |        ----- the type is declared here
 ...
 14 | fn Box<Point>::get(&self) -> Point { //~ error[T0003]: `Point` is a type; a type parameter can't take its name
@@ -24,7 +24,7 @@
    --> src/main.peep:22:11
    |
  5 | // are asked for, none included.
- 6 | struct Point { x: i32 }
+ 6 | struct Point { x: i32 } //~ hint[T0003]: the type is declared here
    |        ----- the type is declared here
 ...
 22 | fn unused<Point>(x: Point) -> Point { //~ error[T0003]: `Point` is a type; a type parameter can't take its name

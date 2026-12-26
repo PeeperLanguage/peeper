@@ -116,16 +116,61 @@ pub(crate) fn workspace_edit<'f>(
         ..WorkspaceEdit::default()
     })
 }
-/// `diagnostic` in LSP form: the primary label gives the range and its text
-/// the message's second line, the other labels are related information, the
-/// notes follow the message, and `data` names the quick fixes for a later
-/// code action request. Then a hint for each span of hint labels with text in
-/// the primary label's file.
-pub(crate) fn lsp_diagnostics(
+
+/// Zed uses the diagnostic code to attach each hint to its errors, even
+/// when the same label appears at the same location for different errors.
+pub(crate) fn file_diagnostics<'a>(
+    uri: &Url,
+    map: &SourceMap,
+    diagnostics: impl IntoIterator<Item = (&'a diagnostics::Diagnostic, Option<u64>)>,
+) -> Vec<lsp_types::Diagnostic> {
+    let mut shown = Vec::new();
+    let mut indices = HashMap::new();
+    let mut hints = Vec::new();
+    for (diagnostic, fix_id) in diagnostics {
+        let main = lsp_diagnostic(diagnostic, map, fix_id);
+        for entry in main.related_information.iter().flatten() {
+            if &entry.location.uri != uri || entry.message.is_empty() {
+                continue;
+            }
+            let key = (
+                diagnostic.code.id,
+                entry.location.range,
+                entry.message.clone(),
+            );
+            let index = *indices.entry(key).or_insert_with(|| {
+                hints.push(lsp_types::Diagnostic {
+                    range: entry.location.range,
+                    severity: Some(DiagnosticSeverity::HINT),
+                    code: main.code.clone(),
+                    source: main.source.clone(),
+                    message: entry.message.clone(),
+                    ..lsp_types::Diagnostic::default()
+                });
+                hints.len() - 1
+            });
+            hints[index]
+                .related_information
+                .get_or_insert_default()
+                .push(DiagnosticRelatedInformation {
+                    location: Location {
+                        uri: uri.clone(),
+                        range: main.range,
+                    },
+                    message: diagnostic.message.clone(),
+                });
+        }
+        shown.push(main);
+    }
+    shown.extend(hints);
+    shown
+}
+
+fn lsp_diagnostic(
     diagnostic: &diagnostics::Diagnostic,
     map: &SourceMap,
     fix_id: Option<u64>,
-) -> Vec<lsp_types::Diagnostic> {
+) -> lsp_types::Diagnostic {
     let message = diagnostic.full_message();
     let primary = diagnostic.labels.first().map_or(Range::default(), |label| {
         let (file, span) = map.locate(&label.at);
@@ -155,50 +200,23 @@ pub(crate) fn lsp_diagnostics(
         }
         entry.message.push_str(&label.message);
     }
-    let severity = |severity| match severity {
-        Severity::Error => DiagnosticSeverity::ERROR,
-        Severity::Warning => DiagnosticSeverity::WARNING,
-        Severity::Info => DiagnosticSeverity::INFORMATION,
-        Severity::Hint => DiagnosticSeverity::HINT,
-    };
-    let code = Some(NumberOrString::String(diagnostic.code.id.to_string()));
-    let source = Some(DIAGNOSTIC_SOURCE.to_string());
-    // A hint points back to its diagnostic, as rust-analyzer's do, so an
-    // editor shows it as part of it: Zed then draws the label as a hint
-    // (grey), not as related information (blue).
-    let primary_uri = (diagnostic.labels.first())
-        .and_then(|label| Url::from_file_path(&map.locate(&label.at).0.path).ok());
-    let hints = (related.iter())
-        .filter(|entry| Some(&entry.location.uri) == primary_uri.as_ref())
-        .filter(|entry| !entry.message.is_empty())
-        .map(|entry| lsp_types::Diagnostic {
-            range: entry.location.range,
-            severity: Some(severity(Severity::Hint)),
-            code: code.clone(),
-            source: source.clone(),
-            message: entry.message.clone(),
-            related_information: Some(vec![DiagnosticRelatedInformation {
-                location: Location {
-                    uri: entry.location.uri.clone(),
-                    range: primary,
-                },
-                message: diagnostic.message.clone(),
-            }]),
-            ..lsp_types::Diagnostic::default()
-        })
-        .collect::<Vec<_>>();
-    let main = lsp_types::Diagnostic {
+    lsp_types::Diagnostic {
         range: primary,
-        severity: Some(severity(diagnostic.code.severity)),
-        code,
-        source,
+        severity: Some(match diagnostic.code.severity {
+            Severity::Error => DiagnosticSeverity::ERROR,
+            Severity::Warning => DiagnosticSeverity::WARNING,
+            Severity::Info => DiagnosticSeverity::INFORMATION,
+            Severity::Hint => DiagnosticSeverity::HINT,
+        }),
+        code: Some(NumberOrString::String(diagnostic.code.id.to_string())),
+        source: Some(DIAGNOSTIC_SOURCE.to_string()),
         message,
         related_information: Some(related),
         data: fix_id.map(serde_json::Value::from),
         ..lsp_types::Diagnostic::default()
-    };
-    std::iter::once(main).chain(hints).collect()
+    }
 }
+
 pub(crate) fn range(file: &SourceFile, span: Span) -> Range {
     Range {
         start: position(file, span.start as usize),

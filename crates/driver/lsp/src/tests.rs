@@ -35,7 +35,7 @@ use tree::ast;
 
 use crate::DEBOUNCE;
 use crate::convert::TOKEN_TYPES;
-use crate::convert::lsp_diagnostics;
+use crate::convert::file_diagnostics;
 use crate::convert::position;
 use crate::convert::quick_fixes;
 use crate::serve_connection;
@@ -75,6 +75,45 @@ fn positions_count_from_zero() {
 }
 
 #[test]
+fn shared_hint_links_to_each_error() {
+    let file = Arc::new(SourceFile::new(MAIN_FILE, "x y a b c d"));
+    let issue = |code, at, message| {
+        Diagnostic::new(code, "invalid use")
+            .label(&file, Span::new(at, at + 1), "")
+            .label(&file, Span::new(0, 1), message)
+    };
+    let errors = [
+        issue(diagnostics::TYPE_MISMATCH, 4, "declared here").label(
+            &file,
+            Span::new(2, 3),
+            "declared here",
+        ),
+        issue(diagnostics::INVALID_OPERATION, 6, "declared here"),
+        issue(diagnostics::TYPE_MISMATCH, 8, "assigned here"),
+        issue(diagnostics::TYPE_MISMATCH, 10, "declared here"),
+    ];
+    let map = SourceMap::new(Vec::new());
+    let uri = Url::from_file_path(MAIN_FILE).unwrap();
+    let shown = file_diagnostics(&uri, &map, errors.iter().map(|error| (error, None)));
+    let (primary, hints) = shown.split_at(errors.len());
+    assert_eq!(hints.len(), 4, "share only the same code, range and text");
+    let links = |hint: &lsp_types::Diagnostic| {
+        hint.related_information
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|link| link.location.range.start.character)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hints[0].code, primary[0].code);
+    assert_eq!(links(&hints[0]), [4, 10]);
+    assert_eq!(hints[1].range.start.character, 2);
+    assert_eq!(hints[2].code, primary[1].code);
+    assert_eq!(links(&hints[2]), [6]);
+    assert_eq!(hints[3].message, "assigned here");
+}
+
+#[test]
 fn converts_labels_and_notes() {
     let file = Arc::new(SourceFile::new(MAIN_FILE, "let x = 1;\nx = 2;\n"));
     let diagnostic = Diagnostic::new(diagnostics::UNREACHABLE_CODE, "unreachable code")
@@ -86,7 +125,8 @@ fn converts_labels_and_notes() {
         .help("a help line", Vec::new());
     let map = SourceMap::new(Vec::new());
     assert!(quick_fixes(&diagnostic, &map, &HashMap::new(), true).is_empty());
-    let converted = lsp_diagnostics(&diagnostic, &map, None);
+    let uri = Url::from_file_path(MAIN_FILE).unwrap();
+    let converted = file_diagnostics(&uri, &map, [(&diagnostic, None)]);
     let [converted, hint] = converted.as_slice() else {
         panic!("one diagnostic and one hint: {converted:?}");
     };
@@ -117,10 +157,7 @@ fn converts_labels_and_notes() {
         "points back to the error"
     );
     assert_eq!(related[0].location.range.start, Position::new(0, 4));
-    assert_eq!(
-        related[0].location.uri,
-        Url::from_file_path(MAIN_FILE).unwrap()
-    );
+    assert_eq!(related[0].location.uri, uri);
 }
 
 fn published_diagnostics(
