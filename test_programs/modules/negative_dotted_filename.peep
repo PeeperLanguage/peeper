@@ -1,0 +1,12 @@
+import "negative_dotted_filename:v1.2.peep" as v; //~ error[M0003]: file name `v1.2.peep` cannot contain dots before `.peep`
+//~ help: use `_` instead, for example `v1_2.peep`
+import "negative_dotted_filename:v1.2.peep" as other; //~ label: also imported here
+
+// Correcting a package typo must not suggest another invalid import.
+import "negative_dotted_filenam:v1.2/user.profile.data.peep"; //~ error[M0003]: file name `user.profile.data.peep` cannot contain dots before `.peep`
+//~ help: use `_` instead, for example `user_profile_data.peep`
+import "negative_dotted_filenam:v1.2/user.profile"; //~ error[M0003]: invalid import extension ".profile"
+
+fn main() {
+    v::Seven();
+}

@@ -64,6 +64,8 @@ the form `package:path`:
   file the tool writes.
 
 One file has one spelling from every importer; there are no relative paths.
+Only the `.peep` extension may contain a dot in a source file name.
+Directories may contain dots, as in `v1.2/user_id.peep`.
 The compiler core gets a map from package names to folders and nothing else; it
 never reads `peeper.toml`. `peeper check` on a folder reads that folder's
 `peeper.toml` (folders above are not searched); `peeper check file.peep` checks

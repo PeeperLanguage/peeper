@@ -1,0 +1,8 @@
+//@ library
+const N = 9;
+//    ^ hover
+//    ^ references
+
+fn Broken() {
+    let x: bool = N; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+}

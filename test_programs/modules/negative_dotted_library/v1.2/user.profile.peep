@@ -1,0 +1,2 @@
+fn Take() {} //~ error[M0003]: file name `user.profile.peep` cannot contain dots before `.peep`
+//~ help: use `_` instead, for example `user_profile.peep`

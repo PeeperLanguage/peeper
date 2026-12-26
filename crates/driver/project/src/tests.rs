@@ -372,9 +372,8 @@ fn loads_nested_imports() {
     );
 }
 
-/// A dot before the extension is part of the module's name.
 #[test]
-fn loads_a_module_with_a_dot_in_its_name() {
+fn rejects_a_dot_in_an_imported_file_name() {
     let project = write(
         "dotted",
         &[
@@ -383,8 +382,65 @@ fn loads_a_module_with_a_dot_in_its_name() {
         ],
     );
     let program = load(&project, &HashMap::<PathBuf, String>::new(), Load::Fresh);
-    assert_eq!(messages(&program), Vec::<String>::new());
-    assert_eq!(order(&program).join(" "), "myapp:a.b myapp:main");
+    assert!(!program.checkable);
+    assert_eq!(order(&program), ["myapp:main"]);
+    assert_eq!(
+        messages(&program),
+        ["myapp:main: M0003 file name `a.b.peep` cannot contain dots before `.peep`"]
+    );
+
+    let file = project.root.join("src/a.b.peep");
+    let mut open = HashMap::from([(file.clone(), "fn X() {}")]);
+    let both = load(&project, &open, Load::Reuse(&program));
+    assert!(!both.checkable);
+    assert_eq!(messages(&both), messages(&program));
+    let labels = &both.diagnostics[0].labels;
+    assert_eq!(labels.len(), 2);
+    assert_eq!(label_file(&labels[1]).path, path_text(&file));
+
+    open.insert(project.root.join("src/main.peep"), "fn main() {}");
+    let edited = load(&project, &open, Load::Reuse(&both));
+    assert!(edited.checkable);
+    let fresh = load(&project, &open, Load::Fresh);
+    assert_eq!(messages(&edited), messages(&fresh));
+    assert_eq!(
+        messages(&edited),
+        ["myapp:a.b: M0003 file name `a.b.peep` cannot contain dots before `.peep`"]
+    );
+}
+
+#[test]
+fn rejects_dotted_file_names_without_an_import() {
+    let mut project = write("dotted_library", &[("src/a.b.peep", "fn A() {}")]);
+    project.entry = None;
+    let file = project.root.join("src/a.b.peep");
+    let open = HashMap::from([
+        (
+            project.root.join("src/v1.2/a.b.peep"),
+            "import \"myapp:valid\";",
+        ),
+        (project.root.join("src/valid.peep"), "fn C() {}"),
+    ]);
+    let library = load(&project, &open, Load::Fresh);
+    assert!(library.checkable);
+    assert_eq!(
+        imports(&library, module_named(&library, "myapp:v1.2/a.b")),
+        ["valid=myapp:valid"]
+    );
+    assert_eq!(
+        messages(&library),
+        [
+            "myapp:a.b: M0003 file name `a.b.peep` cannot contain dots before `.peep`",
+            "myapp:v1.2/a.b: M0003 file name `a.b.peep` cannot contain dots before `.peep`",
+        ]
+    );
+    let standalone = lone_file(file, HashMap::new());
+    let program = load(&standalone, &HashMap::<PathBuf, String>::new(), Load::Fresh);
+    assert!(program.checkable);
+    assert_eq!(
+        messages(&program),
+        ["a.b: M0003 file name `a.b.peep` cannot contain dots before `.peep`"]
+    );
 }
 
 #[test]
@@ -452,7 +508,14 @@ fn import_errors() {
 #[test]
 fn guesses_a_missing_module_but_not_itself() {
     let main = "import \"myapp:shapez\";\nimport \"myapp:mainn\";\nfn main() {}";
-    let project = write("guess", &[("src/main.peep", main), ("src/shapes.peep", "")]);
+    let project = write(
+        "guess",
+        &[
+            ("src/main.peep", main),
+            ("src/shapes.peep", ""),
+            ("src/main.n.peep", ""),
+        ],
+    );
     let program = load(&project, &HashMap::<PathBuf, String>::new(), Load::Fresh);
     let guesses: Vec<&str> = program
         .diagnostics
@@ -905,10 +968,9 @@ fn path_of_a_file() {
         import_path_of(&project.packages, &project.root.join("tool.peep")),
         ("tool".to_string(), false)
     );
-    assert_eq!(
-        resolve(&project.packages, "myapp:a.b.peep"),
-        Ok(("myapp:a.b".to_string(), project.root.join("src/a.b.peep")))
-    );
+    let (path, file) = resolve(&project.packages, "myapp:v1.2/b.peep").unwrap();
+    assert_eq!(path, "myapp:v1.2/b");
+    assert_eq!(file, project.root.join("src/v1.2/b.peep"));
 }
 
 /// A declaration's key, its declared path and which of the declarations

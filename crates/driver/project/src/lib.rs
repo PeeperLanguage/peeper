@@ -9,6 +9,7 @@ pub mod names;
 mod order;
 mod packages;
 
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -26,6 +27,7 @@ use diagnostics::Diagnostic;
 use ids::ModuleId;
 use model::program::Program;
 use packages::SOURCE_EXTENSION;
+use packages::file_name_error;
 use packages::file_of;
 use packages::import_path_of;
 use packages::is_source_file;
@@ -479,6 +481,7 @@ pub fn load(
     let mut diagnostics = cycles;
     diagnostics.extend(unlisted_library);
     let mut checkable = !diagnostics.iter().any(Diagnostic::is_error);
+    let mut bad_names = BTreeMap::new();
     let mut by_id: Vec<Option<model::program::Module>> = ids.values().map(|_| None).collect();
     // The order holds every module: the sort visits each.
     for path in &order {
@@ -487,7 +490,25 @@ pub fn load(
             .expect("the order holds each loaded module once");
         checkable &= loaded.imports_complete;
         diagnostics.append(&mut loaded.diagnostics);
+        for (path, span) in loaded.bad_names.drain(..) {
+            let sites = bad_names.entry(path).or_insert_with(Vec::new);
+            sites.push((loaded.ast.file.clone(), span));
+        }
         by_id[ids[path].index()] = Some(loaded.into_module(&ids));
+    }
+    for (path, mut sites) in bad_names {
+        // Keep the import as the primary location even when the file is open.
+        sites.sort_by_key(|(_, span)| span.is_none());
+        let mut error = file_name_error(&path);
+        for (file, span) in sites {
+            let message = match span {
+                _ if error.labels.is_empty() => "",
+                Some(_) => "also imported here",
+                None => "file to rename",
+            };
+            error = error.label(Owner::File(file), span.unwrap_or_default(), message);
+        }
+        diagnostics.push(error);
     }
     // A module the load before had and this one did not reach keeps its id.
     let modules = (by_id.into_iter().enumerate())

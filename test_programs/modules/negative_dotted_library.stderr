@@ -1,0 +1,16 @@
+[T0001]: mismatched types: expected `bool`, found `i32`
+  --> src/main.peep:7:19
+  |
+6 | fn Broken() {
+7 |     let x: bool = N; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+  |                   ^
+
+[M0003]: file name `user.profile.peep` cannot contain dots before `.peep`
+  --> src/v1.2/user.profile.peep:1:1
+  |
+1 | fn Take() {} //~ error[M0003]: file name `user.profile.peep` cannot contain dots before `.peep`
+  | ^
+  |
+  = help: use `_` instead, for example `user_profile.peep`
+
+Compilation failed with 2 error(s)

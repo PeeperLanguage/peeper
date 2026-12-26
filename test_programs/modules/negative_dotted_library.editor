@@ -1,0 +1,11 @@
+== main.peep:2:7 hover
+```peeper
+const N: i32 = 9
+```
+
+---
+
+*in* `negative_dotted_library:main` *· line 2*
+== main.peep:2:7 references
+src/main.peep:2:7
+src/main.peep:7:19

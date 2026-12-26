@@ -27,7 +27,11 @@ use tree::ast::Tree;
 
 use crate::PRELUDE_PATH;
 use crate::names;
+use crate::packages::InvalidImport;
 use crate::packages::SOURCE_EXTENSION;
+use crate::packages::dotted_name;
+use crate::packages::is_source_file;
+use crate::packages::module_name;
 use crate::packages::resolve;
 use crate::path_text;
 
@@ -40,6 +44,8 @@ pub(crate) struct Loaded {
     pub(crate) names: Arc<entries::Names>,               // of `ast`
     pub(crate) imports: Vec<(ImportKind, String)>,       // with the imported module's path
     pub(crate) imports_complete: bool, // every written import names a module it brings in
+    /// Invalid module paths and where they were imported, or None for the file itself.
+    pub(crate) bad_names: Vec<(String, Option<Span>)>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) stamp: Option<FileStamp>,
 }
@@ -194,9 +200,13 @@ pub(crate) fn load_module(
         names,
         imports: Vec::new(),
         imports_complete: true,
+        bad_names: Vec::new(),
         diagnostics,
         stamp: job.stamp,
     };
+    if dotted_name(&loaded.path) && is_source_file(&job.file) {
+        loaded.bad_names.push((loaded.path.clone(), None));
+    }
     loaded.resolve_imports(packages, open_files, job.standalone, with_prelude);
     loaded
 }
@@ -261,9 +271,16 @@ impl Loaded {
             }
             let (path, imported_file) = match resolve(packages, &written) {
                 Ok(resolved) => resolved,
-                Err((message, meant)) => {
-                    let diagnostic = error(diagnostics::INVALID_IMPORT_PATH, message);
-                    self.diagnostics.push(guess(diagnostic, meant));
+                Err(reason) => {
+                    match reason {
+                        InvalidImport::FileName(path) => {
+                            self.bad_names.push((path, Some(import.span)));
+                        }
+                        InvalidImport::Path(message, meant) => {
+                            let diagnostic = error(diagnostics::INVALID_IMPORT_PATH, message);
+                            self.diagnostics.push(guess(diagnostic, meant));
+                        }
+                    }
                     self.imports_complete = false;
                     continue;
                 }
@@ -278,8 +295,7 @@ impl Loaded {
             }
             let alias = match import.alias {
                 Some(alias) => alias.text(&file),
-                // The last segment of the path: "file" for "app:utils/file".
-                None => &path[path.rfind(['/', ':']).map_or(0, |i| i + 1)..],
+                None => module_name(&path),
             };
             if let Some(previous) = aliases.get(alias) {
                 if *previous != path {
@@ -353,7 +369,8 @@ fn nearest_module(
         .chain(open.filter_map(|open| open.file_name()).map(OsString::from))
         .filter_map(|name| {
             let name = name.into_string().ok()?;
-            Some(name.strip_suffix(SOURCE_EXTENSION)?.to_string())
+            let stem = name.strip_suffix(SOURCE_EXTENSION)?;
+            (!dotted_name(stem)).then(|| stem.to_string())
         })
         .filter(|name| format!("{folder_path}{name}") != importer)
         .collect();
