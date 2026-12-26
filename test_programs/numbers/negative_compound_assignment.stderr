@@ -61,6 +61,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 32 |     x += true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |               ++ +++
 
 [T0004]: operator `+` cannot be applied to `bool`
    --> src/main.peep:37:7

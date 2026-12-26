@@ -49,6 +49,7 @@
    = help: add `as *i32` to convert, which can change the value
    |
 17 | fn typed_from_untyped(p: rawptr) { let q: *i32 = p as *i32; } //~ error[T0001]: mismatched types: expected `*i32`, found `rawptr`
+   |                                                    ++ ++++
 
 [T0001]: mismatched types: expected `*i64`, found `*i32`
    --> src/main.peep:19:40
@@ -59,6 +60,7 @@
    = help: add `as *i64` to convert, which can change the value
    |
 19 | fn other_type(p: *i32) { let q: *i64 = p as *i64; } //~ error[T0001]: mismatched types: expected `*i64`, found `*i32`
+   |                                          ++ ++++
 
 [T0001]: mismatched types: expected `i32`, found `none`
    --> src/main.peep:22:33

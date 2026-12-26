@@ -7,7 +7,10 @@
    |
    = fix: add `&mut` and `...` to write to it
    |
+   |     bump(held); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |          ----
 20 |     bump(&mut held...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |          ++++ +++++++
 
 [T0001]: mismatched types: expected `i32`, found `&mut []i32`
    --> src/main.peep:23:10
@@ -19,6 +22,7 @@
    = fix: add `...` to spread its values
    |
 23 |     bump(w...); //~ error[T0001]: mismatched types: expected `i32`, found `&mut []i32`
+   |           +++
 
 [T0001]: mismatched types: expected `i32`, found `[2]i32`
    --> src/main.peep:26:10
@@ -30,6 +34,7 @@
    = fix: add `...` to spread its values
    |
 26 |     bump(numbers()...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |                   +++
 
 [T0001]: mismatched types: expected `i32`, found `[2]i32`
    --> src/main.peep:29:24
@@ -41,6 +46,7 @@
    = fix: add `...` to spread its values
    |
 29 |     let by_array = sum(a...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |                         +++
 
 [T0001]: mismatched types: expected `i32`, found `&[]i32`
    --> src/main.peep:32:24
@@ -52,6 +58,7 @@
    = fix: add `...` to spread its values
    |
 32 |     let by_slice = sum(s...); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+   |                         +++
 
 [T0001]: mismatched types: expected `i32`, found `&[]i32`
    --> src/main.peep:35:20
@@ -63,6 +70,7 @@
    = fix: add `...` to spread its values
    |
 35 |     let part = sum(&held[0..1]...); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+   |                               +++
 
 [T0001]: mismatched types: expected `i32`, found `&mut [2]i32`
    --> src/main.peep:38:10
@@ -74,6 +82,7 @@
    = fix: add `...` to spread its values
    |
 38 |     bump(&mut held...); //~ error[T0001]: mismatched types: expected `i32`, found `&mut [2]i32`
+   |                   +++
 
 [T0001]: mismatched types: expected `i32`, found `&[2]i32`
    --> src/main.peep:41:28
@@ -85,6 +94,7 @@
    = fix: add `...` to spread its values
    |
 41 |     let by_reference = sum(&a...); //~ error[T0001]: mismatched types: expected `i32`, found `&[2]i32`
+   |                              +++
 
 [T0001]: mismatched types: expected `i32`, found `[2]i32`
    --> src/main.peep:47:10
@@ -96,6 +106,7 @@
    = help: add `...` to spread its values
    |
 47 |     bump(a...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |           +++
 
 [T0001]: mismatched types: expected `Point`, found `[1]Point`
    --> src/main.peep:50:10
@@ -107,6 +118,7 @@
    = help: add `...` to spread its values
    |
 50 |     rows(points...); //~ error[T0001]: mismatched types: expected `Point`, found `[1]Point`
+   |                +++
 
 [T0001]: mismatched types: expected `i32`, found `&[]i32`
    --> src/main.peep:53:25
@@ -118,6 +130,7 @@
    = help: add `...` to spread its values
    |
 53 |     let beside = sum(1, s...); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+   |                          +++
 
 [T0001]: mismatched types: expected `i32`, found `[2]i32`
    --> src/main.peep:56:26
@@ -129,6 +142,7 @@
    = help: add `...` to spread its values
    |
 56 |     let in_literal = [0, a...]; //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |                           +++
 
 [T0001]: mismatched types: expected `i32`, found `&[]i32`
    --> src/main.peep:62:10

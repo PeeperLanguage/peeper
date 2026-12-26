@@ -8,6 +8,7 @@
   = help: did you mean `count`?
   |
 7 |     let a = count; //~ error[T0002]: unknown name `cout`
+  |                +
 
 [T0002]: unknown name `courtt`
    --> src/main.peep:10:13
@@ -18,6 +19,8 @@
    |
    = help: did you mean `court`?
    |
+   |     let b = courtt; //~ error[T0002]: unknown name `courtt`
+   |                  -
 10 |     let b = court; //~ error[T0002]: unknown name `courtt`
 
 Compilation failed with 2 error(s)

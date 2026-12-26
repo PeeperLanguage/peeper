@@ -15,6 +15,7 @@
   = help: add `as i32` to convert, which can change the value
   |
 7 |     true as i32 |> one(); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+  |          ++ +++
 
 [T0004]: a pipe's target must be a call
   --> src/main.peep:8:10

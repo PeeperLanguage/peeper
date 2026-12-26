@@ -14,6 +14,8 @@
    |
    = help: did you mean `x`?
    |
+   |     let b = p.xx; //~ error[T0010]: `Point` has no field `xx`
+   |                -
 11 |     let b = p.x; //~ error[T0010]: `Point` has no field `xx`
 
 [T0004]: `i32` has no fields

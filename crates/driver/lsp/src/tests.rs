@@ -1002,7 +1002,7 @@ fn runs_the_files_it_is_given() {
         --> src/main.peep:2:22\n  | \n1 | fn main() {\n2 |     let total: i32 = true;\n  \
         |                      ^^^^\n  | \n  \
         = help: add `as i32` to convert, which can change the value\n  | \n\
-        2 |     let total: i32 = true as i32;\n\nCompilation failed with 1 error(s)\n";
+        2 |     let total: i32 = true as i32;\n  |                           ++ +++\n\nCompilation failed with 1 error(s)\n";
     assert_eq!(plain(&failed["diagnostics"]), expected);
     assert_eq!(failed["run"], json!(null));
 

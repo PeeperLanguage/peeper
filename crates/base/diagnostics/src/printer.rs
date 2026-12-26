@@ -26,7 +26,6 @@ use crate::colors::BOLD_CYAN;
 use crate::colors::BOLD_RED;
 use crate::colors::BOLD_YELLOW;
 use crate::colors::CYAN;
-use crate::colors::FIX_ADDED;
 use crate::colors::GREEN;
 use crate::colors::GREY;
 use crate::colors::LABEL_COLORS;
@@ -366,65 +365,103 @@ impl Printer<'_> {
         }
     }
 
-    /// Shows every line the fixes change, as it reads once they are applied,
-    /// with the added text marked. It shows nothing unless every fix is
-    /// drawable: inside its file, on one line, without a line break in its text
-    /// and not overlapping another. Returns whether it drew anything.
+    /// Draws the preview only if every edit fits on one line and none overlap.
     fn write_fixed_lines(&mut self, fixes: &[Fix]) -> bool {
-        let mut lines: Vec<(&Arc<SourceFile>, usize, Vec<&Fix>)> = Vec::new();
+        let mut lines: Vec<(&Arc<SourceFile>, usize, Vec<_>)> = Vec::new();
         for fix in fixes {
             let (file, span) = self.map.locate(&fix.at);
-            let (start, end) = (span.start as usize, span.end as usize);
-            if end < start
-                || !file.text.is_char_boundary(start)
-                || !file.text.is_char_boundary(end)
+            let range = span.range();
+            let number = file.line(range.start);
+            if range.end > file.line_span(number).end as usize
+                || file.text.get(range.clone()).is_none()
                 || fix.new_text.contains(['\r', '\n'])
-                || file.line(start) != file.line(end)
             {
                 return false;
             }
-            let number = file.line(start);
+            let edit = (range, fix.new_text.as_str());
             match lines
                 .iter_mut()
                 .find(|(shown, n, _)| Arc::ptr_eq(shown, file) && *n == number)
             {
-                Some((_, _, fixes)) => fixes.push(fix),
-                None => lines.push((file, number, vec![fix])),
+                Some((_, _, edits)) => edits.push(edit),
+                None => lines.push((file, number, vec![edit])),
             }
         }
-        for (_, _, fixes) in &mut lines {
-            let map = self.map;
-            fixes.sort_by_key(|fix| {
-                let span = map.locate(&fix.at).1;
-                (span.start, span.end)
-            });
-            if (fixes.windows(2)).any(|w| map.locate(&w[1].at).1.start < map.locate(&w[0].at).1.end)
-            {
+        for (file, _, edits) in &mut lines {
+            edits.sort_by_key(|(range, _)| (range.start, range.end));
+            if edits.windows(2).any(|pair| pair[1].0.start < pair[0].0.end) {
                 return false;
+            }
+            // Check overlap before trimming the unchanged parts of each edit.
+            for (range, text) in edits {
+                let (before, added, after) = split_change(&file.text[range.clone()], text);
+                range.start += before.len();
+                range.end -= after.len();
+                *text = added;
             }
         }
         if lines.is_empty() {
             return false;
         }
         self.write_blank_gutter_line();
-        for (file, number, fixes) in lines {
-            self.write_gutter(GREY, number);
-            let span = file.line_span(number);
+        for (file, number, edits) in lines {
+            self.write_fix_preview(file, number, &edits);
+        }
+        true
+    }
+
+    fn write_fix_preview(
+        &mut self,
+        file: &SourceFile,
+        number: usize,
+        edits: &[(Range<usize>, &str)],
+    ) {
+        let span = file.line_span(number);
+        // Removed text has a position only on the original line.
+        for original in [true, false] {
+            let (mark, color) = if original {
+                if edits.iter().all(|(range, _)| range.is_empty()) {
+                    continue;
+                }
+                self.write_blank_gutter();
+                ('-', RED)
+            } else {
+                self.write_gutter(GREY, number);
+                ('+', GREEN)
+            };
+            let mut marks = String::new();
             let (mut cells, mut position) = (0, span.start as usize);
-            for fix in fixes {
-                let range = self.map.locate(&fix.at).1.range();
+            for (range, added) in edits {
                 cells = self.write_cells(&file.text[position..range.start], cells, None);
-                let (kept, added, kept_after) =
-                    split_change(&file.text[range.clone()], &fix.new_text);
-                cells = self.write_cells(kept, cells, None);
-                cells = self.write_cells(added, cells, Some(FIX_ADDED));
-                cells = self.write_cells(kept_after, cells, None);
+                let change = if original {
+                    &file.text[range.clone()]
+                } else {
+                    added
+                };
+                let start = cells;
+                let whitespace_only = change.trim().is_empty();
+                for c in change.chars() {
+                    let column = cells;
+                    cells = push_cell(&mut self.out, c, column);
+                    if c.is_whitespace() && !whitespace_only {
+                        continue;
+                    }
+                    marks.extend(std::iter::repeat_n(' ', column.saturating_sub(marks.len())));
+                    marks.extend(std::iter::repeat_n(
+                        mark,
+                        cells.max(start + 1).saturating_sub(marks.len()),
+                    ));
+                }
                 position = range.end;
             }
             self.write_cells(&file.text[position..span.end as usize], cells, None);
             self.out.push('\n');
+            if !marks.is_empty() {
+                self.write_blank_gutter();
+                self.paint(color, marks);
+                self.out.push('\n');
+            }
         }
-        true
     }
 
     /// Writes `text` starting at terminal cell `column`, expanding tabs, in
@@ -432,13 +469,7 @@ impl Printer<'_> {
     fn write_cells(&mut self, text: &str, mut column: usize, color: Option<&str>) -> usize {
         let mut expanded = String::with_capacity(text.len());
         for c in text.chars() {
-            let width = cell_width(c, column);
-            if c == '\t' {
-                expanded.extend(std::iter::repeat_n(' ', width));
-            } else {
-                expanded.push(c);
-            }
-            column += width;
+            column = push_cell(&mut expanded, c, column);
         }
         match color {
             Some(color) if !expanded.is_empty() => self.paint(color, expanded),
@@ -446,6 +477,16 @@ impl Printer<'_> {
         }
         column
     }
+}
+
+fn push_cell(out: &mut String, c: char, column: usize) -> usize {
+    let width = cell_width(c, column);
+    if c == '\t' {
+        out.extend(std::iter::repeat_n(' ', width));
+    } else {
+        out.push(c);
+    }
+    column + width
 }
 
 /// The color of a diagnostic's header and of its primary place.

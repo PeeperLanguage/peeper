@@ -8,6 +8,7 @@
    = help: did you mean `Point`?
    |
 11 |     let point: Point; //~ error[T0002]: unknown type `Pont`
+   |                  +
 
 [T0002]: unknown type `boool`
    --> src/main.peep:13:15
@@ -18,6 +19,8 @@
    |
    = help: did you mean `bool`?
    |
+   |     let flag: boool = true; //~ error[T0002]: unknown type `boool`
+   |                  -
 13 |     let flag: bool = true; //~ error[T0002]: unknown type `boool`
 
 [T0002]: unknown name `Perimter` in module `shapes`
@@ -30,6 +33,7 @@
    = help: did you mean `Perimeter`?
    |
 15 |     shapes::Perimeter(); //~ error[T0002]: unknown name `Perimter` in module `shapes`
+   |                  +
 
 [T0002]: unknown name `exit`
    --> src/main.peep:17:5
@@ -40,6 +44,9 @@
    |
    = help: did you mean `Exit`?
    |
+   |     exit(0); //~ error[T0002]: unknown name `exit`
+   |     -
 17 |     Exit(0); //~ error[T0002]: unknown name `exit`
+   |     +
 
 Compilation failed with 4 error(s)

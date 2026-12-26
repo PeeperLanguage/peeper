@@ -81,6 +81,8 @@
    |
    = fix: remove the extra `mut`
    |
+   |     let [mut mut /* pixels */ width] = [1]; //~ error[P0005]: `mut` is repeated
+   |              ---
 38 |     let [mut /* pixels */ width] = [1]; //~ error[P0005]: `mut` is repeated
 
 Compilation failed with 8 error(s)

@@ -110,6 +110,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 63 |     return true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                 ++ +++
 
 [T0004]: the value of a constant must be known at compile time
    --> src/main.peep:72:15

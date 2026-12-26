@@ -8,6 +8,7 @@
   = help: add `as i64` to convert, which can change the value
   |
 5 |     length = true as i64; //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
+  |                   ++ +++
 
 [T0016]: `return` needs a value of type `Meters (aka i64)`
   --> src/main.peep:6:5
@@ -54,6 +55,7 @@
    = help: add `as i64` to convert, which can change the value
    |
 25 |     measure(true as i64); //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
+   |                  ++ +++
 
 [T0001]: mismatched types: expected `Flag (aka bool)`, found `i64`
    --> src/main.peep:26:13

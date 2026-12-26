@@ -90,10 +90,12 @@
    = help: lend it again with `&mut`
    |
 79 |     let m = &mut muts[0].*; //~ error[T0035]: cannot move an element out of its array
+   |             ++++        ++
    |
    = help: or with `&`, to only read
    |
 79 |     let m = &muts[0].*; //~ error[T0035]: cannot move an element out of its array
+   |             +       ++
 
 [T0036]: returns a reference into `a`, which is gone once the function returns
    --> src/main.peep:85:5

@@ -228,10 +228,12 @@
     = help: lend it again with `&mut`
     |
 207 |     let v = &mut r.value.*; //~ error[T0035]: cannot move out of a reference or pointer
+    |             ++++        ++
     |
     = help: or with `&`, to only read
     |
 207 |     let v = &r.value.*; //~ error[T0035]: cannot move out of a reference or pointer
+    |             +       ++
 
 [T0035]: cannot move a field out of its struct or tuple
     --> src/main.peep:216:13
@@ -243,10 +245,12 @@
     = help: lend it again with `&mut`
     |
 216 |     let r = &mut c.value.*; //~ error[T0035]: cannot move a field out of its struct or tuple
+    |             ++++        ++
     |
     = help: or with `&`, to only read
     |
 216 |     let r = &c.value.*; //~ error[T0035]: cannot move a field out of its struct or tuple
+    |             +       ++
 
 [T0035]: cannot move a field out of its struct or tuple
     --> src/main.peep:225:13
@@ -258,10 +262,12 @@
     = help: lend it again with `&mut`
     |
 225 |     let c = &mut g.cells[..]; //~ error[T0035]: cannot move a field out of its struct or tuple
+    |             ++++        ++++
     |
     = help: or with `&`, to only read
     |
 225 |     let c = &g.cells[..]; //~ error[T0035]: cannot move a field out of its struct or tuple
+    |             +       ++++
 
 [T0035]: cannot move out of a reference or pointer
     --> src/main.peep:238:16

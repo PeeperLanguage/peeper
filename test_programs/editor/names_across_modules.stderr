@@ -15,5 +15,6 @@
   = help: add `as i32` to convert, which can change the value
   |
 7 | const Broken: i32 = true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+  |                          ++ +++
 
 Compilation failed with 2 error(s)

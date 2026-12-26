@@ -111,6 +111,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 36 |         (true as i32, _) => {} //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |               ++ +++
 
 [T0047]: this arm never runs: the arms before it match all it matches
    --> src/main.peep:41:9

@@ -28,10 +28,12 @@
    = help: lend it again with `&mut`
    |
 19 |     let m = &mut arr[0][..]; //~ error[T0035]: cannot move an element out of its array
+   |             ++++       ++++
    |
    = help: or with `&`, to only read
    |
 19 |     let m = &arr[0][..]; //~ error[T0035]: cannot move an element out of its array
+   |             +      ++++
 
 [T0037]: `v` is read while a `&mut []` slice of it is still in use
    --> src/main.peep:24:39

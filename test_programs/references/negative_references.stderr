@@ -8,6 +8,7 @@
    = fix: add `.*` to use the value it points to
    |
 10 |     let negated = -count.*; //~ error[T0004]: operator `-` cannot be applied to `&i32`
+   |                         ++
 
 [T0004]: operator `+` cannot be applied to `&i32`
    --> src/main.peep:13:18
@@ -19,6 +20,7 @@
    = fix: add `.*` to use the value it points to
    |
 13 |     return count.* + 1; //~ error[T0004]: operator `+` cannot be applied to `&i32`
+   |                 ++
 
 [T0001]: mismatched types: expected `i64`, found `&i32`
    --> src/main.peep:22:21
@@ -30,6 +32,7 @@
    = fix: add `.*` to use the value it points to
    |
 22 |     let wide: i64 = count.*; //~ error[T0001]: mismatched types: expected `i64`, found `&i32`
+   |                          ++
 
 [T0001]: mismatched types: expected `i32`, found `&i32`
    --> src/main.peep:24:19
@@ -41,6 +44,7 @@
    = fix: add `.*` to use the value it points to
    |
 24 |     let sum = 1 + count.*; //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+   |                        ++
 
 [T0001]: mismatched types: expected `i32`, found `&i32`
    --> src/main.peep:26:23
@@ -52,6 +56,7 @@
    = fix: add `.*` to use the value it points to
    |
 26 |     let called = take(count.*); //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+   |                            ++
 
 [T0004]: a shift count must be an integer, found `&i32`
    --> src/main.peep:28:24
@@ -63,6 +68,7 @@
    = fix: add `.*` to use the value it points to
    |
 28 |     let shifted = 1 << count.*; //~ error[T0004]: a shift count must be an integer, found `&i32`
+   |                             ++
 
 [T0001]: mismatched types: expected `i32`, found `&i32`
    --> src/main.peep:30:12
@@ -74,6 +80,7 @@
    = fix: add `.*` to use the value it points to
    |
 30 |     return count.*; //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+   |                 ++
 
 [T0007]: cannot assign to `r.x` through shared reference `r`
    --> src/main.peep:37:5
@@ -141,6 +148,7 @@
    = fix: add `.*` to use the value it points to
    |
 46 |     let sum = (&n).* + 1; //~ error[T0004]: operator `+` cannot be applied to `&i32`
+   |               +  +++
 
 [T0004]: operator `+` cannot be applied to `&Point`
    --> src/main.peep:48:22

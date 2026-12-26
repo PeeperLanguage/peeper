@@ -9,10 +9,12 @@
   = help: name the parameter with `:`
   |
 1 | fn twice(n: i32) -> i32 { //~ error[P0002]: expected `:` after a name or `,` between parameters
+  |           +
   |
   = help: separate two parameters with `,`
   |
 1 | fn twice(n, i32) -> i32 { //~ error[P0002]: expected `:` after a name or `,` between parameters
+  |           +
 
 [T0002]: unknown type `n`
   --> src/main.peep:1:10
@@ -45,10 +47,12 @@
   = help: name the parameter with `:`
   |
 8 | fn unnamed(i32: bool) {} //~ error[P0002]: expected `:` after a name or `,` between parameters
+  |               +
   |
   = help: separate two parameters with `,`
   |
 8 | fn unnamed(i32, bool) {} //~ error[P0002]: expected `:` after a name or `,` between parameters
+  |               +
 
 [P0002]: expected `,`
   --> src/main.peep:9:16
@@ -60,6 +64,7 @@
   = fix: add missing `,`
   |
 9 | fn named(a: i32, b: bool) {} //~ error[P0002]: expected `,`
+  |                +
 
 [T0006]: `twice` takes 2 arguments, but 1 was given
    --> src/main.peep:13:5
@@ -78,5 +83,6 @@
    = help: add `as i32` to convert, which can change the value
    |
 16 |     let other: i32 = false as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                            ++ +++
 
 Compilation failed with 8 error(s)

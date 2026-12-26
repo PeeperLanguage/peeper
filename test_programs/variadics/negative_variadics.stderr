@@ -83,6 +83,7 @@
    = fix: add `...` to spread its values
    |
 47 |     let by_array = sum(a...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |                         +++
 
 [T0001]: mismatched types: expected `i32`, found `&[]i32`
    --> src/main.peep:48:24
@@ -94,6 +95,7 @@
    = fix: add `...` to spread its values
    |
 48 |     let by_slice = sum(s...); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+   |                         +++
 
 [T0006]: `most` takes at least 1 argument, but 0 were given
    --> src/main.peep:49:15

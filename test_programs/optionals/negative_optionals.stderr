@@ -15,6 +15,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 10 |     return a orelse true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                          ++ +++
 
 [T0001]: mismatched types: expected `i32`, found `void`
    --> src/main.peep:14:12

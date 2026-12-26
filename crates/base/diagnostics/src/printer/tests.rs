@@ -1,13 +1,22 @@
 use super::*;
 
 use source::Origin;
-use source::Owner;
 
 use crate::Code;
 
 fn span(file: &SourceFile, text: &str) -> Span {
     let start = file.text.find(text).unwrap();
     Span::new(start, start + text.len())
+}
+
+fn edit(file: &Arc<SourceFile>, span: Span, text: &str) -> Fix {
+    Fix {
+        at: Origin {
+            owner: file.into(),
+            span,
+        },
+        new_text: text.into(),
+    }
 }
 
 fn render(diagnostics: &[Diagnostic]) -> String {
@@ -77,16 +86,9 @@ Compilation failed with 1 error(s)
 fn fix_and_help_labels() {
     let file = Arc::new(SourceFile::new("a.peep", "cout\n"));
     let at = span(&file, "cout");
-    let fix = Fix {
-        at: Origin {
-            owner: Owner::File(file.clone()),
-            span: at,
-        },
-        new_text: "count".into(),
-    };
     let d = Diagnostic::new(code("T0002", Severity::Error), "unknown name `cout`")
         .label(&file, at, "")
-        .guess("did you mean `count`?", vec![fix])
+        .guess("did you mean `count`?", vec![edit(&file, at, "count")])
         .help("declare it first", Vec::new());
     let got = render(&[d]);
     assert!(got.contains("= help: did you mean `count`?"), "{got}");
@@ -101,19 +103,12 @@ fn fix_with_preview() {
         "struct S {\n    value: i32,\n}\n",
     ));
     let comma = span(&file, ",");
-    let fix = Fix {
-        at: Origin {
-            owner: Owner::File(file.clone()),
-            span: comma,
-        },
-        new_text: String::new(),
-    };
     let d = Diagnostic::new(
         code("S0001", Severity::Info),
         "trailing comma is unnecessary",
     )
     .label(&file, comma, "")
-    .help("remove this comma", vec![fix]);
+    .help("remove this comma", vec![edit(&file, comma, "")]);
     let want = "[S0001]: trailing comma is unnecessary
   --> a.peep:2:15
   | 
@@ -123,6 +118,8 @@ fn fix_with_preview() {
   | 
   = fix: remove this comma
   | 
+  |     value: i32,
+  |               -
 2 |     value: i32
 
 ";
@@ -133,16 +130,9 @@ fn fix_with_preview() {
 fn inserted_text_is_marked() {
     let file = Arc::new(SourceFile::new("a.peep", "let a = 1\n"));
     let at = Span::at(9);
-    let fix = Fix {
-        at: Origin {
-            owner: Owner::File(file.clone()),
-            span: at,
-        },
-        new_text: ";".into(),
-    };
     let d = Diagnostic::new(code("P0002", Severity::Error), "expected `;`")
         .label(&file, at, "")
-        .help("add missing `;`", vec![fix]);
+        .help("add missing `;`", vec![edit(&file, at, ";")]);
     let mut out = Vec::new();
     print(
         &mut out,
@@ -152,10 +142,30 @@ fn inserted_text_is_marked() {
     )
     .unwrap();
     let out = String::from_utf8(out).unwrap();
-    assert!(
-        out.contains("let a = 1\x1b[38;5;22;48;5;114m;\x1b[0m\n"),
-        "{out:?}"
-    );
+    assert!(out.contains("let a = 1;\n"), "{out:?}");
+    assert!(out.contains("\x1b[32m         +\x1b[0m\n"), "{out:?}");
+}
+
+#[test]
+fn preview_marks_only_changed_cells_on_each_line() {
+    let file = Arc::new(SourceFile::new("a.peep", "\t界 cout x y!z\n"));
+    let d = Diagnostic::new(code("T0002", Severity::Error), "unknown names")
+        .label(&file, span(&file, "cout"), "")
+        .guess(
+            "rename",
+            vec![
+                edit(&file, span(&file, "x y"), "a\t界"),
+                edit(&file, span(&file, "!"), " "),
+                edit(&file, span(&file, "cout"), "count"),
+            ],
+        );
+    let got = render(&[d]);
+    let preview = "  |     界 cout x y!z
+  |             - --
+1 |     界 count a  界 z
+  |           +  +  +++
+";
+    assert!(got.contains(preview), "{got}");
 }
 
 #[test]
@@ -366,22 +376,16 @@ fn different_source_spans_with_the_same_last_line_remain_distinct() {
 
 #[test]
 fn never_fails_on_bad_spans() {
-    let file = Arc::new(SourceFile::new("a.peep", "x\n"));
-    let fix = Fix {
-        at: Origin {
-            owner: Owner::File(file.clone()),
-            span: Span::new(1, 99),
-        },
-        new_text: "y".into(),
-    };
-    let d = Diagnostic::new(code("L0001", Severity::Error), "outside")
-        .label(&file, Span::new(40, 2), "")
-        .help("broken fix is not drawn", vec![fix]);
-    let got = render(&[d]);
-    assert!(
-        got.contains("[L0001]: outside") && got.contains("= fix: broken fix is not drawn"),
-        "{got}"
-    );
+    let file = Arc::new(SourceFile::new("a.peep", "x\r\n"));
+    for at in [Span::new(1, 99), Span::at(2)] {
+        let d = Diagnostic::new(code("L0001", Severity::Error), "outside")
+            .label(&file, Span::new(40, 2), "")
+            .help("broken fix is not drawn", vec![edit(&file, at, "y")]);
+        let got = render(&[d]);
+        assert!(got.contains("[L0001]: outside"), "{got}");
+        assert!(got.contains("= fix: broken fix is not drawn"), "{got}");
+        assert!(!got.contains("xy"), "{got}");
+    }
 }
 
 #[test]

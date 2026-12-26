@@ -125,6 +125,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 80 |     let b: Box<i32> = .{ value = true as i32 }; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                                       ++ +++
 
 [T0029]: missing field `value` in `Box<i32>`
    --> src/main.peep:81:23

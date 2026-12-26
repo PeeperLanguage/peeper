@@ -17,6 +17,7 @@
    = help: add `as UserId` to change the type explicitly
    |
 22 |     Owner::(other as UserId); //~ error[T0001]: mismatched types: expected `Key (aka UserId)`, found `Other`
+   |                   ++ ++++++
 
 [T0001]: mismatched types: expected `UserId`, found `u64`
    --> src/main.peep:24:10
@@ -28,6 +29,7 @@
    = help: add `as UserId` to change the type explicitly
    |
 24 |     Take(42 as UserId); //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+   |             ++ ++++++
 
 [T0001]: mismatched types: expected `UserId`, found `u64`
    --> src/main.peep:25:10
@@ -39,6 +41,7 @@
    = help: add `as UserId` to change the type explicitly
    |
 25 |     Take(42u64 as UserId); //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+   |                ++ ++++++
 
 [T0001]: mismatched types: expected `UserId`, found `Other`
    --> src/main.peep:26:10
@@ -50,6 +53,7 @@
    = help: add `as UserId` to change the type explicitly
    |
 26 |     Take(other as UserId); //~ error[T0001]: mismatched types: expected `UserId`, found `Other`
+   |                ++ ++++++
 
 [T0001]: mismatched types: expected `u64`, found `UserId`
    --> src/main.peep:27:20
@@ -61,6 +65,7 @@
    = help: add `as u64` to change the type explicitly
    |
 27 |     let raw: u64 = good as u64; //~ error[T0001]: mismatched types: expected `u64`, found `UserId`
+   |                         ++ +++
 
 [T0001]: mismatched types: expected `u64`, found `Count`
    --> src/main.peep:28:24
@@ -72,6 +77,7 @@
    = help: add `as u64` to convert, which can change the value
    |
 28 |     let widened: u64 = Count::(1) as u64; //~ error[T0001]: mismatched types: expected `u64`, found `Count`
+   |                                   ++ +++
 
 [T0001]: mismatched types: expected `UserId`, found `Other`
    --> src/main.peep:29:24
@@ -83,6 +89,7 @@
    = help: add `as UserId` to change the type explicitly
    |
 29 |     let wrong = good + other as UserId; //~ error[T0001]: mismatched types: expected `UserId`, found `Other`
+   |                              ++ ++++++
 
 [T0001]: mismatched types: expected `UserId`, found `u64`
    --> src/main.peep:30:23
@@ -94,6 +101,7 @@
    = help: add `as UserId` to change the type explicitly
    |
 30 |     let more = good + 1 as UserId; //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+   |                         ++ ++++++
 
 [T0001]: mismatched types: expected `UserId`, found `u64`
    --> src/main.peep:31:25
@@ -105,6 +113,7 @@
    = help: add `as UserId` to change the type explicitly
    |
 31 |     let mixed = good == 42u64 as UserId; //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+   |                               ++ ++++++
 
 [L0003]: literal `256` does not fit `u8`
    --> src/main.peep:32:13
@@ -123,6 +132,7 @@
    = help: add `as UserId` to change the type explicitly
    |
 33 |     let values: [2]UserId = [good, other as UserId]; //~ error[T0001]: mismatched types: expected `UserId`, found `Other`
+   |                                          ++ ++++++
 
 [T0001]: mismatched types: expected `&UserId`, found `&u64`
    --> src/main.peep:35:12
@@ -141,6 +151,7 @@
    = help: add `as UserId` to change the type explicitly
    |
 36 |     Both(good, other as UserId); //~ error[T0001]: mismatched types: expected `UserId`, found `Other`
+   |                      ++ ++++++
 
 [T0002]: unknown name `Next` in type `Other`
    --> src/main.peep:37:11
@@ -159,6 +170,7 @@
    = help: add `as Data` to change the type explicitly
    |
 38 |     let data: Data = [1, 2] as Data; //~ error[T0001]: mismatched types: expected `Data`, found `[2]u64`
+   |                             ++ ++++
 
 [T0014]: `&u64` cannot be converted to `&UserId`
    --> src/main.peep:39:15

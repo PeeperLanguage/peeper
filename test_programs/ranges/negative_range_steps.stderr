@@ -22,6 +22,7 @@
   = help: add `as u32` to convert, which can change the value
   |
 7 |     for v in 0..10:signed as u32 {} //~ error[T0001]: mismatched types: expected `u32`, found `i32`
+  |                           ++ +++
 
 [T0001]: mismatched types: expected `u32`, found `f64`
   --> src/main.peep:8:20
@@ -33,6 +34,7 @@
   = help: add `as u32` to convert, which can change the value
   |
 8 |     for v in 0..10:1.5 as u32 {} //~ error[T0001]: mismatched types: expected `u32`, found `f64`
+  |                        ++ +++
 
 [P0011]: a range's values must be integers, found `f64`
    --> src/main.peep:10:14

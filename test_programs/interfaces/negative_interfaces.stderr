@@ -65,7 +65,10 @@
    |
    = help: did you mean `double`?
    |
+   |     println(s.doubel()); //~ error[T0002]: unknown name `doubel` in interface `Shape`
+   |                   --
 36 |     println(s.double()); //~ error[T0002]: unknown name `doubel` in interface `Shape`
+   |                   ++
 
 [T0043]: raw pointers to owned interfaces are not supported
    --> src/main.peep:40:15

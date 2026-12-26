@@ -38,6 +38,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 42 |     let c = Shape::Circle::(true as i32); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                                  ++ +++
 
 [T0001]: `Other::Leaf` is not a case of `Shape`
    --> src/main.peep:44:18
@@ -127,7 +128,10 @@
    |
    = help: did you mean `Circle`?
    |
+   |         Shape::Circel::(r) => {} //~ error[T0002]: unknown name `Circel` in type `Shape`
+   |                    --
 68 |         Shape::Circle::(r) => {} //~ error[T0002]: unknown name `Circel` in type `Shape`
+   |                    ++
 
 [T0004]: `Point` is not an enum case
    --> src/main.peep:72:9

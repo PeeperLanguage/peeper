@@ -7,7 +7,10 @@
   |
   = fix: write `x as name`
   |
+  |     let .{x=y} = p; //~ error[P0002]: a destructure field is renamed with `as`
+  |            -
 4 |     let .{x as y} = p; //~ error[P0002]: a destructure field is renamed with `as`
+  |             ++
 
 [P0003]: `+` is not a prefix operator
   --> src/main.peep:6:11
@@ -18,6 +21,9 @@
   |
   = fix: remove it; `+x` is just `x`
   |
+  |     return+y; //~ error[P0003]: `+` is not a prefix operator
+  |           -
 6 |     return y; //~ error[P0003]: `+` is not a prefix operator
+  |           +
 
 Compilation failed with 2 error(s)

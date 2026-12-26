@@ -43,6 +43,7 @@
    = fix: end it with `;` to drop the value
    |
 32 |     Give(); //~ error[T0016]: this function has no result, so its body cannot end in a `i32`
+   |           +
 
 [T0001]: mismatched types: expected `i32`, found `void`
    --> src/main.peep:39:18
@@ -68,6 +69,7 @@
    = fix: add missing `,`
    |
 50 |         none => 0, //~ error[P0002]: expected `,`, found `?`
+   |                  +
 
 [T0001]: mismatched types: expected `i32`, found `void`
    --> src/main.peep:58:18
@@ -93,6 +95,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 70 |     if c { 1 } else { true as i32 } //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                            ++ +++
 
 [T0004]: the value of a constant must be known at compile time
    --> src/main.peep:76:24

@@ -8,6 +8,7 @@
   = help: compare with `==`
   |
 2 |     if x == y && ready {} //~ error[P0002]: expected `==` in condition, found `=`
+  |           +
 
 [P0002]: expected `==` in condition, found `=`
   --> src/main.peep:4:19
@@ -19,6 +20,7 @@
   = help: compare with `==`
   |
 4 |     if ready && x == y {} //~ error[P0002]: expected `==` in condition, found `=`
+  |                    +
 
 [P0002]: expected `==` in condition, found `=`
   --> src/main.peep:6:10
@@ -30,5 +32,6 @@
   = fix: compare with `==`
   |
 6 |     if x == y {} //~ error[P0002]: expected `==` in condition, found `=`
+  |           +
 
 Compilation failed with 3 error(s)

@@ -15,6 +15,7 @@
   = help: add `as i32` to convert, which can change the value
   |
 4 |     let mixed = 1i32 + wide as i32; //~ error[T0001]: mismatched types: expected `i32`, found `i64`
+  |                             ++ +++
 
 [T0004]: division by zero
   --> src/main.peep:5:22

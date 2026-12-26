@@ -54,5 +54,6 @@
    = help: add `as u64` to convert, which can change the value
    |
 22 |     let e = raw + small as u64; //~ error[T0001]: mismatched types: expected `u64`, found `i32`
+   |                         ++ +++
 
 Compilation failed with 7 error(s)

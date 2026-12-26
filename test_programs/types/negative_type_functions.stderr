@@ -89,6 +89,7 @@
    = help: did you mean `New`?
    |
 34 |     let a = g::Point::New(1, 2); //~ error[T0002]: unknown name `Nw` in type `Point`
+   |                        +
 
 [M0004]: `make` is not exported from `Point`
    --> src/main.peep:36:23

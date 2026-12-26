@@ -8,6 +8,7 @@
   = help: compare with `==`
   |
 4 |     if a orelse b == true {} //~ error[P0002]: expected `==` in condition, found `=`
+  |                    +
 
 [P0002]: expected `==` in condition, found `=`
   --> src/main.peep:6:21
@@ -19,5 +20,6 @@
   = fix: compare with `==`
   |
 6 |     if (a orelse b) == true {} //~ error[P0002]: expected `==` in condition, found `=`
+  |                      +
 
 Compilation failed with 2 error(s)

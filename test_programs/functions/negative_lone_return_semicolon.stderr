@@ -8,6 +8,7 @@
   = fix: add missing `;`
   |
 5 |     return; //~ error[P0002]: expected `;`, found `let`
+  |           +
 
 [W0001]: unreachable code
   --> src/main.peep:7:5
@@ -26,5 +27,6 @@
    = help: did you mean `answer`?
    |
 18 |     let copy = answer; //~ error[T0002]: unknown name `answr`
+   |                    +
 
 Compilation failed with 2 error(s) and 1 warning(s)

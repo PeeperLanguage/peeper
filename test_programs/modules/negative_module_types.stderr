@@ -31,6 +31,7 @@
   = help: did you mean `Point`?
   |
 9 |     let d: geometry::Point = geometry::Origin(); //~ error[T0002]: unknown name `Pont` in module `geometry`
+  |                        +
 
 [T0002]: unknown name `geometri`
    --> src/main.peep:11:12
@@ -41,7 +42,10 @@
    |
    = help: did you mean `geometry`?
    |
+   |     let e: geometri::Point = geometry::Origin(); //~ error[T0002]: unknown name `geometri`
+   |                   -
 11 |     let e: geometry::Point = geometry::Origin(); //~ error[T0002]: unknown name `geometri`
+   |                   +
 
 [T0001]: mismatched types: expected `negative_module_types:geometry::Point`, found `negative_module_types:other::Point`
    --> src/main.peep:14:30
@@ -88,6 +92,7 @@
    = fix: add `.*` to use the value it points to
    |
 24 |     let k: geometry::Point = (&own).*; //~ error[T0001]: mismatched types: expected `Point`, found `&Point`
+   |                              +    +++
 
 [T0018]: cannot mutably borrow constant `geometry::Sides`
    --> src/main.peep:25:13

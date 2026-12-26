@@ -116,6 +116,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 42 |     let both = (p, 1) == (p, true as i32); //~ error[T0004]: operator `==` cannot be applied to `(Point, i32)`
+   |                                   ++ +++
 
 [T0004]: operator `==` cannot be applied to `Point`
    --> src/main.peep:44:22

@@ -54,6 +54,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 27 |     Same(1, true as i32); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                  ++ +++
 
 [T0001]: mismatched types: expected `i32`, found `bool`
    --> src/main.peep:28:14
@@ -65,6 +66,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 28 |     Two(i32, true as i32, u8, 300); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                   ++ +++
 
 [L0003]: literal `300` does not fit `u8`
    --> src/main.peep:28:24

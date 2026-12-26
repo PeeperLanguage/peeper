@@ -8,10 +8,12 @@
    = help: lend it again with `&mut`
    |
 17 |     let s: &mut Shape = &mut h.shape.*; //~ error[T0035]: cannot move out of a reference or pointer
+   |                         ++++        ++
    |
    = help: or with `&`, to only read
    |
 17 |     let s: &mut Shape = &h.shape.*; //~ error[T0035]: cannot move out of a reference or pointer
+   |                         +       ++
 
 [T0007]: cannot replace the whole value through an interface reference
    --> src/main.peep:36:5

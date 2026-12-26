@@ -22,6 +22,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 11 |     let a: i32 = Read::<bool>(true, true) as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                                           ++ +++
 
 [T0001]: mismatched types: expected `i32`, found `bool`
    --> src/main.peep:11:37
@@ -33,6 +34,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 11 |     let a: i32 = Read::<bool>(true, true as i32); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                                          ++ +++
 
 [T0001]: mismatched types: expected `i32`, found `bool`
    --> src/main.peep:13:18
@@ -44,6 +46,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 13 |     let b: i32 = Pointer(absent, true) as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                                        ++ +++
 
 [T0002]: unknown name `absent`
    --> src/main.peep:13:26
@@ -62,6 +65,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 13 |     let b: i32 = Pointer(absent, true as i32); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                                       ++ +++
 
 [T0001]: mismatched types: expected `bool`, found `i32`
    --> src/main.peep:19:19
@@ -89,6 +93,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 19 |     let c: bool = Pick(runtime, true as i32, true); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                                      ++ +++
 
 [T0001]: mismatched types: expected `i32`, found `bool`
    --> src/main.peep:19:39
@@ -100,6 +105,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 19 |     let c: bool = Pick(runtime, true, true as i32); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                                            ++ +++
 
 [T0001]: mismatched types: expected `bool`, found `i32`
    --> src/main.peep:24:19
@@ -125,6 +131,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 24 |     let d: bool = Pick(other, 1, true as i32); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                                       ++ +++
 
 [T0002]: unknown type `Missing`
    --> src/main.peep:27:26
@@ -143,6 +150,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 27 |     let e: bool = Pick::<Missing>(true, true, true as i32); //~ error[T0002]: unknown type `Missing`
+   |                                                    ++ +++
 
 [T0002]: unknown name `missing`
    --> src/main.peep:30:36

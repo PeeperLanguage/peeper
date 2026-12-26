@@ -18,10 +18,6 @@ pub const ORANGE: &str = "\x1b[38;5;208m";
 pub const LIGHT_ORANGE: &str = "\x1b[38;5;215m";
 pub const LIGHT_GREEN: &str = "\x1b[38;5;120m";
 
-/// Text a suggested fix adds: a dark letter on a mid-tone block of the same
-/// hue, readable on both dark and light terminals.
-pub const FIX_ADDED: &str = "\x1b[38;5;22;48;5;114m";
-
 /// The colors of a diagnostic's labels after its primary one, in turn. None
 /// is green or purple, which `help` and keywords use.
 pub const LABEL_COLORS: [&str; 4] = [

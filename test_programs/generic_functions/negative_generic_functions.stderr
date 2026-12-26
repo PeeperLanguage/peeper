@@ -210,6 +210,7 @@
     = help: add `as i32` to convert, which can change the value
     |
 123 |     Both(1, true as i32); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    |                  ++ +++
 
 [T0004]: this expression has no value to pass
     --> src/main.peep:126:14
@@ -284,6 +285,7 @@
     = help: add `as f64` to convert, which can change the value
     |
 145 |     let wide: f64 = Id(1) as f64; //~ error[T0001]: mismatched types: expected `f64`, found `i32`
+    |                           ++ +++
 
 [T0004]: this expression has no value to pass
     --> src/main.peep:147:8
@@ -359,6 +361,7 @@
     = help: add `as i32` to convert, which can change the value
     |
 196 |     let above: i32 = ABOVE as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    |                            ++ +++
 
 [T0001]: mismatched types: expected `bool`, found `i32`
     --> src/main.peep:199:24

@@ -123,6 +123,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 55 |     let wrong: i32 = true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                           ++ +++
 
 [T0006]: `Size` takes 1 argument, but 0 were given
    --> src/main.peep:59:13

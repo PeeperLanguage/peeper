@@ -8,6 +8,7 @@
   = help: did you mean "negative_suggest_import_path:shapes"?
   |
 2 | import "negative_suggest_import_path:shapes"; //~ error[M0003]: unknown package `negative_sugest_import_path`
+  |                     +
 
 [M0001]: module not found: src/shapez.peep
   --> src/main.peep:4:1
@@ -18,6 +19,9 @@
   |
   = help: did you mean "negative_suggest_import_path:shapes"?
   |
+  | import "negative_suggest_import_path:shapez" as other; //~ error[M0001]: module not found: src/shapez.peep
+  |                                           -
 4 | import "negative_suggest_import_path:shapes" as other; //~ error[M0001]: module not found: src/shapez.peep
+  |                                           +
 
 Compilation failed with 2 error(s)

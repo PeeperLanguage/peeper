@@ -30,6 +30,7 @@
    = help: add `as i32` to convert, which can change the value
    |
 21 |     return self.value as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                       ++ +++
 
 [T0004]: the arguments of `Box::tag` do not say what its `T` is: write it at the call, `Box::<...>::tag(...)`
    --> src/main.peep:38:5

@@ -7,6 +7,8 @@
   |
   = fix: remove this `...`
   |
+  |     let ((a, ..., ...)) = x; //~ error[P0002]: one `...` stands for all the parts left out
+  |                   ---
 5 |     let ((a, ..., )) = x; //~ error[P0002]: one `...` stands for all the parts left out
 
 Compilation failed with 1 error(s)

@@ -7,6 +7,8 @@
   |
   = fix: remove it; `+x` is just `x`
   |
+  |     let a: i32 = +5; //~ error[P0003]: `+` is not a prefix operator
+  |                  -
 5 |     let a: i32 = 5; //~ error[P0003]: `+` is not a prefix operator
 
 [P0003]: `+` is not a prefix operator
@@ -18,6 +20,8 @@
   |
   = fix: remove it; `+x` is just `x`
   |
+  |     let b = +nam; //~ error[P0003]: `+` is not a prefix operator
+  |             -
 7 |     let b = nam; //~ error[P0003]: `+` is not a prefix operator
 
 [T0002]: unknown name `nam`

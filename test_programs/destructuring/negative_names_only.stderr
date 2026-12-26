@@ -43,6 +43,8 @@
    |
    = fix: remove this `...`
    |
+   |     let (..., g, ...) = (1, 2, 3); //~ error[P0002]: one `...` stands for all the parts left out
+   |                  ---
 18 |     let (..., g, ) = (1, 2, 3); //~ error[P0002]: one `...` stands for all the parts left out
 
 [T0001]: `(i32, i32)` has 2 parts, and this pattern names 3

@@ -43,6 +43,7 @@
    = fix: add `.*` to use the value it points to
    |
 11 |     let f = count.* as i64; //~ error[T0014]: `&i32` cannot be converted to `i64`
+   |                  ++
 
 [T0001]: mismatched types: expected `u8`, found `i32`
    --> src/main.peep:13:21
@@ -54,6 +55,7 @@
    = help: add `as u8` to convert, which can change the value
    |
 13 |     let small: u8 = big as u8; //~ error[T0001]: mismatched types: expected `u8`, found `i32`
+   |                         ++ ++
 
 [T0001]: mismatched types: expected `f32`, found `f64`
    --> src/main.peep:16:23
@@ -65,5 +67,6 @@
    = help: add `as f32` to convert, which can change the value
    |
 16 |     let single: f32 = (wide + 1.0) as f32; //~ error[T0001]: mismatched types: expected `f32`, found `f64`
+   |                       +          + ++ +++
 
 Compilation failed with 8 error(s)

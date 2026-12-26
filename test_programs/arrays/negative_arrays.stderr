@@ -22,6 +22,7 @@
   = help: add `as i32` to convert, which can change the value
   |
 7 |     let b: [2]i32 = [1, true as i32]; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+  |                              ++ +++
 
 [T0004]: index `3` is outside `[3]i32`, whose length is 3
   --> src/main.peep:9:15
