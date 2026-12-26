@@ -2048,8 +2048,8 @@ fn a_deleted_tuple_needs_no_layout_when_its_parts_change() {
     assert!(found[2].is_empty());
 }
 
-/// Each diagnostic `results` reports for `program`, as a line: its message,
-/// then each label's text, where that text starts and the label's message.
+/// Compare messages, labelled source locations and suggested edits. The
+/// same mismatch can survive an edit while the suggested type name changes.
 fn described(program: &model::program::Program, results: &Results) -> Vec<String> {
     let report = reported(program, results);
     let label = |label: &diagnostics::Label| {
@@ -2065,8 +2065,10 @@ fn described(program: &model::program::Program, results: &Results) -> Vec<String
     (report.diagnostics.iter())
         .map(|diagnostic| {
             let labels = diagnostic.labels.iter().map(label);
+            let edits = diagnostic.notes.iter().flat_map(|note| note.fixes());
             std::iter::once(diagnostic.message.clone())
                 .chain(labels)
+                .chain(edits.map(|edit| edit.new_text.clone()))
                 .collect::<Vec<_>>()
                 .join(" | ")
         })
@@ -2096,6 +2098,23 @@ fn messages_kept_as_fresh(steps: &[&[(&str, &str)]]) -> Vec<Vec<String>> {
         previous = Some(program);
     }
     all
+}
+
+#[test]
+fn reordering_imports_keeps_the_same_cast_edit_as_a_fresh_check() {
+    let lib = ("app:lib", "type UserId u64; fn Take(id: UserId) {}");
+    let main = |first, second| {
+        format!(
+            "import \"app:lib\" as {first}; import \"app:lib\" as {second};
+             fn main() {{ geo::Take(42u64); }}"
+        )
+    };
+    let before = [lib, ("app:main", &main("geo", "ids"))];
+    let swapped = [lib, ("app:main", &main("ids", "geo"))];
+    let renamed = [lib, ("app:main", &main("alt", "geo"))];
+    for errors in messages_kept_as_fresh(&[&before, &swapped, &renamed, &before]) {
+        assert_eq!(errors, ["mismatched types: expected `UserId`, found `u64`"]);
+    }
 }
 
 /// A copy's layout reaches what holds it, through a struct and an array:

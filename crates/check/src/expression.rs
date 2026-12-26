@@ -149,7 +149,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// A cast is the fallback when the caller has no better fix, such as
     /// giving a left literal the right operand's type (`1i64 + x`).
     fn help_cast(
-        &self,
+        &mut self,
         mismatch: Diagnostic,
         expression: Id<ast::Expr>,
         conversion: Conversion,
@@ -158,8 +158,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if !conversion.requires_cast() {
             return mismatch;
         }
-        // The type itself, as an alias's text is not a type to write.
-        let target = self.checker.type_text(self.checker.tables.types.real(to));
+        let Some(target) = self.checker.cast_text(to) else {
+            return mismatch;
+        };
         let suffix = format!(" as {target}");
         let fixes = self.append_fixes(expression, &suffix, Precedence::Cast);
         let help = match conversion {

@@ -1,0 +1,24 @@
+import "negative_cast_paths:geometry" as ids;
+import "negative_cast_paths:geometry" as geo;
+import "negative_cast_paths:fn";
+import "negative_cast_paths:fn" as keys;
+import "negative_cast_paths:xy-z";
+
+type UserId u64;
+
+fn main() {
+    geo::Take(42u64); //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+    geo::Other(42u64); //~ error[T0001]: mismatched types: expected `hidden`, found `u64`
+    let mine: UserId = 42u64; //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+    geo::Take(42u64 as geo::UserId);
+    keys::Take(42u64); //~ error[T0001]: mismatched types: expected `Key`, found `u64`
+    //~ help: add `as keys::Key` to change the type explicitly
+    keys::Take(42u64 as keys::Key);
+    keys::Via(42u64); //~ error[T0001]: mismatched types: expected `Code`, found `u64`
+}
+
+fn shadow<geo>(p: rawptr) {
+    let id: *ids::Box<ids::UserId> = p; //~ error[T0001]: mismatched types: expected `*Box<UserId>`, found `rawptr`
+    //~ help: add `as *ids::Box<ids::UserId>` to convert, which can change the value
+    ids::TakeHidden(p); //~ error[T0001]: mismatched types: expected `*Box<hidden>`, found `rawptr`
+}

@@ -83,6 +83,15 @@ fn line_end(bytes: &[u8], from: usize) -> usize {
         .map_or(bytes.len(), |end| from + end)
 }
 
+/// The whole spelling must be one identifier. The scanner skips spaces and
+/// comments, but name lookup would include them.
+pub fn is_identifier(text: &str) -> bool {
+    let (tokens, errors) = scan(&Arc::new(SourceFile::new("", text)));
+    errors.is_empty()
+        && tokens[0].kind == TokenKind::Ident
+        && tokens[0].span.range() == (0..text.len())
+}
+
 /// Returns the tokens of `file`, ending with an end-of-file token, and the
 /// lexical errors in it. An illegal character is reported and produces no
 /// token. A malformed or unclosed literal is reported and still produces its

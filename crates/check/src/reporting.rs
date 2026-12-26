@@ -2,6 +2,7 @@
 //! share.
 
 use std::cell::RefCell;
+use std::collections::hash_map::Entry;
 
 use diagnostics::Code;
 use diagnostics::Diagnostic;
@@ -10,6 +11,7 @@ use ids::DeclarationCopy;
 use ids::DefId;
 use model::semantic_types::Naming;
 use model::semantic_types::TypeId;
+use model::thir::Symbol;
 use rustc_hash::FxHashMap;
 use source::Origin;
 use source::Owner;
@@ -125,23 +127,76 @@ impl Checker<'_, '_> {
         model::program::type_text(self.modules, &self.tables.types, ty)
     }
 
-    /// Both types as a message names them, with each one's module when two
-    /// different declarations in them read the same: `a::Point`, `[1]b::Point`.
+    /// Each of the `N` type IDs selects a type table entry and produces one string.
+    /// For a named type, `named_text` follows its `DefId` (module, declaration
+    /// index) to read the name from the source. Keep the IDs so diagnostics
+    /// can tell two declarations named `UserId` apart.
+    ///
+    /// ```text
+    /// Example type table                  Source declaration
+    /// TypeId(7)   built-in i32            none
+    /// TypeId(20)  named, DefId (0, 0)     geometry.peep: type UserId u64;
+    /// TypeId(21)  named, DefId (1, 0)     other.peep:    type UserId u64;
+    /// TypeId(22)  tuple of 20 and 21      none
+    ///
+    /// Input                     Output (strings, declaration IDs)
+    /// [TypeId(7)]               (["i32"], [])
+    /// [TypeId(20)]              (["UserId"], [(0, 0)])
+    /// [TypeId(20), TypeId(21)]  (["UserId", "UserId"], [(0, 0), (1, 0)])
+    /// [TypeId(22)]              (["(UserId, UserId)"], [(0, 0), (1, 0)])
+    /// ```
+    fn rendered_types<const N: usize>(&self, types: [TypeId; N]) -> ([String; N], Vec<DefId>) {
+        let written = RefCell::new(Vec::new());
+        let texts = types.map(|ty| {
+            self.tables.types.text(ty, |naming| {
+                if let Naming::Declaration(definition) = naming {
+                    written.borrow_mut().push(definition);
+                }
+                model::program::named_text(self.modules, naming)
+            })
+        });
+        (texts, written.into_inner())
+    }
+
+    /// A cast must use names the caller can write. With `sample:geometry`
+    /// imported as `geo`, its `UserId` gives `Some("geo::UserId")` and its
+    /// private `hidden` type gives `None`.
+    pub(crate) fn cast_text(&mut self, ty: TypeId) -> Option<String> {
+        let ty = self.tables.types.real(ty);
+        let ([plain], written) = self.rendered_types([ty]);
+        let mut prefixes = FxHashMap::default();
+        for definition in written {
+            let name = model::program::declared_text(self.modules, definition);
+            if self.resolve_global(name) == Some(Symbol::Type(definition)) {
+                continue;
+            }
+            if !model::program::is_exported(name) {
+                return None;
+            }
+            if let Entry::Vacant(prefix) = prefixes.entry(definition.module) {
+                prefix.insert(self.import_alias(definition.module)?);
+            }
+        }
+        if prefixes.is_empty() {
+            return Some(plain);
+        }
+        Some(self.tables.types.text(ty, |naming| {
+            let name = model::program::named_text(self.modules, naming);
+            if let Naming::Declaration(id) = naming
+                && let Some(prefix) = prefixes.get(&id.module)
+            {
+                return format!("{prefix}::{name}");
+            }
+            name.to_owned()
+        }))
+    }
+
+    /// A diagnostic needs module paths when different types share a name.
+    /// Instead of two identical names, it gets
+    /// `("sample:geometry::UserId", "sample:other::UserId")`.
     pub(crate) fn type_texts(&self, first: TypeId, second: TypeId) -> (String, String) {
         let name = |naming: Naming| model::program::named_text(self.modules, naming);
-        // `Types::text` needs a closure it can copy, so this one cannot own the list.
-        let written = RefCell::new(Vec::new());
-        let plain = |naming: Naming| {
-            if let Naming::Declaration(definition) = naming {
-                written.borrow_mut().push(definition);
-            }
-            name(naming)
-        };
-        let texts = (
-            self.tables.types.text(first, plain),
-            self.tables.types.text(second, plain),
-        );
-        let written = written.into_inner();
+        let ([left, right], written) = self.rendered_types([first, second]);
         let clash = |&one: &DefId| {
             let same_name = |&other: &DefId| {
                 one != other && name(Naming::Declaration(one)) == name(Naming::Declaration(other))
@@ -149,7 +204,7 @@ impl Checker<'_, '_> {
             written.iter().any(same_name)
         };
         if !written.iter().any(clash) {
-            return texts;
+            return (left, right);
         }
         // A type parameter is the one of the declaration being checked.
         let with_module = |naming: Naming| match naming {

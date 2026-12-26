@@ -16,6 +16,7 @@ use ids::DeclarationCopy;
 use ids::DefId;
 use ids::ModuleId;
 use model::editor_facts::Fact;
+use model::program::Import;
 use model::program::Module;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
@@ -376,6 +377,20 @@ impl<'p> Checker<'_, 'p> {
     ) -> impl Iterator<Item = (&'p str, Symbol)> + use<'p> {
         self.tables.read(Read::Names(module, owner));
         scope::names_of(self.modules, module, owner)
+    }
+
+    /// A new alias can change a suggestion even if the old name still resolves.
+    pub(crate) fn import_names(
+        &mut self,
+        target: ModuleId,
+    ) -> impl Iterator<Item = &'p str> + Clone + use<'p> {
+        self.tables
+            .read(Read::Names(self.current_module(), scope::Owner::Module));
+        self.module()
+            .imports
+            .iter()
+            .filter(move |import| import.module == target)
+            .filter_map(Import::name)
     }
 
     /// Finishes the check of `module`: each result it built keeps its reads

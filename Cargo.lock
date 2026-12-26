@@ -84,6 +84,7 @@ dependencies = [
  "diagnostics",
  "eval",
  "ids",
+ "lexer",
  "literal",
  "llvm",
  "machine",

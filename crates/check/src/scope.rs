@@ -62,6 +62,20 @@ impl<'p> Checker<'_, 'p> {
         prelude.map(|import| import.module)
     }
 
+    /// A filename can give an import a name like `fn` or `xy-z` that cannot
+    /// start a path. A type parameter can hide an otherwise usable alias.
+    pub(crate) fn import_alias(&mut self, target: ModuleId) -> Option<&'p str> {
+        // Reuse tracks the set of names, so reordering imports must keep the same edit.
+        let names = self.import_names(target);
+        let mut name = names.clone().min()?;
+        while !lexer::is_identifier(name)
+            || !matches!(self.resolve_global(name), Some(Symbol::Module(_)))
+        {
+            name = names.clone().filter(|&next| next > name).min()?;
+        }
+        Some(name)
+    }
+
     /// What `name` stands for at the top level: a type parameter of the
     /// declaration being checked, `<T>`, the type
     /// it is given in the current frame. A `const` value is a body local.

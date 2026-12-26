@@ -1,0 +1,6 @@
+type UserId u64;
+type hidden u64;
+struct Box<T> { item: T }
+fn Take(id: UserId) {}
+fn Other(id: hidden) {}
+fn TakeHidden(id: *Box<hidden>) {}

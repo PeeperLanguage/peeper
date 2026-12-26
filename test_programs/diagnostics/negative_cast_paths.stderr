@@ -1,0 +1,70 @@
+[T0001]: mismatched types: expected `UserId`, found `u64`
+   --> src/main.peep:10:15
+   |
+ 9 | fn main() {
+10 |     geo::Take(42u64); //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+   |               ^^^^^
+   |
+   = help: add `as geo::UserId` to change the type explicitly
+   |
+10 |     geo::Take(42u64 as geo::UserId); //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+   |                     ++ +++++++++++
+
+[T0001]: mismatched types: expected `hidden`, found `u64`
+   --> src/main.peep:11:16
+   |
+10 |     geo::Take(42u64); //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+11 |     geo::Other(42u64); //~ error[T0001]: mismatched types: expected `hidden`, found `u64`
+   |                ^^^^^
+
+[T0001]: mismatched types: expected `UserId`, found `u64`
+   --> src/main.peep:12:24
+   |
+11 |     geo::Other(42u64); //~ error[T0001]: mismatched types: expected `hidden`, found `u64`
+12 |     let mine: UserId = 42u64; //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+   |                        ^^^^^
+   |
+   = help: add `as UserId` to change the type explicitly
+   |
+12 |     let mine: UserId = 42u64 as UserId; //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
+   |                              ++ ++++++
+
+[T0001]: mismatched types: expected `Key`, found `u64`
+   --> src/main.peep:14:16
+   |
+13 |     geo::Take(42u64 as geo::UserId);
+14 |     keys::Take(42u64); //~ error[T0001]: mismatched types: expected `Key`, found `u64`
+   |                ^^^^^
+   |
+   = help: add `as keys::Key` to change the type explicitly
+   |
+14 |     keys::Take(42u64 as keys::Key); //~ error[T0001]: mismatched types: expected `Key`, found `u64`
+   |                      ++ +++++++++
+
+[T0001]: mismatched types: expected `Code`, found `u64`
+   --> src/main.peep:17:15
+   |
+16 |     keys::Take(42u64 as keys::Key);
+17 |     keys::Via(42u64); //~ error[T0001]: mismatched types: expected `Code`, found `u64`
+   |               ^^^^^
+
+[T0001]: mismatched types: expected `*Box<UserId>`, found `rawptr`
+   --> src/main.peep:21:38
+   |
+20 | fn shadow<geo>(p: rawptr) {
+21 |     let id: *ids::Box<ids::UserId> = p; //~ error[T0001]: mismatched types: expected `*Box<UserId>`, found `rawptr`
+   |                                      ^
+   |
+   = help: add `as *ids::Box<ids::UserId>` to convert, which can change the value
+   |
+21 |     let id: *ids::Box<ids::UserId> = p as *ids::Box<ids::UserId>; //~ error[T0001]: mismatched types: expected `*Box<UserId>`, found `rawptr`
+   |                                        ++ ++++++++++++++++++++++
+
+[T0001]: mismatched types: expected `*Box<hidden>`, found `rawptr`
+   --> src/main.peep:23:21
+   |
+22 |     //~ help: add `as *ids::Box<ids::UserId>` to convert, which can change the value
+23 |     ids::TakeHidden(p); //~ error[T0001]: mismatched types: expected `*Box<hidden>`, found `rawptr`
+   |                     ^
+
+Compilation failed with 7 error(s)

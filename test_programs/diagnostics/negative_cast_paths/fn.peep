@@ -1,0 +1,5 @@
+import "negative_cast_paths:xy-z" as names;
+
+type Key u64;
+fn Take(key: Key) {}
+fn Via(code: names::Code) {}

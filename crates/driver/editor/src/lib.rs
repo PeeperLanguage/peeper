@@ -160,13 +160,7 @@ pub fn rename<'p>(
     new_name: &str,
     machine: &'static Machine,
 ) -> Result<Vec<(&'p Arc<SourceFile>, Span)>, String> {
-    let written = Arc::new(SourceFile::new("", new_name));
-    let (tokens, errors) = lexer::scan(&written);
-    // The lexer skips spaces and comments, but name lookup uses the whole input.
-    if !errors.is_empty()
-        || tokens[0].kind != TokenKind::Ident
-        || tokens[0].span.range() != (0..new_name.len())
-    {
+    if !lexer::is_identifier(new_name) {
         return Err(format!("`{new_name}` is not a name"));
     }
     let Some(target) = program

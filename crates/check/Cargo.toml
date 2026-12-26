@@ -16,6 +16,7 @@ model.workspace = true
 tree.workspace = true
 eval.workspace = true
 bigint.workspace = true
+lexer.workspace = true
 literal.workspace = true
 rustc-hash.workspace = true
 
