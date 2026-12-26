@@ -18,7 +18,9 @@ use model::editor_facts;
 use model::layout;
 use model::semantic_types;
 use model::thir;
+use rustc_hash::FxHashSet;
 use source::Span;
+use std::cell::LazyCell;
 use std::num;
 use tree::ast;
 use tree::ast::Ident;
@@ -115,10 +117,18 @@ pub(crate) fn check_struct_literal(
     let count = model::program::field_names(builder.checker.modules, definition).count();
     let mut set: Vec<Option<Span>> = vec![None; count];
     let mut checked: Vec<num::NonZeroU32> = Vec::with_capacity(fields.len());
+    let written = LazyCell::new(|| {
+        tree.children
+            .lists
+            .items(fields)
+            .map(|id| tree.children.field_values[id].name.text(&tree.file))
+            .collect::<FxHashSet<_>>()
+    });
     for field in tree.children.lists.items(fields) {
         let ast::FieldValue { name, value } = tree.children.field_values[field];
         (builder.checker).record_queried(name.span, editor_facts::FactKind::MemberOf(ty));
-        let Some((index, field_type)) = field_index(builder, ty, name) else {
+        let Some((index, field_type)) = field_index(builder, ty, name, |n| written.contains(n))
+        else {
             builder.add_expr(value, Some(semantic_types::TypeId::INVALID)); // for its own errors
             continue;
         };
@@ -176,6 +186,16 @@ pub(crate) fn struct_parts(
         parts: Vec::with_capacity(items.len()),
         complete: true,
     };
+    let written = LazyCell::new(|| {
+        tree.children
+            .lists
+            .items(items)
+            .filter_map(|id| match tree.patterns[id] {
+                ast::Pattern::Field { field, .. } => Some(field.text(&tree.file)),
+                _ => None,
+            })
+            .collect::<FxHashSet<_>>()
+    });
     for item in tree.children.lists.items(items) {
         let (field, inner) = match tree.patterns[item] {
             ast::Pattern::Field { field, pattern } => (field, pattern),
@@ -190,7 +210,8 @@ pub(crate) fn struct_parts(
             }
         };
         (builder.checker).record_queried(field.span, editor_facts::FactKind::MemberOf(ty));
-        let part = field_index(builder, ty, field).and_then(|(index, field_type)| {
+        let found = field_index(builder, ty, field, |name| written.contains(name));
+        let part = found.and_then(|(index, field_type)| {
             if let Some(first) = named[index] {
                 report_named_twice(builder, field, first, "named");
                 return None;
@@ -318,7 +339,7 @@ pub(crate) fn check_field(
     name: Ident,
 ) -> thir::Expr {
     let ty = builder.body.exprs[place].ty;
-    let Some((index, field_type)) = field_index(builder, ty, name) else {
+    let Some((index, field_type)) = field_index(builder, ty, name, |_| false) else {
         return thir::Expr::INVALID;
     };
     thir::Expr {
@@ -330,15 +351,16 @@ pub(crate) fn check_field(
     }
 }
 
-/// The index of the field `name` of the struct type `ty`, in declaration
-/// order, and its type; `None` after reporting that the type has no such
-/// field, with its nearest field name. A struct given an open type has no
-/// copy holding its fields' types: they are read with what it is given
-/// (`part_types_given`).
+/// The field's index in declaration order and its type, or `None` after
+/// reporting an unknown field. `is_written` includes later fields so a
+/// suggestion cannot name a field twice.
+/// A struct given an open type has no copy holding its fields' types.
+/// `part_types_given` reads them with the arguments available so far.
 fn field_index(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     ty: semantic_types::TypeId,
     name: Ident,
+    is_written: impl Fn(&str) -> bool,
 ) -> Option<(usize, semantic_types::TypeId)> {
     let (semantic_types::Type::Struct {
         definition,
@@ -366,7 +388,9 @@ fn field_index(
         model::program::field_names(modules, definition).position(|field| field == text)
     else {
         let message = format!("`{}` has no field `{text}`", builder.checker.type_text(ty));
-        let fields = model::program::field_names(modules, definition).map(|field| (field, 0));
+        let fields = model::program::field_names(modules, definition)
+            .filter(|field| !is_written(field))
+            .map(|field| (field, 0));
         let meant = nearest_name(text, fields).map(str::to_string);
         builder
             .checker

@@ -1,0 +1,28 @@
+struct Counts { count: i32, total: i32 }
+
+fn main() {
+    let a = Counts::{ count=1, cout=2 }; //~ error[T0029]: missing field `total` in `Counts`
+    //~ error[T0010]: `Counts` has no field `cout`
+    let b = Counts::{ cout=1, count=2 }; //~ error[T0029]: missing field `total` in `Counts`
+    //~ error[T0010]: `Counts` has no field `cout`
+    let c = Counts::{ cout=1, total=2 }; //~ error[T0029]: missing field `count` in `Counts`
+    //~ error[T0010]: `Counts` has no field `cout`
+    //~ help: did you mean `count`?
+
+    let ok = Counts::{ count=1, total=2 };
+    let .{ cout as x, count as y, ... } = &ok; //~ error[T0010]: `Counts` has no field `cout`
+    let .{ cout as count, total } = &ok; //~ error[T0029]: missing field `count` in `Counts`
+    //~ error[T0010]: `Counts` has no field `cout`
+    //~ help: did you mean `count`?
+}
+
+struct Game { count: i32, court: i32 }
+
+fn hints(game: &Game) {
+    let a = Game::{ count=1, cout=2 }; //~ error[T0029]: missing field `court` in `Game`
+    //~ error[T0010]: `Game` has no field `cout`
+    //~ help: did you mean `court`?
+    let .{ cout as x, court as y, ... } = game; //~ error[T0010]: `Game` has no field `cout`
+    //~ help: did you mean `count`?
+    let .{ cout as z, ... } = game; //~ error[T0010]: `Game` has no field `cout`
+}

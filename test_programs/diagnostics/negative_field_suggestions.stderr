@@ -1,0 +1,114 @@
+[T0029]: missing field `total` in `Counts`
+  --> src/main.peep:4:13
+  |
+3 | fn main() {
+4 |     let a = Counts::{ count=1, cout=2 }; //~ error[T0029]: missing field `total` in `Counts`
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0010]: `Counts` has no field `cout`
+  --> src/main.peep:4:32
+  |
+3 | fn main() {
+4 |     let a = Counts::{ count=1, cout=2 }; //~ error[T0029]: missing field `total` in `Counts`
+  |                                ^^^^
+
+[T0029]: missing field `total` in `Counts`
+  --> src/main.peep:6:13
+  |
+5 |     //~ error[T0010]: `Counts` has no field `cout`
+6 |     let b = Counts::{ cout=1, count=2 }; //~ error[T0029]: missing field `total` in `Counts`
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0010]: `Counts` has no field `cout`
+  --> src/main.peep:6:23
+  |
+5 |     //~ error[T0010]: `Counts` has no field `cout`
+6 |     let b = Counts::{ cout=1, count=2 }; //~ error[T0029]: missing field `total` in `Counts`
+  |                       ^^^^
+
+[T0029]: missing field `count` in `Counts`
+  --> src/main.peep:8:13
+  |
+7 |     //~ error[T0010]: `Counts` has no field `cout`
+8 |     let c = Counts::{ cout=1, total=2 }; //~ error[T0029]: missing field `count` in `Counts`
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0010]: `Counts` has no field `cout`
+  --> src/main.peep:8:23
+  |
+7 |     //~ error[T0010]: `Counts` has no field `cout`
+8 |     let c = Counts::{ cout=1, total=2 }; //~ error[T0029]: missing field `count` in `Counts`
+  |                       ^^^^
+  |
+  = help: did you mean `count`?
+  |
+8 |     let c = Counts::{ count=1, total=2 }; //~ error[T0029]: missing field `count` in `Counts`
+  |                          +
+
+[T0010]: `Counts` has no field `cout`
+   --> src/main.peep:13:12
+   |
+12 |     let ok = Counts::{ count=1, total=2 };
+13 |     let .{ cout as x, count as y, ... } = &ok; //~ error[T0010]: `Counts` has no field `cout`
+   |            ^^^^
+
+[T0029]: missing field `count` in `Counts`
+   --> src/main.peep:14:9
+   |
+13 |     let .{ cout as x, count as y, ... } = &ok; //~ error[T0010]: `Counts` has no field `cout`
+14 |     let .{ cout as count, total } = &ok; //~ error[T0029]: missing field `count` in `Counts`
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: name each, or add `...` for the rest
+
+[T0010]: `Counts` has no field `cout`
+   --> src/main.peep:14:12
+   |
+13 |     let .{ cout as x, count as y, ... } = &ok; //~ error[T0010]: `Counts` has no field `cout`
+14 |     let .{ cout as count, total } = &ok; //~ error[T0029]: missing field `count` in `Counts`
+   |            ^^^^
+   |
+   = help: did you mean `count`?
+   |
+14 |     let .{ count as count, total } = &ok; //~ error[T0029]: missing field `count` in `Counts`
+   |               +
+
+[T0029]: missing field `court` in `Game`
+   --> src/main.peep:22:13
+   |
+21 | fn hints(game: &Game) {
+22 |     let a = Game::{ count=1, cout=2 }; //~ error[T0029]: missing field `court` in `Game`
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0010]: `Game` has no field `cout`
+   --> src/main.peep:22:30
+   |
+21 | fn hints(game: &Game) {
+22 |     let a = Game::{ count=1, cout=2 }; //~ error[T0029]: missing field `court` in `Game`
+   |                              ^^^^
+   |
+   = help: did you mean `court`?
+   |
+22 |     let a = Game::{ count=1, court=2 }; //~ error[T0029]: missing field `court` in `Game`
+   |                                 +
+
+[T0010]: `Game` has no field `cout`
+   --> src/main.peep:25:12
+   |
+24 |     //~ help: did you mean `court`?
+25 |     let .{ cout as x, court as y, ... } = game; //~ error[T0010]: `Game` has no field `cout`
+   |            ^^^^
+   |
+   = help: did you mean `count`?
+   |
+25 |     let .{ count as x, court as y, ... } = game; //~ error[T0010]: `Game` has no field `cout`
+   |               +
+
+[T0010]: `Game` has no field `cout`
+   --> src/main.peep:27:12
+   |
+26 |     //~ help: did you mean `count`?
+27 |     let .{ cout as z, ... } = game; //~ error[T0010]: `Game` has no field `cout`
+   |            ^^^^
+
+Compilation failed with 13 error(s)
