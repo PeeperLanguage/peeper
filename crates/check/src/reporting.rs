@@ -225,13 +225,27 @@ impl Checker<'_, '_> {
         message: String,
         meant: Option<String>,
     ) {
+        let diagnostic = self.unknown_diagnostic(code, span, message, meant, Some(span));
+        self.report(diagnostic);
+    }
+
+    /// A spelling hint can be useful even when there is no safe edit.
+    pub(crate) fn unknown_diagnostic(
+        &self,
+        code: Code,
+        span: Span,
+        message: String,
+        meant: Option<String>,
+        replace: Option<Span>,
+    ) -> Diagnostic {
         let owner = self.current_declaration();
         let mut diagnostic = Diagnostic::new(code, message).label(owner, span, "");
         if let Some(meant) = meant {
             let text = format!("did you mean `{meant}`?");
-            diagnostic = diagnostic.guess(text, vec![self.fix(span, meant)]);
+            let fixes = replace.map(|at| self.fix(at, meant)).into_iter().collect();
+            diagnostic = diagnostic.guess(text, fixes);
         }
-        self.report(diagnostic);
+        diagnostic
     }
 
     /// Reports syntax the checker does not handle, such as `what` =

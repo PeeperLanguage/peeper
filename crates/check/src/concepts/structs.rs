@@ -127,7 +127,8 @@ pub(crate) fn check_struct_literal(
     for field in tree.children.lists.items(fields) {
         let ast::FieldValue { name, value } = tree.children.field_values[field];
         (builder.checker).record_queried(name.span, editor_facts::FactKind::MemberOf(ty));
-        let Some((index, field_type)) = field_index(builder, ty, name, |n| written.contains(n))
+        let Some((index, field_type)) =
+            field_index(builder, ty, name, None, |n| written.contains(n))
         else {
             builder.add_expr(value, Some(semantic_types::TypeId::INVALID)); // for its own errors
             continue;
@@ -210,7 +211,8 @@ pub(crate) fn struct_parts(
             }
         };
         (builder.checker).record_queried(field.span, editor_facts::FactKind::MemberOf(ty));
-        let found = field_index(builder, ty, field, |name| written.contains(name));
+        let target = inner.unwrap_or(item);
+        let found = field_index(builder, ty, field, Some(target), |n| written.contains(n));
         let part = found.and_then(|(index, field_type)| {
             if let Some(first) = named[index] {
                 report_named_twice(builder, field, first, "named");
@@ -226,7 +228,7 @@ pub(crate) fn struct_parts(
             ))
         });
         shape.complete &= part.is_some();
-        shape.parts.push((part, inner.unwrap_or(item)));
+        shape.parts.push((part, target));
     }
     if !rest && let Some(message) = missing_fields(builder, definition, ty, &named) {
         builder.checker.report(
@@ -339,7 +341,7 @@ pub(crate) fn check_field(
     name: Ident,
 ) -> thir::Expr {
     let ty = builder.body.exprs[place].ty;
-    let Some((index, field_type)) = field_index(builder, ty, name, |_| false) else {
+    let Some((index, field_type)) = field_index(builder, ty, name, None, |_| false) else {
         return thir::Expr::INVALID;
     };
     thir::Expr {
@@ -360,6 +362,7 @@ fn field_index(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     ty: semantic_types::TypeId,
     name: Ident,
+    target: Option<Id<ast::Pattern>>,
     is_written: impl Fn(&str) -> bool,
 ) -> Option<(usize, semantic_types::TypeId)> {
     let (semantic_types::Type::Struct {
@@ -381,8 +384,8 @@ fn field_index(
         arguments,
     };
     builder.checker.read_declaration(given);
-    let file = &builder.checker.module().ast.file;
-    let text = name.text(file);
+    let tree = &builder.checker.module().ast;
+    let text = name.text(&tree.file);
     let modules = builder.checker.modules;
     let Some(index) =
         model::program::field_names(modules, definition).position(|field| field == text)
@@ -392,9 +395,16 @@ fn field_index(
             .filter(|field| !is_written(field))
             .map(|field| (field, 0));
         let meant = nearest_name(text, fields).map(str::to_string);
-        builder
-            .checker
-            .report_unknown(diagnostics::UNKNOWN_FIELD, name.span, message, meant);
+        // In shorthand, replacing the field would also rename the local.
+        let shorthand = target.is_some_and(|id| tree.patterns.span(id) == name.span);
+        let diagnostic = builder.checker.unknown_diagnostic(
+            diagnostics::UNKNOWN_FIELD,
+            name.span,
+            message,
+            meant,
+            (!shorthand).then_some(name.span),
+        );
+        builder.checker.report(diagnostic);
         return None;
     };
     let member = editor_facts::FactKind::Member {

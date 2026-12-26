@@ -111,4 +111,52 @@
 27 |     let .{ cout as z, ... } = game; //~ error[T0010]: `Game` has no field `cout`
    |            ^^^^
 
-Compilation failed with 13 error(s)
+[T0010]: `Game` has no field `cout`
+   --> src/main.peep:28:24
+   |
+27 |     let .{ cout as z, ... } = game; //~ error[T0010]: `Game` has no field `cout`
+28 |     let .{ count as n, cout, ... } = game; //~ error[T0010]: `Game` has no field `cout`
+   |                        ^^^^
+   |
+   = help: did you mean `court`?
+
+[T0010]: `Counts` has no field `cont`
+   --> src/main.peep:33:16
+   |
+32 | fn bindings(p: &Counts) {
+33 |     let .{ mut cont, ... } = p; //~ error[T0010]: `Counts` has no field `cont`
+   |                ^^^^
+   |
+   = help: did you mean `count`?
+
+[T0010]: `Counts` has no field `tota`
+   --> src/main.peep:35:16
+   |
+34 |     //~ help: did you mean `count`?
+35 |     let mut .{ tota, ... } = p; //~ error[T0010]: `Counts` has no field `tota`
+   |                ^^^^
+   |
+   = help: did you mean `total`?
+
+[T0010]: `Counts` has no field `cout`
+   --> src/main.peep:37:12
+   |
+36 |     //~ help: did you mean `total`?
+37 |     let .{ cout as cout, ... } = p; //~ error[T0010]: `Counts` has no field `cout`
+   |            ^^^^
+   |
+   = help: did you mean `count`?
+   |
+37 |     let .{ count as cout, ... } = p; //~ error[T0010]: `Counts` has no field `cout`
+   |               +
+
+[T0010]: `Counts` has no field `cout`
+   --> src/main.peep:39:18
+   |
+38 |     //~ help: did you mean `count`?
+39 |     match p { .{ cout, ... } => {} } //~ error[T0010]: `Counts` has no field `cout`
+   |                  ^^^^
+   |
+   = help: did you mean `count`?
+
+Compilation failed with 18 error(s)

@@ -25,4 +25,17 @@ fn hints(game: &Game) {
     let .{ cout as x, court as y, ... } = game; //~ error[T0010]: `Game` has no field `cout`
     //~ help: did you mean `count`?
     let .{ cout as z, ... } = game; //~ error[T0010]: `Game` has no field `cout`
+    let .{ count as n, cout, ... } = game; //~ error[T0010]: `Game` has no field `cout`
+    //~ help: did you mean `court`?
+}
+
+fn bindings(p: &Counts) {
+    let .{ mut cont, ... } = p; //~ error[T0010]: `Counts` has no field `cont`
+    //~ help: did you mean `count`?
+    let mut .{ tota, ... } = p; //~ error[T0010]: `Counts` has no field `tota`
+    //~ help: did you mean `total`?
+    let .{ cout as cout, ... } = p; //~ error[T0010]: `Counts` has no field `cout`
+    //~ help: did you mean `count`?
+    match p { .{ cout, ... } => {} } //~ error[T0010]: `Counts` has no field `cout`
+    //~ help: did you mean `count`?
 }

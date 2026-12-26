@@ -178,7 +178,13 @@ fn published_diagnostics(
 #[test]
 fn help_fixes_become_quick_fixes() {
     let uri = Url::from_file_path(MAIN_FILE).unwrap();
-    let text = "fn main() { let count = 1;\nlet a = cout;\nlet b = undefined_long_name;\n}\n";
+    let text = "fn main() { let count = 1;
+let a = cout;
+let b = undefined_long_name;
+let .{ cout, ... } = Point::{ count=1 };
+}
+struct Point { count: i32 }
+";
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 7, "text": text });
     let open = json!({ "textDocument": document });
     let expected = json!([{ "range": { "start": { "line": 1, "character": 8 }, "end": { "line": 1, "character": 12 } }, "newText": "count" }]);
@@ -186,10 +192,12 @@ fn help_fixes_become_quick_fixes() {
         let mut server = started(Path::new("no-libraries"), capabilities);
         let notification = Notification::new("textDocument/didOpen".into(), open.clone());
         let diagnostics = published_diagnostics(&mut server, notification);
-        let [typo, plain] = diagnostics.as_slice() else {
-            panic!("expected two unknown names: {diagnostics:?}");
+        let [typo, plain, shorthand] = diagnostics.as_slice() else {
+            panic!("expected two unknown names and a field: {diagnostics:?}");
         };
         assert_eq!(plain.data, None, "nothing to fix, nothing in `data`");
+        assert!(shorthand.message.contains("did you mean `count`?"));
+        assert_eq!(shorthand.data, None, "the field also names a local");
         let params = json!({
             "textDocument": { "uri": uri },
             "range": typo.range,
