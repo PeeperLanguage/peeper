@@ -131,6 +131,10 @@
 [T0001]: mismatched types: expected `&Local`, found `Local`
    --> src/main.peep:44:24
    |
+25 | }
+26 | fn Local::get(&self) -> i32 {
+   |               ----- parameter declared here
+...
 43 |     let local = Local::{ x = 1 };
 44 |     let g = Local::get(local); //~ error[T0001]: mismatched types: expected `&Local`, found `Local`
    |                        ^^^^^

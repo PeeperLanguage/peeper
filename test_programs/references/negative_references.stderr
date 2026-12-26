@@ -49,6 +49,9 @@
 [T0001]: mismatched types: expected `i32`, found `&i32`
    --> src/main.peep:26:23
    |
+17 | fn take(value: i32) -> i32 {
+   |         ---------- parameter declared here
+...
 25 |     //~ fixed: let sum = 1 + count.*;
 26 |     let called = take(count); //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
    |                       ^^^^^

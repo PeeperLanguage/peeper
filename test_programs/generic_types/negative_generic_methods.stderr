@@ -42,6 +42,9 @@
 [T0001]: mismatched types: expected `&Box<i32>`, found `&Box<bool>`
    --> src/main.peep:39:17
    |
+28 | fn Box<T>::get(&self) -> T {
+   |                ----- parameter declared here
+...
 38 |     Box::tag(); //~ error[T0004]: the arguments of `Box::tag` do not say what its `T` is: write it at the call, `Box::<...>::tag(...)`
 39 |     IntBox::get(&c); //~ error[T0001]: mismatched types: expected `&Box<i32>`, found `&Box<bool>`
    |                 ^^

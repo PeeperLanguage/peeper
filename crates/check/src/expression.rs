@@ -612,12 +612,22 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// a mismatch is reported, with a guess that adds `as` when only `as`
     /// converts it.
     pub(crate) fn require(&mut self, checked: Expr, expression: Id<ast::Expr>, ty: TypeId) -> Expr {
-        self.coerce(checked, expression, ty)
-            .unwrap_or_else(|(mismatch, conversion)| {
-                let mismatch = self.help_cast(mismatch, expression, conversion, ty);
+        self.try_require(checked, expression, ty)
+            .unwrap_or_else(|mismatch| {
                 self.checker.report(mismatch);
                 Expr::INVALID
             })
+    }
+
+    /// A caller can label the source of the expected type before reporting.
+    pub(crate) fn try_require(
+        &mut self,
+        checked: Expr,
+        expression: Id<ast::Expr>,
+        ty: TypeId,
+    ) -> Result<Expr, Diagnostic> {
+        self.coerce(checked, expression, ty)
+            .map_err(|(error, conversion)| self.help_cast(error, expression, conversion, ty))
     }
 
     /// The error `message` with `code` at `span`, for `operand` of the type

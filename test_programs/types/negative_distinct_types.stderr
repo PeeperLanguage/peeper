@@ -22,6 +22,10 @@
 [T0001]: mismatched types: expected `UserId`, found `u64`
    --> src/main.peep:24:10
    |
+12 | fn UserId::Next(self) -> UserId { return self + Key::(1); }
+13 | fn Take(id: UserId) {}
+   |         ---------- parameter declared here
+...
 23 |     Take(Key::(1));
 24 |     Take(42); //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
    |          ^^
@@ -34,6 +38,10 @@
 [T0001]: mismatched types: expected `UserId`, found `u64`
    --> src/main.peep:25:10
    |
+12 | fn UserId::Next(self) -> UserId { return self + Key::(1); }
+13 | fn Take(id: UserId) {}
+   |         ---------- parameter declared here
+...
 24 |     Take(42); //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
 25 |     Take(42u64); //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
    |          ^^^^^
@@ -46,6 +54,10 @@
 [T0001]: mismatched types: expected `UserId`, found `Other`
    --> src/main.peep:26:10
    |
+12 | fn UserId::Next(self) -> UserId { return self + Key::(1); }
+13 | fn Take(id: UserId) {}
+   |         ---------- parameter declared here
+...
 25 |     Take(42u64); //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
 26 |     Take(other); //~ error[T0001]: mismatched types: expected `UserId`, found `Other`
    |          ^^^^^
@@ -137,6 +149,10 @@
 [T0001]: mismatched types: expected `&UserId`, found `&u64`
    --> src/main.peep:35:12
    |
+13 | fn Take(id: UserId) {}
+14 | fn Borrow(id: &UserId) {}
+   |           ----------- parameter declared here
+...
 34 |     let raw_id = 1u64;
 35 |     Borrow(&raw_id); //~ error[T0001]: mismatched types: expected `&UserId`, found `&u64`
    |            ^^^^^^^
@@ -144,6 +160,10 @@
 [T0001]: mismatched types: expected `UserId`, found `Other`
    --> src/main.peep:36:16
    |
+14 | fn Borrow(id: &UserId) {}
+15 | fn Both<T>(a: T, b: T) {}
+   |                  ---- parameter declared here
+...
 35 |     Borrow(&raw_id); //~ error[T0001]: mismatched types: expected `&UserId`, found `&u64`
 36 |     Both(good, other); //~ error[T0001]: mismatched types: expected `UserId`, found `Other`
    |                ^^^^^

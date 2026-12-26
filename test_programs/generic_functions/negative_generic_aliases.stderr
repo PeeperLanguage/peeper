@@ -22,6 +22,9 @@
 [T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
    --> src/main.peep:23:19
    |
+ 3 | fn Twice<T>(x: T) -> T {
+   |             ---- parameter declared here
+...
 22 |     Twice(false);
 23 |     Twice::<Flag>(1); //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
    |                   ^
@@ -29,6 +32,9 @@
 [T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
    --> src/main.peep:24:19
    |
+ 7 | fn Whole<T>(const x: T)
+   |             ---------- parameter declared here
+...
 23 |     Twice::<Flag>(1); //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
 24 |     Whole::<Flag>(1); //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
    |                   ^

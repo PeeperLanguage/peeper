@@ -189,6 +189,9 @@
 [T0001]: mismatched types: expected `bool`, found `i32`
     --> src/main.peep:121:16
     |
+ 13 | fn Id<T>(value: T) -> T {
+    |          -------- parameter declared here
+...
 120 |     Width::<i32>(i32); //~ error[T0006]: `Width` takes its type arguments in parentheses
 121 |     Id::<bool>(1); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     |                ^
@@ -203,6 +206,9 @@
 [T0001]: mismatched types: expected `i32`, found `bool`
     --> src/main.peep:123:13
     |
+ 21 | fn Both<T>(first: T, second: T) -> T {
+    |                      --------- parameter declared here
+...
 122 |     Read(5); //~ error[T0004]: the arguments of `Read` do not say what its `T` is
 123 |     Both(1, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
     |             ^^^^

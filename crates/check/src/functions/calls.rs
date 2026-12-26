@@ -20,9 +20,11 @@ use model::thir;
 use source::Span;
 use tree::ast;
 
+use crate::Checker;
 use crate::builder;
 use crate::reporting;
 use crate::scope;
+use crate::stack::Frame;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// Without a known signature, even `&x` could be a value or a type.
@@ -229,8 +231,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let required = function.map_or(parameters.len(), |f| f.parameters.len())
             - usize::from(variadic)
             - first;
+        // Only a diagnostic needs to trace a method slot back to its interface.
+        let source = |types: &semantic_types::Types| match target {
+            Callee::Function(copy) => (copy.definition, None),
+            Callee::Method(slot) => {
+                let interface = types[parameters[0]].pointee().unwrap_or(parameters[0]);
+                let owner = types[interface]
+                    .definition()
+                    .expect("an interface has a declaration");
+                (owner, Some(slot))
+            }
+        };
         let (fixed, rest) = arguments.split_at(required.min(arguments.len()));
-        if fixed.len() < required || (!variadic && !rest.is_empty()) {
+        let short = fixed.len() < required;
+        if short || (!variadic && !rest.is_empty()) {
             let message = reporting::argument_count_message(
                 text,
                 "argument",
@@ -240,7 +254,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
             );
             if let Some(&extra) = rest.first() {
                 let at = tree.exprs.span(extra);
-                self.report_extra_argument(message, at, target, declaration, &parameters);
+                self.report_extra_argument(
+                    message,
+                    at,
+                    source(&self.checker.tables.types),
+                    declaration,
+                );
             } else {
                 self.checker
                     .error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
@@ -275,7 +294,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 continue;
             }
             let parameter = ty.expect("a value parameter has a type");
-            let argument = if let Some(early) = checked_early.get_mut(place)
+            let early = if let Some(early) = checked_early.get_mut(place)
                 && (early.is_some() || recovering)
             {
                 let value = early
@@ -285,12 +304,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 if value.is_invalid() {
                     missing_type = None;
                 }
-                let required = self.require(value, argument, parameter);
-                self.body.add(required, tree.exprs.span(argument))
+                Some(value)
             } else {
-                self.add_required(argument, parameter)
+                None
             };
-            pass(self, argument);
+            let position = (!short).then_some(first + place);
+            let value = self.check_argument(argument, early, parameter, source, position);
+            let id = self.body.add(value, tree.exprs.span(argument));
+            pass(self, id);
         }
         if variadic {
             let parameter = *parameters
@@ -365,27 +386,42 @@ impl builder::ThirBuilder<'_, '_, '_> {
         thir::Expr::INVALID
     }
 
+    /// A short call can be missing an argument in the middle, so it has
+    /// no reliable parameter position to label.
+    pub(crate) fn check_argument(
+        &mut self,
+        argument: Id<ast::Expr>,
+        checked: Option<thir::Expr>,
+        ty: TypeId,
+        source: impl FnOnce(&semantic_types::Types) -> (DefId, Option<u32>),
+        position: Option<usize>,
+    ) -> thir::Expr {
+        let value = checked.unwrap_or_else(|| self.check_expr(argument, Some(ty)));
+        let mut error = match self.try_require(value, argument, ty) {
+            Ok(value) => return value,
+            Err(error) => error,
+        };
+        if let Some(position) = position {
+            let (owner, method) = source(&self.checker.tables.types);
+            let at = self.checker.parameter_span(owner, method, position);
+            error = error.label(owner, at, "parameter declared here");
+        }
+        self.checker.report(error);
+        thir::Expr::INVALID
+    }
+
     fn report_extra_argument(
         &mut self,
         message: String,
         extra: Span,
-        target: Callee,
+        (owner, method): (DefId, Option<u32>),
         declaration: Option<(DefId, &Entry)>,
-        parameters: &[TypeId],
     ) {
-        let (owner, name) = match target {
-            Callee::Function(_) => {
-                let (owner, entry) = declaration.expect("a function has an entry");
-                (owner, entry.name)
-            }
-            Callee::Method(slot) => {
-                let types = &self.checker.tables.types;
-                let interface = types[parameters[0]].pointee().unwrap_or(parameters[0]);
-                let owner = types[interface]
-                    .definition()
-                    .expect("an interface has a declaration");
+        let name = match method {
+            None => declaration.expect("a function has an entry").1.name,
+            Some(slot) => {
                 let methods = model::program::entry(self.checker.modules, owner).members();
-                (owner, methods[slot as usize])
+                methods[slot as usize]
             }
         };
         let caller = self.checker.current_declaration();
@@ -580,5 +616,43 @@ impl builder::ThirBuilder<'_, '_, '_> {
         self.checker
             .error(diagnostics::INVALID_OPERATION, message, span);
         false
+    }
+}
+
+impl Checker<'_, '_> {
+    /// Read the written signature in its module. Positions include `self`
+    /// and type parameters passed in parentheses.
+    fn parameter_span(&mut self, owner: DefId, method: Option<u32>, position: usize) -> Span {
+        let frame = Frame {
+            source: DeclarationCopy {
+                definition: owner,
+                arguments: ConstArguments::NONE,
+            },
+            ..*self.frame()
+        };
+        self.in_frame(frame, |checker| {
+            let tree = &checker.module().ast;
+            let function = match method {
+                None => checker.function_declaration(owner),
+                Some(slot) => {
+                    let ast::Decl::Type(interface) = checker.declaration(owner) else {
+                        unreachable!("a method slot belongs to an interface")
+                    };
+                    let ast::Type::Interface { methods } = tree.types[interface.ty] else {
+                        unreachable!("an interface declaration has methods")
+                    };
+                    let id = tree.children.lists.get(methods, slot as usize);
+                    let ast::Decl::Function(function) = &tree.decls[id] else {
+                        unreachable!("an interface method has a function signature")
+                    };
+                    function
+                }
+            };
+            let parameter = tree
+                .children
+                .lists
+                .get(function.signature.parameters, position);
+            tree.children.params.span(parameter)
+        })
     }
 }

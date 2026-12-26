@@ -1,0 +1,99 @@
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:12:11
+   |
+ 6 |     fn clear(&self),
+ 7 |     fn set(&self, value: i32), //~ label: parameter declared here
+   |                   ---------- parameter declared here
+...
+11 |     s.set(1);
+12 |     s.set(true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |           ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+12 |     s.set(true as i32); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                ++ +++
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:17:15
+   |
+ 1 | fn pair<T>(T: type, const size: i32, value: T) {} //~ label: parameter declared here
+   |                     --------------- parameter declared here
+...
+16 |     pair(i32, 2, 1);
+17 |     pair(i32, true, 1); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |               ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+17 |     pair(i32, true as i32, 1); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                    ++ +++
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:18:18
+   |
+ 1 | fn pair<T>(T: type, const size: i32, value: T) {} //~ label: parameter declared here
+   |                                      -------- parameter declared here
+...
+17 |     pair(i32, true, 1); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+18 |     pair(i32, 2, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                  ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+18 |     pair(i32, 2, true as i32); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                       ++ +++
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:21:14
+   |
+ 3 | struct Item {}
+ 4 | fn Item::set(&self, value: i32) {} //~ label: parameter declared here
+   |                     ---------- parameter declared here
+...
+20 |     item.set(1);
+21 |     item.set(false); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |              ^^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+21 |     item.set(false as i32); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                    ++ +++
+
+[T0006]: `three` takes 3 arguments, but 2 were given
+   --> src/main.peep:23:5
+   |
+23 |     three(1, true); //~ error[T0006]: `three` takes 3 arguments, but 2 were given
+   |     ^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:23:14
+   |
+23 |     three(1, true); //~ error[T0006]: `three` takes 3 arguments, but 2 were given
+   |              ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+23 |     three(1, true as i32); //~ error[T0006]: `three` takes 3 arguments, but 2 were given
+   |                   ++ +++
+
+[T0006]: `pair` takes 3 arguments, but 2 were given
+   --> src/main.peep:25:5
+   |
+24 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+25 |     pair(bool, true); //~ error[T0006]: `pair` takes 3 arguments, but 2 were given
+   |     ^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:25:16
+   |
+24 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+25 |     pair(bool, true); //~ error[T0006]: `pair` takes 3 arguments, but 2 were given
+   |                ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+25 |     pair(bool, true as i32); //~ error[T0006]: `pair` takes 3 arguments, but 2 were given
+   |                     ++ +++
+
+Compilation failed with 8 error(s)

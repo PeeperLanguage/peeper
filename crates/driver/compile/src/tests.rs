@@ -1785,23 +1785,48 @@ fn a_compile_for_another_target_reuses_nothing() {
 }
 
 #[test]
-fn a_call_label_follows_the_name_inside_an_imported_signature() {
+fn call_labels_follow_names_inside_an_imported_signature() {
     let main = (
         "app:main",
-        "import \"app:lib\"; fn valid() { lib::Take(1); } fn main() { lib::Take(1, 2); }",
+        "import \"app:lib\";
+         fn valid() { lib::Take(1); }
+         fn extra() { lib::Take(1, 2); }
+         fn main() { lib::Take(true); }",
     );
     let old = ("app:lib", "fn Take(n: i32) {}");
     let (mut results, _) = rechecked_functions(&[old, main], Results::reusable());
-    for (text, expected) in [
-        ("fn    Take(n: i32) {}", &["Take", "main"][..]),
-        ("\n\nfn    Take(n: i32) {}", &[]),
-        ("\n\nfn    Take(n: i32) { let x = n; }", &["Take"]),
+    for (text, parameter, expected) in [
+        (
+            "fn    Take(n: i32) {}",
+            "n: i32",
+            &["Take", "extra", "main"][..],
+        ),
+        ("\n\nfn    Take(n: i32) {}", "n: i32", &[]),
+        ("\n\nfn    Take(n: i32) { let x = n; }", "n: i32", &["Take"]),
+        (
+            "\n\nfn    Take(longer_name: i32) { let x = longer_name; }",
+            "longer_name: i32",
+            &["Take", "extra", "main"],
+        ),
+        (
+            "fn    Take(longer_name: i32) { let x = longer_name; }",
+            "longer_name: i32",
+            &[],
+        ),
     ] {
         let files = [("app:lib", text), main];
         let (next, checked) = rechecked_functions(&files, results);
         let report = reported(&load(&files), &next);
-        let (file, span) = report.sources.locate(&report.diagnostics[0].labels[1].at);
-        assert_eq!(file.slice(span), "Take");
+        let labels: Vec<_> = report
+            .diagnostics
+            .iter()
+            .flat_map(|d| &d.labels[1..])
+            .map(|label| {
+                let (file, span) = report.sources.locate(&label.at);
+                file.slice(span)
+            })
+            .collect();
+        assert_eq!(labels, ["Take", parameter], "{text}");
         assert_eq!(checked, expected, "{text}");
         results = next;
     }

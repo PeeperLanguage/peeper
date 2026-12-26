@@ -4,6 +4,12 @@
  9 | fn main() {
 10 |     geo::Take(42u64); //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
    |               ^^^^^
+
+   --> src/geometry.peep:4:9
+   |
+ 3 | struct Box<T> { item: T }
+ 4 | fn Take(id: UserId) {}
+   |         ---------- parameter declared here
    |
    = help: add `as geo::UserId` to change the type explicitly
    |
@@ -16,6 +22,12 @@
 10 |     geo::Take(42u64); //~ error[T0001]: mismatched types: expected `UserId`, found `u64`
 11 |     geo::Other(42u64); //~ error[T0001]: mismatched types: expected `hidden`, found `u64`
    |                ^^^^^
+
+   --> src/geometry.peep:5:10
+   |
+ 4 | fn Take(id: UserId) {}
+ 5 | fn Other(id: hidden) {}
+   |          ---------- parameter declared here
 
 [T0001]: mismatched types: expected `UserId`, found `u64`
    --> src/main.peep:12:24
@@ -35,6 +47,12 @@
 13 |     geo::Take(42u64 as geo::UserId);
 14 |     keys::Take(42u64); //~ error[T0001]: mismatched types: expected `Key`, found `u64`
    |                ^^^^^
+
+   --> src/fn.peep:4:9
+   |
+ 3 | type Key u64;
+ 4 | fn Take(key: Key) {}
+   |         -------- parameter declared here
    |
    = help: add `as keys::Key` to change the type explicitly
    |
@@ -47,6 +65,12 @@
 16 |     keys::Take(42u64 as keys::Key);
 17 |     keys::Via(42u64); //~ error[T0001]: mismatched types: expected `Code`, found `u64`
    |               ^^^^^
+
+   --> src/fn.peep:5:8
+   |
+ 4 | fn Take(key: Key) {}
+ 5 | fn Via(code: names::Code) {}
+   |        ----------------- parameter declared here
 
 [T0001]: mismatched types: expected `*Box<UserId>`, found `rawptr`
    --> src/main.peep:21:38
@@ -66,5 +90,11 @@
 22 |     //~ help: add `as *ids::Box<ids::UserId>` to convert, which can change the value
 23 |     ids::TakeHidden(p); //~ error[T0001]: mismatched types: expected `*Box<hidden>`, found `rawptr`
    |                     ^
+
+   --> src/geometry.peep:6:15
+   |
+ 5 | fn Other(id: hidden) {}
+ 6 | fn TakeHidden(id: *Box<hidden>) {}
+   |               ---------------- parameter declared here
 
 Compilation failed with 7 error(s)

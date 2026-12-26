@@ -160,7 +160,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // In Box<T>::method<U>, T comes before U in the copy key.
         let owner_count = function_entry.owner_parameters;
         let type_parameters = owner_count + function_entry.type_positions.len();
-        let mut failed = arguments.len() < required;
+        let short = arguments.len() < required;
+        let mut failed = short;
         let mut types_found = vec![None; type_parameters];
         self.checker
             .find_owner_arguments(owner_type, &mut types_found[..owner_count]);
@@ -255,6 +256,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 );
             }
             let Some((mut value, uses)) = self.const_call_argument(
+                definition,
+                (!short).then_some(first + place),
                 arguments[place],
                 ty,
                 checked_early.get_mut(place).and_then(Option::take),
@@ -392,13 +395,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// Check and evaluate a value argument needed while compiling.
     fn const_call_argument(
         &mut self,
+        definition: DefId,
+        position: Option<usize>,
         argument: Id<ast::Expr>,
         ty: TypeId,
         checked_early: Option<thir::Expr>,
     ) -> Option<(semantic_types::CheckedConstant, Option<Id<thir::Expr>>)> {
-        let checked = self.check_in_constant(|builder| match checked_early {
-            Some(checked) => builder.require(checked, argument, ty),
-            None => builder.check_required(argument, ty),
+        let checked = self.check_in_constant(|builder| {
+            builder.check_argument(
+                argument,
+                checked_early,
+                ty,
+                |_| (definition, None),
+                position,
+            )
         });
         let written = self.checker.module().ast.exprs.span(argument);
         let (constant, uses) = self.known_constant(checked, written)?;

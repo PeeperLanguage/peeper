@@ -48,6 +48,9 @@
 [T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
    --> src/main.peep:25:13
    |
+ 4 | fn measure(mut length: Meters) -> Meters {
+   |            ------------------ parameter declared here
+...
 24 |     let plain: bool = 2; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
 25 |     measure(true); //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
    |             ^^^^

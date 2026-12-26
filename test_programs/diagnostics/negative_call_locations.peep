@@ -1,0 +1,27 @@
+fn pair<T>(T: type, const size: i32, value: T) {} //~ label: parameter declared here
+fn three(a: i32, b: i32, c: bool) {}
+struct Item {}
+fn Item::set(&self, value: i32) {} //~ label: parameter declared here
+iface Sink {
+    fn clear(&self),
+    fn set(&self, value: i32), //~ label: parameter declared here
+}
+
+fn use_sink(s: &Sink) {
+    s.set(1);
+    s.set(true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+}
+
+fn main() {
+    pair(i32, 2, 1);
+    pair(i32, true, 1); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    pair(i32, 2, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    let item = Item::{};
+    item.set(1);
+    item.set(false); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+    three(1, true); //~ error[T0006]: `three` takes 3 arguments, but 2 were given
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    pair(bool, true); //~ error[T0006]: `pair` takes 3 arguments, but 2 were given
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+}

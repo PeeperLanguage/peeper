@@ -27,6 +27,10 @@
 [T0001]: mismatched types: expected `i32`, found `bool`
    --> src/main.peep:11:37
    |
+ 1 | struct Bad<T> { r: range[T] } //~ error[P0011]: a range's values must be integers, found `bool`
+ 2 | fn Read<T>(bad: Bad<T>, n: i32) -> bool { return false; } //~ label: in `Bad<bool>`, the copy made here
+   |                         ------ parameter declared here
+...
 10 | fn main() {
 11 |     let a: i32 = Read::<bool>(true, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
    |                                     ^^^^
@@ -58,6 +62,10 @@
 [T0001]: mismatched types: expected `i32`, found `bool`
    --> src/main.peep:13:34
    |
+ 4 | type Unknown = Missing; //~ error[T0002]: unknown type `Missing`
+ 5 | fn Pointer(const p: *Unknown, n: i32) -> bool { return false; }
+   |                               ------ parameter declared here
+...
 12 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 13 |     let b: i32 = Pointer(absent, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
    |                                  ^^^^
@@ -86,6 +94,9 @@
 [T0001]: mismatched types: expected `i32`, found `bool`
    --> src/main.peep:19:33
    |
+ 7 | fn Pick<T>(const x: T, y: T, n: i32) -> T { return y; }
+   |                        ---- parameter declared here
+...
 18 |     let runtime = 1; //~ label: `runtime` gets its value only when the program runs
 19 |     let c: bool = Pick(runtime, true, true); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
    |                                 ^^^^
@@ -98,6 +109,9 @@
 [T0001]: mismatched types: expected `i32`, found `bool`
    --> src/main.peep:19:39
    |
+ 7 | fn Pick<T>(const x: T, y: T, n: i32) -> T { return y; }
+   |                              ------ parameter declared here
+...
 18 |     let runtime = 1; //~ label: `runtime` gets its value only when the program runs
 19 |     let c: bool = Pick(runtime, true, true); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
    |                                       ^^^^
@@ -124,6 +138,9 @@
 [T0001]: mismatched types: expected `i32`, found `bool`
    --> src/main.peep:24:34
    |
+ 7 | fn Pick<T>(const x: T, y: T, n: i32) -> T { return y; }
+   |                              ------ parameter declared here
+...
 23 |     // The second argument can still supply T.
 24 |     let d: bool = Pick(other, 1, true); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
    |                                  ^^^^
@@ -143,6 +160,9 @@
 [T0001]: mismatched types: expected `i32`, found `bool`
    --> src/main.peep:27:47
    |
+ 7 | fn Pick<T>(const x: T, y: T, n: i32) -> T { return y; }
+   |                              ------ parameter declared here
+...
 26 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 27 |     let e: bool = Pick::<Missing>(true, true, true); //~ error[T0002]: unknown type `Missing`
    |                                               ^^^^
@@ -162,6 +182,9 @@
 [T0001]: mismatched types: expected `i32`, found `void`
    --> src/main.peep:41:13
    |
+ 7 | fn Pick<T>(const x: T, y: T, n: i32) -> T { return y; }
+   |                        ---- parameter declared here
+...
 40 | fn Known() {
 41 |     Pick(1, NoValue(), 2); //~ error[T0001]: mismatched types: expected `i32`, found `void`
    |             ^^^^^^^^^

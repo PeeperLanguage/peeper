@@ -29,6 +29,9 @@
 [T0001]: mismatched types: expected `bool`, found `i32`
    --> src/main.peep:25:22
    |
+ 4 | fn Positive<T>(const n: T) -> bool {
+   |                ---------- parameter declared here
+...
 24 |     Positive::<u8>(300); //~ error[L0003]: literal `300` does not fit `u8`
 25 |     Positive::<bool>(1); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
    |                      ^
@@ -47,6 +50,9 @@
 [T0001]: mismatched types: expected `i32`, found `bool`
    --> src/main.peep:27:13
    |
+ 8 | fn Same<T>(const a: T, const b: T) -> T {
+   |                        ---------- parameter declared here
+...
 26 |     Positive(runtime); //~ error[T0004]: the value of a constant must be known at compile time
 27 |     Same(1, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
    |             ^^^^
@@ -59,6 +65,10 @@
 [T0001]: mismatched types: expected `i32`, found `bool`
    --> src/main.peep:28:14
    |
+12 | // Keep checking the other values after one has an error.
+13 | fn Two<T, U>(T: type, const a: T, U: type, const b: U) -> i32 {
+   |                       ---------- parameter declared here
+...
 27 |     Same(1, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 28 |     Two(i32, true, u8, 300); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
    |              ^^^^
