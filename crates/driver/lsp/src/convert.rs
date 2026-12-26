@@ -32,6 +32,8 @@ use source::Span;
 
 use crate::HeldText;
 
+pub(crate) const DIAGNOSTIC_SOURCE: &str = "peeper";
+
 /// Each help line of `diagnostic` that has fixes, as one quick fix whose
 /// edits apply together (`workspace_edit`). A help line with a fix in a file
 /// that has no URI is left out, so a fix is never applied in part.
@@ -40,7 +42,7 @@ pub(crate) fn quick_fixes(
     map: &SourceMap,
     texts: &HashMap<PathBuf, HeldText>,
     versioned: bool,
-) -> Vec<CodeAction> {
+) -> Box<[CodeAction]> {
     let fixable = diagnostic
         .notes
         .iter()
@@ -116,14 +118,13 @@ pub(crate) fn workspace_edit<'f>(
 }
 /// `diagnostic` in LSP form: the primary label gives the range and its text
 /// the message's second line, the other labels are related information, the
-/// notes follow the message, and the quick fixes go in `data` for a later
+/// notes follow the message, and `data` names the quick fixes for a later
 /// code action request. Then a hint for each span of hint labels with text in
 /// the primary label's file.
 pub(crate) fn lsp_diagnostics(
     diagnostic: &diagnostics::Diagnostic,
     map: &SourceMap,
-    texts: &HashMap<PathBuf, HeldText>,
-    versioned: bool,
+    fix_id: Option<u64>,
 ) -> Vec<lsp_types::Diagnostic> {
     let message = diagnostic.full_message();
     let primary = diagnostic.labels.first().map_or(Range::default(), |label| {
@@ -161,7 +162,7 @@ pub(crate) fn lsp_diagnostics(
         Severity::Hint => DiagnosticSeverity::HINT,
     };
     let code = Some(NumberOrString::String(diagnostic.code.id.to_string()));
-    let source = Some("peeper".to_string());
+    let source = Some(DIAGNOSTIC_SOURCE.to_string());
     // A hint points back to its diagnostic, as rust-analyzer's do, so an
     // editor shows it as part of it: Zed then draws the label as a hint
     // (grey), not as related information (blue).
@@ -193,10 +194,7 @@ pub(crate) fn lsp_diagnostics(
         source,
         message,
         related_information: Some(related),
-        data: match quick_fixes(diagnostic, map, texts, versioned) {
-            fixes if fixes.is_empty() => None,
-            fixes => serde_json::to_value(fixes).ok(),
-        },
+        data: fix_id.map(serde_json::Value::from),
         ..lsp_types::Diagnostic::default()
     };
     std::iter::once(main).chain(hints).collect()

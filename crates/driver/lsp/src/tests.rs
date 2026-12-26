@@ -2,13 +2,11 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt::Write;
 use std::path::Path;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
 use diagnostics::Diagnostic;
-use diagnostics::fix::Fix;
 use lsp_server::Connection;
 use lsp_server::Message;
 use lsp_server::Notification;
@@ -24,8 +22,6 @@ use lsp_types::PublishDiagnosticsParams;
 use lsp_types::Url;
 use machine::Machine;
 use serde_json::json;
-use source::Origin;
-use source::Owner;
 use source::SourceFile;
 use source::SourceMap;
 use source::Span;
@@ -38,10 +34,10 @@ use token::TokenKind;
 use tree::ast;
 
 use crate::DEBOUNCE;
-use crate::HeldText;
 use crate::convert::TOKEN_TYPES;
 use crate::convert::lsp_diagnostics;
 use crate::convert::position;
+use crate::convert::quick_fixes;
 use crate::serve_connection;
 use crate::server::Server;
 
@@ -88,12 +84,9 @@ fn converts_labels_and_notes() {
         .label(&file, Span::new(4, 5), "used later here")
         .note("a note")
         .help("a help line", Vec::new());
-    let converted = lsp_diagnostics(
-        &diagnostic,
-        &SourceMap::new(Vec::new()),
-        &HashMap::new(),
-        true,
-    );
+    let map = SourceMap::new(Vec::new());
+    assert!(quick_fixes(&diagnostic, &map, &HashMap::new(), true).is_empty());
+    let converted = lsp_diagnostics(&diagnostic, &map, None);
     let [converted, hint] = converted.as_slice() else {
         panic!("one diagnostic and one hint: {converted:?}");
     };
@@ -130,68 +123,63 @@ fn converts_labels_and_notes() {
     );
 }
 
-/// A help line's fixes are published in the diagnostic's `data` and come
-/// back as one quick fix when the editor asks for code actions there,
-/// versioned when the editor takes that.
+fn published_diagnostics(
+    server: &mut Server,
+    notification: Notification,
+) -> Vec<lsp_types::Diagnostic> {
+    let messages = server.receive(notification.into());
+    let [Message::Notification(message)]: [Message; 1] =
+        messages.try_into().expect("one publication")
+    else {
+        panic!("expected a notification");
+    };
+    assert_eq!(message.method, "textDocument/publishDiagnostics");
+    let params: PublishDiagnosticsParams = serde_json::from_value(message.params).unwrap();
+    params.diagnostics
+}
+
 #[test]
 fn help_fixes_become_quick_fixes() {
-    let file = Arc::new(SourceFile::new(MAIN_FILE, "let a = cout;\n"));
-    let at = Span::new(8, 12);
-    let fix = Fix {
-        at: Origin {
-            owner: Owner::File(file.clone()),
-            span: at,
-        },
-        new_text: "count".to_string(),
-    };
-    let diagnostic = Diagnostic::new(diagnostics::UNDEFINED_NAME, "unknown name `cout`")
-        .label(&file, at, "")
-        .guess("did you mean `count`?", vec![fix])
-        .help("a help line without a fix", Vec::new());
-    let open = HeldText {
-        text: file.text.clone(),
-        version: Some(7),
-    };
-    let texts = HashMap::from([(PathBuf::from(MAIN_FILE), open)]);
-    let published =
-        lsp_diagnostics(&diagnostic, &SourceMap::new(Vec::new()), &texts, true).remove(0);
     let uri = Url::from_file_path(MAIN_FILE).unwrap();
-    let params = json!({
-        "textDocument": { "uri": uri },
-        "range": published.range,
-        "context": { "diagnostics": [published] },
-    });
-    let server = started(Path::new("no-libraries"), versioned_edits());
-    let Response { result, error, .. } =
-        server.answer_code_actions(RequestId::from(1), params.clone());
-    assert!(error.is_none(), "{error:?}");
-    let result = result.unwrap();
-    let document = &result[0]["edit"]["documentChanges"][0];
-    assert_eq!(document["textDocument"]["uri"], uri.as_str());
-    assert_eq!(document["textDocument"]["version"], 7, "made for this text");
-    let edits = &document["edits"];
-    assert_eq!(result.as_array().map(Vec::len), Some(1));
-    assert_eq!(result[0]["title"], "did you mean `count`?");
-    assert_eq!(result[0]["kind"], "quickfix");
-    assert_eq!(result[0]["isPreferred"], false, "a guess");
-    assert_eq!(result[0]["diagnostics"][0]["message"], published.message);
-    assert_eq!(
-        edits,
-        &json!([{ "range": { "start": { "line": 0, "character": 8 }, "end": { "line": 0, "character": 12 } }, "newText": "count" }])
-    );
-    // An editor that takes no versioned edits gets none for text not
-    // checked, as this file is not; else it gets them in `changes`.
-    let unchecked = started(Path::new("no-libraries"), json!({}));
-    let refused = unchecked.answer_code_actions(RequestId::from(2), params);
-    assert_eq!(refused.result, Some(json!([])));
-    let unversioned =
-        lsp_diagnostics(&diagnostic, &SourceMap::new(Vec::new()), &texts, false).remove(0);
-    let edit = &unversioned.data.unwrap()[0]["edit"];
-    assert_eq!(edit.get("documentChanges"), None);
-    assert_eq!(&edit["changes"][uri.as_str()], edits);
-    let plain = Diagnostic::new(diagnostics::UNDEFINED_NAME, "no help");
-    let plain = lsp_diagnostics(&plain, &SourceMap::new(Vec::new()), &texts, true).remove(0);
-    assert_eq!(plain.data, None, "nothing to fix, nothing in `data`");
+    let text = "fn main() { let count = 1;\nlet a = cout;\nlet b = undefined_long_name;\n}\n";
+    let document = json!({ "uri": uri, "languageId": "peeper", "version": 7, "text": text });
+    let open = json!({ "textDocument": document });
+    let expected = json!([{ "range": { "start": { "line": 1, "character": 8 }, "end": { "line": 1, "character": 12 } }, "newText": "count" }]);
+    for (versioned, capabilities) in [(false, json!({})), (true, versioned_edits())] {
+        let mut server = started(Path::new("no-libraries"), capabilities);
+        let notification = Notification::new("textDocument/didOpen".into(), open.clone());
+        let diagnostics = published_diagnostics(&mut server, notification);
+        let [typo, plain] = diagnostics.as_slice() else {
+            panic!("expected two unknown names: {diagnostics:?}");
+        };
+        assert_eq!(plain.data, None, "nothing to fix, nothing in `data`");
+        let params = json!({
+            "textDocument": { "uri": uri },
+            "range": typo.range,
+            "context": { "diagnostics": diagnostics },
+        });
+        let unchecked = started(Path::new("no-libraries"), json!({}));
+        let refused = unchecked.answer_code_actions(RequestId::from(1), params.clone());
+        assert_eq!(refused.result, Some(json!([])));
+        let answer = server.answer_code_actions(RequestId::from(2), params);
+        let actions = answer.result.unwrap();
+        assert_eq!(actions.as_array().unwrap().len(), 1);
+        let action = &actions[0];
+        assert_eq!(action["title"], "did you mean `count`?");
+        assert_eq!(action["kind"], "quickfix");
+        assert_eq!(action["isPreferred"], false, "a guess");
+        assert_eq!(action["diagnostics"][0], json!(typo));
+        let edit = &action["edit"];
+        if versioned {
+            let document = &edit["documentChanges"][0];
+            assert_eq!(document["textDocument"]["uri"], uri.as_str());
+            assert_eq!(document["textDocument"]["version"], 7);
+            assert_eq!(document["edits"], expected);
+        } else {
+            assert_eq!(edit.get("documentChanges"), None);
+            assert_eq!(edit["changes"][uri.as_str()], expected);
+        }
+    }
 }
 
 /// Opening a file with an error publishes it; changing the open text to
@@ -296,15 +284,12 @@ fn fixes_all_sure_problems() {
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 3, "text": text });
     let open = json!({ "textDocument": document });
     let open = Notification::new("textDocument/didOpen".to_string(), open);
-    let Some(Message::Notification(published)) = server.receive(open.into()).pop() else {
-        panic!("the open did not publish");
-    };
-    let published: PublishDiagnosticsParams = serde_json::from_value(published.params).unwrap();
-    assert_eq!(published.diagnostics.len(), 3, "two `;` and `cout`");
+    let diagnostics = published_diagnostics(&mut server, open);
+    assert_eq!(diagnostics.len(), 3, "two `;` and `cout`");
     let params = json!({
         "textDocument": { "uri": uri },
         "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 4, "character": 0 } },
-        "context": { "diagnostics": published.diagnostics, "only": ["source.fixAll"] },
+        "context": { "diagnostics": diagnostics, "only": ["source.fixAll"] },
     });
     let ask = Request::new(
         RequestId::from(1),
@@ -323,6 +308,46 @@ fn fixes_all_sure_problems() {
         .map(|edit| &edit["newText"])
         .collect();
     assert_eq!(inserted, [";", ";"], "the two `;`, not `count`");
+}
+
+#[test]
+fn only_current_fixes_survive_a_save() {
+    for capabilities in [json!({}), versioned_edits()] {
+        let mut server = started(Path::new("no-libraries"), capabilities);
+        let uri = Url::from_file_path(MAIN_FILE).unwrap();
+        let open = json!({ "textDocument": {
+            "uri": uri, "languageId": "peeper", "version": 1,
+            "text": "fn main() { let a: i32 = true; }",
+        }});
+        let change = json!({
+            "textDocument": { "uri": uri, "version": 2 },
+            "contentChanges": [{ "text": "fn main() { let a: i16 = true; }" }],
+        });
+        let save = json!({ "textDocument": { "uri": uri } });
+        let cast = |server: &mut Server, method: &str, params| {
+            let diagnostics =
+                published_diagnostics(server, Notification::new(method.into(), params));
+            let [fix] = diagnostics.try_into().expect("one cast diagnostic");
+            fix
+        };
+        let old = cast(&mut server, "textDocument/didOpen", open);
+        server.receive(Notification::new("textDocument/didChange".into(), change).into());
+        let previous = cast(&mut server, "textDocument/didSave", save.clone());
+        let current = cast(&mut server, "textDocument/didSave", save);
+        let mut unrelated = current.clone();
+        unrelated.source = Some("another provider".into());
+        let params = json!({
+            "textDocument": { "uri": uri }, "range": current.range,
+            "context": { "diagnostics": [old, previous, unrelated, current], "only": ["quickfix"] },
+        });
+        let actions = server
+            .answer_code_actions(RequestId::from(1), params)
+            .result
+            .unwrap();
+        assert_eq!(actions.as_array().unwrap().len(), 1);
+        assert_eq!(actions[0]["diagnostics"][0], json!(current));
+        assert!(current.data.unwrap().is_u64());
+    }
 }
 
 /// A change only waits; a save checks at once, before `notification`

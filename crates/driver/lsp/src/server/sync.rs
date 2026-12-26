@@ -2,7 +2,6 @@
 //! publishing the diagnostics.
 
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -25,6 +24,8 @@ use lsp_types::Url;
 use crate::BoxError;
 use crate::DEBOUNCE;
 use crate::HeldText;
+use crate::checked::Published;
+use crate::convert;
 use crate::convert::lsp_diagnostics;
 use crate::convert::workspace_edit;
 use crate::server::Server;
@@ -92,7 +93,7 @@ impl Server {
         if projects.is_empty()
             && let Some(gone) = self.checked.remove(&file)
         {
-            self.publish(&Report::default(), &gone.published, &file, &file);
+            self.publish(&Report::default(), gone.published, &file, &file);
         }
         for (key, project) in projects {
             self.check(key, project, &file, verify_disk);
@@ -199,10 +200,7 @@ impl Server {
                 let mut empty = crate::checked::Checked::default();
                 let manifest = key.join(project::manifest::FILE_NAME);
                 let report = Report::project_error(problem);
-                let (published, fix_all) =
-                    self.publish(&report, &checked.published, &manifest, &key);
-                empty.published = published;
-                empty.fix_all = fix_all;
+                empty.published = self.publish(&report, checked.published, &manifest, &key);
                 self.checked.insert(key, empty);
                 return;
             }
@@ -223,26 +221,23 @@ impl Server {
             checked.results = compile::run(&program, self.target, previous, false, None);
         }
         let report = compile::reported(&program, &checked.results);
-        let (published, fix_all) = self.publish(&report, &checked.published, file, &project.root);
-        checked.published = published;
-        checked.fix_all = fix_all;
+        checked.published = self.publish(&report, checked.published, file, &project.root);
         checked.program = Some(program);
         self.checked.insert(key, checked);
     }
 
     /// Publishes the report by file and clears files that had diagnostics
     /// last time but have none now. A diagnostic without a location is
-    /// shown at the start of `changed`, the file that changed. Gives the files
-    /// shown, and each file's sure fixes as one action for a later
-    /// `source.fixAll` request, chosen as `peeper fix` chooses them for the
-    /// project at `root`.
+    /// shown at the start of `changed`, the file that changed. Keeps the actions
+    /// for each file still showing diagnostics. `source.fixAll` uses the same
+    /// selection as `peeper fix` for the project at `root`.
     fn publish(
         &mut self,
         report: &Report,
-        published: &HashSet<PathBuf>,
+        published: HashMap<PathBuf, Published>,
         changed: &Path,
         root: &Path,
-    ) -> (HashSet<PathBuf>, HashMap<PathBuf, CodeAction>) {
+    ) -> HashMap<PathBuf, Published> {
         let mut by_file: HashMap<PathBuf, Vec<&diagnostics::Diagnostic>> = HashMap::new();
         for diagnostic in &report.diagnostics {
             let place = diagnostic.labels.first().map_or_else(
@@ -251,42 +246,30 @@ impl Server {
             );
             by_file.entry(place).or_default().push(diagnostic);
         }
-        let fix_all = by_file
-            .iter()
-            .filter_map(|(file, in_file)| {
-                let fixes = fix::chosen(in_file.iter().copied(), root, &report.sources);
-                let fixes = fixes.into_iter().map(|(fix, _)| fix);
-                let action = CodeAction {
-                    title: "Apply all sure fixes".to_string(),
-                    kind: Some(CodeActionKind::SOURCE_FIX_ALL),
-                    edit: Some(workspace_edit(
-                        fixes,
-                        &report.sources,
-                        &self.texts,
-                        self.versioned_edits,
-                    )?),
-                    ..CodeAction::default()
-                };
-                Some((file.clone(), action))
-            })
-            .collect();
-        let shown: HashSet<PathBuf> = by_file.keys().cloned().collect();
-        for file in shown.union(published) {
-            let Ok(uri) = Url::from_file_path(file) else {
+        for file in published.into_keys() {
+            by_file.entry(file).or_default();
+        }
+        let mut shown = HashMap::new();
+        for (file, in_file) in by_file {
+            let Ok(uri) = Url::from_file_path(&file) else {
                 continue; // not an absolute path
             };
-            let in_file = by_file.remove(file).unwrap_or_default();
-            let diagnostics = in_file
-                .into_iter()
-                .flat_map(|diagnostic| {
-                    lsp_diagnostics(
-                        diagnostic,
-                        &report.sources,
-                        &self.texts,
-                        self.versioned_edits,
-                    )
-                })
-                .collect();
+            let mut quick_fixes = HashMap::new();
+            let mut diagnostics = Vec::new();
+            for diagnostic in &in_file {
+                let fixes = convert::quick_fixes(
+                    diagnostic,
+                    &report.sources,
+                    &self.texts,
+                    self.versioned_edits,
+                );
+                let fix_id = (!fixes.is_empty()).then(|| {
+                    self.last_fix_id += 1;
+                    quick_fixes.insert(self.last_fix_id, fixes);
+                    self.last_fix_id
+                });
+                diagnostics.extend(lsp_diagnostics(diagnostic, &report.sources, fix_id));
+            }
             let params = PublishDiagnosticsParams {
                 uri,
                 diagnostics,
@@ -295,7 +278,26 @@ impl Server {
             let notification =
                 Notification::new("textDocument/publishDiagnostics".to_string(), params);
             self.outgoing.push(Message::Notification(notification));
+            if in_file.is_empty() {
+                continue;
+            }
+            let chosen = fix::chosen(in_file, root, &report.sources);
+            let fixes = chosen.into_iter().map(|(fix, _)| fix);
+            let fix_all = workspace_edit(fixes, &report.sources, &self.texts, self.versioned_edits)
+                .map(|edit| CodeAction {
+                    title: "Apply all sure fixes".to_string(),
+                    kind: Some(CodeActionKind::SOURCE_FIX_ALL),
+                    edit: Some(edit),
+                    ..CodeAction::default()
+                });
+            shown.insert(
+                file,
+                Published {
+                    quick_fixes,
+                    fix_all,
+                },
+            );
         }
-        (shown, fix_all)
+        shown
     }
 }

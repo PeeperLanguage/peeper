@@ -52,6 +52,8 @@ pub struct Server {
     refreshes_tokens: bool,
     /// How many requests the server sent, each with its own id.
     sent_requests: i32,
+    /// IDs must stay distinct across saves, files and reopened projects.
+    last_fix_id: u64,
     pub(crate) checked: HashMap<PathBuf, Checked>, // by its project's folder, or a lone file (`project_of`)
     /// Files changed and not checked yet; their programs are checked once
     /// `deadline` passes.
@@ -88,6 +90,7 @@ impl Server {
             snippet_support: false,
             refreshes_tokens: false,
             sent_requests: 0,
+            last_fix_id: 0,
             checked: HashMap::new(),
             pending: HashSet::new(),
             deadline: None,

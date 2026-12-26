@@ -42,6 +42,7 @@ use source::Owner;
 use source::SourceFile;
 
 use crate::checked::Checked;
+use crate::convert::DIAGNOSTIC_SOURCE;
 use crate::convert::range;
 use crate::convert::semantic_tokens;
 use crate::convert::workspace_edit;
@@ -231,47 +232,50 @@ impl Server {
         (program.checkable && !has_pending_edit).then_some(program)
     }
 
-    /// Answers a code action request with the kinds it asks for: the quick
-    /// fixes of the diagnostics it names, which the published diagnostics
-    /// carry in their `data`, and the file's sure fixes as one `source.fixAll`
-    /// action. A fix-on-save request asks for `source.fixAll` only, so it gets
-    /// no guesses. An editor that takes no versioned edits cannot refuse a
-    /// fix made for older text, so it gets none until its text is checked.
+    /// Look up the IDs in the current publication for this file. A request
+    /// can mix diagnostics from different saves or other language servers.
     pub(crate) fn answer_code_actions(&self, id: RequestId, params: serde_json::Value) -> Response {
         let params: CodeActionParams = match serde_json::from_value(params) {
             Ok(params) => params,
             Err(error) => return invalid_params(id, &error),
         };
         let mut actions = Vec::new();
-        let file = file_path(&params.text_document.uri);
-        let checked = file
-            .as_ref()
-            .is_some_and(|file| self.modules_of(file).next().is_some());
-        if !self.versioned_edits && !checked {
+        let Some(file) = file_path(&params.text_document.uri) else {
             return Response::new_ok(id, actions);
-        }
+        };
+        let published: Vec<_> = self
+            .modules_of(&file)
+            .filter_map(|(checked, _)| checked.published.get(&file))
+            .collect();
         let only = params.context.only.as_ref();
-        let named = params.context.diagnostics.into_iter();
-        for diagnostic in named.filter(|_| asks_for(only, &CodeActionKind::QUICKFIX)) {
-            let fixes = diagnostic
-                .data
-                .clone()
-                .map(serde_json::from_value::<Vec<CodeAction>>);
-            for action in fixes.and_then(Result::ok).unwrap_or_default() {
-                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-                    diagnostics: Some(vec![diagnostic.clone()]),
-                    ..action
+        if asks_for(only, &CodeActionKind::QUICKFIX) {
+            for diagnostic in params.context.diagnostics {
+                if diagnostic.source.as_deref() != Some(DIAGNOSTIC_SOURCE) {
+                    continue;
+                }
+                let Some(fix_id) = diagnostic.data.as_ref().and_then(serde_json::Value::as_u64)
+                else {
+                    continue;
+                };
+                let Some(fixes) = published
+                    .iter()
+                    .find_map(|file| file.quick_fixes.get(&fix_id))
+                else {
+                    continue;
+                };
+                actions.extend(fixes.iter().map(|action| {
+                    CodeActionOrCommand::CodeAction(CodeAction {
+                        diagnostics: Some(vec![diagnostic.clone()]),
+                        ..action.clone()
+                    })
                 }));
             }
         }
-        let fix_all = file
-            .filter(|_| asks_for(only, &CodeActionKind::SOURCE_FIX_ALL))
-            .and_then(|file| {
-                (self.modules_of(&file))
-                    .find_map(|(checked, _)| checked.fix_all.get(&file))
-                    .cloned()
-            });
-        actions.extend(fix_all.map(CodeActionOrCommand::CodeAction));
+        if asks_for(only, &CodeActionKind::SOURCE_FIX_ALL)
+            && let Some(action) = published.iter().find_map(|file| file.fix_all.as_ref())
+        {
+            actions.push(CodeActionOrCommand::CodeAction(action.clone()));
+        }
         Response::new_ok(id, actions)
     }
 }
