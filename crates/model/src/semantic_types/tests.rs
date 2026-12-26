@@ -219,8 +219,24 @@ fn conversions() {
         (untyped, TypeId::U64, Conversion::Refused),
     ];
     for (from, to, conversion) in cases {
-        assert_eq!(types.conversion(from, to), conversion, "{from:?} to {to:?}");
+        assert_eq!(
+            types.conversion(from, to),
+            (to, conversion),
+            "{from:?} to {to:?}"
+        );
     }
+    let one = types.intern(Type::Optional { value: TypeId::I32 });
+    let two = types.intern(Type::Optional { value: one });
+    assert_eq!(types.conversion(one, two), (one, Conversion::Same));
+    assert_eq!(types.direct_conversion(one, two), Conversion::Refused);
+    assert_eq!(
+        types.conversion(TypeId::I16, two),
+        (TypeId::I32, Conversion::Implicit(mir::Cast::SignExtend))
+    );
+    assert_eq!(
+        types.conversion(TypeId::I64, two),
+        (two, Conversion::Refused)
+    );
 }
 
 /// An optional of an open array is laid out in each copy, as a tuple of one
@@ -288,20 +304,35 @@ fn conversions_of_open_types() {
     let to_triple = reference(&mut types, false, triple);
     // For every copy.
     assert_eq!(
-        types.conversion(mutable_parameter, shared_parameter),
+        types.direct_conversion(mutable_parameter, shared_parameter),
         Conversion::Reborrow
     );
-    assert_eq!(types.conversion(to_pair, parameters), Conversion::Reborrow);
+    assert_eq!(
+        types.direct_conversion(to_pair, parameters),
+        Conversion::Reborrow
+    );
     // In some copy.
     assert_eq!(
-        types.conversion(parameter, TypeId::I64),
+        types.direct_conversion(parameter, TypeId::I64),
         Conversion::Undecided
     );
     assert_eq!(
-        types.conversion(mutable_parameter, shared_i32),
+        types.direct_conversion(mutable_parameter, shared_i32),
         Conversion::Undecided
     );
-    assert_eq!(types.conversion(to_pair, numbers), Conversion::Undecided);
+    assert_eq!(
+        types.direct_conversion(to_pair, numbers),
+        Conversion::Undecided
+    );
+    let optional = types.intern(Type::Optional { value: shared_i32 });
+    assert_eq!(
+        types.conversion(mutable_parameter, optional),
+        (optional, Conversion::Undecided)
+    );
+    assert_eq!(
+        types.direct_conversion(mutable_parameter, optional),
+        Conversion::Undecided
+    );
     let raw_parameter = types.intern(Type::RawPointer {
         target: Some(parameter),
     });
@@ -309,7 +340,7 @@ fn conversions_of_open_types() {
         target: Some(TypeId::I32),
     });
     assert_eq!(
-        types.conversion(raw_parameter, raw_i32),
+        types.direct_conversion(raw_parameter, raw_i32),
         Conversion::Undecided
     );
     let bools = types.intern(Type::Array {
@@ -318,8 +349,14 @@ fn conversions_of_open_types() {
     });
     assert!(types.could_be_same(pair, bools));
     // In none: an array is never a `bool`, and lengths do not change.
-    assert_eq!(types.conversion(pair, TypeId::BOOL), Conversion::Refused);
-    assert_eq!(types.conversion(to_pair, to_triple), Conversion::Refused);
+    assert_eq!(
+        types.direct_conversion(pair, TypeId::BOOL),
+        Conversion::Refused
+    );
+    assert_eq!(
+        types.direct_conversion(to_pair, to_triple),
+        Conversion::Refused
+    );
     assert!(!types.could_be_same(pair, triple));
     // Nor is a pointer to a type one to no type known (`*opaque`).
     let opaque = types.intern(Type::RawPointer { target: None });
@@ -409,7 +446,11 @@ fn interface_references() {
         (shape, view, Conversion::Refused),
     ];
     for (from, to, conversion) in cases {
-        assert_eq!(types.conversion(from, to), conversion, "{from:?} to {to:?}");
+        assert_eq!(
+            types.conversion(from, to),
+            (to, conversion),
+            "{from:?} to {to:?}"
+        );
     }
     // An owned interface holds one `&mut` loan, on the struct it took, and
     // is laid out as an interface reference.

@@ -11,17 +11,14 @@ use super::Types;
 
 impl Conversion {
     pub fn requires_cast(self) -> bool {
-        matches!(self, Self::NeedsCast(_) | Self::Retype)
-    }
-
-    /// Only implicit conversions can supply the value inside an optional.
-    fn for_target(self, value: TypeId, to: TypeId) -> Self {
-        if value == to || matches!(self, Self::Refused | Self::Undecided) {
-            self
-        } else if self.requires_cast() {
-            Self::Refused
-        } else {
-            Self::ToOptional
+        match self {
+            Self::NeedsCast(_) | Self::Retype => true,
+            Self::Same
+            | Self::Implicit(_)
+            | Self::Reborrow
+            | Self::ToInterface
+            | Self::Undecided
+            | Self::Refused => false,
         }
     }
 }
@@ -34,17 +31,16 @@ impl Types {
         if self.is_open(from) {
             return None;
         }
-        let (value, conversion) = self.value_conversion(from, to);
+        let (value, conversion) = self.conversion(from, to);
         let allowed = match conversion {
             Conversion::Reborrow => self[value].borrows() == Some(false),
             Conversion::Same
             | Conversion::Retype
             | Conversion::Implicit(_)
             | Conversion::NeedsCast(_) => self.is_copy(from),
-            _ => false,
+            Conversion::ToInterface | Conversion::Undecided | Conversion::Refused => false,
         };
-        let result = conversion.for_target(value, to);
-        (allowed && result != Conversion::Refused).then_some(result)
+        allowed.then_some(conversion)
     }
 
     /// Types that can supply an interface method table.
@@ -53,33 +49,45 @@ impl Types {
         matches!(identity, Type::Struct { .. }) || identity.underlying().is_some()
     }
 
+    /// The type to convert `from` to and how, before wrapping it in any
+    /// optionals up to `to`. Try the whole type first: `?T` to `??T` adds
+    /// just one layer. If a copy must decide, it decides the whole conversion.
+    pub fn conversion(&self, from: TypeId, to: TypeId) -> (TypeId, Conversion) {
+        let mut value = to;
+        loop {
+            match self.conversion_step(from, value) {
+                Conversion::Refused => {
+                    let Type::Optional { value: inner } = self.identity(value) else {
+                        return (to, Conversion::Refused);
+                    };
+                    value = *inner;
+                }
+                Conversion::Undecided => return (to, Conversion::Undecided),
+                conversion if value != to && conversion.requires_cast() => {
+                    return (to, Conversion::Refused);
+                }
+                conversion => return (value, conversion),
+            }
+        }
+    }
+
+    /// A spread or an already lowered value cannot insert optional layers.
+    pub fn direct_conversion(&self, from: TypeId, to: TypeId) -> Conversion {
+        let (value, conversion) = self.conversion(from, to);
+        if value == to {
+            conversion
+        } else {
+            Conversion::Refused
+        }
+    }
+
     /// How a value of the type `from` becomes a value of the type `to`. A
     /// pair not named here never converts. A pair that holds a type each
     /// copy decides is `Undecided` when copies differ: one makes the two
     /// the same (`*T` to `*i32`, which another casts), or as written it
     /// never converts but in some copy does (`&mut T` to `&i32`, `Box<T>`
     /// to an interface). `[2]T` to `bool` converts in none.
-    pub fn conversion(&self, from: TypeId, to: TypeId) -> Conversion {
-        let (value, conversion) = self.value_conversion(from, to);
-        conversion.for_target(value, to)
-    }
-
-    /// Try the whole type first: a `?T` assigned to `??T` needs one new
-    /// layer. Keep the operation on the value so a read can check ownership.
-    fn value_conversion(&self, from: TypeId, mut to: TypeId) -> (TypeId, Conversion) {
-        loop {
-            let conversion = self.direct_conversion(from, to);
-            if conversion == Conversion::Refused
-                && let Type::Optional { value } = self.identity(to)
-            {
-                to = *value;
-                continue;
-            }
-            return (to, conversion);
-        }
-    }
-
-    fn direct_conversion(&self, from: TypeId, to: TypeId) -> Conversion {
+    fn conversion_step(&self, from: TypeId, to: TypeId) -> Conversion {
         if self.same(from, to) {
             return Conversion::Same;
         }
@@ -96,13 +104,16 @@ impl Types {
             let a = source.underlying().unwrap_or(from);
             let b = target.underlying().unwrap_or(to);
             if !matches!(target, Type::Optional { .. } | Type::Interface { .. }) {
-                return match self.conversion(a, b) {
+                return match self.direct_conversion(a, b) {
                     Conversion::Same => Conversion::Retype,
                     Conversion::Implicit(cast) | Conversion::NeedsCast(cast) => {
                         Conversion::NeedsCast(cast)
                     }
                     Conversion::Undecided => Conversion::Undecided,
-                    _ => Conversion::Refused,
+                    Conversion::Retype
+                    | Conversion::Reborrow
+                    | Conversion::ToInterface
+                    | Conversion::Refused => Conversion::Refused,
                 };
             }
             if self.same(a, b) {

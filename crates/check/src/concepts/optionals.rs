@@ -1,6 +1,6 @@
 //! Optionals in the checker: the type `?T`, `value orelse fallback`, and the
 //! patterns `none` and `?inner`. A `T` becomes a `?T` where one is expected
-//! (`Conversion::ToOptional`), and `none` is one (`check_none`).
+//! (`Types::conversion`), and `none` is one (`check_none`).
 
 use crate::Checker;
 use crate::builder;

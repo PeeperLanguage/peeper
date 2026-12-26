@@ -130,9 +130,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if to == TypeId::INVALID {
             return Ok(Expr::INVALID);
         }
-        let conversion = self.checker.tables.types.conversion(expr.ty, to);
+        let (target, conversion) = self.checker.tables.types.conversion(expr.ty, to);
         if !conversion.requires_cast()
-            && let Some(converted) = self.convert(expr, span, to, conversion)
+            && let Some(converted) = self.convert(expr, span, to, (target, conversion))
         {
             return Ok(converted);
         }
@@ -182,17 +182,28 @@ impl builder::ThirBuilder<'_, '_, '_> {
         Expr { ty: to, kind }
     }
 
-    /// `expr`, written at `span`, as a value of the type `to` by
-    /// `conversion` (`Types::conversion`): given the type, converted (folded
-    /// when it is a constant), lent again as a `&`, or made an interface.
-    /// `None` when it never converts.
+    /// Apply the operation chosen by `Types::conversion` once, at `target`.
+    /// Any optional layers between `to` and `target` only wrap the result.
     pub(crate) fn convert(
         &mut self,
         expr: Expr,
         span: Span,
         to: TypeId,
-        conversion: Conversion,
+        (target, conversion): (TypeId, Conversion),
     ) -> Option<Expr> {
+        if target != to {
+            let Type::Optional { value } = self.checker.tables.types[to] else {
+                unreachable!("only optionals wrap a converted value")
+            };
+            let held = self.convert(expr, span, value, (target, conversion))?;
+            return Some(Expr {
+                ty: to,
+                kind: ExprKind::Variant {
+                    case: model::layout::OPTIONAL_HOLDS,
+                    payload: Some(self.body.add(held, span)),
+                },
+            });
+        }
         let kind = match conversion {
             Conversion::Same => expr.kind,
             Conversion::Retype => return Some(self.retype(expr, span, to)),
@@ -211,17 +222,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
             Conversion::Undecided => ExprKind::Convert(self.body.add(expr, span)),
             Conversion::Reborrow => return Some(self.reborrow(expr, span, to)),
             Conversion::ToInterface => return Some(self.interface_conversion(expr, span, to)),
-            Conversion::ToOptional => {
-                let Type::Optional { value } = self.checker.tables.types[to] else {
-                    unreachable!("a value is held only by an optional")
-                };
-                let held = self.checker.tables.types.conversion(expr.ty, value);
-                let held = self.convert(expr, span, value, held)?;
-                ExprKind::Variant {
-                    case: model::layout::OPTIONAL_HOLDS,
-                    payload: Some(self.body.add(held, span)),
-                }
-            }
             Conversion::Refused => return None,
         };
         Some(Expr { ty: to, kind })

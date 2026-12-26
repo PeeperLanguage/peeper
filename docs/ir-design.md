@@ -1035,10 +1035,11 @@ entry and no `main`, and `build`, `run` and `-interpret` refuse it;
   Go compiler also allowed `i8` to `u16`, turning -1 into 65535).
 - **decided** One rule, `Types::conversion(from, to)` in `model`, says how a
   value of one type becomes another: the same type, an implicit conversion,
-  a reborrow, only with `as`, or never. Every place that needs a value of a
-  type asks it; check builds the result (a `Convert` node, folded for a
-  constant) and makes every error on a value's type in one function, which
-  reuses the conversion for cast advice. A `.*` fix checks the proposed
+  a reborrow, only with `as`, or never. It returns the inner target and
+  operation together. Check applies that operation once and wraps the
+  result in the requested optional layers. Consumers that cannot insert
+  layers use `direct_conversion`. The checker folds constant casts and
+  reuses a failed conversion for cast advice. A `.*` fix checks the proposed
   read with the same rules and must leave the referenced value in place.
   (Owner, 2026-10-24; the Go compiler's `CheckCompatibility` was the idea,
   without its per-site messages or its side table of conversions.)

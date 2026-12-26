@@ -376,9 +376,6 @@ pub enum Conversion {
     /// from `bool` to an integer, and between raw pointers of other types
     /// (the same address).
     NeedsCast(mir::Cast),
-    /// A value used as a `?T` of its type, or of a type it converts to
-    /// without `as`: converted so, then held.
-    ToOptional,
     /// One type is open (`Types::is_open`): whether and how it converts,
     /// each copy decides.
     Undecided,

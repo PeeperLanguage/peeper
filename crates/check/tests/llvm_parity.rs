@@ -554,7 +554,7 @@ fn write_conversions(
         writeln!(calls, "  call void @{function}()").unwrap();
         let from_llvm = llvm_type(from);
         for (to_index, to) in types.iter().enumerate() {
-            let cast = || match table.conversion(ids[index], ids[to_index]) {
+            let cast = || match table.direct_conversion(ids[index], ids[to_index]) {
                 semantic_types::Conversion::Implicit(cast)
                 | semantic_types::Conversion::NeedsCast(cast) => cast,
                 other => unreachable!("{from:?} to {to:?} is {other:?}"),

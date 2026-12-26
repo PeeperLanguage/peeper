@@ -919,14 +919,19 @@ impl<'t> Lowering<'t> {
                 self.convert_integer(operand.register(), semantic_types::Integer::BOOL, to, span)
             }
             _ => {
-                let cast = match self.types.conversion(from, to) {
+                let cast = match self.types.direct_conversion(from, to) {
                     semantic_types::Conversion::Implicit(cast)
                     | semantic_types::Conversion::NeedsCast(cast) => cast,
                     // `p as *u8` used as a `rawptr` is `p` converted to it.
                     semantic_types::Conversion::Same | semantic_types::Conversion::Retype => {
                         return Some(operand);
                     }
-                    _ => unreachable!("check converts only a pair that converts"),
+                    semantic_types::Conversion::Reborrow
+                    | semantic_types::Conversion::ToInterface
+                    | semantic_types::Conversion::Undecided
+                    | semantic_types::Conversion::Refused => {
+                        unreachable!("only casts and changes of type reach a checked conversion")
+                    }
                 };
                 let class = |ty| self.class(ty).expect("a converted value is a register");
                 self.convert(cast, class(from), class(to), operand.register(), span)

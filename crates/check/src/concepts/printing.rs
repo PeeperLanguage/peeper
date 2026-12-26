@@ -250,7 +250,7 @@ fn library_call(
                 && parameters.len() == arguments.len()
                 && (parameters.iter().zip(&arguments)).all(|(&parameter, argument)| {
                     matches!(
-                        types.conversion(argument.ty, parameter),
+                        types.direct_conversion(argument.ty, parameter),
                         semantic_types::Conversion::Same | semantic_types::Conversion::Retype
                     )
                 })

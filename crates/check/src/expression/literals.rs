@@ -171,7 +171,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                             };
                             let holds_elements =
                                 types[viewed].elements().is_some_and(|(from, _)| {
-                                    types.conversion(from, element) == Conversion::Same
+                                    types.direct_conversion(from, element) == Conversion::Same
                                 });
                             let mismatch = if holds_elements {
                                 self.help_spread(mismatch, entry, value, alone_in)
@@ -219,7 +219,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let found = self.body.exprs[value].ty;
         if let Type::Reference { .. } = types[found] {
             let lends = alone_in.is_some_and(|parameter| {
-                types.conversion(found, parameter) == Conversion::Reborrow
+                types.direct_conversion(found, parameter) == Conversion::Reborrow
             });
             return if lends {
                 mismatch.help(spread, fixes)
@@ -416,7 +416,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let gives = |from: TypeId| {
             element == TypeId::INVALID
                 || matches!(
-                    types.conversion(from, element),
+                    types.direct_conversion(from, element),
                     Conversion::Same | Conversion::Undecided
                 )
         };

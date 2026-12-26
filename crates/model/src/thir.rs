@@ -700,7 +700,7 @@ impl Body {
                 ExprKind::Convert(value) => {
                     let from = self.exprs[value].ty;
                     (types.is_open(from) || types.is_open(expr.ty))
-                        && types.conversion(from, expr.ty) == Conversion::Undecided
+                        && types.direct_conversion(from, expr.ty) == Conversion::Undecided
                 }
                 ExprKind::Binary {
                     op: BinaryOp::EqualTo | BinaryOp::NotEqualTo,
