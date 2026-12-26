@@ -95,4 +95,68 @@
 31 |     let cast = p as ?Sized; //~ error[T0014]: `&Id` cannot be converted to `?Sized`
    |                ^^^^^^^^^^^
 
-Compilation failed with 11 error(s)
+[T0004]: operator `+` cannot be applied to `&i64`
+   --> src/main.peep:35:20
+   |
+34 | fn operators(wide: &i64, byte: &i8, mut shared: &i32, mut write: &mut i32, n: i32) {
+35 |     let sum = wide + n; //~ error[T0004]: operator `+` cannot be applied to `&i64`
+   |               ---- ^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+35 |     let sum = wide.* + n; //~ error[T0004]: operator `+` cannot be applied to `&i64`
+   |                   ++
+
+[T0004]: operator `+` cannot be applied to `&i64`
+   --> src/main.peep:37:20
+   |
+36 |     //~ fixed: let sum = wide.* + n;
+37 |     let bad = wide + true; //~ error[T0004]: operator `+` cannot be applied to `&i64`
+   |               ---- ^
+
+[T0004]: operator `/` cannot be applied to `&i64`
+   --> src/main.peep:38:21
+   |
+37 |     let bad = wide + true; //~ error[T0004]: operator `+` cannot be applied to `&i64`
+38 |     let zero = wide / 0i8; //~ error[T0004]: operator `/` cannot be applied to `&i64`
+   |                ---- ^
+
+[T0004]: operator `+` cannot be applied to `&i8`
+   --> src/main.peep:39:20
+   |
+38 |     let zero = wide / 0i8; //~ error[T0004]: operator `/` cannot be applied to `&i64`
+39 |     let min = byte + -128; //~ error[T0004]: operator `+` cannot be applied to `&i8`
+   |               ---- ^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+39 |     let min = byte.* + -128; //~ error[T0004]: operator `+` cannot be applied to `&i8`
+   |                   ++
+
+[T0004]: operator `+` cannot be applied to `&i8`
+   --> src/main.peep:41:20
+   |
+40 |     //~ fixed: let min = byte.* + -128;
+41 |     let low = byte + -129; //~ error[T0004]: operator `+` cannot be applied to `&i8`
+   |               ---- ^
+
+[T0004]: operator `+` cannot be applied to `&i32`
+   --> src/main.peep:42:12
+   |
+41 |     let low = byte + -129; //~ error[T0004]: operator `+` cannot be applied to `&i8`
+42 |     shared += 1; //~ error[T0004]: operator `+` cannot be applied to `&i32`
+   |     ------ ^^
+
+[T0004]: operator `+` cannot be applied to `&mut i32`
+   --> src/main.peep:43:11
+   |
+42 |     shared += 1; //~ error[T0004]: operator `+` cannot be applied to `&i32`
+43 |     write += 1; //~ error[T0004]: operator `+` cannot be applied to `&mut i32`
+   |     ----- ^^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+43 |     write.* += 1; //~ error[T0004]: operator `+` cannot be applied to `&mut i32`
+   |          ++
+
+Compilation failed with 18 error(s)

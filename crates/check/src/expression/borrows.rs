@@ -56,24 +56,23 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// variable holding it, unless it is behind a shared reference, through
     /// which nothing is written.
     pub(crate) fn check_lending(&mut self, ty: TypeId, place: Id<Expr>) {
-        let mutable = self.checker.tables.types[ty].borrows() == Some(true);
-        let (start, decider) = self.place_root(place);
-        if !mutable && self.is_kept_constant(start) {
+        if self.checker.tables.types[ty].borrows() != Some(true) {
+            self.make_place(place);
             return;
         }
+        let (start, mut decider) = self.place_root(place);
         // Each `&mut` of a constant gets a copy to change.
         let variable = self.place_variable(start);
         let types = &self.checker.tables.types;
-        let decider = if types.lends_slice_elements(self.body.exprs[place].ty, ty) {
-            decider
-                .filter(|&decider| !self.writes_through(decider))
-                .or(Some(place))
-        } else {
-            decider
-        };
-        if mutable {
-            self.report_unwritable(place, variable, decider, PlaceUse::BorrowMutably);
+        if types.lends_slice_elements(self.body.exprs[place].ty, ty) {
+            if decider.is_some()
+                && !self.check_writable(place, variable, decider, PlaceUse::BorrowMutably)
+            {
+                return;
+            }
+            decider = Some(place);
         }
+        self.check_writable(place, variable, decider, PlaceUse::BorrowMutably);
     }
 
     /// `@place`, written at `span`: the address of the place
@@ -102,7 +101,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 return Expr::INVALID;
             }
         };
-        self.report_unwritable(place, variable, decider, PlaceUse::TakeAddress);
+        self.check_writable(place, variable, decider, PlaceUse::TakeAddress);
         Expr {
             ty,
             kind: ExprKind::Address { place, span },
@@ -212,23 +211,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// Whether the `decider` of a place (`place_root`) lets it be written: a
-    /// `&mut`, a `&mut []` or a raw pointer.
-    pub(crate) fn writes_through(&self, decider: Id<Expr>) -> bool {
-        let types = &self.checker.tables.types;
-        let ty = self.body.exprs[decider].ty;
-        types[ty].borrows() == Some(true) || matches!(types[ty], Type::RawPointer { .. })
+    /// Whether a value of this type allows writes through it.
+    pub(super) fn writes_through(&self, ty: TypeId) -> bool {
+        let ty = &self.checker.tables.types[ty];
+        ty.borrows() == Some(true) || matches!(ty, Type::RawPointer { .. })
     }
 
-    /// Reports a use that the place or its controlling borrow (`place_root`)
-    /// does not allow.
-    pub(crate) fn report_unwritable(
+    /// Checks write access and reports what prevents it.
+    pub(crate) fn check_writable(
         &mut self,
         place: Id<Expr>,
         variable: Id<Variable>,
         decider: Option<Id<Expr>>,
         action: PlaceUse,
-    ) {
+    ) -> bool {
         let file = &self.checker.module().ast.file;
         let place_span = self.body.exprs.span(place);
         let place_text = file.slice(place_span);
@@ -253,7 +249,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ),
                 _ => false,
             };
-            if self.writes_through(decider) {
+            let ty = self.body.exprs[decider].ty;
+            if self.writes_through(ty) {
                 if replaces_interface {
                     self.checker.error(
                         diagnostics::INVALID_ASSIGNMENT,
@@ -261,9 +258,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         place_span,
                     );
                 }
-                return;
+                return !replaces_interface;
             }
-            let ty = self.body.exprs[decider].ty;
             let holder = file.slice(self.body.exprs.span(decider));
             let (kind, writable) = match types[ty] {
                 Type::Slice { .. } => ("slice", "`&mut []` slice"),
@@ -294,7 +290,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             error.help(help, Vec::new())
         } else {
             if self.body.variables[variable].mutable {
-                return;
+                return true;
             }
             let declared = self.body.variables.span(variable);
             let holder = file.slice(declared);
@@ -311,6 +307,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
         };
         self.checker.report(diagnostic);
+        false
     }
 
     /// Whether `expr` reads its value out of a place, which a use that only

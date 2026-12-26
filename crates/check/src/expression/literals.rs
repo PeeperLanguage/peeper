@@ -239,7 +239,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             (_, true) => {
                 let (start, decider) = self.place_root(value);
                 let writable = match (decider, &self.body.exprs[start].kind) {
-                    (Some(decider), _) => self.writes_through(decider),
+                    (Some(decider), _) => self.writes_through(self.body.exprs[decider].ty),
                     (None, &ExprKind::Variable(variable)) => self.body.variables[variable].mutable,
                     (None, _) => return mismatch.help(spread, fixes),
                 };

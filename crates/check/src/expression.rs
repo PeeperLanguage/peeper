@@ -669,9 +669,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 }
 
-/// The text of `expression` if it is a number literal without a suffix.
-pub(crate) fn unsuffixed_literal(tree: &ast::Tree, expression: Id<ast::Expr>) -> Option<&str> {
-    let text = tree.file.slice(tree.exprs.span(expression));
-    let number = matches!(tree.exprs[expression], ast::Expr::Number);
-    (number && literal::numeric::split(text).suffix.is_empty()).then_some(text)
+/// The number literal at `expression` if it has no suffix.
+pub(crate) fn unsuffixed_literal(
+    tree: &ast::Tree,
+    expression: Id<ast::Expr>,
+) -> Option<literal::numeric::Literal<'_>> {
+    let ast::Expr::Number = tree.exprs[expression] else {
+        return None;
+    };
+    let literal = literal::numeric::split(tree.file.slice(tree.exprs.span(expression)));
+    literal.suffix.is_empty().then_some(literal)
 }

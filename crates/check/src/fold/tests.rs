@@ -240,7 +240,7 @@ fn bools() {
 fn known_traps() {
     let (i32, u8) = (int(true, 32), int(false, 8));
     let trap =
-        |op, left: &Type, right: &Type, count| known_trap(op, left, right, &value(right, count));
+        |op, left: &Type, right: &Type, count| known_trap(op, left, right, || value(right, count));
     assert_eq!(
         trap(BinaryOp::Divide, &i32, &i32, 0),
         Some(DIVISION_BY_ZERO.to_string())
@@ -255,8 +255,8 @@ fn known_traps() {
         Some(shift_count_message(32))
     );
     assert_eq!(trap(BinaryOp::ShiftRight, &i32, &u8, 31), None);
-    assert_eq!(trap(BinaryOp::Add, &i32, &i32, 0), None);
+    let unused = || -> constant::Value { panic!("a nontrapping operation requested its operand") };
+    assert_eq!(known_trap(BinaryOp::Add, &i32, &i32, unused), None);
     let f64 = Type::Float(Float::F64);
-    let zero = constant::Value::Float(0f64.to_bits());
-    assert_eq!(known_trap(BinaryOp::Divide, &f64, &f64, &zero), None);
+    assert_eq!(known_trap(BinaryOp::Divide, &f64, &f64, unused), None);
 }

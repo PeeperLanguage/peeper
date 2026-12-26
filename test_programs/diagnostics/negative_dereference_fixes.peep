@@ -31,4 +31,17 @@ fn missing_method(p: &Id) {
     let cast = p as ?Sized; //~ error[T0014]: `&Id` cannot be converted to `?Sized`
 }
 
+fn operators(wide: &i64, byte: &i8, mut shared: &i32, mut write: &mut i32, n: i32) {
+    let sum = wide + n; //~ error[T0004]: operator `+` cannot be applied to `&i64`
+    //~ fixed: let sum = wide.* + n;
+    let bad = wide + true; //~ error[T0004]: operator `+` cannot be applied to `&i64`
+    let zero = wide / 0i8; //~ error[T0004]: operator `/` cannot be applied to `&i64`
+    let min = byte + -128; //~ error[T0004]: operator `+` cannot be applied to `&i8`
+    //~ fixed: let min = byte.* + -128;
+    let low = byte + -129; //~ error[T0004]: operator `+` cannot be applied to `&i8`
+    shared += 1; //~ error[T0004]: operator `+` cannot be applied to `&i32`
+    write += 1; //~ error[T0004]: operator `+` cannot be applied to `&mut i32`
+    //~ fixed: write.* += 1;
+}
+
 fn main() {}

@@ -12,6 +12,7 @@
 //! are false when either side is NaN. Which NaN an operation gives is not
 //! specified, as in LLVM.
 
+use std::borrow::Borrow;
 use std::borrow::Cow;
 
 use bigint::Limbs;
@@ -171,11 +172,12 @@ fn shift_count(shifted: Integer, count_type: Integer, count: &Limbs) -> Limbs {
 /// with the right operand `right`, of the type `right_type`: a division by
 /// zero or a shift count out of range. Both depend on the right operand
 /// only, so `op` is tried on a zero left one.
-pub(crate) fn known_trap(
+/// Request the value only if it can matter. A proposed edit may need to convert it.
+pub(crate) fn known_trap<V: Borrow<constant::Value>>(
     op: BinaryOp,
     left_type: &Type,
     right_type: &Type,
-    right: &constant::Value,
+    right: impl FnOnce() -> V,
 ) -> Option<String> {
     let Type::Integer(integer) = left_type else {
         return None; // float division gives an infinity or NaN
@@ -185,5 +187,5 @@ pub(crate) fn known_trap(
         return None;
     }
     let zero = constant::Value::Integer(Limbs::new(integer.bits, &[]));
-    binary(op, left_type, &zero, right_type, right).err()
+    binary(op, left_type, &zero, right_type, right().borrow()).err()
 }

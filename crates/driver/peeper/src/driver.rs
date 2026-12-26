@@ -400,6 +400,37 @@ fn main() {}
     }
 
     #[test]
+    fn fixes_only_valid_operator_dereferences() {
+        let root = temp_dir("fix-operators");
+        let file = root.join("app.peep");
+        let text = "struct Counter { value: &mut i32 }
+fn test(p: &i32, mut shared: &i32, mut write: &mut i32, c: &Counter, byte: &u8) {
+    let sum = p + 1;
+    let bad = p + true;
+    let zero = p / 0;
+    shared += 1;
+    write += 1;
+    c.value += 1;
+    let small = byte + 1;
+    let large = byte + 300;
+    let shift = byte << 7;
+    let trap = byte << 8;
+    let wrong = byte << false;
+}
+fn main() {}
+";
+        std::fs::write(&file, text).unwrap();
+        let (code, out) = checked(&file, Path::new(""), true);
+        let expected = text
+            .replace("p + 1", "p.* + 1")
+            .replace("write +=", "write.* +=")
+            .replace("byte + 1", "byte.* + 1")
+            .replace("byte << 7", "byte.* << 7");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+        assert_eq!(code, 1, "{out}");
+    }
+
+    #[test]
     fn fixes_keep_words_separate() {
         let root = temp_dir("fix-words");
         let text = b"struct S { x: i32 }

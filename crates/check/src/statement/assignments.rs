@@ -33,18 +33,37 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.add_expr(value, None); // for its own errors
             return None;
         };
+        let (start, decider) = self.place_root(target);
+        let variable = match self.body.exprs[start].kind {
+            ExprKind::Variable(variable) => variable,
+            // Behind a reference or pointer that a temporary or a constant holds.
+            _ if decider.is_some() => self.place_variable(start),
+            _ => {
+                let message = self
+                    .fixed_length(target)
+                    .unwrap_or("cannot assign to a temporary value");
+                let span = self.body.exprs.span(target);
+                self.checker
+                    .error(diagnostics::INVALID_ASSIGNMENT, message, span);
+                self.add_expr(value, None);
+                return None;
+            }
+        };
+        // MIR checks that a variable declared without a value is set only once.
+        let writable = (target == start && !self.body.variables[variable].initialized)
+            || self.check_writable(target, variable, decider, PlaceUse::Assign);
         let ty = self.body.exprs[target].ty;
         let value = if let Some(op) = op {
+            // An immutable binding may hold `&mut`, but a shared borrow blocks writes through it.
+            let writable_path = decider.is_none() || writable;
             let right = self
-                .check_binary_right(op, ty, written_target, value, op_span)
+                .check_binary_right(op, ty, written_target, value, op_span, Some(writable_path))
                 .ok()?;
             self.body
                 .add(right, self.checker.module().ast.exprs.span(value))
         } else {
             let value = self.add_required(value, ty);
-            if let (start, None) = self.place_root(target)
-                && let ExprKind::Variable(variable) = self.body.exprs[start].kind
-            {
+            if decider.is_none() {
                 self.body.keep_temporaries(value, variable);
             }
             value
@@ -55,10 +74,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         })
     }
 
-    /// The variable, field, element or referred value that `target` names,
-    /// reporting one that cannot be set (`report_unwritable`). One that cannot
-    /// be set is still given, so the value is checked against its type.
-    pub(super) fn assigned_place(&mut self, target: Id<ast::Expr>) -> Option<Id<Expr>> {
+    /// Resolve the target even when it cannot be written, so the value is
+    /// still checked against its type.
+    fn assigned_place(&mut self, target: Id<ast::Expr>) -> Option<Id<Expr>> {
         let tree = &self.checker.module().ast;
         let target = tree.unparenthesized(target);
         let place = match tree.exprs[target] {
@@ -67,41 +85,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
             _ => {
                 let variable = self.assigned_variable(target)?;
-                let Variable {
-                    ty, initialized, ..
-                } = self.body.variables[variable];
+                let ty = self.body.variables[variable].ty;
                 let kind = ExprKind::Variable(variable);
-                let place = self.body.add(Expr { ty, kind }, tree.exprs.span(target));
-                // Declared without a value, it is set once later; the checks
-                // on MIR report one set twice.
-                if !initialized {
-                    return Some(place);
-                }
-                place
+                self.body.add(Expr { ty, kind }, tree.exprs.span(target))
             }
         };
         // Its error was reported, or what it sets, each copy decides.
         if let ExprKind::Invalid(_) | ExprKind::Undecided = self.body.exprs[place].kind {
             return None;
         }
-        let (start, decider) = self.place_root(place);
-        let variable = match self.body.exprs[start].kind {
-            ExprKind::Variable(variable) => variable,
-            // Behind a reference or pointer that a temporary or a constant holds.
-            _ if decider.is_some() => self.place_variable(start),
-            _ => {
-                // The value is gone when the statement ends, so nothing could
-                // read what is written.
-                let message = self
-                    .fixed_length(place)
-                    .unwrap_or("cannot assign to a temporary value");
-                let span = self.body.exprs.span(place);
-                self.checker
-                    .error(diagnostics::INVALID_ASSIGNMENT, message, span);
-                return None;
-            }
-        };
-        self.report_unwritable(place, variable, decider, PlaceUse::Assign);
         Some(place)
     }
 
