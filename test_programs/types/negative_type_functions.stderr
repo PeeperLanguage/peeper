@@ -159,11 +159,11 @@
    |                  ^^^
 
 [T0006]: `local.get` takes 0 arguments, but 1 was given
-   --> src/main.peep:50:13
+   --> src/main.peep:50:23
    |
 49 |     let j = five.get(); //~ error[T0004]: `i32` has no functions
 50 |     let k = local.get(1); //~ error[T0006]: `local.get` takes 0 arguments, but 1 was given
-   |             ^^^^^^^^^^^^
+   |                       ^ unexpected argument
 
 [T0007]: cannot mutably borrow immutable `local`
    --> src/main.peep:51:5

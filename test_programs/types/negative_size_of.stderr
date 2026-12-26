@@ -33,19 +33,19 @@
 16 |     size_of(1 + 2); //~ error[T0021]: `1 + 2` is a value, not a type
    |             ^^^^^
 
-[T0006]: `size_of` takes 1 argument, but 2 were given
-   --> src/main.peep:17:5
-   |
-16 |     size_of(1 + 2); //~ error[T0021]: `1 + 2` is a value, not a type
-17 |     size_of(Node, Node); //~ error[T0006]: `size_of` takes 1 argument, but 2 were given
-   |     ^^^^^^^^^^^^^^^^^^^
-
 [T0004]: `Node` is a type, not a value
    --> src/main.peep:17:19
    |
 16 |     size_of(1 + 2); //~ error[T0021]: `1 + 2` is a value, not a type
 17 |     size_of(Node, Node); //~ error[T0006]: `size_of` takes 1 argument, but 2 were given
    |                   ^^^^
+
+[T0006]: `size_of` takes 1 argument, but 2 were given
+   --> src/main.peep:17:19
+   |
+16 |     size_of(1 + 2); //~ error[T0021]: `1 + 2` is a value, not a type
+17 |     size_of(Node, Node); //~ error[T0006]: `size_of` takes 1 argument, but 2 were given
+   |                   ^^^^ unexpected argument
 
 [T0006]: `align_of` takes 1 argument, but 0 were given
    --> src/main.peep:19:5

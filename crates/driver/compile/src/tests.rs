@@ -130,11 +130,7 @@ fn calls() {
                 "`add` takes 2 arguments, but 1 was given",
                 "add(1)"
             ),
-            (
-                "T0006",
-                "`add` takes 2 arguments, but 3 were given",
-                "add(1, 2, true)"
-            ),
+            ("T0006", "`add` takes 2 arguments, but 3 were given", "true"),
             (
                 "T0001",
                 "mismatched types: expected `i64`, found `bool`",

@@ -147,11 +147,11 @@
    |                  ^^^^^^^
 
 [T0006]: `Size` takes 1 argument, but 2 were given
-   --> src/main.peep:62:13
+   --> src/main.peep:62:23
    |
 61 |     println(Size(Missing)); //~ error[T0002]: unknown type `Missing`
 62 |     println(Size(i32, 1)); //~ error[T0006]: `Size` takes 1 argument, but 2 were given
-   |             ^^^^^^^^^^^^
+   |                       ^ unexpected argument
 
 [T0043]: functions as values are not supported
    --> src/main.peep:63:13

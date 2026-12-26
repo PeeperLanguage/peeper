@@ -269,11 +269,11 @@
     |     ^^^^
 
 [T0006]: `Id` takes 1 argument, but 2 were given
-    --> src/main.peep:136:5
+    --> src/main.peep:136:11
     |
 135 |     Id(); //~ error[T0006]: `Id` takes 1 argument, but 0 were given
 136 |     Id(1, 2); //~ error[T0006]: `Id` takes 1 argument, but 2 were given
-    |     ^^^^^^^^
+    |           ^ unexpected argument
 
 [T0001]: mismatched types: expected `f64`, found `i32`
     --> src/main.peep:145:21

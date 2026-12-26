@@ -83,7 +83,7 @@ fn f(a: bool) {
             found,
             [
                 ("mismatched types: expected `i32`, found `bool`", "a"),
-                ("`g` takes 1 argument, but 2 were given", "1 |> g(2)"),
+                ("`g` takes 1 argument, but 2 were given", "2"),
                 ("a pipe's target must be a call", "g"),
                 ("a pipe's target must be a call", "g().x"),
                 ("a pipe's target must be a call", "a.x"),

@@ -6,4 +6,10 @@ fn main() {
     let sum = add(1, 2, 3); //~ error[T0006]: `add` takes 2 arguments, but 3 were given
     let count = 4;
     count(); //~ error[T0005]: `count` is not a function
+
+    add(1, 2,
+        3, //~ error[T0006]: `add` takes 2 arguments, but 4 were given
+        //~ label: unexpected argument
+        missing //~ error[T0002]: unknown name `missing`
+    );
 }

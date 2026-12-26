@@ -156,13 +156,6 @@
 111 |     const K = n.Read(); //~ error[T0004]: the value of a constant must be known at compile time
     |               ^^^^^^^^
 
-[T0006]: `Takes` takes 2 arguments, but 3 were given
-    --> src/main.peep:118:5
-    |
-117 | fn Recover(x: i32) {
-118 |     Takes::<i32>(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 [T0001]: mismatched types: expected `i32`, found `void`
     --> src/main.peep:118:34
     |
@@ -171,11 +164,11 @@
     |                                  ^^^^^^^^^
 
 [T0006]: `Takes` takes 2 arguments, but 3 were given
-    --> src/main.peep:120:5
+    --> src/main.peep:118:45
     |
-119 |     //~ error[T0001]: mismatched types: expected `i32`, found `void`
-120 |     Takes(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+117 | fn Recover(x: i32) {
+118 |     Takes::<i32>(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
+    |                                             ^ unexpected argument
 
 [T0004]: this expression has no value to pass
     --> src/main.peep:120:27
@@ -183,6 +176,13 @@
 119 |     //~ error[T0001]: mismatched types: expected `i32`, found `void`
 120 |     Takes(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
     |                           ^^^^^^^^^
+
+[T0006]: `Takes` takes 2 arguments, but 3 were given
+    --> src/main.peep:120:38
+    |
+119 |     //~ error[T0001]: mismatched types: expected `i32`, found `void`
+120 |     Takes(Pick(false, x), NoValue(), 9); //~ error[T0006]: `Takes` takes 2 arguments, but 3 were given
+    |                                      ^ unexpected argument
 
 [T0034]: `item` is used after it was moved
     --> src/main.peep:130:16

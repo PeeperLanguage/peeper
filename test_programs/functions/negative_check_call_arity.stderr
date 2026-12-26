@@ -1,9 +1,9 @@
 [T0006]: `add` takes 2 arguments, but 3 were given
-  --> src/main.peep:6:15
+  --> src/main.peep:6:25
   |
 5 | fn main() {
 6 |     let sum = add(1, 2, 3); //~ error[T0006]: `add` takes 2 arguments, but 3 were given
-  |               ^^^^^^^^^^^^
+  |                         ^ unexpected argument
 
 [T0005]: `count` is not a function
   --> src/main.peep:8:5
@@ -12,4 +12,18 @@
 8 |     count(); //~ error[T0005]: `count` is not a function
   |     ^^^^^
 
-Compilation failed with 2 error(s)
+[T0006]: `add` takes 2 arguments, but 4 were given
+   --> src/main.peep:11:9
+   |
+10 |     add(1, 2,
+11 |         3, //~ error[T0006]: `add` takes 2 arguments, but 4 were given
+   |         ^ unexpected argument
+
+[T0002]: unknown name `missing`
+   --> src/main.peep:13:9
+   |
+12 |         //~ label: unexpected argument
+13 |         missing //~ error[T0002]: unknown name `missing`
+   |         ^^^^^^^
+
+Compilation failed with 4 error(s)

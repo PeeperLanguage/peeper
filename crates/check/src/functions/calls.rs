@@ -5,6 +5,7 @@ use std::num;
 
 use arena::Id;
 use arena::List;
+use diagnostics::Diagnostic;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
@@ -248,19 +249,26 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.checker
                 .error(diagnostics::UNSAFE_OPERATION, message, callee_span);
         }
-        let all = function.map_or(parameters.len(), |f| f.parameters.len())
+        let required = function.map_or(parameters.len(), |f| f.parameters.len())
             - usize::from(variadic)
             - first;
-        let arity_matches = if variadic {
-            arguments.len() >= all
-        } else {
-            arguments.len() == all
+        let (fixed, rest) = arguments.split_at(required.min(arguments.len()));
+        let count_error = match rest {
+            [] if fixed.len() < required => Some((span, "")),
+            [extra, ..] if !variadic => Some((tree.exprs.span(*extra), "unexpected argument")),
+            _ => None,
         };
-        if !arity_matches {
-            let message =
-                reporting::argument_count_message(text, "argument", all, variadic, arguments.len());
+        if let Some((at, label)) = count_error {
+            let message = reporting::argument_count_message(
+                text,
+                "argument",
+                required,
+                variadic,
+                arguments.len(),
+            );
+            let error = Diagnostic::new(diagnostics::WRONG_ARGUMENT_COUNT, message);
             self.checker
-                .error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
+                .report(error.label(self.checker.current_declaration(), at, label));
             callee = None;
         }
         let mut checked: Vec<num::NonZeroU32> = Vec::with_capacity(parameters.len());
@@ -287,7 +295,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         let mut declared = function.map(|f| f.typed_parameters(&parameters).skip(first));
         let mut uses = folded_uses.into_iter().peekable();
-        let (fixed, rest) = arguments.split_at(all.min(arguments.len()));
         for (place, &argument) in fixed.iter().enumerate() {
             let parameter = if let Some(declared) = &mut declared {
                 let (kind, ty) = declared.next().expect("a fixed argument has a parameter");
