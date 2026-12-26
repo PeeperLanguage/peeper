@@ -84,46 +84,45 @@ impl builder::ThirBuilder<'_, '_, '_> {
 
     /// `expr`, checked from `expression`, as a value of the type `to`, which
     /// its type converts to without `as` (`Types::conversion`), else the
-    /// mismatch to report. An error already reported on either side gives an
-    /// invalid expression and nothing to report.
+    /// mismatch and the conversion that failed. The caller chooses the help.
     fn coerce(
         &mut self,
         expr: Expr,
         expression: Id<ast::Expr>,
         to: TypeId,
-    ) -> Result<Expr, Diagnostic> {
+    ) -> Result<Expr, (Diagnostic, Conversion)> {
         let span = self.checker.module().ast.exprs.span(expression);
-        let found = match self.convert_implicitly(expr, span, to) {
+        let found = expr.ty;
+        let conversion = match self.convert_implicitly(expr, span, to) {
             Ok(converted) => return Ok(converted),
-            Err(found) => found,
+            Err(conversion) => conversion,
         };
         let message = self.mismatch_message(to, found);
         let types = &self.checker.tables.types;
-        Err(self.type_error(
+        let mismatch = self.type_error(
             diagnostics::TYPE_MISMATCH,
             message,
             span,
             expression,
             found,
             |ty| {
-                matches!(
-                    types.conversion(ty, to),
-                    Conversion::Same | Conversion::Implicit(_)
-                )
+                types
+                    .read_conversion(ty, to)
+                    .is_some_and(|conversion| !conversion.requires_cast())
             },
-        ))
+        );
+        Err((mismatch, conversion))
     }
 
     /// `expr`, written at `span`, as a value of the type `to`, which its
-    /// type converts to without `as` (`Types::conversion`); else `Err` with
-    /// its type, which does not. An error already reported on either side
-    /// gives an invalid expression.
+    /// type converts to without `as`, else why it cannot. An error already
+    /// reported on either side gives an invalid expression.
     pub(crate) fn convert_implicitly(
         &mut self,
         expr: Expr,
         span: Span,
         to: TypeId,
-    ) -> Result<Expr, TypeId> {
+    ) -> Result<Expr, Conversion> {
         // A failed result can still contain a block with valid statements.
         if expr.ty == to || expr.ty == TypeId::INVALID {
             return Ok(expr);
@@ -131,14 +130,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if to == TypeId::INVALID {
             return Ok(Expr::INVALID);
         }
-        let found = expr.ty;
-        let conversion = self.checker.tables.types.conversion(found, to);
+        let conversion = self.checker.tables.types.conversion(expr.ty, to);
         if !conversion.requires_cast()
             && let Some(converted) = self.convert(expr, span, to, conversion)
         {
             return Ok(converted);
         }
-        Err(found)
+        Err(conversion)
     }
 
     /// The message for a value of the type `found` where one of `expected`
@@ -148,24 +146,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
         format!("mismatched types: expected `{expected}`, found `{found}`")
     }
 
-    /// `mismatch`, made by `coerce` for `expression` of the type `found`,
-    /// with a guess that converts it with `as` when only `as` converts it to
-    /// `to`. Its callers add it, not `coerce`: a mismatched left literal has
-    /// a better fix, which keeps the value (`1i64 + x`).
+    /// A cast is the fallback when the caller has no better fix, such as
+    /// giving a left literal the right operand's type (`1i64 + x`).
     fn help_cast(
         &self,
         mismatch: Diagnostic,
         expression: Id<ast::Expr>,
-        found: TypeId,
+        conversion: Conversion,
         to: TypeId,
     ) -> Diagnostic {
-        let types = &self.checker.tables.types;
-        let conversion = types.conversion(found, to);
         if !conversion.requires_cast() {
             return mismatch;
         }
         // The type itself, as an alias's text is not a type to write.
-        let target = self.checker.type_text(types.real(to));
+        let target = self.checker.type_text(self.checker.tables.types.real(to));
         let suffix = format!(" as {target}");
         let fixes = self.append_fixes(expression, &suffix, Precedence::Cast);
         let help = match conversion {
@@ -617,10 +611,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// a mismatch is reported, with a guess that adds `as` when only `as`
     /// converts it.
     pub(crate) fn require(&mut self, checked: Expr, expression: Id<ast::Expr>, ty: TypeId) -> Expr {
-        let found = checked.ty;
         self.coerce(checked, expression, ty)
-            .unwrap_or_else(|mismatch| {
-                let mismatch = self.help_cast(mismatch, expression, found, ty);
+            .unwrap_or_else(|(mismatch, conversion)| {
+                let mismatch = self.help_cast(mismatch, expression, conversion, ty);
                 self.checker.report(mismatch);
                 Expr::INVALID
             })

@@ -162,9 +162,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 let element = *element.get_or_insert(found);
                 if hint.is_some() && found != element {
                     let checked = self.body.exprs[value].clone();
-                    let coerced = self
-                        .coerce(checked, entry, element)
-                        .unwrap_or_else(|mismatch| {
+                    let coerced = self.coerce(checked, entry, element).unwrap_or_else(
+                        |(mismatch, conversion)| {
                             let types = &self.checker.tables.types;
                             let viewed = match types[found] {
                                 Type::Reference { target, .. } => target,
@@ -177,11 +176,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
                             let mismatch = if holds_elements {
                                 self.help_spread(mismatch, entry, value, alone_in)
                             } else {
-                                self.help_cast(mismatch, entry, found, element)
+                                self.help_cast(mismatch, entry, conversion, element)
                             };
                             self.checker.report(mismatch);
                             Expr::INVALID
-                        });
+                        },
+                    );
                     self.body.exprs[value] = coerced;
                 }
                 (value, EntryCount::known(1))

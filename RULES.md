@@ -39,6 +39,13 @@ Before adding, replacing, renaming, removing, or simplifying code, search for ex
 
 Use existing code directly when behavior is identical. Extend canonical owner when behavior is nearly identical and one implementation can remain clear.
 
+**Reuse the decision as well as the code.** If a rule changes, every
+consumer of that rule should pick up the change from one place. Pass on
+the result while its inputs are unchanged. When a suggested edit changes
+the inputs, check the new case with the same rules. For example, suggesting
+`p.*` requires both a compatible type and permission to read through `p`.
+Test a valid edit and a similar case where applying it would cause an error.
+
 Do not add or keep:
 
 - pass-through wrappers;
@@ -287,7 +294,8 @@ Before completion, verify:
 - [ ] No pass-through wrapper, stale alias, unjustified ignored parameter, or unjustified one-field wrapper was introduced.
 - [ ] Every new production symbol has a current non-test production consumer; rejected experiments left no production scaffolding.
 - [ ] New helpers satisfy Section 2.
-- [ ] No duplicated semantic decision remains in touched area when one owner is clearer.
+- [ ] I traced each [shared decision](#1-reuse-before-writing) to its consumers.
+      I can change the rule in one place and show its effect in each consumer.
 - [ ] Every new field, type, alias, and file passes Section 5.1, and no remnant of a replaced representation is left.
 - [ ] Diagnostics, validation, mutation, caching, normalization, logging, fallback behavior, and invariants were preserved or intentionally changed.
 - [ ] Verified correctness boundaries were preserved or changed with rationale and tests.

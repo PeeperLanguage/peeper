@@ -162,10 +162,11 @@ pub(crate) fn check_value(
     span: Span,
 ) -> Option<CheckedPattern> {
     let ty = builder.body.exprs[value].ty;
+    let found = checked.ty;
     let checked = match builder.convert_implicitly(checked, span, ty) {
         Ok(checked) if checked.ty == semantic_types::TypeId::INVALID => return None,
         Ok(checked) => checked,
-        Err(found) => {
+        Err(_) => {
             let message = builder.mismatch_message(ty, found);
             builder
                 .checker

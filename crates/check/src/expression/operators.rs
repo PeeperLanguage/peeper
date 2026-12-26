@@ -8,7 +8,6 @@ use bigint::Limbs;
 use diagnostics::Diagnostic;
 use mir::constant;
 use model::editor_facts::FactKind;
-use model::semantic_types::Conversion;
 use model::semantic_types::Float;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
@@ -325,7 +324,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let found = checked.ty;
             match self.coerce(checked, right_operand, right_type) {
                 Ok(right) => right,
-                Err(mut mismatch) => {
+                Err((mut mismatch, conversion)) => {
                     let checker = &self.checker;
                     let fixable = unsuffixed_literal(&checker.module().ast, left_operand).filter(
                         |&literal| {
@@ -342,7 +341,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                             format!("write `{literal}{found}` to give the left literal that type");
                         mismatch = mismatch.help(help, Vec::new());
                     } else {
-                        mismatch = self.help_cast(mismatch, right_operand, found, right_type);
+                        mismatch = self.help_cast(mismatch, right_operand, conversion, right_type);
                     }
                     self.checker.report(mismatch);
                     Expr::INVALID
@@ -413,7 +412,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             span,
             operand,
             ty,
-            |ty| fits(types, ty),
+            |ty| fits(types, ty) && !types.is_open(ty) && types.is_copy(ty),
         )
     }
 
@@ -473,7 +472,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             span,
             value,
             found,
-            |ty| types.conversion(ty, to) != Conversion::Refused,
+            |ty| types.read_conversion(ty, to).is_some(),
         );
         self.checker.report(diagnostic);
         Expr::INVALID

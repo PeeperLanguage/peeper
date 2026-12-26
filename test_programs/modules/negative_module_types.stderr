@@ -88,11 +88,6 @@
 23 |     let own = geometry::Origin();
 24 |     let k: geometry::Point = &own; //~ error[T0001]: mismatched types: expected `Point`, found `&Point`
    |                              ^^^^
-   |
-   = fix: add `.*` to use the value it points to
-   |
-24 |     let k: geometry::Point = (&own).*; //~ error[T0001]: mismatched types: expected `Point`, found `&Point`
-   |                              +    +++
 
 [T0018]: cannot mutably borrow constant `geometry::Sides`
    --> src/main.peep:25:13

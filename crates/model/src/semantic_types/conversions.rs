@@ -13,9 +13,40 @@ impl Conversion {
     pub fn requires_cast(self) -> bool {
         matches!(self, Self::NeedsCast(_) | Self::Retype)
     }
+
+    /// Only implicit conversions can supply the value inside an optional.
+    fn for_target(self, value: TypeId, to: TypeId) -> Self {
+        if value == to || matches!(self, Self::Refused | Self::Undecided) {
+            self
+        } else if self.requires_cast() {
+            Self::Refused
+        } else {
+            Self::ToOptional
+        }
+    }
 }
 
 impl Types {
+    /// A conversion that can use the value behind a reference without
+    /// moving it out. Interface methods and exclusive access need more
+    /// evidence than the two types provide.
+    pub fn read_conversion(&self, from: TypeId, to: TypeId) -> Option<Conversion> {
+        if self.is_open(from) {
+            return None;
+        }
+        let (value, conversion) = self.value_conversion(from, to);
+        let allowed = match conversion {
+            Conversion::Reborrow => self[value].borrows() == Some(false),
+            Conversion::Same
+            | Conversion::Retype
+            | Conversion::Implicit(_)
+            | Conversion::NeedsCast(_) => self.is_copy(from),
+            _ => false,
+        };
+        let result = conversion.for_target(value, to);
+        (allowed && result != Conversion::Refused).then_some(result)
+    }
+
     /// Types that can supply an interface method table.
     pub fn can_implement(&self, ty: TypeId) -> bool {
         let identity = self.identity(ty);
@@ -29,6 +60,26 @@ impl Types {
     /// never converts but in some copy does (`&mut T` to `&i32`, `Box<T>`
     /// to an interface). `[2]T` to `bool` converts in none.
     pub fn conversion(&self, from: TypeId, to: TypeId) -> Conversion {
+        let (value, conversion) = self.value_conversion(from, to);
+        conversion.for_target(value, to)
+    }
+
+    /// Try the whole type first: a `?T` assigned to `??T` needs one new
+    /// layer. Keep the operation on the value so a read can check ownership.
+    fn value_conversion(&self, from: TypeId, mut to: TypeId) -> (TypeId, Conversion) {
+        loop {
+            let conversion = self.direct_conversion(from, to);
+            if conversion == Conversion::Refused
+                && let Type::Optional { value } = self.identity(to)
+            {
+                to = *value;
+                continue;
+            }
+            return (to, conversion);
+        }
+    }
+
+    fn direct_conversion(&self, from: TypeId, to: TypeId) -> Conversion {
         if self.same(from, to) {
             return Conversion::Same;
         }
@@ -164,17 +215,6 @@ impl Types {
             (Type::RawPointer { .. }, Type::RawPointer { .. }) => {
                 Conversion::NeedsCast(mir::Cast::PointerCast)
             }
-            (_, &Type::Optional { value }) => match self.conversion(from, value) {
-                Conversion::Refused | Conversion::Retype | Conversion::NeedsCast(_) => {
-                    Conversion::Refused
-                }
-                Conversion::Undecided => Conversion::Undecided,
-                Conversion::Same
-                | Conversion::Implicit(_)
-                | Conversion::Reborrow
-                | Conversion::ToInterface
-                | Conversion::ToOptional => Conversion::ToOptional,
-            },
             _ => Conversion::Refused,
         }
     }

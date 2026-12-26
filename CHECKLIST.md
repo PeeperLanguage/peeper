@@ -76,6 +76,9 @@ mistake agents keep making. The full rules are in [RULES.md](./RULES.md)
       fixtures for the old shape. Callers come from rust-analyzer, not grep
       alone.
 - [ ] I tried to break it with programs that mix good and bad cases.
+- [ ] I traced [who uses the result](RULES.md#1-reuse-before-writing),
+      including diagnostics. For automatic fixes I applied the edits and
+      checked that a similar invalid edit was withheld.
 - [ ] Each new test fails when I put the bug back.
 - [ ] A language change has `test_programs/` fixtures: positive, marked
       negative, and `target = "i686-linux"` where widths matter. Built with

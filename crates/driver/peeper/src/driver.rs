@@ -379,6 +379,27 @@ mod tests {
     }
 
     #[test]
+    fn fixes_only_legal_reads_through_references() {
+        let root = temp_dir("fix-reference");
+        let file = root.join("app.peep");
+        let text = "struct Item { n: i32 }
+fn take(p: &i32, item: &Item) {
+    let count: ?i64 = p;
+    let moved: Item = item;
+}
+fn main() {}
+";
+        std::fs::write(&file, text).unwrap();
+        let (code, out) = checked(&file, Path::new(""), true);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            text.replace("= p;", "= p.*;")
+        );
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains("expected `Item`, found `&Item`"), "{out}");
+    }
+
+    #[test]
     fn fixes_keep_words_separate() {
         let root = temp_dir("fix-words");
         let text = b"struct S { x: i32 }

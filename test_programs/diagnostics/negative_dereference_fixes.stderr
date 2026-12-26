@@ -1,0 +1,98 @@
+[T0001]: mismatched types: expected `?i32`, found `&i32`
+  --> src/main.peep:6:10
+  |
+5 | fn reads(p: &i32, item: &Item, r: & &mut i32) {
+6 |     take(p); //~ error[T0001]: mismatched types: expected `?i32`, found `&i32`
+  |          ^
+  |
+  = fix: add `.*` to use the value it points to
+  |
+6 |     take(p.*); //~ error[T0001]: mismatched types: expected `?i32`, found `&i32`
+  |           ++
+
+[T0001]: mismatched types: expected `??i64`, found `&i32`
+  --> src/main.peep:8:23
+  |
+7 |     //~ fixed: take(p.*);
+8 |     let wide: ??i64 = p; //~ error[T0001]: mismatched types: expected `??i64`, found `&i32`
+  |                       ^
+  |
+  = fix: add `.*` to use the value it points to
+  |
+8 |     let wide: ??i64 = p.*; //~ error[T0001]: mismatched types: expected `??i64`, found `&i32`
+  |                        ++
+
+[T0001]: mismatched types: expected `?i32`, found `&i32`
+   --> src/main.peep:10:29
+   |
+ 9 |     //~ fixed: let wide: ??i64 = p.*;
+10 |     let entries: [1]?i32 = [p]; //~ error[T0001]: mismatched types: expected `?i32`, found `&i32`
+   |                             ^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+10 |     let entries: [1]?i32 = [p.*]; //~ error[T0001]: mismatched types: expected `?i32`, found `&i32`
+   |                              ++
+
+[T0001]: mismatched types: expected `?u8`, found `&i32`
+   --> src/main.peep:12:22
+   |
+11 |     //~ fixed: let entries: [1]?i32 = [p.*];
+12 |     let small: ?u8 = p; //~ error[T0001]: mismatched types: expected `?u8`, found `&i32`
+   |                      ^
+
+[T0001]: mismatched types: expected `Item`, found `&Item`
+   --> src/main.peep:13:23
+   |
+12 |     let small: ?u8 = p; //~ error[T0001]: mismatched types: expected `?u8`, found `&i32`
+13 |     let moved: Item = item; //~ error[T0001]: mismatched types: expected `Item`, found `&Item`
+   |                       ^^^^
+
+[T0014]: `&Item` cannot be converted to `Item`
+   --> src/main.peep:14:16
+   |
+13 |     let moved: Item = item; //~ error[T0001]: mismatched types: expected `Item`, found `&Item`
+14 |     let cast = item as Item; //~ error[T0014]: `&Item` cannot be converted to `Item`
+   |                ^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `&i32`, found `&&mut i32`
+   --> src/main.peep:15:24
+   |
+14 |     let cast = item as Item; //~ error[T0014]: `&Item` cannot be converted to `Item`
+15 |     let shared: &i32 = r; //~ error[T0001]: mismatched types: expected `&i32`, found `&&mut i32`
+   |                        ^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+15 |     let shared: &i32 = r.*; //~ error[T0001]: mismatched types: expected `&i32`, found `&&mut i32`
+   |                         ++
+
+[T0001]: mismatched types: expected `&mut i32`, found `&&mut i32`
+   --> src/main.peep:17:31
+   |
+16 |     //~ fixed: let shared: &i32 = r.*;
+17 |     let exclusive: &mut i32 = r; //~ error[T0001]: mismatched types: expected `&mut i32`, found `&&mut i32`
+   |                               ^
+
+[T0001]: mismatched types: expected `Box<T>`, found `&Box<T>`
+   --> src/main.peep:23:21
+   |
+22 | fn generic<T>(p: &Box<T>, x: &T) {
+23 |     let v: Box<T> = p; //~ error[T0001]: mismatched types: expected `Box<T>`, found `&Box<T>`
+   |                     ^
+
+[T0004]: operator `+` cannot be applied to `&T`
+   --> src/main.peep:24:17
+   |
+23 |     let v: Box<T> = p; //~ error[T0001]: mismatched types: expected `Box<T>`, found `&Box<T>`
+24 |     let sum = x + 1; //~ error[T0004]: operator `+` cannot be applied to `&T`
+   |               - ^
+
+[T0014]: `&Id` cannot be converted to `?Sized`
+   --> src/main.peep:31:16
+   |
+30 | fn missing_method(p: &Id) {
+31 |     let cast = p as ?Sized; //~ error[T0014]: `&Id` cannot be converted to `?Sized`
+   |                ^^^^^^^^^^^
+
+Compilation failed with 11 error(s)

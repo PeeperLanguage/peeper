@@ -1038,7 +1038,8 @@ entry and no `main`, and `build`, `run` and `-interpret` refuse it;
   a reborrow, only with `as`, or never. Every place that needs a value of a
   type asks it; check builds the result (a `Convert` node, folded for a
   constant) and makes every error on a value's type in one function, which
-  adds the `.*` help when the value is a reference to an accepted type.
+  reuses the conversion for cast advice. A `.*` fix checks the proposed
+  read with the same rules and must leave the referenced value in place.
   (Owner, 2026-10-24; the Go compiler's `CheckCompatibility` was the idea,
   without its per-site messages or its side table of conversions.)
 - **decided** `x as T` converts what converts without `as`, and between any
