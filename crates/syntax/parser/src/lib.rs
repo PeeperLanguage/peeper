@@ -28,6 +28,7 @@ mod dump;
 mod testing;
 
 use std::num::NonZeroU32;
+use std::ops::Range;
 use std::sync::Arc;
 
 use arena::Id;
@@ -177,13 +178,14 @@ pub fn parse(file: &Arc<SourceFile>) -> (Tree, Vec<Diagnostic>) {
         pos: 0,
         last_end: 0,
         condition_start: None,
-        lex_errors: errors.len(),
+        lex_errors: 0..errors.len(),
         errors,
         recovering: false,
         list_items: Vec::new(),
     };
-    p.tree.complete = p.lex_errors == 0;
+    p.tree.complete = true;
     p.module();
+    p.tree.complete &= p.lex_errors.is_empty();
     (p.tree, p.errors)
 }
 
@@ -203,8 +205,8 @@ pub(crate) struct Parser {
     /// of the whole condition from one inside a larger expression.
     condition_start: Option<u32>,
     errors: Vec<Diagnostic>,
-    lex_errors: usize,           // errors[..lex_errors] are the lexer's
-    recovering: bool,            // an error was reported and the parser is not yet in step again
+    lex_errors: Range<usize>, // lexer errors not yet covered by a syntax node
+    recovering: bool,         // an error was reported and the parser is not yet in step again
     list_items: Vec<NonZeroU32>, // the items of the lists being read, innermost last
 }
 
@@ -297,20 +299,32 @@ impl Parser {
         self.tree.add(node, span)
     }
 
+    /// One token can contain several lexer errors. Any earlier error that
+    /// no token covered means the lexer skipped text.
+    fn lexer_reported(&mut self, start: u32, end: u32) -> bool {
+        let mut reported = false;
+        for error in &self.errors[self.lex_errors.clone()] {
+            let span = error.labels[0].at.span;
+            if span.end > end {
+                break;
+            }
+            self.lex_errors.start += 1;
+            if span.start < start {
+                self.tree.complete = false;
+            } else {
+                reported = true;
+            }
+        }
+        reported
+    }
+
     /// Reports a mistake the parser cannot read past, and starts recovering.
     /// Nothing is reported while recovering already, or when a lexical error lies
     /// between the last token read and the current one: an illegal character
     /// makes no token, so the parser's error would only repeat it.
     pub(crate) fn fail(&mut self, d: Diagnostic) {
-        if !self.recovering {
-            let next = self.tok().span.start;
-            let after_lexical_error = self.errors[..self.lex_errors].iter().any(|e| {
-                let span = e.labels[0].at.span;
-                self.last_end <= span.start && span.end <= next
-            });
-            if !after_lexical_error {
-                self.errors.push(d);
-            }
+        if !self.recovering && !self.lexer_reported(self.last_end, self.tok().span.start) {
+            self.errors.push(d);
         }
         self.recovering = true;
         self.tree.complete = false; // `sync` skips what follows

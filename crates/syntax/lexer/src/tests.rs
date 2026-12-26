@@ -92,7 +92,7 @@ fn tokens_and_errors() {
         ),
         (
             "unclosed string ends with its line",
-            "\"open\nx",
+            "\"open\nx // \\q",
             r#"string:"open identifier:x"#,
             &["unterminated string literal"],
         ),

@@ -15,9 +15,8 @@ pub(crate) const fn rows(rules: &mut Rules) {
 
 /// Reads `'x'` or `b'x'`.
 fn char_literal(p: &mut Parser) -> Id<ast::Expr> {
-    let token = p.next();
-    let byte = token.kind == TokenKind::ByteChar;
-    p.add(token.span.start, ast::Expr::Char { byte })
+    let byte = p.at(TokenKind::ByteChar);
+    p.leaf(ast::Expr::Char { byte })
 }
 
 #[cfg(test)]

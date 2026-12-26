@@ -1,0 +1,29 @@
+[L0003]: invalid hexadecimal literal 0xZ
+  --> src/main.peep:2:18
+  |
+1 | const X: i64 = {
+2 |     let a: i64 = 0xZ; //~ error[L0003]: invalid hexadecimal literal 0xZ
+  |                  ^^^
+
+[L0001]: unknown escape sequence "\\q"
+  --> src/main.peep:7:17
+  |
+6 | fn main() {
+7 |     let text = "\q"; //~ error[L0001]: unknown escape sequence "\\q"
+  |                 ^^ fix this escape sequence
+
+[L0002]: unterminated string literal
+  --> src/main.peep:8:16
+  |
+7 |     let text = "\q"; //~ error[L0001]: unknown escape sequence "\\q"
+8 |     let open = "open
+  |                ^^^^^ add a closing `"`
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:12:27
+   |
+11 |     let good: i32 = 0xF;
+12 |     let unrelated: bool = 3; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                           ^
+
+Compilation failed with 4 error(s)

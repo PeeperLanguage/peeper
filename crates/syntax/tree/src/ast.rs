@@ -72,9 +72,8 @@ pub struct Tree {
     pub patterns: Arena<Pattern>,
     pub children: Children,
 
-    /// Whether every token of the text is in the tree: false after a lexical
-    /// error, after a syntax error the parser skipped text for, and for text
-    /// that was never parsed (a file that could not be read).
+    /// Whether the parser accounted for every token. An invalid expression
+    /// can cover a whole token. Skipped or unread text leaves a gap.
     pub complete: bool,
 }
 
@@ -147,14 +146,16 @@ impl Tree {
         expr
     }
 
-    /// Whether `expr` was cut short: its text stops where an expression is
-    /// missing (`Expr::Invalid`), as `1 +` does before the end of a line.
+    /// A missing operand, as in `1 +`, has an empty span. A malformed
+    /// literal has text even though both are `Expr::Invalid`.
     /// Its parts that end where it ends come right before it (`exprs`).
     pub fn ends_in_hole(&self, expr: Id<Expr>) -> bool {
         let end = self.exprs.span(expr).end;
         let parts = (0..=expr.index()).rev().map(Id::from_index);
         let mut ending = parts.take_while(|&part| self.exprs.span(part).end == end);
-        ending.any(|part| matches!(self.exprs[part], Expr::Invalid))
+        ending.any(|part| {
+            matches!(self.exprs[part], Expr::Invalid) && self.exprs.span(part).start == end
+        })
     }
 
     /// The types the declared type `ty` writes for its parts, in order: a

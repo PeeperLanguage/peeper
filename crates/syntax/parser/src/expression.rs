@@ -219,9 +219,12 @@ impl Parser {
     }
 
     /// Reads the current token as an expression without children.
-    pub(crate) fn leaf(&mut self, node: Expr) -> Id<Expr> {
-        let start = self.next().span.start;
-        self.add(start, node)
+    pub(crate) fn leaf(&mut self, mut node: Expr) -> Id<Expr> {
+        let span = self.next().span;
+        if self.lexer_reported(span.start, span.end) {
+            node = Expr::Invalid;
+        }
+        self.tree.add(node, span)
     }
 
     /// The start of expression `id`, where an infix expression on it starts.

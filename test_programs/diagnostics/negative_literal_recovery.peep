@@ -1,0 +1,13 @@
+const X: i64 = {
+    let a: i64 = 0xZ; //~ error[L0003]: invalid hexadecimal literal 0xZ
+    a
+};
+
+fn main() {
+    let text = "\q"; //~ error[L0001]: unknown escape sequence "\\q"
+    let open = "open
+    //~ error[L0002]: unterminated string literal
+    ; // \q belongs to this comment.
+    let good: i32 = 0xF;
+    let unrelated: bool = 3; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+}

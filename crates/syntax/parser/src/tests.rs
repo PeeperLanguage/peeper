@@ -1,5 +1,7 @@
 use super::*;
 
+use tree::ast::Expr;
+
 use crate::testing;
 
 /// The tree of `text` in the dump format.
@@ -292,20 +294,43 @@ fn one_error_per_mistake() {
     }
 }
 
-/// A `;` missing at a line end before the next statement is read past and
-/// leaves the tree complete; one missing inside a line makes the parser
-/// skip, and an illegal character drops text, so neither tree is.
+/// A repair or a malformed literal can keep every token. Skipping text cannot.
 #[test]
 fn complete_trees() {
     for (text, complete) in [
         ("fn f() {\n    let a = 1\n    let b = 2\n}\n", true),
         ("fn f() { let a = 1 let b = 2; }", false),
         ("fn f() { a $ 1; }", false),
+        ("fn f() { let a = 0xZ; let b = 1; }", true),
+        (r#"fn f() { let a = "\q\z"; let b = 0xZ; }"#, true),
+        ("fn f() { let a = $ 1; }", false),
+        ("fn f() { let a = 0xZ; b $ 1; }", false),
         ("fn f() { let a = 1; }", true),
     ] {
         let (tree, errors) = testing::parse_text(text);
         assert_eq!(tree.complete, complete, "{text:?} {errors:?}");
     }
+}
+
+#[test]
+fn malformed_tokens_keep_their_text_and_missing_expressions_do_not() {
+    let (tree, _) =
+        testing::parse_text(r#"fn f() { 0xZ; "\q\z"; c"\0"; 'ab'; b''; let a = $ 1; let b = ; }"#);
+    let invalid: Vec<_> = (tree.exprs.ids())
+        .filter(|&id| matches!(tree.exprs[id], Expr::Invalid))
+        .map(|id| (tree.file.slice(tree.exprs.span(id)), tree.ends_in_hole(id)))
+        .collect();
+    assert_eq!(
+        invalid,
+        [
+            ("0xZ", false),
+            (r#""\q\z""#, false),
+            (r#"c"\0""#, false),
+            ("'ab'", false),
+            ("b''", false),
+            ("", true),
+        ]
+    );
 }
 
 /// Items without commas are read as if the commas were there, with one fix

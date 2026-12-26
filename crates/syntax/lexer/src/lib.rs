@@ -398,13 +398,20 @@ impl Scanner<'_> {
     /// its first line.
     fn report_unterminated(&mut self, start: usize, quote_char: u8, kind: TokenKind) {
         self.pos = line_end(self.bytes, self.pos);
+        let span = Span::new(start, self.pos);
+        // Later lines will be read again outside this literal.
+        while let Some(error) = self.diagnostics.last()
+            && error.labels[0].at.span.end > span.end
+        {
+            self.diagnostics.pop();
+        }
         let (what, label) = if quote_char == b'"' {
             ("string", "add a closing `\"`")
         } else {
             ("character", "add a closing `'`")
         };
         self.report(
-            Span::new(start, self.pos),
+            span,
             diagnostics::UNTERMINATED_STRING,
             format!("unterminated {what} literal"),
             label,
