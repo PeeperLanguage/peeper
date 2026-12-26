@@ -1,0 +1,77 @@
+[T0007]: cannot assign to immutable `i`
+  --> src/main.peep:7:9
+  |
+3 | fn Loops(values: &mut [2]i32) {
+4 |     for i, item in values { //~ label: this loop index binding is read-only
+  |         - this loop index binding is read-only
+...
+6 |         item.* = 1;
+7 |         i = 0; //~ error[T0007]: cannot assign to immutable `i`
+  |         ^
+
+[T0007]: cannot mutably borrow immutable `item`
+  --> src/main.peep:8:22
+  |
+3 | fn Loops(values: &mut [2]i32) {
+4 |     for i, item in values { //~ label: this loop index binding is read-only
+  |            ---- this loop value binding is read-only
+...
+7 |         i = 0; //~ error[T0007]: cannot assign to immutable `i`
+8 |         let r = &mut item; //~ error[T0007]: cannot mutably borrow immutable `item`
+  |                      ^^^^
+
+[T0007]: cannot assign to immutable `n`
+   --> src/main.peep:11:9
+   |
+ 9 |     }
+10 |     for n in 0..2 { //~ label: this loop value binding is read-only
+   |         - this loop value binding is read-only
+11 |         n = 1; //~ error[T0007]: cannot assign to immutable `n`
+   |         ^
+
+[T0007]: cannot assign to immutable `self`
+   --> src/main.peep:18:5
+   |
+17 | fn Point::Share(&self, other: &Point) { //~ label: this borrowed `self` binding is read-only
+   |                  ---- this borrowed `self` binding is read-only
+18 |     self = other; //~ error[T0007]: cannot assign to immutable `self`
+   |     ^^^^
+
+[T0007]: cannot assign to immutable `self`
+   --> src/main.peep:23:5
+   |
+21 | fn Point::Edit(&mut self, other: &mut Point) { //~ label: this borrowed `self` binding is read-only
+   |                     ---- this borrowed `self` binding is read-only
+22 |     self.x = 1;
+23 |     self = other; //~ error[T0007]: cannot assign to immutable `self`
+   |     ^^^^
+
+[T0007]: cannot assign to `self.x` of immutable `self`
+   --> src/main.peep:28:5
+   |
+26 | fn Point::Owned(self) {
+   |                 ---- declared without `mut` here
+27 |     //~ fixed: fn Point::Owned(mut self) {
+28 |     self.x = 1; //~ error[T0007]: cannot assign to `self.x` of immutable `self`
+   |     ^^^^^^
+   |
+   = help: make `self` mutable
+   |
+26 | fn Point::Owned(mut self) {
+   |                 +++
+
+[T0007]: cannot assign to immutable `p`
+   --> src/main.peep:34:5
+   |
+32 | fn Rebind(p: &Point, other: &Point) {
+   |           - declared without `mut` here
+33 |     //~ fixed: fn Rebind(mut p: &Point, other: &Point) {
+34 |     p = other; //~ error[T0007]: cannot assign to immutable `p`
+   |     ^
+   |
+   = help: make `p` mutable
+   |
+32 | fn Rebind(mut p: &Point, other: &Point) {
+   |           +++
+
+Compilation failed with 7 error(s)

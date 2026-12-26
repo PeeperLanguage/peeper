@@ -6,10 +6,18 @@ use model::semantic_types::TypeId;
 use model::thir::Block;
 use model::thir::Body;
 use model::thir::Local;
+use model::thir::Variable;
 use rustc_hash::FxHashMap;
 use source::Span;
+use tree::ast::Ident;
 
 use crate::Checker;
+
+/// Only a declaration that accepts `mut` can offer it as a fix.
+pub(crate) enum Binding {
+    Declared { mutable: bool },
+    ReadOnly(&'static str),
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum BindingSite {
@@ -18,10 +26,11 @@ pub(crate) enum BindingSite {
 }
 
 /// A name declared in a block, and what it stands for.
-pub(crate) struct Declared<'p> {
-    pub(crate) name: &'p str,
+pub(crate) struct Declared {
     pub(crate) local: Local,
     pub(crate) site: BindingSite,
+    /// Set for variables that cannot take `mut`, such as a loop index.
+    pub(crate) read_only_kind: Option<&'static str>,
     /// Where in `names` the declaration it hides is, which `innermost` names
     /// again when this one's block ends.
     pub(crate) hides: Option<usize>,
@@ -47,7 +56,7 @@ pub(crate) struct ThirBuilder<'a, 'c, 'p> {
     pub checker: &'a mut Checker<'c, 'p>,
     pub body: &'a mut Body,
     /// The names declared in the enclosing blocks so far, innermost last.
-    pub(crate) names: Vec<Declared<'p>>,
+    pub(crate) names: Vec<Declared>,
     /// Where in `names` each name's innermost declaration is, so a lookup
     /// costs the same however many names a long body declares.
     pub(crate) innermost: FxHashMap<&'p str, usize>,
@@ -83,5 +92,45 @@ impl<'a, 'c, 'p> ThirBuilder<'a, 'c, 'p> {
             in_unsafe: false,
             in_constant: false,
         }
+    }
+
+    fn new_variable(&self, ty: TypeId, mutable: bool) -> Variable {
+        Variable {
+            ty,
+            mutable,
+            initialized: true,
+            scope: self.block,
+            kept_by: None,
+            visible_from: None,
+            name: None,
+        }
+    }
+
+    pub(crate) fn add_hidden_variable(
+        &mut self,
+        ty: TypeId,
+        mutable: bool,
+        span: Span,
+    ) -> Id<Variable> {
+        self.body.add(self.new_variable(ty, mutable), span)
+    }
+
+    pub(crate) fn add_named_variable(
+        &mut self,
+        name: Ident,
+        ty: TypeId,
+        mutable: bool,
+        initialized: bool,
+    ) -> Id<Variable> {
+        let variable = Variable {
+            initialized,
+            name: Some(name.text(&self.checker.module().ast.file).into()),
+            ..self.new_variable(ty, mutable)
+        };
+        self.body.add(variable, name.span)
+    }
+
+    pub(crate) fn local_binding(&self, name: &str) -> Option<&Declared> {
+        self.innermost.get(name).map(|&index| &self.names[index])
     }
 }

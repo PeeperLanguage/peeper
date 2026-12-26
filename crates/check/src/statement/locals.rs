@@ -4,9 +4,12 @@ use arena::Id;
 use diagnostics::Diagnostic;
 use model::semantic_types;
 use model::thir;
+use model::thir::Variable;
 use tree::ast;
 
 use crate::builder;
+use crate::builder::Binding;
+use crate::builder::BindingSite;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `let mut name: ty = value;`. The variable is declared after its value is
@@ -42,15 +45,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         // A declaration without an initializer has no expression to flag.
         self.body.has_errors |= ty == semantic_types::TypeId::INVALID;
-        let declared_variable = thir::Variable {
-            ty,
-            mutable,
-            initialized,
-            scope: self.block,
-            kept_by: None,
-            visible_from: None,
-            name: Some(name.text(&self.checker.module().ast.file).into()),
-        };
         let text = name.text(&self.checker.module().ast.file);
         if let Some(&position) = self.innermost.get(text)
             && position < self.block_start
@@ -80,11 +74,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ),
             );
         }
-        let variable = self.body.add(declared_variable, name.span);
+        let variable = self.add_named_variable(name, ty, mutable, initialized);
         if let Some(value) = value {
             self.body.keep_temporaries(value, variable);
         }
-        self.declare(name, thir::Local::Variable(variable), visible_from);
+        self.bind(
+            thir::Local::Variable(variable),
+            BindingSite::Block,
+            visible_from,
+            None,
+        );
         thir::Stmt::Let { variable, value }
     }
 
@@ -95,22 +94,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         ty: semantic_types::TypeId,
         name: ast::Ident,
-        mutable: bool,
+        binding: Binding,
         visible_from: u32,
-    ) -> Id<thir::Variable> {
-        let variable = self.body.add(
-            thir::Variable {
-                ty,
-                mutable,
-                initialized: true,
-                scope: self.block,
-                kept_by: None,
-                visible_from: None,
-                name: Some(name.text(&self.checker.module().ast.file).into()),
-            },
-            name.span,
+    ) -> Id<Variable> {
+        let (mutable, read_only_kind) = match binding {
+            Binding::Declared { mutable } => (mutable, None),
+            Binding::ReadOnly(kind) => (false, Some(kind)),
+        };
+        let variable = self.add_named_variable(name, ty, mutable, true);
+        self.bind(
+            thir::Local::Variable(variable),
+            BindingSite::Block,
+            Some(visible_from),
+            read_only_kind,
         );
-        self.declare(name, thir::Local::Variable(variable), Some(visible_from));
         variable
     }
 }

@@ -20,6 +20,7 @@ use tree::ast;
 
 use crate::Checker;
 use crate::builder;
+use crate::builder::Binding;
 use crate::concepts::arrays;
 use crate::concepts::structs;
 use crate::concepts::tuples;
@@ -47,19 +48,16 @@ pub(crate) fn destructure(
 ) -> Option<Vec<Id<thir::Stmt>>> {
     let tree = &builder.checker.module().ast;
     let span = tree.patterns.span(target);
+    let mut bind_name = |name, mutable| {
+        let binding = bind(builder, value, binds, name, Binding::Declared { mutable });
+        Some(vec![binding])
+    };
     match tree.patterns[target] {
-        ast::Pattern::Binding { mutable } => Some(vec![bind(
-            builder,
-            value,
-            binds,
-            ast::Ident { span },
-            mutable,
-        )]),
-        // A field named without `as` gives its own name.
+        ast::Pattern::Binding { mutable } => bind_name(ast::Ident { span }, mutable),
         ast::Pattern::Field {
             field,
             pattern: None,
-        } => Some(vec![bind(builder, value, binds, field, false)]),
+        } => bind_name(field, false),
         ast::Pattern::Wildcard => {
             record_matched(builder, span, value);
             Some(Vec::new())
@@ -70,7 +68,9 @@ pub(crate) fn destructure(
             let mut bindings = Vec::new();
             for (part, item) in shape.parts {
                 let Some(part) = part else {
-                    declare_unknown_names(builder, item, binds.visible_from, |_, _| true);
+                    declare_unknown_names(builder, item, binds.visible_from, |_, _, mutable| {
+                        Some(Binding::Declared { mutable })
+                    });
                     continue;
                 };
                 match destructure(builder, part, item, binds) {
@@ -236,7 +236,7 @@ pub(crate) fn bind(
     value: Id<thir::Expr>,
     binds: Binds,
     name: ast::Ident,
-    mutable: bool,
+    binding: Binding,
 ) -> Id<thir::Stmt> {
     let value = match binds.lends {
         None => value,
@@ -251,7 +251,7 @@ pub(crate) fn bind(
         }
     };
     let ty = builder.body.exprs[value].ty;
-    let variable = builder.declare_block_variable(ty, name, mutable, binds.visible_from);
+    let variable = builder.declare_block_variable(ty, name, binding, binds.visible_from);
     builder.body.add(
         thir::Stmt::Let {
             variable,
@@ -267,21 +267,19 @@ pub(crate) fn declare_unknown_names(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     pattern: Id<ast::Pattern>,
     visible_from: u32,
-    binds: impl Fn(&mut builder::ThirBuilder<'_, '_, '_>, Span) -> bool + Copy,
+    classify: impl Fn(&mut builder::ThirBuilder<'_, '_, '_>, Option<Span>, bool) -> Option<Binding>
+    + Copy,
 ) {
     let tree = &builder.checker.module().ast;
-    let (name, mutable) = match tree.patterns[pattern] {
+    let (name, binding) = match tree.patterns[pattern] {
         ast::Pattern::Binding { mutable } => {
             let span = tree.patterns.span(pattern);
-            if !binds(builder, span) {
-                return;
-            }
-            (ast::Ident { span }, mutable)
+            (ast::Ident { span }, classify(builder, Some(span), mutable))
         }
         ast::Pattern::Field {
             field,
             pattern: None,
-        } => (field, false),
+        } => (field, classify(builder, None, false)),
         ast::Pattern::Field {
             pattern: Some(inner),
             ..
@@ -290,11 +288,11 @@ pub(crate) fn declare_unknown_names(
             inner: Some(inner), ..
         }
         | ast::Pattern::Present(inner) => {
-            return declare_unknown_names(builder, inner, visible_from, binds);
+            return declare_unknown_names(builder, inner, visible_from, classify);
         }
         ast::Pattern::Array(parts) | ast::Pattern::Tuple(parts) | ast::Pattern::Struct(parts) => {
             for part in tree.children.lists.items(parts) {
-                declare_unknown_names(builder, part, visible_from, binds);
+                declare_unknown_names(builder, part, visible_from, classify);
             }
             return;
         }
@@ -305,7 +303,14 @@ pub(crate) fn declare_unknown_names(
         | ast::Pattern::Rest
         | ast::Pattern::Invalid => return,
     };
-    builder.declare_block_variable(semantic_types::TypeId::INVALID, name, mutable, visible_from);
+    if let Some(binding) = binding {
+        builder.declare_block_variable(
+            semantic_types::TypeId::INVALID,
+            name,
+            binding,
+            visible_from,
+        );
+    }
 }
 
 /// `bindings`, the statements that set the names a pattern of `subject`

@@ -27,7 +27,10 @@
    |                      |
    |                      declared without `mut` here
    |
-   = help: use `mut x` in a `let` binding or parameter
+   = help: make `x` mutable
+   |
+12 | fn immutable() { let mut x = 1; let p = @x; } //~ error[T0007]: cannot take the address of immutable `x`
+   |                      +++
 
 [T0007]: cannot take the address of `r.*` through shared reference `r`
    --> src/main.peep:14:31

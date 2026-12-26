@@ -5,7 +5,7 @@ fn Twice() -> i32 {
     a = 1;
     a = 2; //~ error[T0007]: cannot assign twice to immutable `a`
     //~ label: `a` is already set here
-    //~ help: write `let mut a` to assign it more than once
+    //~ help: make `a` mutable
     return a;
 }
 

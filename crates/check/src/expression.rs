@@ -664,13 +664,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Vec<Fix> {
         let tree = &self.checker.module().ast;
         let span = tree.exprs.span(operand);
-        let insert = |at: u32, new_text| self.checker.fix(Span::at(at as usize), new_text);
+        let owner = self.checker.current_declaration();
         if tree.exprs[operand].precedence() >= precedence {
-            vec![insert(span.end, suffix.to_string())]
+            vec![Fix::insert(owner, span.end, suffix)]
         } else {
             vec![
-                insert(span.start, "(".to_string()),
-                insert(span.end, format!("){suffix}")),
+                Fix::insert(owner, span.start, "("),
+                Fix::insert(owner, span.end, format!("){suffix}")),
             ]
         }
     }

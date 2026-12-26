@@ -32,38 +32,40 @@
    = help: remove the outer `mut` to make only explicitly marked bindings mutable
 
 [T0007]: cannot assign to immutable `b`
-   --> src/main.peep:19:5
+   --> src/main.peep:20:5
    |
 16 | fn Selected(pair: (i32, i32)) {
 17 |     let (mut a, b) = pair;
    |                 - declared without `mut` here
-18 |     a = 1;
-19 |     b = 2; //~ error[T0007]: cannot assign to immutable `b`
+...
+19 |     a = 1;
+20 |     b = 2; //~ error[T0007]: cannot assign to immutable `b`
    |     ^
    |
-   = help: use `mut b` in a `let` binding or parameter
+   = help: make `b` mutable
+   |
+17 |     let (mut a, mut b) = pair;
+   |                 +++
 
 [T0007]: cannot assign to `r.*` through shared reference `r`
-   --> src/main.peep:22:5
+   --> src/main.peep:23:5
    |
-20 |     //~ help: use `mut b` in a `let` binding or parameter
-21 |     let mut (r, _) = &pair;
+21 |     //~ help: make `b` mutable
+22 |     let mut (r, _) = &pair;
    |              - declared as a shared reference here
-22 |     r.* = 3; //~ error[T0007]: cannot assign to `r.*` through shared reference `r`
+23 |     r.* = 3; //~ error[T0007]: cannot assign to `r.*` through shared reference `r`
    |     ^^^
    |
    = help: make `r` a `&mut` reference
 
 [T0007]: cannot assign to immutable `first`
-   --> src/main.peep:25:13
+   --> src/main.peep:26:13
    |
-23 |     match pair {
-24 |         (first, _) => {
-   |          ----- declared without `mut` here
-25 |             first = 3; //~ error[T0007]: cannot assign to immutable `first`
+24 |     match pair {
+25 |         (first, _) => { //~ label: this `match` binding is read-only
+   |          ----- this `match` binding is read-only
+26 |             first = 3; //~ error[T0007]: cannot assign to immutable `first`
    |             ^^^^^
-   |
-   = help: use `mut first` in a `let` binding or parameter
 
 [T0010]: `Point` has no field `bad`
    --> src/main.peep:32:28

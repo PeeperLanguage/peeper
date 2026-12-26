@@ -413,6 +413,26 @@ fn notes(text: &str) -> Vec<(String, Option<String>)> {
 }
 
 #[test]
+fn mut_advice_follows_the_visible_binding() {
+    let found = notes(
+        "fn f() {
+            for x in 0..2 {
+                { let x = 0; x = 1; }
+                x = 2;
+            }
+        }",
+    );
+    let error = "cannot assign to immutable `x`".to_string();
+    assert_eq!(
+        found,
+        [
+            (error.clone(), Some("make `x` mutable".into())),
+            (error, None)
+        ]
+    );
+}
+
+#[test]
 fn a_left_literal_gets_help_if_it_can_have_the_type() {
     let mismatch = |found: &str| format!("mismatched types: expected `i32`, found `{found}`");
     let help = |literal: &str| {

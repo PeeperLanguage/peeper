@@ -117,7 +117,10 @@
 40 |     let q = &mut p; //~ error[T0007]: cannot mutably borrow immutable `p`
    |                  ^
    |
-   = help: use `mut p` in a `let` binding or parameter
+   = help: make `p` mutable
+   |
+35 |     let mut p = Point::{ x = 1, y = 2 };
+   |         +++
 
 [T0004]: `.*` needs a reference or a typed raw pointer, found `i32`
    --> src/main.peep:42:27
@@ -136,7 +139,10 @@
 45 |     let set_later = &mut later; //~ error[T0007]: cannot mutably borrow immutable `later`
    |                          ^^^^^
    |
-   = help: use `mut later` in a `let` binding or parameter
+   = help: make `later` mutable
+   |
+43 |     let mut later: i32;
+   |         +++
 
 [T0004]: operator `+` cannot be applied to `&i32`
    --> src/main.peep:46:18

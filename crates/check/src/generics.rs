@@ -103,13 +103,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let written = tree.exprs.span(argument);
         if let ast::Expr::Name = tree.exprs[argument]
             && let name = tree.file.slice(written)
-            && let Some(&position) = self.innermost.get(name)
+            && let Some(&builder::Declared { local, .. }) = self.local_binding(name)
             && self.checker.resolve_global(name).is_none()
         {
-            let local = thir::Symbol::Local(self.names[position].local);
+            let symbol = thir::Symbol::Local(local);
             return self
                 .checker
-                .type_named_by(local, written, List::EMPTY, written);
+                .type_named_by(symbol, written, List::EMPTY, written);
         }
         self.checker.resolve_type_argument(argument)
     }

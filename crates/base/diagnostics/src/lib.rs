@@ -189,6 +189,23 @@ impl Diagnostic {
         .label(owner, first, "first declared here")
     }
 
+    /// Changing mutability is a choice for the programmer, even where `mut` is legal.
+    pub fn immutable_binding(
+        self,
+        owner: impl Into<Owner>,
+        declared: Span,
+        name: &str,
+        read_only_kind: Option<&str>,
+    ) -> Diagnostic {
+        if let Some(kind) = read_only_kind {
+            return self.label(owner, declared, format!("this {kind} binding is read-only"));
+        }
+        let declared_in = owner.into();
+        let insert = Fix::insert(declared_in.clone(), declared.start, "mut ");
+        self.label(declared_in, declared, "declared without `mut` here")
+            .guess(format!("make `{name}` mutable"), vec![insert])
+    }
+
     /// `name`, a type's name, given at `span` in the text of `owner` to
     /// `what` ("a value"), which would hide the type where the name is seen.
     pub fn type_name_taken(

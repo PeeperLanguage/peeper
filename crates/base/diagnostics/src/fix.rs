@@ -2,7 +2,9 @@
 //! which of them can go in together, and writing them into the files.
 
 use source::Origin;
+use source::Owner;
 use source::SourceMap;
+use source::Span;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
@@ -15,6 +17,18 @@ use crate::Diagnostic;
 pub struct Fix {
     pub at: Origin,
     pub new_text: String,
+}
+
+impl Fix {
+    pub fn insert(owner: impl Into<Owner>, offset: u32, text: impl Into<String>) -> Fix {
+        Fix {
+            at: Origin {
+                owner: owner.into(),
+                span: Span::at(offset as usize),
+            },
+            new_text: text.into(),
+        }
+    }
 }
 
 /// The fixes to apply for `all`. Only the first edit of each help line

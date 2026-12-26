@@ -15,15 +15,15 @@ fn Mixed(pair: (i32, i32), p: Point) {
 
 fn Selected(pair: (i32, i32)) {
     let (mut a, b) = pair;
+    //~ fixed: let (mut a, mut b) = pair;
     a = 1;
     b = 2; //~ error[T0007]: cannot assign to immutable `b`
-    //~ help: use `mut b` in a `let` binding or parameter
+    //~ help: make `b` mutable
     let mut (r, _) = &pair;
     r.* = 3; //~ error[T0007]: cannot assign to `r.*` through shared reference `r`
     match pair {
-        (first, _) => {
+        (first, _) => { //~ label: this `match` binding is read-only
             first = 3; //~ error[T0007]: cannot assign to immutable `first`
-            //~ help: use `mut first` in a `let` binding or parameter
         }
     }
 }

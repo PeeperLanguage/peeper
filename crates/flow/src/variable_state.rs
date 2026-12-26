@@ -8,14 +8,13 @@ use std::collections::VecDeque;
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use diagnostics::fix;
+use diagnostics::fix::Fix;
 use mir::AccessKind;
 use mir::InstructionKind;
 use mir::PlaceRef;
 use mir::Root;
 use mir::Slot;
 use mir::Step;
-use source::Origin;
 use source::Span;
 
 use crate::Bits;
@@ -570,14 +569,12 @@ fn partial_move(
     let Some(step) = lent_again else {
         return error.help(help, Vec::new());
     };
-    let insert = |at: u32, new_text: &str| fix::Fix {
-        at: Origin {
-            owner: owner.into(),
-            span: Span { start: at, end: at },
-        },
-        new_text: new_text.to_string(),
+    let lend = |reference: &str| {
+        vec![
+            Fix::insert(owner, span.start, reference),
+            Fix::insert(owner, span.end, step),
+        ]
     };
-    let lend = |reference: &str| vec![insert(span.start, reference), insert(span.end, step)];
     error
         .guess("lend it again with `&mut`", lend("&mut "))
         .guess("or with `&`, to only read", lend("&"))
@@ -604,9 +601,5 @@ fn second_assignment(body: &mir::Body, slot: Id<Slot>, span: Span, set: &str) ->
         format!("cannot assign twice to immutable `{name}`"),
     )
     .label(owner, span, format!("`{name}` {set}"))
-    .label(owner, declared, "declared without `mut` here")
-    .help(
-        format!("write `let mut {name}` to assign it more than once"),
-        Vec::new(),
-    )
+    .immutable_binding(owner, declared, name, None)
 }

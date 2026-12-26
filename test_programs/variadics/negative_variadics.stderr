@@ -182,6 +182,9 @@
 85 |     bump(&mut a...); //~ error[T0007]: cannot mutably borrow immutable `a`
    |               ^
    |
-   = help: use `mut a` in a `let` binding or parameter
+   = help: make `a` mutable
+   |
+84 | fn immutable(mut a: [2]i32) {
+   |              +++
 
 Compilation failed with 23 error(s)

@@ -31,7 +31,10 @@
 19 |     for { x = 1; } //~ error[T0007]: cannot assign twice to immutable `x`
    |           ^^^^^ `x` may already be set here
    |
-   = help: write `let mut x` to assign it more than once
+   = help: make `x` mutable
+   |
+18 |     let mut x: i32;
+   |         +++
 
 [T0034]: `p` is used after it was moved
    --> src/main.peep:24:26

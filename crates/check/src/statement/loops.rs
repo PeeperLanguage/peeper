@@ -19,6 +19,10 @@ use tree::ast;
 use tree::ast::Ident;
 
 use crate::builder;
+use crate::builder::Binding;
+
+const LOOP_INDEX: Binding = Binding::ReadOnly("loop index");
+const LOOP_VALUE: Binding = Binding::ReadOnly("loop value");
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `close_block` for a loop's `body`, in which `break` and `continue`
@@ -56,9 +60,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let start = self.body.blocks.span(self.block).start;
         let index = index.map(|index| {
             let usize = self.checker.tables.types.usize;
-            self.declare_block_variable(usize, index, false, start)
+            self.declare_block_variable(usize, index, LOOP_INDEX, start)
         });
-        let value = value.map(|value| self.declare_block_variable(element, value, false, start));
+        let value =
+            value.map(|value| self.declare_block_variable(element, value, LOOP_VALUE, start));
         let body = self.check_loop_body(body, enclosing, &[]);
         Stmt::ForRange {
             index,
@@ -192,11 +197,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let enclosing = self.open_block(self.checker.module().ast.blocks.span(body));
         let start = self.body.blocks.span(self.block).start;
         let counter = match index {
-            Some(index) => self.declare_block_variable(usize, index, false, start),
+            Some(index) => self.declare_block_variable(usize, index, LOOP_INDEX, start),
             None => self.add_hidden_variable(usize, false, span),
         };
         let (element_value, value_type) = self.array_element(items, counter, element, borrow, span);
-        let variable = self.declare_block_variable(value_type, value, false, start);
+        let variable = self.declare_block_variable(value_type, value, LOOP_VALUE, start);
         let let_value = self.body.add(
             Stmt::Let {
                 variable,

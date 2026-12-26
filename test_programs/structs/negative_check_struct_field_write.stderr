@@ -7,7 +7,10 @@
 7 |     p.x = 3; //~ error[T0007]: cannot assign to `p.x` of immutable `p`
   |     ^^^
   |
-  = help: use `mut p` in a `let` binding or parameter
+  = help: make `p` mutable
+  |
+6 |     let mut p = Point::{ x = 1, y = 2 }; //~ label: declared without `mut` here
+  |         +++
 
 [T0010]: `Point` has no field `z`
    --> src/main.peep:10:7

@@ -14,9 +14,12 @@ use tree::ast;
 use tree::operators;
 
 use crate::builder;
+use crate::builder::Binding;
 use crate::concepts::enums;
 use crate::concepts::optionals;
 use crate::destructure;
+
+const MATCH_BINDING: Binding = Binding::ReadOnly("`match`");
 
 /// What a pattern matches of its value: every value; one value of a type
 /// with `of` values, if they can be listed (`Types::value_count`); one
@@ -58,6 +61,14 @@ pub(crate) fn check_pattern(
     source::grow_stack(|| {
         let tree = &builder.checker.module().ast;
         let span = tree.patterns.span(pattern);
+        let bind_name = |builder, name| {
+            let binding = destructure::bind(builder, value, binds, name, MATCH_BINDING);
+            Some(CheckedPattern {
+                test: None,
+                bindings: vec![binding],
+                matches: Matches::Every,
+            })
+        };
         match tree.patterns[pattern] {
             ast::Pattern::Wildcard => {
                 destructure::record_matched(builder, span, value);
@@ -72,26 +83,11 @@ pub(crate) fn check_pattern(
                 let constant = builder.check_symbol_value(symbol, span);
                 check_value(builder, value, constant, span)
             }
-            ast::Pattern::Binding { mutable } => Some(CheckedPattern {
-                test: None,
-                bindings: vec![destructure::bind(
-                    builder,
-                    value,
-                    binds,
-                    ast::Ident { span },
-                    mutable,
-                )],
-                matches: Matches::Every,
-            }),
-            // A field named without `as` gives its own name.
+            ast::Pattern::Binding { .. } => bind_name(builder, ast::Ident { span }),
             ast::Pattern::Field {
                 field,
                 pattern: None,
-            } => Some(CheckedPattern {
-                test: None,
-                bindings: vec![destructure::bind(builder, value, binds, field, false)],
-                matches: Matches::Every,
-            }),
+            } => bind_name(builder, field),
             ast::Pattern::Value(written) => {
                 let ty = builder.body.exprs[value].ty;
                 let checked = builder.check_required(written, ty);
@@ -147,8 +143,8 @@ pub(crate) fn check_pattern(
 /// matches the constant's value; any other name binds a new one.
 fn names_constant(builder: &mut builder::ThirBuilder<'_, '_, '_>, span: Span) -> bool {
     let name = builder.checker.module().ast.file.slice(span);
-    match builder.innermost.get(name) {
-        Some(&position) => matches!(builder.names[position].local, thir::Local::Constant(_)),
+    match builder.local_binding(name) {
+        Some(binding) => matches!(binding.local, thir::Local::Constant(_)),
         None => matches!(
             builder.checker.resolve_global(name),
             Some(thir::Symbol::Constant(_))
@@ -382,7 +378,7 @@ pub(crate) fn declare_unknown_arm_names(
     pattern: Id<ast::Pattern>,
     visible_from: u32,
 ) {
-    destructure::declare_unknown_names(builder, pattern, visible_from, |builder, span| {
-        !names_constant(builder, span)
+    destructure::declare_unknown_names(builder, pattern, visible_from, |builder, bare, _| {
+        (!bare.is_some_and(|span| names_constant(builder, span))).then_some(MATCH_BINDING)
     });
 }

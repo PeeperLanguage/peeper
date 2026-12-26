@@ -1,0 +1,36 @@
+//@ library
+
+fn Loops(values: &mut [2]i32) {
+    for i, item in values { //~ label: this loop index binding is read-only
+        //~ label: this loop value binding is read-only
+        item.* = 1;
+        i = 0; //~ error[T0007]: cannot assign to immutable `i`
+        let r = &mut item; //~ error[T0007]: cannot mutably borrow immutable `item`
+    }
+    for n in 0..2 { //~ label: this loop value binding is read-only
+        n = 1; //~ error[T0007]: cannot assign to immutable `n`
+    }
+}
+
+struct Point { x: i32 }
+
+fn Point::Share(&self, other: &Point) { //~ label: this borrowed `self` binding is read-only
+    self = other; //~ error[T0007]: cannot assign to immutable `self`
+}
+
+fn Point::Edit(&mut self, other: &mut Point) { //~ label: this borrowed `self` binding is read-only
+    self.x = 1;
+    self = other; //~ error[T0007]: cannot assign to immutable `self`
+}
+
+fn Point::Owned(self) {
+    //~ fixed: fn Point::Owned(mut self) {
+    self.x = 1; //~ error[T0007]: cannot assign to `self.x` of immutable `self`
+    //~ help: make `self` mutable
+}
+
+fn Rebind(p: &Point, other: &Point) {
+    //~ fixed: fn Rebind(mut p: &Point, other: &Point) {
+    p = other; //~ error[T0007]: cannot assign to immutable `p`
+    //~ help: make `p` mutable
+}

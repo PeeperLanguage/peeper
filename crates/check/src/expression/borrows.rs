@@ -8,6 +8,7 @@ use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Expr;
 use model::thir::ExprKind;
+use model::thir::Local;
 use model::thir::Variable;
 use source::Span;
 use tree::ast;
@@ -231,7 +232,17 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let file = &self.checker.module().ast.file;
         let place_span = self.body.exprs.span(place);
         let place_text = file.slice(place_span);
-        let (written, declared, help) = if let Some(decider) = decider {
+        let owner = self.checker.current_declaration();
+        let cannot_write = |written: String| {
+            let verb = match action {
+                PlaceUse::Assign => "assign to",
+                PlaceUse::BorrowMutably => "mutably borrow",
+                PlaceUse::TakeAddress => "take the address of",
+            };
+            let message = format!("cannot {verb} {written}");
+            Diagnostic::new(diagnostics::INVALID_ASSIGNMENT, message).label(owner, place_span, "")
+        };
+        let diagnostic = if let Some(decider) = decider {
             // An interface reference points at the concrete value. Writing
             // the owner's two words there could overwrite that value.
             let types = &self.checker.tables.types;
@@ -272,14 +283,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
             };
             // Only a variable is declared; another holder (a temporary, a
             // pointer's target) is named in the message, inside the place.
-            let declared = match self.body.exprs[decider].kind {
-                ExprKind::Variable(variable) => Some((
+            let mut error = cannot_write(written);
+            if let ExprKind::Variable(variable) = self.body.exprs[decider].kind {
+                error = error.label(
+                    owner,
                     self.body.variables.span(variable),
                     format!("declared as a shared {kind} here"),
-                )),
-                _ => None,
-            };
-            (written, declared, help)
+                );
+            }
+            error.help(help, Vec::new())
         } else {
             if self.body.variables[variable].mutable {
                 return;
@@ -290,23 +302,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ExprKind::Variable(_) => format!("immutable `{holder}`"),
                 _ => format!("`{place_text}` of immutable `{holder}`"),
             };
-            let help = format!("use `mut {holder}` in a `let` binding or parameter");
-            let label = "declared without `mut` here".to_string();
-            (written, Some((declared, label)), help)
+            let error = cannot_write(written);
+            match self.local_binding(holder) {
+                Some(binding) if binding.local == Local::Variable(variable) => {
+                    error.immutable_binding(owner, declared, holder, binding.read_only_kind)
+                }
+                _ => error,
+            }
         };
-        let verb = match action {
-            PlaceUse::Assign => "assign to",
-            PlaceUse::BorrowMutably => "mutably borrow",
-            PlaceUse::TakeAddress => "take the address of",
-        };
-        let message = format!("cannot {verb} {written}");
-        let owner = self.checker.current_declaration();
-        let mut error =
-            Diagnostic::new(diagnostics::INVALID_ASSIGNMENT, message).label(owner, place_span, "");
-        if let Some((declared, label)) = declared {
-            error = error.label(owner, declared, label);
-        }
-        self.checker.report(error.help(help, Vec::new()));
+        self.checker.report(diagnostic);
     }
 
     /// Whether `expr` reads its value out of a place, which a use that only
