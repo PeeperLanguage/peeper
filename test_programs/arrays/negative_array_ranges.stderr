@@ -1,14 +1,16 @@
-[T0001]: a range needs constant ends and step; give the array a type with its length
-  --> src/main.peep:5:20
+[T0004]: the value of a constant must be known at compile time
+  --> src/main.peep:5:21
   |
+3 | // length; the entries must give exactly `N` values.
 4 | fn count(n: i32) -> i32 {
-5 |     let unknown = [(0..n)...]; //~ error[T0001]: a range needs constant ends and step; give the array a type with its length
-  |                    ^^^^^^^^^
+  |          - `n` gets its value only when the program runs
+5 |     let unknown = [(0..n)...]; //~ error[T0004]: the value of a constant must be known at compile time
+  |                     ^^^^ the array length depends on this range
 
 [T0001]: `[3]i32` needs 3 values, found at least 5
   --> src/main.peep:6:24
   |
-5 |     let unknown = [(0..n)...]; //~ error[T0001]: a range needs constant ends and step; give the array a type with its length
+5 |     let unknown = [(0..n)...]; //~ error[T0004]: the value of a constant must be known at compile time
 6 |     let over: [3]i32 = [(0..n)..., 1, 2, 3, 4, 5]; //~ error[T0001]: `[3]i32` needs 3 values, found at least 5
   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -96,4 +98,42 @@
 29 |                 for i in 0..(end orelse break) {} //~ error[P0004]: `break` never produces a value
    |                                         ^^^^^ a compile-time value needs one
 
-Compilation failed with 14 error(s)
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:39:23
+   |
+38 | fn constant(n: i32) {
+   |             - `n` gets its value only when the program runs
+39 |     const unknown = [(0..n)...]; //~ error[T0004]: the value of a constant must be known at compile time
+   |                       ^^^^ the array length depends on this range
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:40:19
+   |
+38 | fn constant(n: i32) {
+   |             - `n` gets its value only when the program runs
+39 |     const unknown = [(0..n)...]; //~ error[T0004]: the value of a constant must be known at compile time
+40 |     const mixed = [n, (0..3)...]; //~ error[T0004]: the value of a constant must be known at compile time
+   |                   ^^^^^^^^^^^^^^
+
+[T0004]: `T: is_float` is false for `only_floats<i32>`
+   --> src/main.peep:49:24
+   |
+43 | fn only_floats<T>(x: T) -> [1]i32 where T: is_float { return [1]; }
+   |                                         -----------
+...
+48 |     let known = [only_floats(1)...];
+49 |     let nested = [(0..[only_floats(1)...][0])...]; //~ error[T0004]: `T: is_float` is false for `only_floats<i32>`
+   |                        ^^^^^^^^^^^^^^
+
+[T0004]: `T: is_int` is false for `only_ints<bool>`
+   --> src/main.peep:51:34
+   |
+43 | fn only_floats<T>(x: T) -> [1]i32 where T: is_float { return [1]; }
+44 | fn only_ints<T>(x: T) -> T where T: is_int { return x; }
+   |                                  ---------
+...
+50 |     let skipped = [(0..end(false && only_ints(false)))...];
+51 |     let taken = [(0..end(true && only_ints(false)))...];
+   |                                  ^^^^^^^^^^^^^^^^
+
+Compilation failed with 18 error(s)

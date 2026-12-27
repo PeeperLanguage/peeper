@@ -38,7 +38,7 @@ fn spreads(a: [2]i32, s: &[]i32, r: range[i32]) {
     let unknown = missing(a...); //~ error[T0002]: unknown name `missing`
     let first = sum(s..., 2); //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
     let mixed = sum(1, s...); //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
-    let runtime = sum(r...); //~ error[T0001]: a range needs constant ends and step
+    let runtime = sum(r...); //~ error[T0004]: the value of a constant must be known at compile time
     let other = sum(1, [1i64, 2]...); //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[2]i64`
     let wrong = sum(true...); //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `bool`
 }

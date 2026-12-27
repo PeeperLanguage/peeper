@@ -144,17 +144,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// A literal range gives its count directly. Evaluate a computed range
-    /// only when the enclosing constant needs that count to infer a length.
+    /// A written length allows a runtime count. Otherwise the range must
+    /// give the array its size even when its other elements are runtime values.
     pub(crate) fn count_range_spread(
         &mut self,
         spread: Id<thir::Expr>,
         element: semantic_types::TypeId,
         entry: Span,
-        demand: bool,
+        infer_length: bool,
     ) -> Option<EntryCount> {
         let span = self.body.exprs.span(spread);
-        let uncounted = "a range needs constant ends and step";
         let exprs = &self.body.exprs;
         let constant = |id: Id<thir::Expr>| match &exprs[id].kind {
             thir::ExprKind::Constant(constant::Value::Integer(limbs)) => Some(limbs),
@@ -182,10 +181,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
             integer.range_count(first, last, by, inclusive)? // zero step was reported
         } else {
             if !matches!(exprs[spread].kind, thir::ExprKind::Constant(_)) {
-                if !demand {
-                    return Some(EntryCount::later(entry, uncounted));
+                let reason = "the array length depends on this range";
+                if !infer_length {
+                    return Some(EntryCount::later(entry, reason));
                 }
-                let (value, uses) = self.known_constant(self.body.exprs[spread].clone(), span)?;
+                let (value, uses) =
+                    self.known_constant(self.body.exprs[spread].clone(), span, reason)?;
                 capture_uses = uses;
                 let semantic_types::CheckedConstant::Known(value) = value else {
                     return Some(EntryCount::per_copy());

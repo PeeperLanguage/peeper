@@ -12,7 +12,7 @@ use source::Span;
 use tree::ast::Ident;
 
 use crate::Checker;
-use crate::expression::places::Projection;
+use crate::generics::DeferredCall;
 
 /// Only a declaration that accepts `mut` can offer it as a fix.
 pub(crate) enum Binding {
@@ -49,12 +49,11 @@ pub(crate) enum LeaveTarget {
     ConstantValue,
 }
 
-/// An unplaced argument can have a known type before we know whether
-/// it will run at compile time. Its projections wait for that choice.
 pub(crate) enum Evaluation {
     Runtime,
     Constant,
-    Unplaced(Vec<Projection>),
+    /// The operand's type decides whether its value is needed at compile time.
+    Pending(Vec<DeferredCall>),
 }
 
 /// Building the THIR of one piece of code: a function's body, or a

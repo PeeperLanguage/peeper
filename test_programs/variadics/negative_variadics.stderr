@@ -55,17 +55,20 @@
 40 |     let mixed = sum(1, s...); //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
    |                        ^^^^
 
-[T0001]: a range needs constant ends and step
+[T0004]: the value of a constant must be known at compile time
    --> src/main.peep:41:23
    |
+35 | fn spreads(a: [2]i32, s: &[]i32, r: range[i32]) {
+   |                                  - `r` gets its value only when the program runs
+...
 40 |     let mixed = sum(1, s...); //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
-41 |     let runtime = sum(r...); //~ error[T0001]: a range needs constant ends and step
-   |                       ^
+41 |     let runtime = sum(r...); //~ error[T0004]: the value of a constant must be known at compile time
+   |                       ^ the array length depends on this range
 
 [T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[2]i64`
    --> src/main.peep:42:24
    |
-41 |     let runtime = sum(r...); //~ error[T0001]: a range needs constant ends and step
+41 |     let runtime = sum(r...); //~ error[T0004]: the value of a constant must be known at compile time
 42 |     let other = sum(1, [1i64, 2]...); //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[2]i64`
    |                        ^^^^^^^^^
 

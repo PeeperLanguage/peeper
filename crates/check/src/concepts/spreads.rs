@@ -25,35 +25,29 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         values: Id<ast::Expr>,
         element: Option<TypeId>,
-        demand: bool,
+        infer_length: bool,
     ) -> Id<Expr> {
         // Only an integer element has ranges, whose ends then take its type.
         let hint = element.and_then(|element| match element {
             TypeId::INVALID => Some(element),
             _ => self.checker.tables.types.range(element),
         });
-        if !demand {
+        if !infer_length {
             return self.add_expr(values, hint);
         }
-        // An inferred length may need the value before the outer constant finishes.
         let span = self.checker.module().ast.exprs.span(values);
-        let mut inferred = TypeId::INVALID;
-        let checked = self.check_for_evaluation(|builder| {
-            let operand = builder.check_expr(values, hint);
-            inferred = operand.ty;
-            operand
-        });
-        let checked = match checked {
-            Ok(value)
-                if value.ty != inferred
-                    && matches!(self.evaluation, builder::Evaluation::Unplaced(_)) =>
-            {
-                // A blocked operand can still require a length in the caller.
-                let failed = self.body.add(value, span);
-                self.failed_expr(inferred, &[failed.into()])
+        let checked = match self.check_before_demand(|builder| builder.check_expr(values, hint)) {
+            Ok((value, calls)) if calls.is_empty() => value,
+            Ok((value, calls)) => {
+                let needs_value = matches!(self.checker.tables.types[value.ty], Type::Range { .. });
+                self.finish_calls(calls, value, needs_value)
             }
-            Ok(value) => value,
-            Err(_) => Expr::INVALID,
+            Err(value) => {
+                // A bad entry can still establish the array's element type and size.
+                let ty = value.ty;
+                let failed = self.body.add(value, span);
+                self.failed_expr(ty, &[failed.into()])
+            }
         };
         self.body.add(checked, span)
     }
@@ -65,7 +59,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         spread: Id<Expr>,
         element: &mut Option<TypeId>,
         entry: Span,
-        demand: bool,
+        infer_length: bool,
     ) -> Option<EntryCount> {
         let ty = self.body.exprs[spread].ty;
         let types = &self.checker.tables.types;
@@ -93,7 +87,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 return self.check_slice_spread(spread, from, mutable, entry);
             }
             Type::Range { element: from } if gives(from) => {
-                return self.count_range_spread(spread, from, entry, demand);
+                return self.count_range_spread(spread, from, entry, infer_length);
             }
             _ => {}
         }

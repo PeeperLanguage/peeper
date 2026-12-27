@@ -126,7 +126,7 @@ fn lengths(n: i32) {
     //~ error[T0039]: `x` is used before it is set
     scoped(bool, [(0..read(3))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
     scoped(i32, [(0..read(3))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
-    //~ error[T0001]: a range needs constant ends and step; give the array a type with its length
+    scoped(i32, (&[(0..read(3))...][1]).*); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
     scoped(bool, id([(0..ignore(n))...][0])); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
     scoped(bool, [(0..read(n))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
     //~ error[T0004]: the value of a constant must be known at compile time
@@ -135,6 +135,20 @@ fn lengths(n: i32) {
     scoped(bool, [missing, (0..read(n))...].len as i32); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
     //~ error[T0002]: unknown name `missing`
     //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn uncalled<U>(xs: [2]i32, n: i32) {
+    scoped(bool, xs[1]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    scoped(i32, xs[1]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    scoped(bool, ignore(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    scoped(bool, id(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    scoped(i32, id(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    scoped(bool, [(0..id(3))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    scoped(bool, (&mut [(0..id(3))...].len).* as i32); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0007]: an array's `len` cannot be set
+    scoped(bool, false, xs[1], u8, true); //~ error[T0004]: the value of a constant must be known at compile time
 }
 
 fn main() {}

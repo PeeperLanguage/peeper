@@ -7,13 +7,11 @@ use crate::Checker;
 use crate::builder;
 use crate::destructure;
 use crate::expression::entries::EntryCount;
-use crate::expression::places::Projection;
 use arena::Id;
 use arena::List;
 use diagnostics::suggest::nearest_name;
 use mir::constant;
 use model::semantic_types;
-use model::semantic_types::CheckedConstant;
 use model::semantic_types::TypeId;
 use model::thir;
 use source::Span;
@@ -38,47 +36,7 @@ pub(crate) fn resolve_array_type(
         return semantic_types::TypeId::INVALID;
     }
     let element = checker.resolve_value_type(element);
-    let length = checker.tables.types.array_length(value[0]);
-    checker.array_type(element, length, span)
-}
-
-/// Only the projections evaluated by this range can prevent its count.
-pub(crate) struct PendingRange {
-    pub(crate) spread: Id<thir::Expr>,
-    pub(crate) entry: Span,
-    pub(crate) nested: Vec<Projection>,
-}
-
-/// The elements have been checked, but some counts depend on whether
-/// the enclosing expression has to run at compile time.
-pub(crate) struct PendingArray {
-    pub(crate) element: TypeId,
-    parts: Vec<NonZeroU32>,
-    ranges: Vec<PendingRange>,
-    count: Option<EntryCount>,
-}
-
-impl PendingArray {
-    pub(crate) fn finish(
-        self,
-        builder: &mut builder::ThirBuilder<'_, '_, '_>,
-        span: Span,
-    ) -> thir::Expr {
-        let demand = matches!(builder.evaluation, builder::Evaluation::Constant);
-        let mut count = self.count;
-        for range in self.ranges {
-            if !builder.finish_projections(range.nested) {
-                count = None;
-                continue;
-            }
-            // A bad earlier element can leave the array type unknown. Use this spread's own type.
-            let added = builder.count_spread(range.spread, &mut None, range.entry, demand);
-            count = count.zip(added).map(|(total, added)| total.plus(added));
-        }
-        builder
-            .array_from_entries(&self.parts, self.element, None, count, span)
-            .unwrap_or_else(|| builder.failed_expr(TypeId::INVALID, &self.parts))
-    }
+    checker.array_type(element, Some(value[0]), span)
 }
 
 /// An expected slice gives the element type alone. Without a hint, the
@@ -88,7 +46,6 @@ pub(crate) fn check_array_literal(
     entries: List<ast::Expr>,
     expected: Option<TypeId>,
     span: Span,
-    pending: Option<&mut Option<PendingArray>>,
 ) -> thir::Expr {
     let types = &builder.checker.tables.types;
     let given = expected
@@ -99,13 +56,11 @@ pub(crate) fn check_array_literal(
         .or_else(|| expected.filter(|&ty| ty == TypeId::INVALID));
     let length = given.and_then(|(ty, (_, length))| Some((ty, length?)));
     let entries = builder.checker.module().ast.children.lists.items(entries);
-    let mut ranges = Vec::new();
     let (parts, count, element) = builder.check_entries(
         entries.map(|id| (id, None)),
         element,
         length.map(|(ty, _)| ty),
         length.is_none(),
-        pending.as_ref().map(|_| &mut ranges),
     );
     let Some(element) = element else {
         let message = "`[]` has no values to give its type: write the type it is \
@@ -115,20 +70,16 @@ pub(crate) fn check_array_literal(
             .error(diagnostics::MISSING_TYPE, message, span);
         return thir::Expr::INVALID;
     };
-    if let Some(pending) = pending
-        && !ranges.is_empty()
-    {
-        *pending = Some(PendingArray {
-            element,
-            parts,
-            ranges,
-            count,
-        });
-        return thir::Expr::UNDECIDED;
-    }
     builder
         .array_from_entries(&parts, element, length, count, span)
-        .unwrap_or_else(|| builder.failed_expr(TypeId::INVALID, &parts))
+        .unwrap_or_else(|| {
+            // A failed count still leaves `a.len` and `a[i]` with their types.
+            let ty = match length {
+                Some((ty, _)) => ty,
+                None => builder.checker.array_type(element, None, span),
+            };
+            builder.failed_expr(ty, &parts)
+        })
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
@@ -154,10 +105,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     .error(diagnostics::TYPE_MISMATCH, message, spread);
                 return None;
             }
-            (None, None) if per_copy => {
-                let length = CheckedConstant::PerCopy(self.checker.tables.types.usize);
-                self.checker.array_type(element, length, span)
-            }
+            (None, None) if per_copy => self.checker.array_type(element, None, span),
             (None, None) => {
                 if !self
                     .checker
@@ -165,8 +113,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 {
                     return None;
                 }
-                let length = self.checker.tables.types.array_length(known as u64);
-                self.checker.array_type(element, length, span)
+                self.checker.array_type(element, Some(known as u64), span)
             }
             (Some((ty, length)), later) => {
                 let length = u128::from(length);

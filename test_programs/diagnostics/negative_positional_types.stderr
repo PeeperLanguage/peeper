@@ -932,7 +932,7 @@
 ...
 122 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 123 |     scoped(bool, [(0..read([(0..read(n))...][0]))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
-    |                              ^^^^^^^^^^
+    |                              ^^^^^^^^^^ the array length depends on this range
 
 [T0006]: `scoped` takes 5 arguments, but 2 were given
     --> src/main.peep:125:18
@@ -997,12 +997,19 @@
 128 |     scoped(i32, [(0..read(3))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-[T0001]: a range needs constant ends and step; give the array a type with its length
-    --> src/main.peep:128:18
+[T0006]: `scoped` takes 5 arguments, but 2 were given
+    --> src/main.peep:129:5
     |
-127 |     scoped(bool, [(0..read(3))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+ 29 | fn narrow<T>(T: type, x: T, a: bool, b: i32) {}
+ 30 | fn scoped<T, U>(T: type, x: T, const n: i32, U: type, b: bool) {}
+    |                          ------------------  -------  ------- missing argument
+    |                          |                   |
+    |                          |                   missing argument
+    |                          an argument may be missing here
+...
 128 |     scoped(i32, [(0..read(3))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
-    |                  ^^^^^^^^^^^^^^^
+129 |     scoped(i32, (&[(0..read(3))...][1]).*); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0006]: `scoped` takes 5 arguments, but 2 were given
     --> src/main.peep:130:18
@@ -1014,7 +1021,7 @@
     |                          |                   missing argument
     |                          missing argument
 ...
-129 |     //~ error[T0001]: a range needs constant ends and step; give the array a type with its length
+129 |     scoped(i32, (&[(0..read(3))...][1]).*); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
 130 |     scoped(bool, id([(0..ignore(n))...][0])); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
     |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
     |
@@ -1050,7 +1057,7 @@
 ...
 130 |     scoped(bool, id([(0..ignore(n))...][0])); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
 131 |     scoped(bool, [(0..read(n))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
-    |                    ^^^^^^^^^^
+    |                    ^^^^^^^^^^ the array length depends on this range
 
 [T0006]: `scoped` takes 5 arguments, but 2 were given
     --> src/main.peep:133:18
@@ -1112,6 +1119,164 @@
 ...
 134 |     //~ error[T0004]: index `3` is outside `[3]i32`, whose length is 3
 135 |     scoped(bool, [missing, (0..read(n))...].len as i32); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
-    |                             ^^^^^^^^^^
+    |                             ^^^^^^^^^^ the array length depends on this range
 
-Compilation failed with 88 error(s)
+[T0006]: `scoped` takes 5 arguments, but 2 were given
+    --> src/main.peep:141:18
+    |
+ 29 | fn narrow<T>(T: type, x: T, a: bool, b: i32) {}
+ 30 | fn scoped<T, U>(T: type, x: T, const n: i32, U: type, b: bool) {}
+    |                          ----                -------  ------- missing argument
+    |                          |                   |
+    |                          |                   missing argument
+    |                          missing argument
+...
+140 | fn uncalled<U>(xs: [2]i32, n: i32) {
+141 |     scoped(bool, xs[1]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |                  ^^^^^
+    |
+    = help: provide the missing arguments
+    |
+141 |     scoped(bool, /* bool */, xs[1], /* type */, /* bool */); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |                  ++ ++++ +++      + ++ ++++ +++ ++ ++++ ++
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:141:18
+    |
+140 | fn uncalled<U>(xs: [2]i32, n: i32) {
+    |                -- `xs` gets its value only when the program runs
+141 |     scoped(bool, xs[1]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |                  ^^^^^
+
+[T0006]: `scoped` takes 5 arguments, but 2 were given
+    --> src/main.peep:143:5
+    |
+ 29 | fn narrow<T>(T: type, x: T, a: bool, b: i32) {}
+ 30 | fn scoped<T, U>(T: type, x: T, const n: i32, U: type, b: bool) {}
+    |                          ------------------  -------  ------- missing argument
+    |                          |                   |
+    |                          |                   missing argument
+    |                          an argument may be missing here
+...
+142 |     //~ error[T0004]: the value of a constant must be known at compile time
+143 |     scoped(i32, xs[1]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |     ^^^^^^^^^^^^^^^^^^
+
+[T0006]: `scoped` takes 5 arguments, but 2 were given
+    --> src/main.peep:144:18
+    |
+ 29 | fn narrow<T>(T: type, x: T, a: bool, b: i32) {}
+ 30 | fn scoped<T, U>(T: type, x: T, const n: i32, U: type, b: bool) {}
+    |                          ----                -------  ------- missing argument
+    |                          |                   |
+    |                          |                   missing argument
+    |                          missing argument
+...
+143 |     scoped(i32, xs[1]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+144 |     scoped(bool, ignore(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |                  ^^^^^^^^^
+    |
+    = help: provide the missing arguments
+    |
+144 |     scoped(bool, /* bool */, ignore(n), /* type */, /* bool */); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |                  ++ ++++ +++          + ++ ++++ +++ ++ ++++ ++
+
+[T0006]: `scoped` takes 5 arguments, but 2 were given
+    --> src/main.peep:145:18
+    |
+ 29 | fn narrow<T>(T: type, x: T, a: bool, b: i32) {}
+ 30 | fn scoped<T, U>(T: type, x: T, const n: i32, U: type, b: bool) {}
+    |                          ----                -------  ------- missing argument
+    |                          |                   |
+    |                          |                   missing argument
+    |                          missing argument
+...
+144 |     scoped(bool, ignore(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+145 |     scoped(bool, id(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |                  ^^^^^
+    |
+    = help: provide the missing arguments
+    |
+145 |     scoped(bool, /* bool */, id(n), /* type */, /* bool */); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |                  ++ ++++ +++      + ++ ++++ +++ ++ ++++ ++
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:145:18
+    |
+140 | fn uncalled<U>(xs: [2]i32, n: i32) {
+    |                            - `n` gets its value only when the program runs
+...
+144 |     scoped(bool, ignore(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+145 |     scoped(bool, id(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |                  ^^^^^
+
+[T0006]: `scoped` takes 5 arguments, but 2 were given
+    --> src/main.peep:147:5
+    |
+ 29 | fn narrow<T>(T: type, x: T, a: bool, b: i32) {}
+ 30 | fn scoped<T, U>(T: type, x: T, const n: i32, U: type, b: bool) {}
+    |                          ------------------  -------  ------- missing argument
+    |                          |                   |
+    |                          |                   missing argument
+    |                          an argument may be missing here
+...
+146 |     //~ error[T0004]: the value of a constant must be known at compile time
+147 |     scoped(i32, id(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |     ^^^^^^^^^^^^^^^^^^
+
+[T0006]: `scoped` takes 5 arguments, but 2 were given
+    --> src/main.peep:148:18
+    |
+ 29 | fn narrow<T>(T: type, x: T, a: bool, b: i32) {}
+ 30 | fn scoped<T, U>(T: type, x: T, const n: i32, U: type, b: bool) {}
+    |                          ----                -------  ------- missing argument
+    |                          |                   |
+    |                          |                   missing argument
+    |                          missing argument
+...
+147 |     scoped(i32, id(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+148 |     scoped(bool, [(0..id(3))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |                  ^^^^^^^^^^^^^^^^^^
+    |
+    = help: provide the missing arguments
+    |
+148 |     scoped(bool, /* bool */, [(0..id(3))...][0], /* type */, /* bool */); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |                  ++ ++++ +++                   + ++ ++++ +++ ++ ++++ ++
+
+[T0006]: `scoped` takes 5 arguments, but 2 were given
+    --> src/main.peep:149:18
+    |
+ 29 | fn narrow<T>(T: type, x: T, a: bool, b: i32) {}
+ 30 | fn scoped<T, U>(T: type, x: T, const n: i32, U: type, b: bool) {}
+    |                          ----                -------  ------- missing argument
+    |                          |                   |
+    |                          |                   missing argument
+    |                          missing argument
+...
+148 |     scoped(bool, [(0..id(3))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+149 |     scoped(bool, (&mut [(0..id(3))...].len).* as i32); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: provide the missing arguments
+    |
+149 |     scoped(bool, /* bool */, (&mut [(0..id(3))...].len).* as i32, /* type */, /* bool */); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |                  ++ ++++ +++                                    + ++ ++++ +++ ++ ++++ ++
+
+[T0007]: an array's `len` cannot be set
+    --> src/main.peep:149:19
+    |
+148 |     scoped(bool, [(0..id(3))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+149 |     scoped(bool, (&mut [(0..id(3))...].len).* as i32); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:151:25
+    |
+140 | fn uncalled<U>(xs: [2]i32, n: i32) {
+    |                -- `xs` gets its value only when the program runs
+...
+150 |     //~ error[T0007]: an array's `len` cannot be set
+151 |     scoped(bool, false, xs[1], u8, true); //~ error[T0004]: the value of a constant must be known at compile time
+    |                         ^^^^^
+
+Compilation failed with 99 error(s)

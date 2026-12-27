@@ -14,7 +14,6 @@ use super::literals;
 use super::operators;
 use crate::Checker;
 use crate::builder;
-use crate::concepts::arrays::PendingArray;
 use crate::concepts::structs;
 
 /// What context tells us before checking a value.
@@ -46,8 +45,6 @@ impl From<Option<TypeId>> for Expected<'_> {
 /// A checked expression may need to wait for the context that will use it.
 pub(crate) enum Target<'a> {
     Known(Expected<'a>),
-    /// The enclosing access can learn its result type without a length.
-    Projected(&'a mut Option<PendingArray>),
     Resolved(Callee, TypeId, Option<TypeId>),
     Unplaced {
         mixed: Option<&'a [(ParameterKind, Option<TypeId>)]>,
@@ -87,8 +84,6 @@ pub(crate) enum PartialType {
     Unary(UnaryOp),
     Binary(BinaryOp),
     Typed(TypeId),
-    /// An earlier error or a signature-only call prevents separate evaluation.
-    InCaller(TypeId),
     Number {
         integer: bool,
         float: bool,
@@ -115,7 +110,7 @@ impl PartialType {
                 };
                 Self::Typed(result).fits(checker, to)
             }
-            Self::Typed(ty) | Self::InCaller(ty) | Self::Unresolved(ty) => {
+            Self::Typed(ty) | Self::Unresolved(ty) => {
                 ty == TypeId::INVALID || types.conversion(ty, to).1.is_implicit()
             }
             Self::Unary(_) | Self::Binary(_)

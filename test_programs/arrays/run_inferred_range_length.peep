@@ -1,0 +1,17 @@
+//@ run
+
+fn read<T>(n: T) -> T { return n; }
+fn need(a: i32, const b: i32) { println(a, b); }
+fn count(values: ...i32) -> usize { return values.len; }
+
+fn sizes(n: i32) {
+    let a = [(0..read(3))...];
+    const b = [(0..read(3))...];
+    let mixed = [n, (0..read(3))...];
+    let fixed: [3]i32 = [(0..n)...];
+    println(a.len, b.len, mixed.len, mixed[0], fixed[2]);
+    need([(0..read(3))...][1], [(0..read(3))...][2]);
+    println(count((0..read(3))...), count(n, (0..read(3))...));
+}
+
+fn main() { sizes(3); }

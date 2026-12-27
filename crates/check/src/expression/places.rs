@@ -12,7 +12,6 @@ use model::editor_facts::FactKind;
 use model::semantic_types::Integer;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
-use model::thir::Block;
 use model::thir::Expr;
 use model::thir::ExprKind;
 use source::Span;
@@ -25,103 +24,14 @@ use crate::concepts::arrays;
 use crate::concepts::slices;
 use crate::concepts::structs;
 use crate::concepts::tuples;
-use crate::expression::expected::Target;
-
-/// Only the result type is available to the caller. In particular, borrowing
-/// an indexed element must never make a temporary for an unsized array.
-pub(crate) struct Projection {
-    block: Id<Block>,
-    array: arrays::PendingArray,
-    access: Access,
-}
-
-enum Access {
-    Index(Id<Expr>),
-    Field(Ident),
-}
 
 impl builder::ThirBuilder<'_, '_, '_> {
-    pub(crate) fn finish_projections(&mut self, pending: Vec<Projection>) -> bool {
-        let mut valid = true;
-        for projection in pending {
-            // Each sibling can have its own error.
-            valid &= source::grow_stack(|| {
-                let block = projection.block;
-                let outer = std::mem::replace(&mut self.block, block);
-                let value = self.body.blocks[block].tail.expect("reserved operand");
-                self.body.exprs[value] = projection.array.finish(self, self.body.exprs.span(value));
-                let span = self.body.blocks.span(block);
-                let result = self.project(value, None, projection.access, span);
-                let valid = !result.is_invalid();
-                self.body.blocks[block].tail = Some(self.body.add(result, span));
-                self.block = outer;
-                valid
-            });
-        }
-        valid
-    }
-
-    #[inline(always)]
-    fn projection_base(
-        &mut self,
-        value: Id<ast::Expr>,
-    ) -> (Id<Expr>, Option<arrays::PendingArray>) {
-        if !matches!(self.evaluation, builder::Evaluation::Unplaced(_)) {
-            return (self.add_expr(value, None), None);
-        }
-        let mut pending = None;
-        let checked = self
-            .check_with_target(value, Target::Projected(&mut pending))
-            .expect("a projection infers its operand");
-        let checked = self.value_or_exit(value, checked);
-        let span = self.checker.module().ast.exprs.span(value);
-        (self.body.add(checked, span), pending)
-    }
-
-    #[inline(always)]
-    fn project(
-        &mut self,
-        value: Id<Expr>,
-        pending: Option<arrays::PendingArray>,
-        access: Access,
-        span: Span,
-    ) -> Expr {
-        let Some(array) = pending else {
-            return match access {
-                Access::Index(index) => self.indexed(value, index),
-                Access::Field(field) => self.field_of(value, field),
-            };
-        };
-        let builder::Evaluation::Unplaced(work) = &mut self.evaluation else {
-            unreachable!("only an unplaced operand can defer its length")
-        };
-        let ty = match access {
-            Access::Index(_) => array.element,
-            Access::Field(_) => self.checker.tables.types.usize,
-        };
-        let block = self.body.add_empty_block(Some(self.block), span);
-        self.body.blocks[block].tail = Some(value);
-        work.push(Projection {
-            block,
-            array,
-            access,
-        });
-        Expr {
-            ty,
-            kind: ExprKind::Block(block),
-        }
-    }
-
     /// `value.field`: a field of a struct, or of the struct a reference or
     /// typed raw pointer points to; or `len`, an array's, a slice's or a
     /// `&str`'s, read without going through a reference to it.
-    pub(super) fn check_field(&mut self, value: Id<ast::Expr>, field: Ident, span: Span) -> Expr {
-        let (value, pending) = self.projection_base(value);
-        self.project(value, pending, Access::Field(field), span)
-    }
-
-    fn field_of(&mut self, value: Id<Expr>, field: Ident) -> Expr {
-        let ty = self.member_type(value, field);
+    pub(super) fn check_field(&mut self, value: Id<ast::Expr>, field: Ident) -> Expr {
+        let value = self.add_member_owner(value, field);
+        let ty = self.body.exprs[value].ty;
         let viewed = self.checker.tables.types[ty].pointee().unwrap_or(ty);
         let span = self.body.exprs.span(value);
         let types = &self.checker.tables.types;
@@ -173,21 +83,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .error(diagnostics::INVALID_OPERATION, message, span);
             return Expr::INVALID;
         }
-        let (array, pending) = self.projection_base(array);
+        let array = self.add_expr(array, None);
         let array = self.through_pointer(array, self.body.exprs.span(array));
-        let index = self.add_expr(index, Some(self.checker.tables.types.usize));
-        self.project(array, pending, Access::Index(index), span)
-    }
-
-    fn indexed(&mut self, array: Id<Expr>, index: Id<Expr>) -> Expr {
         let ty = self.body.exprs[array].ty;
+        let index = self.add_expr(index, Some(self.checker.tables.types.usize));
         let types = &self.checker.tables.types;
+        let mut result = TypeId::INVALID;
         if let Some((element, length)) = types[ty].elements() {
-            if arrays::valid_index(self, ty, index, length) {
+            if arrays::valid_index(self, ty, index, length) && !self.body.exprs[array].is_invalid()
+            {
                 self.make_place(array);
                 let kind = ExprKind::Index { array, index };
                 return Expr { ty: element, kind };
             }
+            result = element;
         } else if types[ty].is_decided_per_copy() {
             return Expr::UNDECIDED;
         } else if ty != TypeId::INVALID {
@@ -196,7 +105,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.checker
                 .error(diagnostics::INVALID_OPERATION, message, span);
         }
-        self.failed_expr(TypeId::INVALID, &[array.into(), index.into()])
+        self.failed_expr(result, &[array.into(), index.into()])
     }
 
     /// The integer type of the checked index `index`; `None` after an error,
@@ -317,15 +226,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// (`FactKind::MemberOf`).
     pub(crate) fn add_member_owner(&mut self, value: Id<ast::Expr>, field: Ident) -> Id<Expr> {
         let value = self.add_expr(value, None);
-        self.member_type(value, field);
-        value
-    }
-
-    fn member_type(&mut self, value: Id<Expr>, field: Ident) -> TypeId {
         let ty = self.body.exprs[value].ty;
         self.checker
             .record_queried(field.span, FactKind::MemberOf(ty));
-        ty
+        value
     }
 
     /// `value`, or what it refers to when it is a reference or a typed raw

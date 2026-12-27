@@ -362,12 +362,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Result<Expr, PartialType> {
         // A long chain of operators, calls or parentheses is a deep recursion.
         let checked = source::grow_stack(|| {
-            let mut context = context.into();
-            let (hint, accepts_type, pending) = match &mut context {
-                Target::Known(hint) => (Some(*hint), false, None),
-                Target::Projected(slot) => (Some(Expected::Infer), false, Some(&mut **slot)),
-                Target::Resolved(..) => (Some(Expected::Unknown), false, None),
-                Target::Unplaced { accepts_type, .. } => (None, *accepts_type, None),
+            let context = context.into();
+            let (hint, accepts_type) = match &context {
+                Target::Known(hint) => (Some(*hint), false),
+                Target::Resolved(..) => (Some(Expected::Unknown), false),
+                Target::Unplaced { accepts_type, .. } => (None, *accepts_type),
             };
             let tree = &self.checker.module().ast;
             let span = tree.exprs.span(expression);
@@ -392,12 +391,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             Ok(match tree.exprs[expression] {
                 ast::Expr::ArrayLiteral(entries) => {
                     let expected = literal_type().ok_or_else(|| {
-                        let length = CheckedConstant::PerCopy(self.checker.tables.types.usize);
-                        PartialType::Typed(self.checker.array_type(TypeId::UNDECIDED, length, span))
+                        PartialType::Typed(self.checker.array_type(TypeId::UNDECIDED, None, span))
                     })?;
-                    crate::concepts::arrays::check_array_literal(
-                        self, entries, expected, span, pending,
-                    )
+                    crate::concepts::arrays::check_array_literal(self, entries, expected, span)
                 }
                 ast::Expr::Tuple(parts) => {
                     let expected = literal_type().ok_or_else(|| {
@@ -656,7 +652,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         tree.children.lists.items(arguments).collect();
                     self.check_call(callee, type_arguments, &arguments, span, context)?
                 }
-                ast::Expr::Selector { value, field } => self.check_field(value, field, span),
+                ast::Expr::Selector { value, field } => self.check_field(value, field),
                 ast::Expr::Spread(values) => {
                     self.add_expr(values, None); // for its own errors
                     let message = "`...` spreads into an array literal or a `...` parameter";

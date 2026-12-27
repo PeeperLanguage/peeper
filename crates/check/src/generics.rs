@@ -9,6 +9,7 @@ pub(crate) mod uses;
 
 use arena::Id;
 use arena::List;
+use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
 use mir::constant;
@@ -33,6 +34,15 @@ use copies::SignatureCheck;
 pub(crate) enum FunctionUse {
     SignatureOnly,
     Concrete,
+}
+
+/// An unused generic needs only the signature until a value must run.
+/// Keep the written arguments for constraint errors, even for a shared copy.
+pub(crate) struct DeferredCall {
+    copy: DeclarationCopy,
+    pattern: TypeId,
+    span: Span,
+    written: ConstArguments,
 }
 
 impl Checker<'_, '_> {
@@ -136,6 +146,62 @@ fn fixed_values<'a>(
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
+    /// In a generic declaration, collect only the calls inside this operand.
+    /// A nested constant checks its own calls immediately.
+    pub(crate) fn check_before_demand(
+        &mut self,
+        check: impl FnOnce(&mut Self) -> thir::Expr,
+    ) -> Result<(thir::Expr, Vec<DeferredCall>), thir::Expr> {
+        if self.function_use() == FunctionUse::Concrete {
+            return self
+                .check_for_evaluation(check)
+                .map(|value| (value, Vec::new()));
+        }
+        let outer = std::mem::replace(
+            &mut self.evaluation,
+            builder::Evaluation::Pending(Vec::new()),
+        );
+        let checked = self.check_for_evaluation(check);
+        let builder::Evaluation::Pending(found) = std::mem::replace(&mut self.evaluation, outer)
+        else {
+            unreachable!("nested evaluation restores its scope")
+        };
+        Ok((checked?, found))
+    }
+
+    /// Only the expression that needs the value requests bodies. For example,
+    /// spreading an array needs its type, but an outer constant may read it.
+    pub(crate) fn finish_calls(
+        &mut self,
+        calls: Vec<DeferredCall>,
+        mut value: thir::Expr,
+        required: bool,
+    ) -> thir::Expr {
+        if !required {
+            if let builder::Evaluation::Pending(outer) = &mut self.evaluation {
+                outer.extend(calls);
+            }
+            return value;
+        }
+        // A failed constraint can leave a valid signature but no runnable body.
+        self.check_for_evaluation(|builder| {
+            for call in calls {
+                let signature = builder.checker.function_type_given(
+                    call.copy,
+                    call.pattern,
+                    call.span,
+                    FunctionUse::Concrete,
+                    call.written,
+                );
+                if builder.checker.tables.types.signature_failed(signature) {
+                    value = thir::Expr::INVALID;
+                }
+            }
+            value
+        })
+        .unwrap_or(thir::Expr::INVALID)
+    }
+
     /// A generic body checked on its own is never lowered. Only uses
     /// evaluated at compile time need a function copy during that check.
     pub(crate) fn function_use(&self) -> FunctionUse {
@@ -350,6 +416,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
             definition,
             arguments: written.unwrap_or(shared),
         };
+        if let builder::Evaluation::Pending(calls) = &mut self.evaluation {
+            calls.push(DeferredCall {
+                copy,
+                pattern,
+                span,
+                written: called.arguments,
+            });
+        }
         let ty = self.checker.function_type_given(
             copy,
             pattern,
@@ -486,10 +560,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let (_, required, _) = self
                 .body
                 .expression_variables(&checked, &self.checker.tables.types);
-            self.check_constant_reads(&required, written)?;
+            self.check_constant_reads(&required, written, "")?;
             return None;
         }
-        let (constant, uses) = self.known_constant(checked, written)?;
+        let (constant, uses) = self.known_constant(checked, written, "")?;
         match constant {
             semantic_types::CheckedConstant::Known(semantic_types::Constant {
                 value: constant::Value::Aggregate(_),

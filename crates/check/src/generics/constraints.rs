@@ -138,7 +138,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         .error(diagnostics::TYPE_MISMATCH, message, bound_span);
                     return None;
                 }
-                let (constant, _) = self.known_constant(checked, span)?;
+                let (constant, _) = self.known_constant(checked, span, "")?;
                 return match constant {
                     semantic_types::CheckedConstant::Known(semantic_types::Constant {
                         value: constant::Value::Bool(holds),

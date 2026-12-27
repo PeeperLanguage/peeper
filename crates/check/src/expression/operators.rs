@@ -231,7 +231,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         // In a constant's value, `false && x` and `true || x` are the left
         // operand: `x` is checked but, as when the program runs, not run.
-        let skips_right = matches!(self.evaluation, builder::Evaluation::Constant)
+        let skips_right = !matches!(self.evaluation, builder::Evaluation::Runtime)
             && matches!(
                 (op, &left.kind),
                 (
@@ -242,9 +242,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     ExprKind::Constant(constant::Value::Bool(true))
                 )
             );
-        if skips_right {
-            self.evaluation = builder::Evaluation::Runtime;
-        }
+        let outer = skips_right
+            .then(|| std::mem::replace(&mut self.evaluation, builder::Evaluation::Runtime));
         let right = self.check_binary_right(
             op,
             left.ty,
@@ -254,8 +253,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
             None,
             open.then_some(expected),
         );
-        if skips_right {
-            self.evaluation = builder::Evaluation::Constant;
+        if let Some(outer) = outer {
+            self.evaluation = outer;
         }
         // Even a failed operation can have operands with independent effects.
         let (right, ty) = match right {
@@ -592,10 +591,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Expr {
         let to = self.checker.resolve_value_type(ty);
         let checked = self.check_expr(value, Some(to));
-        if checked.ty == TypeId::INVALID || to == TypeId::INVALID {
-            return Expr::INVALID;
-        }
         let value_span = self.checker.module().ast.exprs.span(value);
+        if checked.ty == TypeId::INVALID || to == TypeId::INVALID {
+            let operand = self.body.add(checked, value_span);
+            return self.failed_expr(to, &[operand.into()]);
+        }
         let found = checked.ty;
         let conversion = self.checker.tables.types.conversion(found, to);
         if let Some(converted) = self.convert(checked, value_span, to, conversion) {

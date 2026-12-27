@@ -11,7 +11,6 @@ use source::Span;
 use tree::ast;
 
 use crate::builder;
-use crate::concepts::arrays::PendingRange;
 use crate::expression::expected::Expected;
 
 /// The part of a length known now, plus entries counted later. Keep the
@@ -24,14 +23,10 @@ pub(crate) struct EntryCount {
 }
 
 impl EntryCount {
-    /// Deferred spreads may finish after a later slice. Keep the first in source order.
     pub(crate) fn plus(self, extra: Self) -> Self {
         Self {
             known: self.known + extra.known,
-            later: match (self.later, extra.later) {
-                (Some((a, _)), Some((b, _))) if b.start < a.start => extra.later,
-                _ => self.later.or(extra.later),
-            },
+            later: self.later.or(extra.later),
             per_copy: self.per_copy || extra.per_copy,
         }
     }
@@ -69,7 +64,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         element: Option<TypeId>,
         destination: Option<TypeId>,
         infer_length: bool,
-        mut pending: Option<&mut Vec<PendingRange>>,
     ) -> (Vec<NonZeroU32>, Option<EntryCount>, Option<TypeId>) {
         let tree = &self.checker.module().ast;
         let mut element = element;
@@ -79,37 +73,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut total = Some(EntryCount::known(0));
         for (entry, early) in entries {
             let (part, count) = if let ast::Expr::Spread(values) = tree.exprs[entry] {
-                let demand =
-                    infer_length && matches!(self.evaluation, builder::Evaluation::Constant);
                 let values = tree.unparenthesized(values);
-                let before = match &self.evaluation {
-                    builder::Evaluation::Unplaced(work) => work.len(),
-                    _ => 0,
-                };
-                let spread = self.add_spread(values, element, demand || pending.is_some());
+                let spread = self.add_spread(values, element, infer_length);
                 let Some(count) =
-                    self.count_spread(spread, &mut element, tree.exprs.span(entry), demand)
+                    self.count_spread(spread, &mut element, tree.exprs.span(entry), infer_length)
                 else {
                     total = None;
                     continue;
                 };
-                if let Some(later) = &mut pending
-                    && let builder::Evaluation::Unplaced(work) = &mut self.evaluation
-                    && let Some((span, _)) = count.later
-                    && matches!(
-                        self.checker.tables.types[self.body.exprs[spread].ty],
-                        Type::Range { .. }
-                    )
-                {
-                    later.push(PendingRange {
-                        spread,
-                        entry: span,
-                        nested: work.split_off(before),
-                    });
-                    (spread, EntryCount::known(0))
-                } else {
-                    (spread, count)
-                }
+                (spread, count)
             } else if unknown {
                 parts.push(self.check_unknown_entry(entry, early, &mut peer).into());
                 continue;

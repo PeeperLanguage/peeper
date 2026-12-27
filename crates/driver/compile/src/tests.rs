@@ -3120,6 +3120,34 @@ fn a_body_edit_checks_the_modules_whose_constants_ran_it() {
 }
 
 #[test]
+fn an_inferred_length_depends_on_the_body_that_supplies_it() {
+    let main = (
+        "app:main",
+        "import \"app:lib\";
+        fn sizes<U>(n: i32) {
+            let inferred = [n, (0..lib::Pick(3, n))...];
+            let fixed: [3]i32 = [(0..lib::Pick(3, n))...];
+        }
+        fn main() {}",
+    );
+    let first = [
+        ("app:lib", "fn Pick<T>(x: T, y: T) -> T { return x; }"),
+        main,
+    ];
+    let last = [
+        ("app:lib", "fn Pick<T>(x: T, y: T) -> T { return y; }"),
+        main,
+    ];
+    let edits = messages_kept_as_fresh(&[&first, &last, &first]);
+    assert!(edits[0].is_empty(), "{edits:?}");
+    assert_eq!(
+        edits[1],
+        ["the value of a constant must be known at compile time"]
+    );
+    assert_eq!(edits[2], edits[0]);
+}
+
+#[test]
 fn a_callee_edit_can_make_a_constant_need_a_runtime_argument() {
     let main = (
         "app:main",

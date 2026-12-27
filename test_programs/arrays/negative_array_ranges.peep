@@ -2,7 +2,7 @@
 // type, a non-zero step, and constant ends unless the array's type gives its
 // length; the entries must give exactly `N` values.
 fn count(n: i32) -> i32 {
-    let unknown = [(0..n)...]; //~ error[T0001]: a range needs constant ends and step; give the array a type with its length
+    let unknown = [(0..n)...]; //~ error[T0004]: the value of a constant must be known at compile time
     let over: [3]i32 = [(0..n)..., 1, 2, 3, 4, 5]; //~ error[T0001]: `[3]i32` needs 3 values, found at least 5
     let floats: [3]f64 = [(0..3)...]; //~ error[T0001]: `...` here spreads a range, an array or a slice of `f64`, found `range[i32]`
     let exact: [3]i32 = [(0..5)...]; //~ error[T0001]: `[3]i32` needs 3 values, found 5
@@ -33,6 +33,23 @@ fn inferred(end: ?i32, walk: ?range[i32], row: ?[1]i32) {
         }
         1
     };
+}
+
+fn constant(n: i32) {
+    const unknown = [(0..n)...]; //~ error[T0004]: the value of a constant must be known at compile time
+    const mixed = [n, (0..3)...]; //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn only_floats<T>(x: T) -> [1]i32 where T: is_float { return [1]; }
+fn only_ints<T>(x: T) -> T where T: is_int { return x; }
+fn end(test: bool) -> i32 { return 3; }
+
+fn unused<U>() {
+    let known = [only_floats(1)...];
+    let nested = [(0..[only_floats(1)...][0])...]; //~ error[T0004]: `T: is_float` is false for `only_floats<i32>`
+    let skipped = [(0..end(false && only_ints(false)))...];
+    let taken = [(0..end(true && only_ints(false)))...];
+    //~ error[T0004]: `T: is_int` is false for `only_ints<bool>`
 }
 
 fn main() {

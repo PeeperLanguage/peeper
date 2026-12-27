@@ -471,21 +471,21 @@ impl builder::ThirBuilder<'_, '_, '_> {
             && let ast::Expr::Spread(operand) = tree.exprs[only]
         {
             let written = tree.unparenthesized(operand);
-            let spread = self.add_spread(written, Some(element), false);
+            let spread = self.add_spread(written, Some(element), true);
             if spreads::by_reference(&self.checker.tables.types[self.body.exprs[spread].ty]) {
                 let slice = self.body.exprs[spread].clone();
                 self.body.exprs[spread] = self.require(slice, written, parameter);
                 return Some(spread);
             }
             let count =
-                self.count_spread(spread, &mut Some(element), tree.exprs.span(written), false)?;
+                self.count_spread(spread, &mut Some(element), tree.exprs.span(written), true)?;
             if let Some((at, reason)) = count.later {
                 self.checker.error(diagnostics::TYPE_MISMATCH, reason, at);
                 return None;
             }
             self.array_from_entries(&[spread.into()], element, None, Some(count), span)
         } else {
-            let (parts, count, _) = self.check_entries(values, Some(element), alone, false, None);
+            let (parts, count, _) = self.check_entries(values, Some(element), alone, true);
             if element != TypeId::INVALID
                 && let Some((spread, reason)) = count.and_then(|count| count.later)
             {

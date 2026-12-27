@@ -358,16 +358,20 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// `[length]element`, written at `span` (`element_type`), within the
-    /// limits (`within_limits`); an open one's copies are checked for them.
+    /// An unknown length still gives an array its shape. Only a concrete
+    /// length can be checked against the target's layout limits.
     pub(crate) fn array_type(
         &mut self,
         element: TypeId,
-        length: CheckedConstant,
+        length: Option<u64>,
         span: Span,
     ) -> TypeId {
         let Some(element) = self.element_type(element) else {
             return TypeId::INVALID;
+        };
+        let length = match length {
+            Some(n) => self.tables.types.array_length(n),
+            None => CheckedConstant::PerCopy(self.tables.types.usize),
         };
         let ty = self.tables.types.intern(Type::Array { element, length });
         if self.tables.types.is_open(ty) {

@@ -40,7 +40,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             None => builder.check_expr(value, None),
         });
         let span = self.checker.module().ast.exprs.span(value);
-        self.known_constant(checked, span)
+        self.known_constant(checked, span, "")
     }
 
     /// A value evaluated on its own cannot leave an enclosing function or loop.
@@ -95,11 +95,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         required: &[Id<thir::Variable>],
         span: Span,
+        reason: &str,
     ) -> Option<()> {
         for &variable in required {
             if self.body.variables[variable].ty != semantic_types::TypeId::INVALID {
-                self.checker
-                    .report_runtime_constant_read(self.body.variables.span(variable), span);
+                self.checker.report_runtime_constant_read(
+                    self.body.variables.span(variable),
+                    span,
+                    reason,
+                );
                 return None;
             }
         }
@@ -112,6 +116,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         checked: thir::Expr,
         span: Span,
+        reason: &str,
     ) -> Option<(semantic_types::CheckedConstant, Option<Id<thir::Expr>>)> {
         if checked.is_invalid() {
             return None; // reported
@@ -127,7 +132,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         match evaluation {
             thir::EvaluationStatus::Ready => {}
             thir::EvaluationStatus::Deferred => {
-                self.check_constant_reads(&captures, span)?;
+                self.check_constant_reads(&captures, span, reason)?;
                 return Some((semantic_types::CheckedConstant::PerCopy(ty), None));
             }
             thir::EvaluationStatus::OuterJump(id) => {
@@ -145,9 +150,23 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return None;
         }
         let expression = self.body.add(checked, span);
+        let definition = self.checker.current_declaration();
         let run = self
             .checker
-            .evaluate_constant(self.body, expression, &captures, &temporaries)?;
+            .evaluator
+            .evaluate(
+                self.checker.tables,
+                definition,
+                self.body,
+                expression,
+                &captures,
+                &temporaries,
+            )
+            .unwrap_or_else(|failure| {
+                self.checker
+                    .report_const_failure(self.body, expression, &captures, failure, reason);
+                None
+            })?;
         let constant = known(run.value);
         let Some(&(first, ..)) = run.capture_uses.first() else {
             return Some((constant, None));
@@ -157,8 +176,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.leave_targets[..],
             [builder::LeaveTarget::ConstantValue]
         ) {
-            self.checker
-                .report_runtime_constant_read(self.body.variables.span(captures[first]), span);
+            self.checker.report_runtime_constant_read(
+                self.body.variables.span(captures[first]),
+                span,
+                reason,
+            );
             return None;
         }
         let uses = run
@@ -175,33 +197,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
 }
 
 impl Checker<'_, '_> {
-    /// The value of the checked expression `expression` of `body`, run at
-    /// compile time by the session; `None` when it cannot be, reported.
-    fn evaluate_constant(
-        &mut self,
-        body: &thir::Body,
-        expression: Id<thir::Expr>,
-        captures: &[Id<thir::Variable>],
-        temporaries: &[Id<thir::Variable>],
-    ) -> Option<interpreter::Evaluation> {
-        let definition = self.current_declaration();
-        let ran = self.evaluator.evaluate(
-            self.tables,
-            definition,
-            body,
-            expression,
-            captures,
-            temporaries,
-        );
-        match ran {
-            Ok(value) => value,
-            Err(failure) => {
-                self.report_const_failure(body, expression, captures, failure);
-                None
-            }
-        }
-    }
-
     /// Report a failed run at the demand and the operation that stopped it.
     fn report_const_failure(
         &mut self,
@@ -209,12 +204,17 @@ impl Checker<'_, '_> {
         expression: Id<thir::Expr>,
         captures: &[Id<thir::Variable>],
         failure: interpreter::Failure,
+        reason: &str,
     ) {
         let span = body.exprs.span(expression);
         let (place, message) = 'failed: {
             let (callee, place) = match failure {
                 interpreter::Failure::RuntimeVariable { index } => {
-                    self.report_runtime_constant_read(body.variables.span(captures[index]), span);
+                    self.report_runtime_constant_read(
+                        body.variables.span(captures[index]),
+                        span,
+                        reason,
+                    );
                     return;
                 }
                 interpreter::Failure::Stopped {
@@ -254,12 +254,12 @@ impl Checker<'_, '_> {
         let (function, stopped) = place;
         self.report(
             Diagnostic::new(diagnostics::EVALUATION_FAILED, complaint)
-                .label(self.current_declaration(), span, "")
+                .label(self.current_declaration(), span, reason)
                 .label(function, stopped, message),
         );
     }
 
-    fn report_runtime_constant_read(&mut self, declared: Span, span: Span) {
+    fn report_runtime_constant_read(&mut self, declared: Span, span: Span, reason: &str) {
         let name = self.module().ast.file.slice(declared);
         let owner = self.current_declaration();
         self.report(
@@ -267,7 +267,7 @@ impl Checker<'_, '_> {
                 diagnostics::INVALID_OPERATION,
                 "the value of a constant must be known at compile time",
             )
-            .label(owner, span, "")
+            .label(owner, span, reason)
             .label(
                 owner,
                 declared,
