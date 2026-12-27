@@ -6,6 +6,7 @@ use arena::List;
 use bigint::Limbs;
 use model::layout;
 use model::semantic_types;
+use model::semantic_types::Collection;
 use model::thir;
 use runtime_abi::messages;
 use source::Span;
@@ -41,10 +42,10 @@ impl RangeWalk {
     }
 }
 
-/// A part of an array literal, lowered: its value, or the walk of a range
-/// it spreads, whose count is then a constant when its ends are.
+/// A single element and a fixed array can both be put in place as one value.
 enum Part {
     Value(Value),
+    Slice(Value),
     Range(RangeWalk),
 }
 
@@ -102,27 +103,42 @@ impl Lowering<'_> {
         for (index, &part) in parts.iter().enumerate() {
             let part_type = self.thir.exprs[part].ty;
             // An element may itself be a slice or a range: one part, not a spread.
-            let spread = !self.types.same(part_type, element);
-            let value = match self.types[part_type] {
-                semantic_types::Type::Range { .. } if spread => Part::Range(self.walk_range(part)?),
-                _ => {
-                    let called_later = last_call.is_some_and(|last| index < last);
-                    let value = self.lower_expr(part)?;
-                    Part::Value(self.settled(value, part_type, called_later, span))
+            let source = (!self.types.same(part_type, element)).then(|| {
+                self.types[part_type]
+                    .collection()
+                    .expect("a checked spread")
+                    .1
+            });
+            let lower = |this: &mut Self| {
+                let value = this.lower_expr(part)?;
+                let called_later = last_call.is_some_and(|last| index < last);
+                Some(this.settled(value, part_type, called_later, span))
+            };
+            let (value, count) = match source {
+                None => (Part::Value(lower(self)?), Ok(1)),
+                Some(Collection::Fixed(length)) => {
+                    (Part::Value(lower(self)?), Ok(length.laid_out_length()))
+                }
+                Some(Collection::Slice { .. }) => {
+                    let value = lower(self)?;
+                    let length = self.second_word(value.clone().memory());
+                    let length = self.load(self.usize, length, span);
+                    (
+                        Part::Slice(value),
+                        Err(self.widen_unsigned(length, self.usize, wide, span)),
+                    )
+                }
+                Some(Collection::Range) => {
+                    let walk = self.walk_range(part)?;
+                    let count = match self.range_count(&walk, part_type, wide, span) {
+                        mir::Operand::Constant { bits, .. } => Ok(bits[0]),
+                        counted => Err(counted),
+                    };
+                    (Part::Range(walk), count)
                 }
             };
-            let count = match &self.types[part_type] {
-                _ if !spread => Ok(1),
-                semantic_types::Type::Array { length, .. } => Ok(length.laid_out_length()),
-                _ => match self.part_count(&value, part_type, wide, span) {
-                    mir::Operand::Constant { bits, .. } => Ok(bits[0]),
-                    counted => {
-                        counted_at_run_time = true;
-                        Err(counted)
-                    }
-                },
-            };
-            lowered.push((spread, part_type, value, count));
+            counted_at_run_time |= count.is_err();
+            lowered.push((part_type, value, count));
         }
         if counted_at_run_time {
             let fixed: u64 = lowered.iter().filter_map(|(.., count)| count.ok()).sum();
@@ -144,7 +160,7 @@ impl Lowering<'_> {
         // Where the next part goes, in elements: a number until a part
         // counted when the program runs, then a register.
         let mut position: Result<u64, mir::Operand> = Ok(0);
-        for (&part, (spread, part_type, value, count)) in parts.iter().zip(lowered) {
+        for (&part, (part_type, value, count)) in parts.iter().zip(lowered) {
             // A position counted when the program runs is already a `usize`.
             // Also how many elements there are from it to the end: at most
             // the length when only the program knows the position.
@@ -168,11 +184,7 @@ impl Lowering<'_> {
                     };
                     self.fill_range(to, room, walk, part_type, count, span);
                 }
-                Part::Value(value)
-                    if spread
-                        && let semantic_types::Type::Slice { element, .. } =
-                            self.types[part_type] =>
-                {
+                Part::Slice(value) => {
                     let (to, room) = at(&position);
                     let count = count.expect_err("a slice is counted when the program runs");
                     let count = self.as_usize(count, wide, span);
@@ -221,53 +233,39 @@ impl Lowering<'_> {
         self.convert(mir::Cast::Truncate, wide, self.usize, count, span)
     }
 
-    /// How many elements the spread part `part`, of the type `part_type`,
-    /// gives, as the class `wide`: a slice's length, or a range's count, its
-    /// `left` over its `step`, one more when it includes its end or when
-    /// that leaves a rest (`Integer::count_over`). A constant when the
-    /// range's fields are.
-    fn part_count(
+    /// Count the walk in a class wide enough for an inclusive full range.
+    fn range_count(
         &mut self,
-        part: &Part,
+        walk: &RangeWalk,
         part_type: semantic_types::TypeId,
         wide: mir::Class,
         span: Span,
     ) -> mir::Operand {
-        match (part, &self.types[part_type]) {
-            (Part::Value(value), semantic_types::Type::Slice { .. }) => {
-                let length = self.second_word(value.clone().memory());
-                let length = self.load(self.usize, length, span);
-                self.widen_unsigned(length, self.usize, wide, span)
-            }
-            (Part::Range(walk), semantic_types::Type::Range { .. }) => {
-                let (_, size) = self.range_integers(part_type);
-                let (left, step, inclusive) = (walk.left, walk.step, walk.inclusive);
-                if let (
-                    mir::Operand::Constant { bits: left, .. },
-                    mir::Operand::Constant { bits: step, .. },
-                    mir::Operand::Constant {
-                        bits: inclusive, ..
-                    },
-                ) = (left, step, inclusive)
-                {
-                    let (left, step) = (Limbs::new(size.bits, &left), Limbs::new(size.bits, &step));
-                    let count = size.count_over(&left, &step, inclusive[0] != 0);
-                    let count = count.expect("the checker refused a zero step");
-                    let count = bigint::extend(size.bits + 1, false, &count, wide.bits());
-                    return self.class_constant(wide, &count, span);
-                }
-                let class = mir::Class::integer(size.bits);
-                let whole = self.integer(mir::IntegerOp::UnsignedDivide, class, left, step, span);
-                let whole = self.widen_unsigned(whole, class, wide, span);
-                let rest = self.integer(mir::IntegerOp::UnsignedRemainder, class, left, step, span);
-                let zero = self.class_constant(class, &Limbs::new(class.bits(), &[]), span);
-                let more = self.compare(mir::Comparison::NotEqual, class, rest, zero, span);
-                let last = self.integer(mir::IntegerOp::Or, mir::Class::I8, inclusive, more, span);
-                let extra = self.widen_unsigned(last, mir::Class::I8, wide, span);
-                self.integer(mir::IntegerOp::Add, wide, whole, extra, span)
-            }
-            _ => unreachable!("only a slice and a range are counted when the program runs"),
+        let (_, size) = self.range_integers(part_type);
+        let (left, step, inclusive) = (walk.left, walk.step, walk.inclusive);
+        if let (
+            mir::Operand::Constant { bits: left, .. },
+            mir::Operand::Constant { bits: step, .. },
+            mir::Operand::Constant {
+                bits: inclusive, ..
+            },
+        ) = (left, step, inclusive)
+        {
+            let (left, step) = (Limbs::new(size.bits, &left), Limbs::new(size.bits, &step));
+            let count = size.count_over(&left, &step, inclusive[0] != 0);
+            let count = count.expect("the checker refused a zero step");
+            let count = bigint::extend(size.bits + 1, false, &count, wide.bits());
+            return self.class_constant(wide, &count, span);
         }
+        let class = mir::Class::integer(size.bits);
+        let whole = self.integer(mir::IntegerOp::UnsignedDivide, class, left, step, span);
+        let whole = self.widen_unsigned(whole, class, wide, span);
+        let rest = self.integer(mir::IntegerOp::UnsignedRemainder, class, left, step, span);
+        let zero = self.class_constant(class, &Limbs::new(class.bits(), &[]), span);
+        let more = self.compare(mir::Comparison::NotEqual, class, rest, zero, span);
+        let last = self.integer(mir::IntegerOp::Or, mir::Class::I8, inclusive, more, span);
+        let extra = self.widen_unsigned(last, mir::Class::I8, wide, span);
+        self.integer(mir::IntegerOp::Add, wide, whole, extra, span)
     }
 
     /// `value` of the class `from` as the class `to`, no narrower, read
@@ -791,12 +789,10 @@ impl Lowering<'_> {
             expression::Length::Known(length) => Some(length),
             expression::Length::Read(_) => None,
         };
-        // How many elements come before each end when known at compile
-        // time: a missing start is 0, a missing end the length.
-        let known_start = start.map_or(Some(0), |start| self.known_position(start));
-        let known_end = end.map_or(known_length, |end| {
-            (self.known_position(end)).map(|end| end + u64::from(inclusive))
-        });
+        let [known_start, known_end] = self
+            .thir
+            .slice_positions(self.types, [start, end], inclusive, known_length)
+            .expect("constant slice bounds were checked");
         // A written end is checked unless it is known inside the array; no
         // start of 0 is outside.
         let checked =

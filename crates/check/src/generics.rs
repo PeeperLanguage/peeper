@@ -148,41 +148,56 @@ fn fixed_values<'a>(
 impl builder::ThirBuilder<'_, '_, '_> {
     /// In a generic declaration, collect only the calls inside this operand.
     /// A nested constant checks its own calls immediately.
-    pub(crate) fn check_before_demand(
+    pub(crate) fn check_before_demand<R>(
         &mut self,
-        check: impl FnOnce(&mut Self) -> thir::Expr,
-    ) -> Result<(thir::Expr, Vec<DeferredCall>), thir::Expr> {
+        check: impl FnOnce(&mut Self) -> R,
+    ) -> (R, Vec<DeferredCall>) {
         if self.function_use() == FunctionUse::Concrete {
-            return self
-                .check_for_evaluation(check)
-                .map(|value| (value, Vec::new()));
+            return (check(self), Vec::new());
         }
         let outer = std::mem::replace(
             &mut self.evaluation,
             builder::Evaluation::Pending(Vec::new()),
         );
-        let checked = self.check_for_evaluation(check);
+        let checked = check(self);
         let builder::Evaluation::Pending(found) = std::mem::replace(&mut self.evaluation, outer)
         else {
             unreachable!("nested evaluation restores its scope")
         };
-        Ok((checked?, found))
+        (checked, found)
     }
 
-    /// Only the expression that needs the value requests bodies. For example,
-    /// spreading an array needs its type, but an outer constant may read it.
-    pub(crate) fn finish_calls(
-        &mut self,
-        calls: Vec<DeferredCall>,
-        mut value: thir::Expr,
-        required: bool,
-    ) -> thir::Expr {
-        if !required {
-            if let builder::Evaluation::Pending(outer) = &mut self.evaluation {
-                outer.extend(calls);
-            }
+    /// An outer constant may still need calls that the inner expression didn't run.
+    pub(crate) fn defer_calls(&mut self, calls: Vec<DeferredCall>) {
+        if let builder::Evaluation::Pending(outer) = &mut self.evaluation {
+            outer.extend(calls);
+        }
+    }
+
+    /// Request bodies for the expression being evaluated. An enclosing
+    /// operand may still have other pending calls, e.g. the array in
+    /// `&make_array()[..limit()]` when only `limit()` supplies the length.
+    pub(crate) fn finish_calls(&mut self, value: thir::Expr, span: Span) -> thir::Expr {
+        let builder::Evaluation::Pending(pending) = &mut self.evaluation else {
+            return value;
+        };
+        if pending.is_empty() {
             return value;
         }
+        let mut calls = std::mem::take(pending);
+        let needed = calls.extract_if(.., |call| {
+            span.start <= call.span.start && call.span.end <= span.end
+        });
+        let value = self.require_calls(value, needed);
+        self.defer_calls(calls);
+        value
+    }
+
+    pub(crate) fn require_calls(
+        &mut self,
+        mut value: thir::Expr,
+        calls: impl IntoIterator<Item = DeferredCall>,
+    ) -> thir::Expr {
         // A failed constraint can leave a valid signature but no runnable body.
         self.check_for_evaluation(|builder| {
             for call in calls {

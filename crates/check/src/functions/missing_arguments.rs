@@ -221,8 +221,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let value = if !runtime {
             self.check_in_constant(check)
         } else if constant {
-            match self.check_before_demand(check) {
-                Ok((value, found)) => {
+            let (checked, found) =
+                self.check_before_demand(|builder| builder.check_for_evaluation(check));
+            match checked {
+                Ok(value) => {
                     *calls = found;
                     value
                 }
@@ -480,8 +482,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     resume(self)
                 });
             } else {
-                let value = early.take().expect("checked argument with deferred calls");
-                *early = Some(self.finish_calls(std::mem::take(&mut arg.calls), value, constant));
+                let calls = std::mem::take(&mut arg.calls);
+                if constant {
+                    let value = early.take().expect("checked argument with deferred calls");
+                    *early = Some(self.require_calls(value, calls));
+                } else {
+                    self.defer_calls(calls);
+                }
             }
         }
         if matches!(arg.input, PartialType::Unresolved(_))

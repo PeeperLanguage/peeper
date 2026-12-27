@@ -4,7 +4,6 @@
 //! file.
 
 use crate::builder;
-use crate::expression::entries::EntryCount;
 use crate::expression::unsuffixed_literal;
 use arena::Id;
 use bigint::Limbs;
@@ -144,91 +143,65 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// A written length allows a runtime count. Otherwise the range must
-    /// give the array its size even when its other elements are runtime values.
-    pub(crate) fn count_range_spread(
-        &mut self,
-        spread: Id<thir::Expr>,
+    /// Read a written range directly when its operands are already numbers.
+    /// Invalid ends or a zero step have their own errors.
+    pub(crate) fn literal_range_count(
+        &self,
+        range: Id<thir::Expr>,
         element: semantic_types::TypeId,
-        entry: Span,
-        infer_length: bool,
-    ) -> Option<EntryCount> {
-        let span = self.body.exprs.span(spread);
+    ) -> Result<Option<Limbs>, ()> {
         let exprs = &self.body.exprs;
-        let constant = |id: Id<thir::Expr>| match &exprs[id].kind {
-            thir::ExprKind::Constant(constant::Value::Integer(limbs)) => Some(limbs),
-            _ => None,
-        };
-        // Its end was reported, or can fit the type that is not known.
-        if let thir::ExprKind::Range { start, end, .. } = exprs[spread].kind
-            && (exprs[start].is_invalid() || exprs[end].is_invalid())
-        {
-            return None;
-        }
-        let semantic_types::Type::Integer(integer) = self.checker.tables.types[element] else {
-            return Some(EntryCount::per_copy());
-        };
-        let mut capture_uses = None;
-        let count = if let thir::ExprKind::Range {
+        let thir::ExprKind::Range {
             start,
             end,
             step,
             inclusive,
-        } = exprs[spread].kind
-            && let (Some(first), Some(last), Some(by)) =
-                (constant(start), constant(end), constant(step))
-        {
-            integer.range_count(first, last, by, inclusive)? // zero step was reported
-        } else {
-            if !matches!(exprs[spread].kind, thir::ExprKind::Constant(_)) {
-                let reason = "the array length depends on this range";
-                if !infer_length {
-                    return Some(EntryCount::later(entry, reason));
-                }
-                let (value, uses) =
-                    self.known_constant(self.body.exprs[spread].clone(), span, reason)?;
-                capture_uses = uses;
-                let semantic_types::CheckedConstant::Known(value) = value else {
-                    return Some(EntryCount::per_copy());
-                };
-                // Lower the result once, keeping any moves and borrows from evaluation.
-                self.body.exprs[spread].kind = thir::ExprKind::Constant(value.value);
-            }
-            let thir::ExprKind::Constant(constant::Value::Aggregate(fields)) =
-                &self.body.exprs[spread].kind
-            else {
-                unreachable!("a constant range holds its walk")
-            };
-            use model::semantic_types::ranges::field;
-            let (
-                constant::Value::Integer(distance),
-                constant::Value::Integer(step),
-                constant::Value::Bool(inclusive),
-            ) = (
-                &fields[field::LEFT],
-                &fields[field::STEP],
-                &fields[field::INCLUSIVE],
-            )
-            else {
-                unreachable!("the shape of a checked range matches its walk")
-            };
-            integer.count_over(distance, step, *inclusive)?
+        } = exprs[range].kind
+        else {
+            return Ok(None);
         };
-        if !self.checker.length_fits(count.as_slice(), span) {
-            return None;
+        if exprs[start].is_invalid() || exprs[end].is_invalid() {
+            return Err(());
         }
-        if let Some(uses) = capture_uses {
-            let block = self.add_block(span, |builder| {
-                vec![builder.body.add(thir::Stmt::Expression(uses), span)]
-            });
-            // Keep the spread's ID. Its array may already hold it.
-            let value = &mut self.body.exprs[spread];
-            let kind = std::mem::replace(&mut value.kind, thir::ExprKind::Block(block));
-            let tail = thir::Expr { ty: value.ty, kind };
-            self.body.blocks[block].tail = Some(self.body.add(tail, span));
-        }
-        Some(EntryCount::known(count.as_slice()[0])) // it fits a `usize`
+        let semantic_types::Type::Integer(integer) = self.checker.tables.types[element] else {
+            return Ok(None);
+        };
+        let number = |id: Id<thir::Expr>| match &exprs[id].kind {
+            thir::ExprKind::Constant(constant::Value::Integer(value)) => Some(value),
+            _ => None,
+        };
+        let (Some(first), Some(last), Some(by)) = (number(start), number(end), number(step)) else {
+            return Ok(None);
+        };
+        integer
+            .range_count(first, last, by, inclusive)
+            .map(Some)
+            .ok_or(())
     }
+}
+
+/// A folded range stores distance instead of its original bounds.
+pub(crate) fn constant_range_count(
+    integer: semantic_types::Integer,
+    range: &constant::Value,
+) -> Option<Limbs> {
+    let constant::Value::Aggregate(fields) = range else {
+        unreachable!("a constant range holds its walk")
+    };
+    use model::semantic_types::ranges::field;
+    let (
+        constant::Value::Integer(distance),
+        constant::Value::Integer(step),
+        constant::Value::Bool(inclusive),
+    ) = (
+        &fields[field::LEFT],
+        &fields[field::STEP],
+        &fields[field::INCLUSIVE],
+    )
+    else {
+        unreachable!("the shape of a checked range matches its walk")
+    };
+    integer.count_over(distance, step, *inclusive)
 }
 
 #[cfg(test)]

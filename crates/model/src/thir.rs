@@ -473,6 +473,41 @@ impl Body {
         )
     }
 
+    /// Positions before the first and just past the last element. An omitted
+    /// end takes the source length, a runtime end stays unknown. Reject an
+    /// out-of-bounds constant before any target-sized arithmetic.
+    pub fn slice_positions(
+        &self,
+        types: &Types,
+        ends: [Option<Id<Expr>>; 2],
+        inclusive: bool,
+        length: Option<u64>,
+    ) -> Option<[Option<u64>; 2]> {
+        let limit = length.unwrap_or(u64::MAX >> (64 - types.target.pointer_bits));
+        let mut positions = [Some(0), length];
+        for ((position, end), past) in positions
+            .iter_mut()
+            .zip(ends)
+            .zip([0, u64::from(inclusive)])
+        {
+            let Some(end) = end else { continue };
+            let Expr { ty, kind } = &self.exprs[end];
+            let ExprKind::Constant(constant::Value::Integer(value)) = kind else {
+                *position = None;
+                continue;
+            };
+            let Type::Integer(integer) = types[*ty] else {
+                return None;
+            };
+            let at = bigint::to_u64(integer.bits, integer.signed, value)?.checked_add(past)?;
+            if at > limit {
+                return None;
+            }
+            *position = Some(at);
+        }
+        Some(positions)
+    }
+
     /// A known value or a field/index read from one, without computing a place.
     /// A temporary, dereference or runtime index needs ordinary lowering.
     pub fn constant_value<'a>(

@@ -1,6 +1,6 @@
 // Only `values...` spreads: a range alone is one value, a `range[i32]`, not
 // an `i32`. A spread array or slice must hold the literal's element type. A
-// slice spread needs an array type even for a constant slice. The values
+// runtime slice needs a destination length. The values
 // known now must fit. A first spread of no array gives no element type.
 // A spread reads its slice, which cannot happen while a `&mut` of it
 // is in use.
@@ -25,9 +25,22 @@ fn kept(m: &mut []i32) {
     element.* = 1;
 }
 
-const Pair: &[]i32 = &[1, 2];
-const Uncounted = [Pair...]; //~ error[T0001]: a slice's type does not specify its length; give the array a type with its length
+fn broken<T>(x: T) {
+    let xs: [0]T = [(x..missing)..., x]; //~ error[T0002]: unknown name `missing`
+}
 
 fn main() {
     count(1);
+}
+
+const Pair: &[]i32 = &[1, 2];
+fn read(n: usize) -> usize { return n; }
+fn bounds() {
+    let a = [&Pair[..3]...]; //~ error[T0004]: slice `&Pair[..3]` is outside `&[]i32`, whose length is 2
+    let b = [&Pair[..read(3)]...]; //~ error[T0004]: slice `&Pair[..read(3)]` is outside `&[]i32`, whose length is 2
+}
+
+fn limit<T>(x: T) -> usize where T: is_int { return 1; }
+fn unused<U>(view: &[]i32) {
+    let one = [&view[..limit(false)]...]; //~ error[T0004]: `T: is_int` is false for `limit<bool>`
 }

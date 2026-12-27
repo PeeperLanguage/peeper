@@ -32,6 +32,17 @@ pub enum Value {
     Reference(Arc<Value>),
 }
 
+impl Value {
+    pub fn referenced_elements(&self) -> Option<&[Value]> {
+        if let Value::Reference(value) = self
+            && let Value::Aggregate(elements) = value.as_ref()
+        {
+            return Some(elements);
+        }
+        None
+    }
+}
+
 /// The bits of an integer in full: decimal when they fit one limb, else hex
 /// of every limb, so a dump never narrows a wide value.
 pub fn integer_text(limbs: &Limbs) -> String {

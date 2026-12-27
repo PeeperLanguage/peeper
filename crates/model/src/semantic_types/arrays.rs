@@ -36,7 +36,7 @@ impl Types {
 
 impl CheckedConstant {
     /// Its value as an array length, a `usize`, when known now.
-    pub(crate) fn known_length(&self) -> Option<u64> {
+    pub fn known_length(&self) -> Option<u64> {
         match self {
             CheckedConstant::Known(Constant {
                 value: constant::Value::Integer(length),

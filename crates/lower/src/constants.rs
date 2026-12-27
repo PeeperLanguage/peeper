@@ -147,10 +147,10 @@ impl<'t> Lowering<'t> {
                 text.push(0);
                 (self.add_global(mir::Global::Bytes(text.into())), None)
             }
-            (constant::Value::Reference(pointed), semantic_types::Type::Slice { element, .. }) => {
-                let constant::Value::Aggregate(elements) = &**pointed else {
-                    unreachable!("a slice refers to its elements")
-                };
+            (_, semantic_types::Type::Slice { element, .. }) => {
+                let elements = value
+                    .referenced_elements()
+                    .expect("a slice refers to its elements");
                 let data = self.constant_data(elements, *element);
                 (data, Some(elements.len()))
             }

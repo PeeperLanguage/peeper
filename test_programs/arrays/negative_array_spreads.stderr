@@ -58,11 +58,34 @@
 25 |     element.* = 1;
    |     ------------- reference used later here
 
-[T0001]: a slice's type does not specify its length; give the array a type with its length
-   --> src/main.peep:29:20
+[T0002]: unknown name `missing`
+   --> src/main.peep:29:25
    |
-28 | const Pair: &[]i32 = &[1, 2];
-29 | const Uncounted = [Pair...]; //~ error[T0001]: a slice's type does not specify its length; give the array a type with its length
-   |                    ^^^^^^^
+28 | fn broken<T>(x: T) {
+29 |     let xs: [0]T = [(x..missing)..., x]; //~ error[T0002]: unknown name `missing`
+   |                         ^^^^^^^
 
-Compilation failed with 9 error(s)
+[T0004]: slice `&Pair[..3]` is outside `&[]i32`, whose length is 2
+   --> src/main.peep:39:14
+   |
+38 | fn bounds() {
+39 |     let a = [&Pair[..3]...]; //~ error[T0004]: slice `&Pair[..3]` is outside `&[]i32`, whose length is 2
+   |              ^^^^^^^^^^
+
+[T0004]: slice `&Pair[..read(3)]` is outside `&[]i32`, whose length is 2
+   --> src/main.peep:40:14
+   |
+39 |     let a = [&Pair[..3]...]; //~ error[T0004]: slice `&Pair[..3]` is outside `&[]i32`, whose length is 2
+40 |     let b = [&Pair[..read(3)]...]; //~ error[T0004]: slice `&Pair[..read(3)]` is outside `&[]i32`, whose length is 2
+   |              ^^^^^^^^^^^^^^^^
+
+[T0004]: `T: is_int` is false for `limit<bool>`
+   --> src/main.peep:45:24
+   |
+43 | fn limit<T>(x: T) -> usize where T: is_int { return 1; }
+   |                                  ---------
+44 | fn unused<U>(view: &[]i32) {
+45 |     let one = [&view[..limit(false)]...]; //~ error[T0004]: `T: is_int` is false for `limit<bool>`
+   |                        ^^^^^^^^^^^^
+
+Compilation failed with 12 error(s)

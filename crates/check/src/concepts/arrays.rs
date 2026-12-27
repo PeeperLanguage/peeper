@@ -7,6 +7,7 @@ use crate::Checker;
 use crate::builder;
 use crate::destructure;
 use crate::expression::entries::EntryCount;
+use crate::expression::entries::EntryTarget;
 use arena::Id;
 use arena::List;
 use diagnostics::suggest::nearest_name;
@@ -56,30 +57,14 @@ pub(crate) fn check_array_literal(
         .or_else(|| expected.filter(|&ty| ty == TypeId::INVALID));
     let length = given.and_then(|(ty, (_, length))| Some((ty, length?)));
     let entries = builder.checker.module().ast.children.lists.items(entries);
-    let (parts, count, element) = builder.check_entries(
-        entries.map(|id| (id, None)),
-        element,
-        length.map(|(ty, _)| ty),
-        length.is_none(),
-    );
-    let Some(element) = element else {
-        let message = "`[]` has no values to give its type: write the type it is \
-                       given, as `let values: [0]i32 = [];`";
-        builder
-            .checker
-            .error(diagnostics::MISSING_TYPE, message, span);
-        return thir::Expr::INVALID;
-    };
     builder
-        .array_from_entries(&parts, element, length, count, span)
-        .unwrap_or_else(|| {
-            // A failed count still leaves `a.len` and `a[i]` with their types.
-            let ty = match length {
-                Some((ty, _)) => ty,
-                None => builder.checker.array_type(element, None, span),
-            };
-            builder.failed_expr(ty, &parts)
-        })
+        .check_entries(
+            entries.map(|id| (id, None)),
+            element,
+            EntryTarget::Array(length),
+            span,
+        )
+        .0
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
@@ -98,15 +83,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             later,
             per_copy,
         } = count.filter(|_| element != TypeId::INVALID)?;
-        let ty = match (length, later) {
-            (None, Some((spread, reason))) => {
-                let message = format!("{reason}; give the array a type with its length");
-                self.checker
-                    .error(diagnostics::TYPE_MISMATCH, message, spread);
-                return None;
-            }
-            (None, None) if per_copy => self.checker.array_type(element, None, span),
-            (None, None) => {
+        let ty = match length {
+            None if per_copy => self.checker.array_type(element, None, span),
+            None => {
                 if !self
                     .checker
                     .length_fits(&[known as u64, (known >> 64) as u64], span)
@@ -115,7 +94,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
                 self.checker.array_type(element, Some(known as u64), span)
             }
-            (Some((ty, length)), later) => {
+            Some((ty, length)) => {
                 let length = u128::from(length);
                 let more = later.is_some() || per_copy;
                 if known > length || (!more && known < length) {
@@ -303,6 +282,25 @@ mod tests {
                 "    let b.1 = [4]i32{ 1:i32, (a.0)..., 4:i32 }\n    let c.2 = invalid\n    \
               let d.3 = [2]u8{ 1:u8, 2:u8 }\n    let e.4 = [2]u8{ 1:u8, 2:u8 }\n"
             ]
+        );
+    }
+
+    #[test]
+    fn slice_bounds_supply_a_count_without_reading_the_elements() {
+        let (_, errors) = testing::bodies(
+            "fn f(xs: &[]i32) {
+                let a = [&xs[1..=2]...];
+                let two: [2]i32 = a;
+                let b = [xs...];
+            }",
+        );
+        assert_eq!(
+            errors,
+            testing::reported(&[(
+                "T0001",
+                "a slice's type does not specify its length; give the array a type with its length",
+                "xs..."
+            )])
         );
     }
 

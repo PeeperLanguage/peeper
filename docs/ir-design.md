@@ -185,9 +185,10 @@ functions, on top of `bigint` for integer arithmetic. Two paths reuse them:
   arguments to open calls. A known condition selects the required arm
   of `if`, `&&`, `||` or `orelse`. Conditional reads wait for the concrete
   copy when the condition is unknown.
-  Calls inside the expression use ordinary argument and result passing. Inferred
-  range spread lengths use the same evaluator when the type needs a count and
-  retain the evaluated range rather than run it twice.
+  Calls inside the expression use ordinary argument and result passing. When
+  an inferred array needs a spread count, the same evaluator can compute a
+  range, a slice or just its bounds. The checked expression keeps the result
+  and any moves or borrows from the calculation. It runs the calculation once.
 - **Result extraction** reads the target layout into a portable structural
   payload with no padding or process-local addresses: a reference or slice is
   read as what it refers to, so the run's first call never ends what it made
@@ -751,10 +752,18 @@ hidden variable (a `&mut []` lent again, so `s` is usable after), the range
 ends at its `len`, read once before the first pass, and each pass sets `v`
 to `&items[i]` or `&mut items[i]`, as for a loop over a reference. The loop
 lends the slice for all its passes, so its body cannot use `s`.
-`[s...]` given the type `[N]T` copies the slice's elements into the literal;
-they must copy, and a `&mut []` variable is lent as a `&[]`, so it is usable
-after. The slice type gives no length, so `[s...]` needs an array type
-even when `s` is a constant.
+
+An ordinary array entry contributes one element. A spread contributes the
+length of its collection. A fixed array supplies that length through its type.
+For a slice, a constant value or known bounds can supply it. For example,
+`[0, &s[1..3]...]` has three elements even when `s` is a runtime parameter.
+The slice still checks that it can read those elements at runtime. An omitted
+upper bound needs the source length. If the count is unknown, a written
+destination such as `let a: [2]i32 = [s...];` checks it at runtime.
+
+Packing a slice copies its elements, so they must support copying. A
+`&mut []` variable is lent as a `&[]` and stays usable. A lone variadic
+slice spread can lend the slice directly without constructing an array.
 
 A use (`load`, `copy`, `borrow`, `address`, or a read or write of a place) not set on
 every path is T0034 ("`x` is used after it was moved", with each place it was

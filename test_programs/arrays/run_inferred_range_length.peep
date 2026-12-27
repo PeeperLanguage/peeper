@@ -12,6 +12,36 @@ fn sizes(n: i32) {
     println(a.len, b.len, mixed.len, mixed[0], fixed[2]);
     need([(0..read(3))...][1], [(0..read(3))...][2]);
     println(count((0..read(3))...), count(n, (0..read(3))...));
+
+    let walks = [0..n, n..0];
+    let more = [walks..., 1..n];
+    let row = [n, n];
+    let packed = [n, row..., (0..read(2))...];
+    println(more.len, packed.len, packed[4], count(n, row..., (0..read(2))...));
 }
 
-fn main() { sizes(3); }
+const Pair: &[]i32 = &[1, 2];
+const Both = [Pair...];
+
+fn slices(row: [3]i32, view: &[]i32) {
+    let a = [read(Pair)...];
+    let mixed = [9, Pair..., &row[1..]..., &view[..=1]...];
+    println(Both.len, Both[1], a[0], mixed.len, mixed[3], mixed[6]);
+    println(count(0, Pair..., &view[0..2]...), count(view...));
+    let computed = [&row[read(1)..]..., &view[..read(2)]...];
+    println(computed.len, computed[0], computed[3]);
+    let nested = [&(&view[..read(3)])[1..]...];
+    println(nested.len, nested[0]);
+}
+
+// Only read(1) is needed to size the view. Checking an uncalled generic
+// does not instantiate the function that supplies its runtime elements.
+fn floats<T>(x: T) -> [2]i32 where T: is_float { return [1, 2]; }
+fn unused<U>() {
+    let one = [&floats(1)[..read(1)]...];
+}
+
+fn main() {
+    sizes(3);
+    slices([3, 4, 5], &[6, 7, 8]);
+}

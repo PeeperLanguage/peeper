@@ -206,6 +206,14 @@ pub enum Type {
     },
 }
 
+/// How a collection supplies its elements. A slice lends existing storage,
+/// while a range produces values without storing an array.
+pub enum Collection<'a> {
+    Fixed(&'a CheckedConstant),
+    Slice { mutable: bool },
+    Range,
+}
+
 impl Type {
     /// The value type a distinct declaration is built from.
     pub fn underlying(&self) -> Option<TypeId> {
@@ -291,15 +299,24 @@ impl Type {
         }
     }
 
-    /// The element type of an array or a slice, with its length when the
-    /// type gives it. Each copy may decide an array's length.
-    pub fn elements(&self) -> Option<(TypeId, Option<u64>)> {
+    pub fn collection(&self) -> Option<(TypeId, Collection<'_>)> {
         match self {
-            Type::Array {
-                element, length, ..
-            } => Some((*element, length.known_length())),
-            Type::Slice { element, .. } => Some((*element, None)),
+            Type::Array { element, length } => Some((*element, Collection::Fixed(length))),
+            Type::Slice { element, mutable } => {
+                Some((*element, Collection::Slice { mutable: *mutable }))
+            }
+            Type::Range { element } => Some((*element, Collection::Range)),
             _ => None,
+        }
+    }
+
+    /// Only stored elements support indexing, slicing and `a.len`.
+    pub fn elements(&self) -> Option<(TypeId, Option<u64>)> {
+        let (element, source) = self.collection()?;
+        match source {
+            Collection::Fixed(length) => Some((element, length.known_length())),
+            Collection::Slice { .. } => Some((element, None)),
+            Collection::Range => None,
         }
     }
 

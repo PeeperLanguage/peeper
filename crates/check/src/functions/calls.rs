@@ -22,8 +22,8 @@ use tree::ast;
 
 use crate::Checker;
 use crate::builder;
-use crate::concepts::spreads;
 use crate::declaration::ArgumentRole;
+use crate::expression::entries::EntryTarget;
 use crate::expression::expected::Expected;
 use crate::expression::expected::PartialType;
 use crate::expression::expected::Target;
@@ -90,7 +90,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// its name or its path, can be called, or with a dot, `x.name(arguments)`,
     /// a type's function or an interface reference's method, which gets `x`
     /// as its `self`. A `...` parameter takes all the arguments past the
-    /// others (`check_variadic`). A function with `const` parameters is
+    /// others (`check_entries`). A function with `const` parameters is
     /// called as its copy for what is written in their places
     /// (`copy_called`).
     pub(crate) fn check_call(
@@ -412,9 +412,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         .and_then(Option::take),
                 )
             });
-            let slice = self
-                .check_variadic(values, parameter, span)
-                .unwrap_or_else(|| self.body.add(thir::Expr::INVALID, span));
+            let element = self.variadic_element(parameter);
+            let (argument, at) = self.check_entries(
+                values,
+                Some(element),
+                EntryTarget::Variadic(parameter),
+                span,
+            );
+            let slice = self.body.add(argument, at);
             pass(self, slice);
         } else {
             for &extra in rest {
@@ -452,56 +457,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         self.checker.tables.types[parameter]
             .elements()
             .map_or(TypeId::INVALID, |(element, _)| element)
-    }
-
-    /// A lone slice or reference can be lent directly. Otherwise borrow a
-    /// temporary array, so writes through `...mut T` affect its elements only.
-    fn check_variadic(
-        &mut self,
-        values: impl ExactSizeIterator<Item = (Id<ast::Expr>, Option<thir::Expr>)>,
-        parameter: TypeId,
-        span: Span,
-    ) -> Option<Id<thir::Expr>> {
-        let tree = &self.checker.module().ast;
-        let element = self.variadic_element(parameter);
-        let mut values = values.peekable();
-        let alone = (values.len() == 1).then_some(parameter);
-        let array = if alone.is_some()
-            && let Some(&(only, _)) = values.peek()
-            && let ast::Expr::Spread(operand) = tree.exprs[only]
-        {
-            let written = tree.unparenthesized(operand);
-            let spread = self.add_spread(written, Some(element), true);
-            if spreads::by_reference(&self.checker.tables.types[self.body.exprs[spread].ty]) {
-                let slice = self.body.exprs[spread].clone();
-                self.body.exprs[spread] = self.require(slice, written, parameter);
-                return Some(spread);
-            }
-            let count =
-                self.count_spread(spread, &mut Some(element), tree.exprs.span(written), true)?;
-            if let Some((at, reason)) = count.later {
-                self.checker.error(diagnostics::TYPE_MISMATCH, reason, at);
-                return None;
-            }
-            self.array_from_entries(&[spread.into()], element, None, Some(count), span)
-        } else {
-            let (parts, count, _) = self.check_entries(values, Some(element), alone, true);
-            if element != TypeId::INVALID
-                && let Some((spread, reason)) = count.and_then(|count| count.later)
-            {
-                let message = format!(
-                    "{reason}, so a call cannot build an array around it; pass a slice as the \
-                     only argument for `...`"
-                );
-                self.checker
-                    .error(diagnostics::TYPE_MISMATCH, message, spread);
-                return None;
-            }
-            self.array_from_entries(&parts, element, None, count, span)
-        }?;
-        let place = self.body.add(array, span);
-        let slice = self.borrow_as(parameter, place);
-        Some(self.body.add(slice, span))
     }
 
     /// Without a signature, still check arguments for independent errors.

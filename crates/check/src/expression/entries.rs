@@ -2,6 +2,7 @@
 //! A value contributes one element. A spread supplies its own count.
 
 use std::num::NonZeroU32;
+use std::ops::ControlFlow;
 
 use arena::Id;
 use model::semantic_types::Type;
@@ -13,6 +14,11 @@ use tree::ast;
 use crate::builder;
 use crate::expression::expected::Expected;
 
+pub(crate) enum EntryTarget {
+    Array(Option<(TypeId, u64)>),
+    Variadic(TypeId),
+}
+
 /// The part of a length known now, plus entries counted later. Keep the
 /// first dynamic spread so the consumer can explain why it needs a length.
 #[derive(Clone, Copy)]
@@ -23,7 +29,7 @@ pub(crate) struct EntryCount {
 }
 
 impl EntryCount {
-    pub(crate) fn plus(self, extra: Self) -> Self {
+    fn plus(self, extra: Self) -> Self {
         Self {
             known: self.known + extra.known,
             later: self.later.or(extra.later),
@@ -55,36 +61,62 @@ impl EntryCount {
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
-    /// A missing element type is inferred from the first entry. An invalid
-    /// one still checks each entry for its own errors. A destination supplies
-    /// a fixed array length or accepts a lone variadic argument directly.
+    /// A lone slice can be passed at its own span. Otherwise build the array
+    /// at the literal or call site, with one count for each entry.
     pub(crate) fn check_entries(
         &mut self,
-        entries: impl Iterator<Item = (Id<ast::Expr>, Option<Expr>)>,
-        element: Option<TypeId>,
-        destination: Option<TypeId>,
-        infer_length: bool,
-    ) -> (Vec<NonZeroU32>, Option<EntryCount>, Option<TypeId>) {
+        entries: impl ExactSizeIterator<Item = (Id<ast::Expr>, Option<Expr>)>,
+        mut element: Option<TypeId>,
+        target: EntryTarget,
+        span: Span,
+    ) -> (Expr, Span) {
+        let (length, lend_to) = match target {
+            EntryTarget::Array(length) => (length, None),
+            EntryTarget::Variadic(parameter) => (None, (entries.len() == 1).then_some(parameter)),
+        };
+        let destination = length.map(|(ty, _)| ty).or(lend_to);
+        let infer_length = length.is_none();
         let tree = &self.checker.module().ast;
-        let mut element = element;
         let unknown = element == Some(TypeId::INVALID);
         let mut peer = None;
-        let mut parts: Vec<NonZeroU32> = Vec::with_capacity(entries.size_hint().0);
+        let mut parts: Vec<NonZeroU32> = if lend_to.is_some() {
+            Vec::new()
+        } else {
+            Vec::with_capacity(entries.len())
+        };
         let mut total = Some(EntryCount::known(0));
         for (entry, early) in entries {
             let (part, count) = if let ast::Expr::Spread(values) = tree.exprs[entry] {
                 let values = tree.unparenthesized(values);
-                let spread = self.add_spread(values, element, infer_length);
-                let Some(count) =
-                    self.count_spread(spread, &mut element, tree.exprs.span(entry), infer_length)
-                else {
-                    total = None;
-                    continue;
+                let mut check = |builder: &mut Self| {
+                    builder.check_spread(
+                        values,
+                        tree.exprs.span(entry),
+                        &mut element,
+                        infer_length,
+                        lend_to,
+                    )
                 };
-                (spread, count)
+                let spread = if infer_length {
+                    let (spread, calls) = self.check_before_demand(check);
+                    self.defer_calls(calls);
+                    spread
+                } else {
+                    check(self)
+                };
+                match spread {
+                    ControlFlow::Break(loan) => return (loan, tree.exprs.span(values)),
+                    ControlFlow::Continue(Some(part)) => part,
+                    ControlFlow::Continue(None) => {
+                        total = None;
+                        continue;
+                    }
+                }
             } else if unknown {
-                parts.push(self.check_unknown_entry(entry, early, &mut peer).into());
-                continue;
+                (
+                    self.check_unknown_entry(entry, early, &mut peer),
+                    EntryCount::known(1),
+                )
             } else {
                 let hint = element.filter(|&ty| ty != TypeId::INVALID);
                 let value = match early {
@@ -117,7 +149,64 @@ impl builder::ThirBuilder<'_, '_, '_> {
             total = total.map(|total| total.plus(count));
             parts.push(part.into());
         }
-        (parts, total, element)
+        let value = self.finish_entries(&parts, element, target, total, span);
+        (value, span)
+    }
+
+    fn finish_entries(
+        &mut self,
+        parts: &[NonZeroU32],
+        element: Option<TypeId>,
+        target: EntryTarget,
+        count: Option<EntryCount>,
+        span: Span,
+    ) -> Expr {
+        let Some(element) = element else {
+            let message = "`[]` has no values to give its type: write the type it is \
+                           given, as `let values: [0]i32 = [];`";
+            self.checker.error(diagnostics::MISSING_TYPE, message, span);
+            return Expr::INVALID;
+        };
+        let length = match target {
+            EntryTarget::Array(length) => length,
+            EntryTarget::Variadic(_) => None,
+        };
+        let built = match count {
+            Some(EntryCount {
+                later: Some((spread, reason)),
+                ..
+            }) if length.is_none() && element != TypeId::INVALID => {
+                let message = match target {
+                    EntryTarget::Array(_) => {
+                        format!("{reason}; give the array a type with its length")
+                    }
+                    EntryTarget::Variadic(_) => format!(
+                        "{reason}, so a call cannot build an array around it; pass a slice as the \
+                         only argument for `...`"
+                    ),
+                };
+                self.checker
+                    .error(diagnostics::TYPE_MISMATCH, message, spread);
+                None
+            }
+            _ => self.array_from_entries(parts, element, length, count, span),
+        };
+        match (target, built) {
+            (EntryTarget::Array(_), Some(array)) => array,
+            (EntryTarget::Array(length), None) => {
+                // A failed literal still supplies the types of a.len and a[i].
+                let ty = match length {
+                    Some((ty, _)) => ty,
+                    None => self.checker.array_type(element, None, span),
+                };
+                self.failed_expr(ty, parts)
+            }
+            (EntryTarget::Variadic(parameter), Some(array)) => {
+                let place = self.body.add(array, span);
+                self.borrow_as(parameter, place)
+            }
+            (EntryTarget::Variadic(_), None) => Expr::INVALID,
+        }
     }
 
     /// Different arrays can both become slices, and different structs can
