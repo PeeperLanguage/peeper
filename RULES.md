@@ -123,6 +123,17 @@ in every valid order and nesting. If a combination fails, find the missing
 behavior in the feature or the shared operation. Do not add a special case
 for the pair. An intentional restriction needs a language rule and a test.
 
+**Composition during error recovery.** A missing input delays only the
+decisions that need it. Keep each check with its usual owner and pass on
+what it can still prove. Distinguish a result waiting for context from
+one that failed. When callers must handle each outcome, use an exhaustive
+match so an omission fails the compiler build.
+
+Test the same construct on its own, nested, and with part of the enclosing
+code missing. Check that independent errors survive. Include a case where
+two interpretations still fit and verify that the compiler leaves the
+choice open.
+
 **Avoid unnecessary traversal.** Use an existing fact or direct lookup
 whenever it answers the question. When a walk is necessary, define the
 structure once with its owner. [Reuse that structure](COMPILER_GUIDELINES.md#6-centralize-structural-traversal)

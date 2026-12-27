@@ -79,6 +79,8 @@ mistake agents keep making. The full rules are in [RULES.md](./RULES.md)
 - [ ] I traced [who uses the result](RULES.md#1-reuse-before-writing),
       including diagnostics. For automatic fixes I applied the edits and
       checked that a similar invalid edit was withheld.
+- [ ] For [error recovery](RULES.md#4-architecture-changes), I tested what
+      stays known when context is missing and what must stay undecided.
 - [ ] Each new test fails when I put the bug back.
 - [ ] A language change has `test_programs/` fixtures: positive, marked
       negative, and `target = "i686-linux"` where widths matter. Built with

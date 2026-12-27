@@ -1,0 +1,38 @@
+fn need(flag: bool, const count: i32) {}
+fn either(value: i32, const count: i32) {} //~ label: an argument may be missing here
+fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+
+fn choices(n: i32, opt: ?i32) {
+    let v = if true { n } else { 7 };
+    need(v); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    need(true, if true { n } else { 7 }); //~ error[T0004]: the value of a constant must be known at compile time
+    need(if true { n } else { 7 }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ fixed: need(/* bool */, if true { n } else { 7 });
+    //~ error[T0004]: the value of a constant must be known at compile time
+    need(match true { true => n, false => 7 }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    need({ let m = n; m }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    need(opt orelse 7); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+
+    need(true, if false { n } else { 7 });
+    need(if false { n } else { 7 }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ fixed: need(/* bool */, if false { n } else { 7 });
+    either(if true { n } else { 7 }); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    widths(if true { 1 } else { 2 }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+}
+
+fn first<T>(x: T, y: T) -> T { return x; }
+
+// No caller prepares a concrete body for these calls.
+fn uncalled<U>(n: i32, small: u8) {
+    need(first(n, 7)); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    need(first(7, n)); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    need(small as i32); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn main() {}
