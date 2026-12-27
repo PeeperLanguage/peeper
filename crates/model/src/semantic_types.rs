@@ -971,17 +971,11 @@ impl Types {
             Type::Optional { value } => self.is_copy(value),
             Type::Tuple { .. } => self.parts(&self[id]).all(|part| self.is_copy(part)),
             Type::Struct { .. } | Type::Enum { .. } | Type::Interface { .. } => false,
-            // No value of these is moved: an error, nothing, not yet a value,
-            // or one each copy decides for.
-            Type::Invalid
-            | Type::Parameter { .. }
-            | Type::Undecided
-            | Type::Void
-            | Type::Never
-            | Type::Function { .. } => true,
-            Type::Alias { .. } | Type::Named { .. } => {
-                unreachable!("indexing `Types` looks through aliases; no value is named")
-            }
+            // Before instantiation, Box<T> can still be a name. As with T,
+            // each concrete copy checks moves against the resolved type.
+            Type::Named { .. } | Type::Parameter { .. } | Type::Undecided => true,
+            Type::Invalid | Type::Void | Type::Never | Type::Function { .. } => true,
+            Type::Alias { .. } => unreachable!("indexing `Types` looks through aliases"),
         }
     }
 

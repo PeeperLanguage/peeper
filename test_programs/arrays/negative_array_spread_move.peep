@@ -11,3 +11,14 @@ fn viewed(view: &[]Point) {
     let copied: [1]Point = [view...]; //~ error[T0035]: cannot move an element out of a slice
     //~ label: `...` copies each element of this `&[]Point`, and `Point` moves
 }
+
+struct Box<T> { value: T }
+
+fn pack<T>(view: &[]Box<T>, boxes: [1]Box<T>) {
+    let one: [1]Box<T> = [view...]; //~ error[T0035]: cannot move an element out of a slice
+    for item in boxes {} //~ error[T0035]: cannot move an element out of its array
+}
+
+fn concrete(view: &[]Box<i32>, boxes: [1]Box<i32>) {
+    pack(view, boxes); //~ label: in `pack<i32>`, the copy made here
+}

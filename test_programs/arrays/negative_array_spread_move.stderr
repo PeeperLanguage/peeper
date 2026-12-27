@@ -17,4 +17,28 @@
 11 |     let copied: [1]Point = [view...]; //~ error[T0035]: cannot move an element out of a slice
    |                             ^^^^ `...` copies each element of this `&[]Point`, and `Point` moves
 
-Compilation failed with 2 error(s)
+[T0035]: cannot move an element out of a slice
+   --> src/main.peep:18:27
+   |
+17 | fn pack<T>(view: &[]Box<T>, boxes: [1]Box<T>) {
+18 |     let one: [1]Box<T> = [view...]; //~ error[T0035]: cannot move an element out of a slice
+   |                           ^^^^ `...` copies each element of this `&[]Box<i32>`, and `Box<i32>` moves
+...
+22 | fn concrete(view: &[]Box<i32>, boxes: [1]Box<i32>) {
+23 |     pack(view, boxes); //~ label: in `pack<i32>`, the copy made here
+   |     ----------------- in `pack<i32>`, the copy made here
+
+[T0035]: cannot move an element out of its array
+   --> src/main.peep:19:17
+   |
+18 |     let one: [1]Box<T> = [view...]; //~ error[T0035]: cannot move an element out of a slice
+19 |     for item in boxes {} //~ error[T0035]: cannot move an element out of its array
+   |                 ^^^^^ `for` takes each element of this `[1]Box<i32>`, and `Box<i32>` moves
+...
+22 | fn concrete(view: &[]Box<i32>, boxes: [1]Box<i32>) {
+23 |     pack(view, boxes); //~ label: in `pack<i32>`, the copy made here
+   |     ----------------- in `pack<i32>`, the copy made here
+   |
+   = help: loop over `&boxes` for a reference to each element
+
+Compilation failed with 4 error(s)
