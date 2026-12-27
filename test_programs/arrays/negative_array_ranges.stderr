@@ -68,4 +68,32 @@
 14 |     let sum = [(0i64..=9223372036854775807)..., (0..=9223372036854775807)...]; //~ error[P0011]: an array length must fit `usize`, of 64 bits
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Compilation failed with 10 error(s)
+[P0004]: `break` never produces a value
+   --> src/main.peep:22:38
+   |
+21 |         for {
+22 |             let a = [(0..(end orelse break))...]; //~ error[P0004]: `break` never produces a value
+   |                                      ^^^^^ a compile-time value needs one
+
+[P0004]: `continue` never produces a value
+   --> src/main.peep:23:35
+   |
+22 |             let a = [(0..(end orelse break))...]; //~ error[P0004]: `break` never produces a value
+23 |             let b = [(walk orelse (continue))...]; //~ error[P0004]: `continue` never produces a value
+   |                                   ^^^^^^^^^^ a compile-time value needs one
+
+[P0004]: `break` never produces a value
+   --> src/main.peep:25:43
+   |
+24 |             let c = [({
+25 |                 let nested = [(row orelse break)...]; //~ error[P0004]: `break` never produces a value
+   |                                           ^^^^^ a compile-time value needs one
+
+[P0004]: `break` never produces a value
+   --> src/main.peep:29:41
+   |
+28 |             let d = [(0..{
+29 |                 for i in 0..(end orelse break) {} //~ error[P0004]: `break` never produces a value
+   |                                         ^^^^^ a compile-time value needs one
+
+Compilation failed with 14 error(s)

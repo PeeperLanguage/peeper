@@ -10,6 +10,7 @@ use source::Span;
 use tree::ast;
 use tree::operators::BinaryOp;
 
+use crate::Checker;
 use crate::builder;
 
 /// `return` or `return value`, at `span`: it leaves the innermost function,
@@ -24,7 +25,7 @@ pub(crate) fn check_return(
         .find(|target| !matches!(target, builder::LeaveTarget::Loop));
     // Every builder's outermost target is a function or a compile-time value.
     let Some(&builder::LeaveTarget::Function { result }) = function else {
-        report_no_value_produced(builder, "return", diagnostics::INVALID_RETURN, span);
+        report_no_value_produced(builder.checker, "return", diagnostics::INVALID_RETURN, span);
         if let Some(value) = value {
             builder.add_expr(value, None); // for its own errors
         }
@@ -166,12 +167,10 @@ pub(crate) fn check_jump(
 ) -> thir::Expr {
     let target = builder.leave_targets.last();
     if !matches!(target, Some(builder::LeaveTarget::Loop)) {
-        let in_constant = matches!(target, Some(builder::LeaveTarget::ConstantValue));
-        // Nothing follows the keyword in the expression's text.
-        let word = builder.checker.module().ast.file.slice(span).to_string();
-        if in_constant {
-            report_no_value_produced(builder, &word, diagnostics::INVALID_STATEMENT, span);
+        if matches!(target, Some(builder::LeaveTarget::ConstantValue)) {
+            report_constant_jump(builder.checker, &jump, span);
         } else {
+            let word = builder.checker.module().ast.file.slice(span);
             let message = format!("`{word}` outside a loop");
             builder
                 .checker
@@ -185,21 +184,35 @@ pub(crate) fn check_jump(
     }
 }
 
+pub(crate) fn report_constant_jump(
+    checker: &mut Checker<'_, '_>,
+    jump: &thir::ExprKind,
+    span: Span,
+) {
+    // The checked expression's span can include parentheses and comments.
+    let word = match jump {
+        thir::ExprKind::Break => "break",
+        thir::ExprKind::Continue => "continue",
+        _ => unreachable!("only a loop jump needs an enclosing loop"),
+    };
+    report_no_value_produced(checker, word, diagnostics::INVALID_STATEMENT, span);
+}
+
 /// Reports `word`, a `return`, `break` or `continue` at `span`, stopped by a
 /// value worked out at compile time: it would leave that value without one.
 fn report_no_value_produced(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    checker: &mut Checker<'_, '_>,
     word: &str,
     code: diagnostics::Code,
     span: Span,
 ) {
-    let owner = builder.checker.current_declaration();
+    let owner = checker.current_declaration();
     let diagnostic = Diagnostic::new(code, format!("`{word}` never produces a value")).label(
         owner,
         span,
         "a compile-time value needs one",
     );
-    builder.checker.report(diagnostic);
+    checker.report(diagnostic);
 }
 
 /// Reports `checked`, the value of `written`, of the type `never`, used

@@ -411,6 +411,16 @@ pub enum StatementEffect {
     Evaluate(Id<Expr>),
 }
 
+/// Whether an expression can run as a separate compile-time body.
+#[derive(Debug, PartialEq, Eq)]
+pub enum EvaluationStatus {
+    Ready,
+    /// An open or incomplete expression supplies only its required reads.
+    Deferred,
+    /// A jump needs a loop outside the expression.
+    OuterJump(Id<Expr>),
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Block {
     pub parent: Option<Id<Block>>, // `None` for the body's root
@@ -629,7 +639,7 @@ impl Body {
         }
     }
 
-    /// Whether the constant needs a concrete copy, then its captures and
+    /// Whether the constant can run on its own, then its captures and
     /// temporaries in slot order. Lowering needs even the skipped branches.
     /// Only an open expression needs a separate walk for required reads.
     /// Arena order cannot identify the slots:
@@ -638,13 +648,13 @@ impl Body {
         &self,
         expression: &Expr,
         types: &Types,
-    ) -> (bool, Vec<Id<Variable>>, Vec<Id<Variable>>) {
+    ) -> (EvaluationStatus, Vec<Id<Variable>>, Vec<Id<Variable>>) {
         let mut captures = Vec::new();
         let mut temporaries = Vec::new();
         let mut collect = |all_slots| {
             captures.clear();
             temporaries.clear();
-            self.any_evaluation_part(expression, types, all_slots, |part| {
+            self.visit_evaluation(expression, types, all_slots, |part| {
                 if all_slots && self.needs_specialization(part, types) {
                     return true;
                 }
@@ -664,8 +674,12 @@ impl Body {
         };
 
         // Extracting the result can follow a reference all the way to its target.
-        let per_copy = !expression.is_invalid() && (types.is_open(expression.ty) || collect(true));
-        if per_copy || expression.is_invalid() {
+        let evaluation = if expression.is_invalid() || types.is_open(expression.ty) {
+            EvaluationStatus::Deferred
+        } else {
+            collect(true)
+        };
+        if evaluation == EvaluationStatus::Deferred {
             collect(false);
         }
         temporaries.sort_unstable();
@@ -673,7 +687,7 @@ impl Body {
         captures.sort_unstable();
         captures.dedup();
         captures.retain(|id| temporaries.binary_search(id).is_err());
-        (per_copy, captures, temporaries)
+        (evaluation, captures, temporaries)
     }
 
     /// Lowering needs every slot and call, even in a branch the interpreter
@@ -756,13 +770,13 @@ impl Body {
     /// condition, a known `true` one, a `..=` range, or a `..` range of known
     /// ends that differ; and a block only up to a statement that leaves it
     /// (`never_arrives`).
-    fn any_evaluation_part<'a>(
+    fn visit_evaluation<'a>(
         &'a self,
         mut expression: &'a Expr,
         types: &Types,
         all_parts: bool,
-        mut test: impl FnMut(EvaluationPart<'_>) -> bool,
-    ) -> bool {
+        mut collect: impl FnMut(EvaluationPart<'_>) -> bool,
+    ) -> EvaluationStatus {
         let known_not_empty = |range: Id<Expr>| match self.exprs[range].kind {
             ExprKind::Range {
                 start,
@@ -780,14 +794,16 @@ impl Body {
         let recovering = expression.is_invalid();
         let mut pending = Vec::new();
         let mut blocks = Vec::new();
+        let mut in_loop = false;
+        let mut evaluation = EvaluationStatus::Ready;
         loop {
-            if test(EvaluationPart::Expression(expression)) {
-                return true;
+            if collect(EvaluationPart::Expression(expression)) {
+                return EvaluationStatus::Deferred;
             }
             match expression.kind {
                 // Only the interpreter can tell whether a closed call reads its arguments.
                 ExprKind::Call { .. } if recovering => {}
-                ExprKind::Block(block) => blocks.push(block),
+                ExprKind::Block(block) => blocks.push((block, in_loop)),
                 ExprKind::If {
                     condition,
                     then,
@@ -799,7 +815,7 @@ impl Body {
                         self.known_condition(condition, types)
                     };
                     if all_parts || taken == Some(true) {
-                        blocks.push(then);
+                        blocks.push((then, in_loop));
                     }
                     if all_parts || taken == Some(false) {
                         pending.extend(otherwise);
@@ -824,17 +840,20 @@ impl Body {
                 }
                 _ => self.push_parts(&expression.kind, &mut pending),
             }
+            // All pending operands belong to the current block. Only a loop's
+            // body catches jumps. Its condition or iterable still runs outside.
             'blocks: while pending.is_empty()
-                && let Some(block) = blocks.pop()
+                && let Some((block, inside)) = blocks.pop()
             {
+                in_loop = inside;
                 let Block {
                     statements, tail, ..
                 } = self.blocks[block];
                 for statement in self.children.lists.items(statements) {
                     match self.stmts[statement] {
                         Stmt::Let { variable, value } => {
-                            if test(EvaluationPart::Local(variable)) {
-                                return true;
+                            if collect(EvaluationPart::Local(variable)) {
+                                return EvaluationStatus::Deferred;
                             }
                             pending.extend(value);
                         }
@@ -860,7 +879,7 @@ impl Body {
                                 || condition
                                     .is_none_or(|c| self.known_condition(c, types) == Some(true))
                             {
-                                blocks.push(body);
+                                blocks.push((body, true));
                             }
                         }
                         Stmt::ForRange {
@@ -872,13 +891,13 @@ impl Body {
                             if index
                                 .into_iter()
                                 .chain(value)
-                                .any(|variable| test(EvaluationPart::Local(variable)))
+                                .any(|variable| collect(EvaluationPart::Local(variable)))
                             {
-                                return true;
+                                return EvaluationStatus::Deferred;
                             }
                             pending.push(range);
                             if all_parts || known_not_empty(range) {
-                                blocks.push(body);
+                                blocks.push((body, true));
                             }
                         }
                     }
@@ -887,8 +906,15 @@ impl Body {
             }
             let Some(next) = pending.pop() else { break };
             expression = &self.exprs[next];
+            if all_parts
+                && !in_loop
+                && matches!(expression.kind, ExprKind::Break | ExprKind::Continue)
+            {
+                // A later open operand can still defer the whole calculation.
+                evaluation = EvaluationStatus::OuterJump(next);
+            }
         }
-        false
+        evaluation
     }
 
     /// Keeps every temporary made in computing `value`, the value a `let` or
@@ -1423,8 +1449,8 @@ mod tests {
                 ty: TypeId::BOOL,
                 kind,
             };
-            let (per_copy, ..) = body.expression_variables(&expression, &types);
-            assert!(per_copy);
+            let (evaluation, ..) = body.expression_variables(&expression, &types);
+            assert_eq!(evaluation, EvaluationStatus::Deferred);
         }
     }
 
@@ -1506,17 +1532,19 @@ mod tests {
                 kind,
             };
             body.exprs[left].kind = ExprKind::Undecided;
-            let (per_copy, required, _) = body.expression_variables(&expression, &types);
-            assert!(per_copy && required.is_empty());
+            let (evaluation, required, _) = body.expression_variables(&expression, &types);
+            assert_eq!(evaluation, EvaluationStatus::Deferred);
+            assert!(required.is_empty());
 
             body.exprs[left].kind = ExprKind::Constant(constant::Value::Bool(!continues));
-            let (per_copy, all, _) = body.expression_variables(&expression, &types);
-            assert!(!per_copy);
+            let (evaluation, all, _) = body.expression_variables(&expression, &types);
+            assert_eq!(evaluation, EvaluationStatus::Ready);
             assert_eq!(all, [capture]);
 
             expression.ty = open;
-            let (per_copy, required, _) = body.expression_variables(&expression, &types);
-            assert!(per_copy && required.is_empty());
+            let (evaluation, required, _) = body.expression_variables(&expression, &types);
+            assert_eq!(evaluation, EvaluationStatus::Deferred);
+            assert!(required.is_empty());
             body.exprs[left].kind = ExprKind::Constant(constant::Value::Bool(continues));
             let (_, required, _) = body.expression_variables(&expression, &types);
             assert_eq!(required, [capture]);

@@ -15,6 +15,26 @@ fn count(n: i32) -> i32 {
     return n;
 }
 
+// The inferred length needs the range before this loop can run.
+fn inferred(end: ?i32, walk: ?range[i32], row: ?[1]i32) {
+    const K = {
+        for {
+            let a = [(0..(end orelse break))...]; //~ error[P0004]: `break` never produces a value
+            let b = [(walk orelse (continue))...]; //~ error[P0004]: `continue` never produces a value
+            let c = [({
+                let nested = [(row orelse break)...]; //~ error[P0004]: `break` never produces a value
+                0..1
+            })...];
+            let d = [(0..{
+                for i in 0..(end orelse break) {} //~ error[P0004]: `break` never produces a value
+                1
+            })...];
+            break;
+        }
+        1
+    };
+}
+
 fn main() {
     count(1);
 }

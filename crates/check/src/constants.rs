@@ -11,6 +11,7 @@ use tree::ast;
 
 use crate::Checker;
 use crate::builder;
+use crate::concepts::leaving;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `const name: ty = value;`: a name for a value known at compile time.
@@ -120,10 +121,18 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return Some((known(value), None));
         }
         let types = &self.checker.tables.types;
-        let (per_copy, captures, temporaries) = self.body.expression_variables(&checked, types);
-        if per_copy {
-            self.check_constant_reads(&captures, span)?;
-            return Some((semantic_types::CheckedConstant::PerCopy(ty), None));
+        let (evaluation, captures, temporaries) = self.body.expression_variables(&checked, types);
+        match evaluation {
+            thir::EvaluationStatus::Ready => {}
+            thir::EvaluationStatus::Deferred => {
+                self.check_constant_reads(&captures, span)?;
+                return Some((semantic_types::CheckedConstant::PerCopy(ty), None));
+            }
+            thir::EvaluationStatus::OuterJump(id) => {
+                let exprs = &self.body.exprs;
+                leaving::report_constant_jump(self.checker, &exprs[id].kind, exprs.span(id));
+                return None;
+            }
         }
         if ty == semantic_types::TypeId::VOID {
             self.checker.error(

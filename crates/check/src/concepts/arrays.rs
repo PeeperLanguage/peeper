@@ -305,6 +305,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn inferred_length_reports_only_the_jump_in_the_calculation() {
+        let (_, errors) = testing::bodies(
+            "fn f(flag: ?bool, end: ?i32) {
+                const K = {
+                    for {
+                        let a = [(0..{
+                            let skip = false && (flag orelse continue);
+                            end orelse break
+                        })...];
+                        break;
+                    }
+                    1
+                };
+            }",
+        );
+        assert_eq!(
+            errors,
+            testing::reported(&[("P0004", "`break` never produces a value", "break")])
+        );
+    }
+
     /// A temporary is stored where it is computed, and each one a `let`'s
     /// value makes is marked to last with it; one in a plain statement is not.
     /// An array's temporary is indexed and looped over as a variable is.

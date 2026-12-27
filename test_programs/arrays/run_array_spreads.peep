@@ -51,4 +51,24 @@ fn main() {
     println("more slices:", joined[0][0], joined[0][1], joined[1][0], joined[1][1], after[0], after[1]);
     b = shift(&b);
     println("shifted:", b[0], b[1], b[2], b[3]);
+
+    // Only the computed range runs on its own, including its inner loop.
+    const Count = {
+        let row: ?[1]i32 = [7];
+        let end: ?i32 = none;
+        let flag: ?bool = none;
+        let mut count = 0;
+        for 0..2 {
+            let values = [(row orelse break)..., (0..{
+                let skip = false && (flag orelse continue);
+                for { break; }
+                2
+            })...];
+            count += values[0] + values[2];
+            let fixed: [2]i32 = [(0..(end orelse continue))...];
+            count += fixed[0];
+        }
+        count
+    };
+    println("loop:", Count);
 }
