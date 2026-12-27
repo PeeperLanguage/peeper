@@ -212,7 +212,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 
     /// Whether a value of this type allows writes through it.
-    pub(super) fn writes_through(&self, ty: TypeId) -> bool {
+    pub(crate) fn writes_through(&self, ty: TypeId) -> bool {
         let ty = &self.checker.tables.types[ty];
         ty.borrows() == Some(true) || matches!(ty, Type::RawPointer { .. })
     }

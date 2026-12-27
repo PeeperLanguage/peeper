@@ -4,7 +4,7 @@
 //! file.
 
 use crate::builder;
-use crate::expression::literals::EntryCount;
+use crate::expression::entries::EntryCount;
 use crate::expression::unsuffixed_literal;
 use arena::Id;
 use bigint::Limbs;

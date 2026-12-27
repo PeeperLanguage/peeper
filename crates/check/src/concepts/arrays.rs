@@ -6,7 +6,7 @@ use std::num::NonZeroU32;
 use crate::Checker;
 use crate::builder;
 use crate::destructure;
-use crate::expression::literals::EntryCount;
+use crate::expression::entries::EntryCount;
 use arena::Id;
 use arena::List;
 use diagnostics::suggest::nearest_name;

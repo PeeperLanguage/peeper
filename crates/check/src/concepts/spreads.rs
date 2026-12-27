@@ -1,0 +1,158 @@
+//! A spread supplies elements to an array or a variadic argument list.
+//! Check the operand once. A call can lend it directly before asking for a count.
+
+use arena::Id;
+use diagnostics::Diagnostic;
+use model::semantic_types::Conversion;
+use model::semantic_types::Type;
+use model::semantic_types::TypeId;
+use model::thir::Expr;
+use model::thir::ExprKind;
+use source::Span;
+use tree::ast;
+use tree::operators::Precedence;
+
+use crate::builder;
+use crate::expression::entries::EntryCount;
+
+impl builder::ThirBuilder<'_, '_, '_> {
+    pub(crate) fn add_spread(
+        &mut self,
+        values: Id<ast::Expr>,
+        element: Option<TypeId>,
+        demand: bool,
+    ) -> Id<Expr> {
+        // Only an integer element has ranges, whose ends then take its type.
+        let hint = element.and_then(|element| match element {
+            TypeId::INVALID => Some(element),
+            _ => self.checker.tables.types.range(element),
+        });
+        if !demand {
+            return self.add_expr(values, hint);
+        }
+        // An inferred length may need the value before the outer constant finishes.
+        let checked = self.check_for_evaluation(|builder| builder.check_expr(values, hint));
+        self.body
+            .add(checked, self.checker.module().ast.exprs.span(values))
+    }
+
+    /// The first spread can supply the element type. Later spreads must
+    /// supply the same type, unless a generic copy still has to decide.
+    pub(crate) fn count_spread(
+        &mut self,
+        spread: Id<Expr>,
+        element: &mut Option<TypeId>,
+        entry: Span,
+        demand: bool,
+    ) -> Option<(Id<Expr>, EntryCount)> {
+        let ty = self.body.exprs[spread].ty;
+        let types = &self.checker.tables.types;
+        let mut gives = |from| {
+            let Some(to) = *element else {
+                *element = Some(from);
+                return true;
+            };
+            to == TypeId::INVALID
+                || matches!(
+                    types.direct_conversion(from, to),
+                    Conversion::Same | Conversion::Undecided
+                )
+        };
+        let source = &types[ty];
+        match *source {
+            Type::Array { element: from, .. } if gives(from) => {
+                let length = source.elements().and_then(|(_, length)| length);
+                let count = length.map_or(EntryCount::per_copy(), EntryCount::known);
+                return Some((spread, count));
+            }
+            Type::Slice {
+                mutable,
+                element: from,
+            } if gives(from) => {
+                let count = self.check_slice_spread(spread, from, mutable, entry)?;
+                return Some((spread, count));
+            }
+            Type::Range { element: from } if gives(from) => {
+                return self.count_range_spread(spread, from, entry, demand);
+            }
+            _ => {}
+        }
+        let element = *element.get_or_insert(TypeId::INVALID);
+        if matches!(source, Type::Invalid) {
+            return None;
+        }
+        if source.is_decided_per_copy() {
+            return Some((spread, EntryCount::per_copy()));
+        }
+        let message = if element == TypeId::INVALID {
+            let found = self.checker.type_text(ty);
+            format!("`...` here spreads a range, an array or a slice, found `{found}`")
+        } else {
+            let (expected, found) = self.checker.type_texts(element, ty);
+            format!(
+                "`...` here spreads a range, an array or a slice of `{expected}`, \
+                 found `{found}`"
+            )
+        };
+        let span = self.body.exprs.span(spread);
+        self.checker
+            .error(diagnostics::TYPE_MISMATCH, message, span);
+        None
+    }
+
+    /// Prefer a spread to a cast when this entry can supply whole elements.
+    /// A lone reference is lent directly, under the same rules as the call.
+    pub(crate) fn help_spread(
+        &mut self,
+        (mismatch, conversion): (Diagnostic, Conversion),
+        written: Id<ast::Expr>,
+        value: Id<Expr>,
+        element: TypeId,
+        alone_in: Option<TypeId>,
+    ) -> Diagnostic {
+        let types = &self.checker.tables.types;
+        let found = self.body.exprs[value].ty;
+        let source = &types[found];
+        let fits = match source {
+            Type::Reference { .. } => alone_in.is_some_and(|parameter| {
+                types.direct_conversion(found, parameter) == Conversion::Reborrow
+            }),
+            _ => source.elements().is_some_and(|(from, _)| {
+                types.direct_conversion(from, element) == Conversion::Same
+            }),
+        };
+        if !fits {
+            return self.help_cast(mismatch, written, conversion, element);
+        }
+        let spread = "add `...` to spread its values";
+        // `...` takes the whole expression before it, so nothing is wrapped.
+        let Some(fixes) = self.append_fixes(written, "...", Precedence::Lowest) else {
+            return mismatch;
+        };
+        let Some(parameter) = alone_in else {
+            return mismatch.guess(spread, fixes);
+        };
+        let writes = types[parameter].borrows() == Some(true);
+        match (source, writes) {
+            (Type::Slice { mutable: false, .. }, true) => mismatch,
+            (Type::Reference { .. } | Type::Slice { .. }, _) => mismatch.help(spread, fixes),
+            (_, false) if types.is_copy(found) => mismatch.help(spread, fixes),
+            (_, false) => mismatch.guess(spread, fixes),
+            (_, true) => {
+                let (start, decider) = self.place_root(value);
+                let writable = match (decider, &self.body.exprs[start].kind) {
+                    (Some(decider), _) => self.writes_through(self.body.exprs[decider].ty),
+                    (None, &ExprKind::Variable(variable)) => self.body.variables[variable].mutable,
+                    (None, _) => return mismatch.help(spread, fixes),
+                };
+                if !writable {
+                    return mismatch.guess(spread, fixes);
+                }
+                let tree = &self.checker.module().ast;
+                let span = tree.exprs.span(written);
+                let lend = (self.checker).fix(span, format!("&mut {}...", tree.file.slice(span)));
+                mismatch.help("add `&mut` and `...` to write to it", vec![lend])
+            }
+        }
+    }
+}

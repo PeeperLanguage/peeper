@@ -2,8 +2,9 @@
 //! operation on values known at compile time is folded to its value.
 
 pub(crate) mod borrows;
+pub(crate) mod entries;
 pub(crate) mod expected;
-pub(crate) mod literals;
+mod literals;
 mod names;
 pub(crate) mod operators;
 mod places;
@@ -151,7 +152,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
 
     /// A cast is the fallback when the caller has no better fix, such as
     /// giving a left literal the right operand's type (`1i64 + x`).
-    fn help_cast(
+    pub(crate) fn help_cast(
         &mut self,
         mismatch: Diagnostic,
         expression: Id<ast::Expr>,
@@ -782,7 +783,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// `precedence`, after `operand`, in parentheses when it would join only
     /// the operand's last part: `&n.*` reads `n`, so `&n` needs `(&n).*`.
     /// A position that requires a name cannot take an operator.
-    fn append_fixes(
+    pub(crate) fn append_fixes(
         &self,
         operand: Id<ast::Expr>,
         suffix: &str,
