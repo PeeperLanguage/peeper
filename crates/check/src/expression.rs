@@ -2,6 +2,7 @@
 //! operation on values known at compile time is folded to its value.
 
 pub(crate) mod borrows;
+pub(crate) mod expected;
 mod literals;
 mod names;
 pub(crate) mod operators;
@@ -17,6 +18,7 @@ use model::semantic_types::Constant;
 use model::semantic_types::Conversion;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
+use model::semantic_types::Types;
 use model::thir::Expr;
 use model::thir::ExprKind;
 use source::Span;
@@ -25,6 +27,9 @@ use tree::operators::Precedence;
 
 use crate::builder;
 use crate::conformance::Conformance;
+use crate::functions::calls::Target;
+use expected::Expected;
+use expected::PartialType;
 
 /// The value of a constant as an expression: each copy's, when only its
 /// type is known.
@@ -92,10 +97,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         to: TypeId,
     ) -> Result<Expr, (Diagnostic, Conversion)> {
         let span = self.checker.module().ast.exprs.span(expression);
-        let found = expr.ty;
-        let conversion = match self.convert_implicitly(expr, span, to) {
+        let (found, conversion) = match self.convert_implicitly(expr, span, to) {
             Ok(converted) => return Ok(converted),
-            Err(conversion) => conversion,
+            Err((original, conversion)) => (original.ty, conversion),
         };
         let message = self.mismatch_message(to, found);
         let types = &self.checker.tables.types;
@@ -108,21 +112,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
             |ty| {
                 types
                     .read_conversion(ty, to)
-                    .is_some_and(|conversion| !conversion.requires_cast())
+                    .is_some_and(Conversion::is_implicit)
             },
         );
         Err((mismatch, conversion))
     }
 
-    /// `expr`, written at `span`, as a value of the type `to`, which its
-    /// type converts to without `as`, else why it cannot. An error already
-    /// reported on either side gives an invalid expression.
+    /// On failure keep the original value. Two operands may still have
+    /// a common type if the conversion works in the other direction.
     pub(crate) fn convert_implicitly(
         &mut self,
         expr: Expr,
         span: Span,
         to: TypeId,
-    ) -> Result<Expr, Conversion> {
+    ) -> Result<Expr, (Expr, Conversion)> {
         // A failed result can still contain a block with valid statements.
         if expr.ty == to || expr.ty == TypeId::INVALID {
             return Ok(expr);
@@ -130,13 +133,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if to == TypeId::INVALID {
             return Ok(Expr::INVALID);
         }
-        let (target, conversion) = self.checker.tables.types.conversion(expr.ty, to);
-        if !conversion.requires_cast()
-            && let Some(converted) = self.convert(expr, span, to, (target, conversion))
-        {
-            return Ok(converted);
+        let conversion = self.checker.tables.types.conversion(expr.ty, to);
+        if !conversion.1.is_implicit() {
+            return Err((expr, conversion.1));
         }
-        Err(conversion)
+        Ok(self
+            .convert(expr, span, to, conversion)
+            .expect("only a refused conversion returns None"))
     }
 
     /// The message for a value of the type `found` where one of `expected`
@@ -310,12 +313,17 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// operation leaves no nodes for its operands. `target` is the type a
     /// number literal without a suffix takes, if any; the value may have
     /// another type.
-    #[deny(
-        clippy::wildcard_enum_match_arm,
-        clippy::match_wildcard_for_single_variants
-    )]
-    pub(crate) fn check_expr(&mut self, expression: Id<ast::Expr>, target: Option<TypeId>) -> Expr {
+    pub(crate) fn check_expr<'t>(
+        &mut self,
+        expression: Id<ast::Expr>,
+        target: impl Into<Expected<'t>>,
+    ) -> Expr {
         let checked = self.check_may_leave(expression, target);
+        self.value_or_exit(expression, checked)
+    }
+
+    #[inline(always)]
+    pub(crate) fn value_or_exit(&mut self, expression: Id<ast::Expr>, checked: Expr) -> Expr {
         if checked.ty != TypeId::NEVER {
             return checked;
         }
@@ -330,33 +338,78 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// `expression`, which may leave and so give no value (`check_expr`
     /// reports one that does): a statement, a way of a choice, or what
     /// parentheses or `unsafe` pass on.
-    pub(crate) fn check_may_leave(
+    #[inline(always)]
+    pub(crate) fn check_may_leave<'t>(
         &mut self,
         expression: Id<ast::Expr>,
-        mut target: Option<TypeId>,
+        hint: impl Into<Expected<'t>>,
     ) -> Expr {
+        self.check_with_target(expression, hint.into())
+            .expect("a supplied target resolves every expression")
+    }
+
+    /// An unplaced argument can stop before checking a child that needs
+    /// a type or a constant scope. Ordinary expressions always have a target.
+    #[deny(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants
+    )]
+    pub(crate) fn check_with_target<'t>(
+        &mut self,
+        expression: Id<ast::Expr>,
+        context: impl Into<Target<'t>>,
+    ) -> Result<Expr, PartialType> {
         // A long chain of operators, calls or parentheses is a deep recursion.
         let checked = source::grow_stack(|| {
+            let context = context.into();
+            let hint = match context {
+                Target::Known(hint) => Some(hint),
+                Target::Unplaced { .. } => None,
+            };
             let tree = &self.checker.module().ast;
             let span = tree.exprs.span(expression);
             // A literal can supply the T in ?T. A choice passes the full
             // target on to its ways, so `none` still sees the optional.
             let types = &self.checker.tables.types;
-            let mut expected = target;
-            while let Some(ty) = expected {
-                let owner = types.identity(ty);
-                let Type::Optional { value } = *owner else {
-                    // A literal can take the storage type, never the distinct name.
-                    expected = owner.underlying().or(expected);
-                    break;
-                };
-                expected = Some(value);
-            }
-            match tree.exprs[expression] {
+            let target = hint.map(Expected::target);
+            let literal_hint = || match hint {
+                Some(Expected::Exact(ty)) => {
+                    Some(Expected::Exact(literals::literal_target(types, ty)))
+                }
+                _ => hint,
+            };
+            let literal_type = || literal_hint().map(Expected::target);
+            let unknown = PartialType::Typed(TypeId::UNDECIDED);
+            let operand = |types: &Types, ty| {
+                let target = literals::literal_target(types, ty);
+                (ty != TypeId::INVALID
+                    && !types.is_open(target)
+                    && !matches!(types.identity(target), Type::Interface { .. }))
+                .then_some(target)
+            };
+            let number_target = || match literal_hint() {
+                Some(hint) => Ok(hint),
+                None => {
+                    operators::leading_number(tree, expression).map_or(Ok(Expected::Unknown), Err)
+                }
+            };
+            Ok(match tree.exprs[expression] {
                 ast::Expr::ArrayLiteral(entries) => {
+                    let expected = literal_type().ok_or_else(|| {
+                        let length = CheckedConstant::PerCopy(self.checker.tables.types.usize);
+                        PartialType::Typed(self.checker.array_type(TypeId::UNDECIDED, length, span))
+                    })?;
                     crate::concepts::arrays::check_array_literal(self, entries, expected, span)
                 }
                 ast::Expr::Tuple(parts) => {
+                    let expected = literal_type().ok_or_else(|| {
+                        let fields = vec![TypeId::UNDECIDED; parts.len()];
+                        PartialType::Typed(crate::concepts::tuples::tuple_type(
+                            self.checker,
+                            fields.into(),
+                            span,
+                        ))
+                    })?;
                     crate::concepts::tuples::check_tuple_literal(self, parts, expected, span)
                 }
                 ast::Expr::CaseTest { value, case } => {
@@ -364,10 +417,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
                 ast::Expr::Char { .. } => crate::concepts::chars::check_char_literal(self, span),
                 ast::Expr::OrElse { value, fallback } => {
+                    // The fallback may leave the function, forbidden in a constant.
+                    target.ok_or(unknown)?;
                     crate::concepts::optionals::check_or_else(self, value, fallback)
                 }
                 ast::Expr::Pipe { value, target } => {
-                    crate::concepts::pipes::check_pipe(self, value, target, span)
+                    crate::concepts::pipes::check_pipe(self, value, target, span, context)
                 }
                 ast::Expr::Return(value) => {
                     crate::concepts::leaving::check_return(self, value, span)
@@ -380,6 +435,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     crate::concepts::leaving::check_jump(self, ExprKind::Continue, span)
                 }
                 ast::Expr::Block(block) => {
+                    let mut target = target.ok_or(unknown)?;
                     let block = self.check_block(block, &mut target);
                     Expr {
                         ty: self.block_type(block),
@@ -390,10 +446,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     condition,
                     then,
                     otherwise,
-                } => self.check_if(condition, then, otherwise, target, span),
-                ast::Expr::Match { subject, arms } => {
-                    crate::concepts::matching::check_match(self, subject, arms, target, span)
-                }
+                } => self.check_if(condition, then, otherwise, target.ok_or(unknown)?, span),
+                ast::Expr::Match { subject, arms } => crate::concepts::matching::check_match(
+                    self,
+                    subject,
+                    arms,
+                    target.ok_or(unknown)?,
+                    span,
+                ),
                 ast::Expr::Assign {
                     target,
                     op,
@@ -402,19 +462,27 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 } => (self.assign(target, op, value, op_span)).unwrap_or(Expr::INVALID),
                 ast::Expr::Unsafe(value) => {
                     let enclosing = std::mem::replace(&mut self.in_unsafe, true);
-                    let checked = self.check_may_leave(value, target);
+                    let checked = self.check_with_target(value, context);
                     self.in_unsafe = enclosing;
-                    checked
+                    return checked;
                 }
                 ast::Expr::Print { newline, values } => {
                     crate::concepts::printing::check_print(self, newline, values, span)
                 }
                 ast::Expr::Range(written) => {
+                    let expected = literal_type().ok_or_else(|| {
+                        PartialType::Typed(self.checker.range_type(TypeId::UNDECIDED, span))
+                    })?;
                     crate::concepts::ranges::check_range(self, written, span, expected)
                 }
                 ast::Expr::RawAddress(place) => self.check_address(place, span),
                 ast::Expr::StructLiteral { fields } => {
-                    crate::concepts::structs::check_struct_literal(self, fields, span, expected)
+                    crate::concepts::structs::check_struct_literal(
+                        self,
+                        fields,
+                        span,
+                        literal_type().ok_or(PartialType::Struct)?,
+                    )
                 }
                 // The path names the literal's type, or an enum case the
                 // literal is the payload of.
@@ -432,11 +500,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
                                     self.checker.as_value_path(path, resolved)
                                 else {
                                     // Reported; its fields still are checked.
-                                    return self.check_expr(literal, Some(TypeId::INVALID));
+                                    return Ok(self.check_expr(literal, Some(TypeId::INVALID)));
                                 };
-                                return crate::concepts::enums::check_case_payload(
+                                return Ok(crate::concepts::enums::check_case_payload(
                                     self, owner, place, written, literal, span,
-                                );
+                                ));
                             }
                             Some((symbol, _, arguments)) => {
                                 let named = self.checker.path_type(path, symbol, arguments);
@@ -449,17 +517,17 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     let types = &self.checker.tables.types;
                     if let Some(input) = types.distinct_target(ty) {
                         let checked = self.check_required(literal, input);
-                        return self.retype(checked, tree.exprs.span(literal), ty);
+                        return Ok(self.retype(checked, tree.exprs.span(literal), ty));
                     }
                     if matches!(tree.exprs[expression], ast::Expr::TypedLiteral { .. }) {
-                        return self.check_expr(literal, Some(ty));
+                        return Ok(self.check_expr(literal, Some(ty)));
                     }
                     if types.identity(ty).is_decided_per_copy() {
                         self.check_expr(literal, None);
-                        return Expr {
+                        return Ok(Expr {
                             ty,
                             kind: ExprKind::Undecided,
-                        };
+                        });
                     }
                     if ty != TypeId::INVALID {
                         let text = tree.file.slice(written);
@@ -472,17 +540,59 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
                 ast::Expr::Name { .. } => {
                     let symbol = self.resolve(span);
-                    self.check_symbol_value(symbol, span)
+                    let value = self.check_symbol_value(symbol, span);
+                    if let Target::Unplaced {
+                        independent_type, ..
+                    } = context
+                    {
+                        *independent_type = Some(value.ty); // A name has no operands.
+                    }
+                    value
                 }
-                ast::Expr::Number => self.check_number(span, None, expected),
-                ast::Expr::Parentheses(inner) => self.check_may_leave(inner, target),
-                ast::Expr::Unary { op, value } => self.check_unary(op, value, span, expected),
+                ast::Expr::Number => self.check_number(span, None, number_target()?),
+                ast::Expr::Parentheses(inner) => return self.check_with_target(inner, context),
+                ast::Expr::Unary { op, value } => {
+                    let expected = number_target()?;
+                    self.check_operands(
+                        context,
+                        |checker, ty| {
+                            let types = &checker.tables.types;
+                            operand(types, ty)
+                                .is_none_or(|ty| operators::unary_takes(types, op, ty))
+                        },
+                        |builder| builder.check_unary(op, value, span, expected),
+                    )
+                }
                 ast::Expr::Binary {
                     op,
                     op_span,
                     left,
                     right,
-                } => self.check_binary(op, op_span, left, right, expected),
+                } => {
+                    // In `1 + x` the type of x can already rule out a parameter.
+                    // A shift count cannot tell us the width of its left operand.
+                    let hint = match hint {
+                        None if !op.shifts()
+                            && unsuffixed_literal(tree, left).is_some()
+                            && operators::leading_number(tree, right).is_none() =>
+                        {
+                            Expected::Unknown
+                        }
+                        _ => number_target()?,
+                    };
+                    self.check_operands(
+                        context,
+                        |checker, ty| {
+                            if op.compares() {
+                                return PartialType::Typed(TypeId::BOOL).fits(checker, ty);
+                            }
+                            let types = &checker.tables.types;
+                            operand(types, ty)
+                                .is_none_or(|ty| operators::operator_takes(types, op, ty))
+                        },
+                        |builder| builder.check_binary(op, op_span, left, right, hint),
+                    )
+                }
                 ast::Expr::Invalid => Expr::INVALID, // the parser reported it
                 // Only an argument that takes a type reads one.
                 ast::Expr::Type(ty) => {
@@ -519,7 +629,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 } => {
                     let arguments: Vec<Id<ast::Expr>> =
                         tree.children.lists.items(arguments).collect();
-                    self.check_call(callee, type_arguments, &arguments, span)
+                    self.check_call(callee, type_arguments, &arguments, span, context)
                 }
                 ast::Expr::Selector { value, field } => self.check_field(value, field),
                 ast::Expr::Spread(values) => {
@@ -532,9 +642,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ast::Expr::Index { value, index } => self.check_index(value, index, span),
                 ast::Expr::Dereference(value) => self.check_dereference(value, span),
                 ast::Expr::Reference { mutable, value } => {
+                    let expected = literal_type().ok_or_else(|| {
+                        PartialType::Typed(self.checker.reference_type(mutable, TypeId::UNDECIDED))
+                    })?;
                     self.check_reference(mutable, value, span, expected)
                 }
-                ast::Expr::None => self.check_none(span, target),
+                ast::Expr::None => self.check_none(span, target.ok_or(PartialType::None)?),
                 ast::Expr::Bool(value) => Expr {
                     ty: TypeId::BOOL,
                     kind: ExprKind::Constant(constant::Value::Bool(value)),
@@ -547,11 +660,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     self.string_literal(span, ty)
                 }
                 ast::Expr::Cast { value, ty } => self.check_cast(value, ty, span),
-            }
+            })
         });
         // The parser or another declaration may own the error. A constant
         // can reach lowering before the enclosing function is finished.
-        self.body.has_errors |= checked.is_invalid();
+        if let Ok(value) = &checked {
+            self.body.has_errors |= value.is_invalid();
+        }
         checked
     }
 
@@ -574,7 +689,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let target = expected.and_then(|ty| {
             let types = &self.checker.tables.types;
             let slice = matches!(types[ty], Type::Slice { .. });
-            types[ty].pointee().or(slice.then_some(ty))
+            types[ty]
+                .pointee()
+                .or((slice || ty == TypeId::INVALID).then_some(ty))
         });
         let place = self.add_expr(value, target);
         let named = tree.unparenthesized(value);

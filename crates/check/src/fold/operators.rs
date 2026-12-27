@@ -39,7 +39,7 @@ pub fn binary(
     right: &constant::Value,
 ) -> Result<constant::Value, String> {
     debug_assert!(
-        matches!(op, BinaryOp::ShiftLeft | BinaryOp::ShiftRight) || left_type == right_type,
+        op.shifts() || left_type == right_type,
         "check gives `{op:?}` operands of one type"
     );
     let count;
@@ -50,7 +50,7 @@ pub fn binary(
             &Type::Integer(right_type),
             constant::Value::Integer(right),
         ) => {
-            let right = if matches!(op, BinaryOp::ShiftLeft | BinaryOp::ShiftRight) {
+            let right = if op.shifts() {
                 count = shift_count(integer, right_type, right);
                 &count
             } else {

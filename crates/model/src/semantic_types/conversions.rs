@@ -10,6 +10,10 @@ use super::TypeId;
 use super::Types;
 
 impl Conversion {
+    pub fn is_implicit(self) -> bool {
+        self != Self::Refused && !self.requires_cast()
+    }
+
     pub fn requires_cast(self) -> bool {
         match self {
             Self::NeedsCast(_) | Self::Retype => true,

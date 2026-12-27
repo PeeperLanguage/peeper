@@ -61,39 +61,28 @@
    |                    ++ +++
 
 [T0006]: `three` takes 3 arguments, but 2 were given
-   --> src/main.peep:23:5
-   |
-23 |     three(1, true); //~ error[T0006]: `three` takes 3 arguments, but 2 were given
-   |     ^^^^^^^^^^^^^^
-
-[T0001]: mismatched types: expected `i32`, found `bool`
    --> src/main.peep:23:14
    |
+ 1 | fn pair<T>(T: type, const size: i32, value: T) {} //~ label: parameter declared here
+ 2 | fn three(a: i32, b: i32, c: bool) {}
+   |          -------------- an argument may be missing here
+...
 23 |     three(1, true); //~ error[T0006]: `three` takes 3 arguments, but 2 were given
    |              ^^^^
-   |
-   = help: add `as i32` to convert, which can change the value
-   |
-23 |     three(1, true as i32); //~ error[T0006]: `three` takes 3 arguments, but 2 were given
-   |                   ++ +++
 
 [T0006]: `pair` takes 3 arguments, but 2 were given
-   --> src/main.peep:25:5
+   --> src/main.peep:24:16
    |
-24 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
-25 |     pair(bool, true); //~ error[T0006]: `pair` takes 3 arguments, but 2 were given
-   |     ^^^^^^^^^^^^^^^^
-
-[T0001]: mismatched types: expected `i32`, found `bool`
-   --> src/main.peep:25:16
-   |
-24 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
-25 |     pair(bool, true); //~ error[T0006]: `pair` takes 3 arguments, but 2 were given
+ 1 | fn pair<T>(T: type, const size: i32, value: T) {} //~ label: parameter declared here
+   |                     --------------- missing argument
+...
+23 |     three(1, true); //~ error[T0006]: `three` takes 3 arguments, but 2 were given
+24 |     pair(bool, true); //~ error[T0006]: `pair` takes 3 arguments, but 2 were given
    |                ^^^^
    |
-   = help: add `as i32` to convert, which can change the value
+   = help: provide the missing argument
    |
-25 |     pair(bool, true as i32); //~ error[T0006]: `pair` takes 3 arguments, but 2 were given
-   |                     ++ +++
+24 |     pair(bool, /* i32 */, true); //~ error[T0006]: `pair` takes 3 arguments, but 2 were given
+   |                ++ +++ +++
 
-Compilation failed with 8 error(s)
+Compilation failed with 6 error(s)

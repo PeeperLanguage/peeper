@@ -664,8 +664,8 @@ impl Body {
         };
 
         // Extracting the result can follow a reference all the way to its target.
-        let per_copy = types.is_open(expression.ty) || collect(true);
-        if per_copy {
+        let per_copy = !expression.is_invalid() && (types.is_open(expression.ty) || collect(true));
+        if per_copy || expression.is_invalid() {
             collect(false);
         }
         temporaries.sort_unstable();
@@ -777,6 +777,7 @@ impl Body {
             },
             _ => false,
         };
+        let recovering = expression.is_invalid();
         let mut pending = Vec::new();
         let mut blocks = Vec::new();
         loop {
@@ -784,6 +785,8 @@ impl Body {
                 return true;
             }
             match expression.kind {
+                // Only the interpreter can tell whether a closed call reads its arguments.
+                ExprKind::Call { .. } if recovering => {}
                 ExprKind::Block(block) => blocks.push(block),
                 ExprKind::If {
                     condition,

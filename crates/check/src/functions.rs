@@ -3,6 +3,7 @@
 
 pub(crate) mod builtin;
 pub(crate) mod calls;
+mod missing_arguments;
 
 use arena::Id;
 use diagnostics::Diagnostic;

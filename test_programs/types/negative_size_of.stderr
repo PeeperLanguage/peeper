@@ -60,6 +60,17 @@
 19 |     align_of(); //~ error[T0006]: `align_of` takes 1 argument, but 0 were given
    |     ^^^^^^^^^^
 
+   --> <libraries>/core/src/global.peep:10:16
+   |
+ 9 | #[builtin]
+10 | fn align_of<T>(T: type) -> usize;
+   |                ------- missing argument
+   |
+   = help: provide the missing argument
+   |
+19 |     align_of(/* type */); //~ error[T0006]: `align_of` takes 1 argument, but 0 were given
+   |              ++ ++++ ++
+
 [T0021]: `main` is a value, not a type
    --> src/main.peep:20:13
    |

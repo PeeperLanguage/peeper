@@ -284,7 +284,7 @@ pub(crate) fn line_number_width(d: &Diagnostic, snippets: &[Snippet], map: &Sour
     let lines = snippets
         .iter()
         .flat_map(|s| s.lines.iter().map(|l| l.number));
-    let fixes = d.notes.iter().flat_map(|n| n.fixes()).map(|fix| {
+    let fixes = d.notes.iter().flat_map(|n| &n.shown_edits).map(|fix| {
         let (file, span) = map.locate(&fix.at);
         file.line(clamp(file, span).start as usize)
     });

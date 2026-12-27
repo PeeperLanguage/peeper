@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use diagnostics::NoteKind;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
@@ -744,7 +743,7 @@ fn places_of(diagnostic: &Diagnostic) -> impl Iterator<Item = DefId> + '_ {
     let fixes = diagnostic
         .notes
         .iter()
-        .flat_map(|note| note.fixes())
+        .flat_map(|note| &note.shown_edits)
         .map(|fix| &fix.at);
     let origins = diagnostic.labels.iter().map(|label| &label.at).chain(fixes);
     origins.filter_map(|origin| match origin.owner {
@@ -766,10 +765,8 @@ fn move_places(diagnostic: &mut Diagnostic, shifts: &[(DefId, i64)]) {
         move_origin(&mut label.at);
     }
     for note in &mut diagnostic.notes {
-        if let NoteKind::Help(fixes) | NoteKind::Guess(fixes) = &mut note.kind {
-            for fix in fixes {
-                move_origin(&mut fix.at);
-            }
+        for edit in &mut note.shown_edits {
+            move_origin(&mut edit.at);
         }
     }
 }

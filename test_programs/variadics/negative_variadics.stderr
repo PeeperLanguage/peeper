@@ -20,6 +20,9 @@
 [T0006]: `two` takes 2 arguments, but 1 was given
    --> src/main.peep:36:5
    |
+22 | fn two(a: i32, b: i32) {}
+   |        -------------- an argument may be missing here
+...
 35 | fn spreads(a: [2]i32, s: &[]i32, r: range[i32]) {
 36 |     two(a...); //~ error[T0006]: `two` takes 2 arguments, but 1 was given
    |     ^^^^^^^^^
@@ -100,9 +103,17 @@
 [T0006]: `most` takes at least 1 argument, but 0 were given
    --> src/main.peep:49:15
    |
+18 | fn most(first: i32, rest: ...i32) -> i32 {
+   |         ---------- missing argument
+...
 48 |     let by_slice = sum(s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
 49 |     let few = most(); //~ error[T0006]: `most` takes at least 1 argument, but 0 were given
    |               ^^^^^^
+   |
+   = help: provide the missing argument
+   |
+49 |     let few = most(/* i32 */); //~ error[T0006]: `most` takes at least 1 argument, but 0 were given
+   |                    ++ +++ ++
 
 [T0001]: mismatched types: expected `&mut []i32`, found `&[]i32`
    --> src/main.peep:50:10

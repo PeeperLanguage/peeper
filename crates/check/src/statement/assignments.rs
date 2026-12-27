@@ -57,7 +57,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
             // An immutable binding may hold `&mut`, but a shared borrow blocks writes through it.
             let writable_path = decider.is_none() || writable;
             let right = self
-                .check_binary_right(op, ty, written_target, value, op_span, Some(writable_path))
+                .check_binary_right(
+                    op,
+                    ty,
+                    written_target,
+                    value,
+                    op_span,
+                    Some(writable_path),
+                    None,
+                )
                 .ok()?;
             self.body
                 .add(right, self.checker.module().ast.exprs.span(value))

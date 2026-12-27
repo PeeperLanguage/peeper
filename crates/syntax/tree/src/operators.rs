@@ -47,13 +47,28 @@ impl BinaryOp {
         matches!(self, BinaryOp::LogicalAnd | BinaryOp::LogicalOr)
     }
 
+    /// Whether the right operand is a count, of a type of its own.
+    pub const fn shifts(self) -> bool {
+        matches!(self, BinaryOp::ShiftLeft | BinaryOp::ShiftRight)
+    }
+
+    /// Whether the operator compares its operands, giving a `bool`.
+    pub const fn compares(self) -> bool {
+        matches!(
+            self,
+            BinaryOp::EqualTo
+                | BinaryOp::NotEqualTo
+                | BinaryOp::LessThan
+                | BinaryOp::LessOrEqual
+                | BinaryOp::GreaterThan
+                | BinaryOp::GreaterOrEqual
+        )
+    }
+
     /// Whether the operator can stop a program, for some operands: a division
     /// by zero or a shift count out of range.
     pub const fn can_trap(self) -> bool {
-        matches!(
-            self,
-            BinaryOp::Divide | BinaryOp::Remainder | BinaryOp::ShiftLeft | BinaryOp::ShiftRight
-        )
+        self.shifts() || matches!(self, BinaryOp::Divide | BinaryOp::Remainder)
     }
 }
 

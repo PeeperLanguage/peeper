@@ -123,40 +123,45 @@ pub struct Label {
     pub message: String,
 }
 
-/// A note or help line. A help line may carry fixes; all of them are applied
-/// together, and they make exactly the text the line suggests.
+/// A note or help line. All displayed edits move with their source.
+/// Only `fixes()` may be offered as edits to the user.
 #[derive(Clone, Debug)]
 pub struct Note {
-    pub kind: NoteKind,
+    kind: NoteKind,
     pub text: String,
+    pub shown_edits: Vec<Fix>,
 }
 
 /// What a note line is, and how sure a help line is that its fixes make the
 /// code mean what was intended; `peeper fix` applies only the sure ones.
 #[derive(Clone, Debug)]
-pub enum NoteKind {
+enum NoteKind {
     /// A fact about the problem, with no fixes.
     Note,
     /// Help whose fixes, if any, are sure: the compiler already read the
     /// code as if fixed, as after a missing `;`.
-    Help(Vec<Fix>),
+    Help,
     /// Help whose fixes are one likely meaning of several, as a name that is
     /// close to an unknown one.
-    Guess(Vec<Fix>),
+    Guess,
+    /// Help that shows edits still to be filled in, as `/* i32 */`. They
+    /// are drawn and never applied.
+    Example,
 }
 
 impl Note {
+    /// The edits that can be applied.
     pub fn fixes(&self) -> &[Fix] {
-        match &self.kind {
-            NoteKind::Note => &[],
-            NoteKind::Help(fixes) | NoteKind::Guess(fixes) => fixes,
+        match self.kind {
+            NoteKind::Note | NoteKind::Example => &[],
+            NoteKind::Help | NoteKind::Guess => &self.shown_edits,
         }
     }
 
     /// Whether it carries fixes that are sure: what `peeper fix` applies, an
     /// editor prefers and the printer labels `fix`.
     pub fn has_sure_fix(&self) -> bool {
-        matches!(&self.kind, NoteKind::Help(fixes) if !fixes.is_empty())
+        matches!(self.kind, NoteKind::Help) && !self.shown_edits.is_empty()
     }
 }
 
@@ -232,9 +237,10 @@ impl Diagnostic {
             message.push_str(&label.message);
         }
         for note in &self.notes {
-            message.push_str(match note.kind {
-                NoteKind::Note => "\nnote: ",
-                NoteKind::Help(_) | NoteKind::Guess(_) => "\nhelp: ",
+            message.push_str(if matches!(note.kind, NoteKind::Note) {
+                "\nnote: "
+            } else {
+                "\nhelp: "
             });
             message.push_str(&note.text);
         }
@@ -276,29 +282,31 @@ impl Diagnostic {
         self
     }
 
-    pub fn note(mut self, text: impl Into<String>) -> Diagnostic {
+    fn with_note(mut self, kind: NoteKind, text: impl Into<String>, shown_edits: Vec<Fix>) -> Self {
         self.notes.push(Note {
-            kind: NoteKind::Note,
+            kind,
             text: text.into(),
+            shown_edits,
         });
         self
+    }
+
+    pub fn note(self, text: impl Into<String>) -> Diagnostic {
+        self.with_note(NoteKind::Note, text, Vec::new())
     }
 
     /// Adds a help line whose `fixes`, if any, are sure.
-    pub fn help(mut self, text: impl Into<String>, fixes: Vec<Fix>) -> Diagnostic {
-        self.notes.push(Note {
-            kind: NoteKind::Help(fixes),
-            text: text.into(),
-        });
-        self
+    pub fn help(self, text: impl Into<String>, fixes: Vec<Fix>) -> Diagnostic {
+        self.with_note(NoteKind::Help, text, fixes)
     }
 
     /// Adds a help line whose `fixes` are a guess.
-    pub fn guess(mut self, text: impl Into<String>, fixes: Vec<Fix>) -> Diagnostic {
-        self.notes.push(Note {
-            kind: NoteKind::Guess(fixes),
-            text: text.into(),
-        });
-        self
+    pub fn guess(self, text: impl Into<String>, fixes: Vec<Fix>) -> Diagnostic {
+        self.with_note(NoteKind::Guess, text, fixes)
+    }
+
+    /// Adds a help line whose `edits` are only shown.
+    pub fn example(self, text: impl Into<String>, edits: Vec<Fix>) -> Diagnostic {
+        self.with_note(NoteKind::Example, text, edits)
     }
 }

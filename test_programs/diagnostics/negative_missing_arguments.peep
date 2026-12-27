@@ -1,0 +1,174 @@
+struct Point { x: i32 }
+struct Pair { a: i32, b: i32 }
+struct Small { a: u8 }
+iface Shape { fn Scale(&self, by: i32, on: bool) -> i32 }
+fn configure(id: i32, enabled: bool, name: &str, limit: i32) {}
+fn three(a: i32, b: i32, c: bool) {}
+fn widen(a: i32, b: bool, c: i64) {}
+fn narrow(a: i32, b: bool, c: u8) {}
+fn add(a: i32, b: i32) {}
+fn gap(a: i32, b: bool, c: i32) {}
+fn order(a: i32, b: bool, c: &str) {}
+fn maybe(a: bool, b: ?i32) {}
+fn literal(a: bool, b: Pair, c: [2]i64) {}
+fn same<T>(a: T, flag: bool, b: T) {}
+fn sized(const n: i32, flag: bool, name: &str) {}
+fn many(a: i32, b: bool, rest: ...i32) {}
+fn broken(a: Missing, b: bool) {} //~ error[T0002]: unknown type `Missing`
+fn byte(a: bool, b: u8) {}
+fn view(shape: &Shape, on: bool) {}
+fn words(a: i32, b: bool, rest: ...&str) {}
+fn number(a: bool, b: i32) {}
+fn sizes(a: u8, b: i64) {}
+fn sames(a: u8, b: u8) {}
+fn structs(a: Small, b: Pair) {}
+fn arrays(a: [1]u8, b: [1]i64) {}
+fn tuples(a: (u8, bool), b: (i64, bool)) {}
+fn views(a: &[]u8, b: &[]i64) {}
+fn ranges(a: range[u8], b: range[i64]) {}
+fn fixed(const n: i32, flag: bool) {}
+fn later(flag: bool, const n: i32, name: &str) {}
+fn widths(a: i32, b: i64) {}
+fn doubles(a: [2]f32, b: [2]f64) {}
+fn mixed(a: u8, b: f64) {}
+fn lists(a: [2]u8, b: [2]i64) {}
+fn rest(a: i32, b: bool, rest: ...i64) {}
+fn rests<T>(a: T, b: bool, rest: ...T) {}
+fn Point::Move(&self, by: i32, on: bool, name: &str) {}
+
+fn test(shape: &Shape, wide: i64) {
+    let point = Point::{ x = 1 };
+    configure(42, "Player"); //~ error[T0006]: `configure` takes 4 arguments, but 2 were given
+    //~ help: provide the missing arguments
+    //~ fixed: configure(42, /* bool */, "Player", /* i32 */);
+    configure(); //~ error[T0006]: `configure` takes 4 arguments, but 0 were given
+    //~ help: provide the missing arguments
+    widen(true, 1); //~ error[T0006]: `widen` takes 3 arguments, but 2 were given
+    //~ fixed: widen(/* i32 */, true, 1);
+    narrow(true, 1 + 2); //~ error[T0006]: `narrow` takes 3 arguments, but 2 were given
+    //~ fixed: narrow(/* i32 */, true, 1 + 2);
+
+    // More than one parameter could be the missing one.
+    three(1, true); //~ error[T0006]: `three` takes 3 arguments, but 2 were given
+    add(1); //~ error[T0006]: `add` takes 2 arguments, but 1 was given
+    gap(1); //~ error[T0006]: `gap` takes 3 arguments, but 1 was given
+    order(true, 1); //~ error[T0006]: `order` takes 3 arguments, but 2 were given
+
+    // A wrong type is its own error, wherever the argument belongs.
+    configure(42, point, "Player"); //~ error[T0006]: `configure` takes 4 arguments, but 3 were given
+    //~ error[T0001]: mismatched types: expected `bool`, found `Point`
+    configure(wide, "Player"); //~ error[T0006]: `configure` takes 4 arguments, but 2 were given
+    //~ error[T0001]: no parameter of `configure` takes `i64`
+    add(none); //~ error[T0006]: `add` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `add` takes `none`
+    broken(none); //~ error[T0006]: `broken` takes 2 arguments, but 1 was given
+    configure(unknown, "Player"); //~ error[T0006]: `configure` takes 4 arguments, but 2 were given
+    //~ error[T0002]: unknown name `unknown`
+
+    // Literals take the type of the parameter they line up with.
+    maybe(none); //~ error[T0006]: `maybe` takes 2 arguments, but 1 was given
+    byte(1); //~ error[T0006]: `byte` takes 2 arguments, but 1 was given
+    literal(.{ a = 1, b = 2 }, [1, 2]); //~ error[T0006]: `literal` takes 3 arguments, but 2 were given
+    //~ fixed: literal(/* bool */, .{ a = 1, b = 2 }, [1, 2]);
+
+    same(1, 2); //~ error[T0006]: `same` takes 3 arguments, but 2 were given
+    //~ fixed: same(1, /* bool */, 2);
+    sized(true, "Player"); //~ error[T0006]: `sized` takes 3 arguments, but 2 were given
+    //~ fixed: sized(/* i32 */, true, "Player");
+    many(true); //~ error[T0006]: `many` takes at least 2 arguments, but 1 was given
+    //~ fixed: many(/* i32 */, true);
+    shape.Scale(true); //~ error[T0006]: `shape.Scale` takes 2 arguments, but 1 was given
+    //~ fixed: shape.Scale(/* i32 */, true);
+    point.Move("left"); //~ error[T0006]: `point.Move` takes 3 arguments, but 1 was given
+    //~ fixed: point.Move(/* i32 */, /* bool */, "left");
+    view(&point); //~ error[T0006]: `view` takes 2 arguments, but 1 was given
+    //~ error[T0001]: `Point` does not implement `Shape`: it has no method `Scale`
+    // An argument can be for the `...` parameter.
+    words("x"); //~ error[T0006]: `words` takes at least 2 arguments, but 1 was given
+    //~ fixed: words(/* i32 */, /* bool */, "x");
+    many(1); //~ error[T0006]: `many` takes at least 2 arguments, but 1 was given
+
+    // An operation has the type of its operands, whatever is expected.
+    let half: f64 = 0.5;
+    number(half + half); //~ error[T0006]: `number` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `number` takes `f64`
+    number(-half); //~ error[T0006]: `number` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `number` takes `f64`
+
+    // The size of a literal is checked only for a parameter it must be for.
+    sizes(300); //~ error[T0006]: `sizes` takes 2 arguments, but 1 was given
+    sizes(5000000000); //~ error[T0006]: `sizes` takes 2 arguments, but 1 was given
+    structs(.{ a = 300 }); //~ error[T0006]: `structs` takes 2 arguments, but 1 was given
+    arrays([5000000000]); //~ error[T0006]: `arrays` takes 2 arguments, but 1 was given
+    tuples((5000000000, true)); //~ error[T0006]: `tuples` takes 2 arguments, but 1 was given
+    views(&[5000000000]); //~ error[T0006]: `views` takes 2 arguments, but 1 was given
+    ranges(0..5000000000); //~ error[T0006]: `ranges` takes 2 arguments, but 1 was given
+    byte(300); //~ error[T0006]: `byte` takes 2 arguments, but 1 was given
+    //~ error[L0003]: literal `300` does not fit `u8`
+    sames(300); //~ error[T0006]: `sames` takes 2 arguments, but 1 was given
+    //~ error[L0003]: literal `300` does not fit `u8`
+    sizes([unknown]); //~ error[T0006]: `sizes` takes 2 arguments, but 1 was given
+    //~ error[T0002]: unknown name `unknown`
+
+    // An operator whose operands never fit is wrong for every parameter.
+    widths(1 + true); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    widths(1 + half); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `widths` takes `f64`
+    widths(1 / 0); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    widths(1 << true); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: a shift count must be an integer, found `bool`
+    mixed(1 & half); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[T0004]: operator `&` cannot be applied to `f64`
+    lists([1, true]); //~ error[T0006]: `lists` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    lists([1 + true, 2]); //~ error[T0006]: `lists` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    let lost: Missing = 1 + true; //~ error[T0002]: unknown type `Missing`
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+    // The same operators are right for one of the parameters.
+    let small: u8 = 1;
+    widths(1 + wide); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    widths(5000000000 - 1); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    widths(1 + 5000000000); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    widths((5 * small) + wide); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    widths(1 << 40); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    mixed(1 + 2.5); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    lists([small, wide]); //~ error[T0006]: `lists` takes 2 arguments, but 1 was given
+    doubles([1, 5000000000 / 2.5]); //~ error[T0006]: `doubles` takes 2 arguments, but 1 was given
+    ranges((1 + small)..2); //~ error[T0006]: `ranges` takes 2 arguments, but 1 was given
+    ranges(5000000000..1); //~ error[T0006]: `ranges` takes 2 arguments, but 1 was given
+    ranges((-2)..(-small)); //~ error[T0006]: `ranges` takes 2 arguments, but 1 was given
+
+    // A spread is checked as in a call with every argument.
+    rest([true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
+    //~ error[T0001]: `...` here spreads a range, an array or a slice of `i64`, found `[1]bool`
+    rest((0..5000000000)...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
+    rest([1, true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
+    //~ error[T0001]: `...` here spreads a range, an array or a slice of `i64`, found `[2]i32`
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    rests([1, true]...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    rests((0..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given
+
+    // A constant must be known, whatever else is missing.
+    let run: i32 = 1;
+    let turn: i32 = 1;
+    fixed(run); //~ error[T0006]: `fixed` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    later(true, turn + 1); //~ error[T0006]: `later` takes 3 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    later(1 / 0, "x"); //~ error[T0006]: `later` takes 3 arguments, but 2 were given
+    //~ error[T0004]: division by zero
+
+    1 |> configure("Player"); //~ error[T0006]: `configure` takes 4 arguments, but 2 were given
+    configure(
+        "Player", //~ error[T0006]: `configure` takes 4 arguments, but 1 was given
+        //~ fixed: /* i32 */, /* bool */, "Player", /* i32 */,
+    );
+    configure(42, true, "Player", 3);
+}
+
+fn main() {}

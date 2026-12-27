@@ -70,16 +70,37 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // A failed binding inside this initializer blocks it. An earlier
         // sibling's failure belongs to the enclosing body alone.
         let outer_errors = std::mem::take(&mut self.body.has_errors);
-        let checked = check(self);
-        let failed = self.body.has_errors
-            || self.checker.tables.module_checks[module]
-                .diagnostics
-                .has_error_since(by, before);
+        let mut checked = check(self);
+        let failed = self.body.has_errors;
         self.body.has_errors |= outer_errors;
-        if failed {
+        if self.checker.tables.module_checks[module]
+            .diagnostics
+            .has_error_since(by, before)
+        {
             return thir::Expr::INVALID;
         }
+        if failed {
+            // An unsettled width blocks evaluation of `1 + x`, but it still needs x.
+            checked.ty = semantic_types::TypeId::INVALID;
+        }
         checked
+    }
+
+    /// A generic copy or a missing argument can leave a calculation undecided.
+    /// Only a read required on every path rules out a constant already.
+    pub(crate) fn check_constant_reads(
+        &mut self,
+        required: &[Id<thir::Variable>],
+        span: Span,
+    ) -> Option<()> {
+        for &variable in required {
+            if self.body.variables[variable].ty != semantic_types::TypeId::INVALID {
+                self.checker
+                    .report_runtime_constant_read(self.body.variables.span(variable), span);
+                return None;
+            }
+        }
+        Some(())
     }
 
     /// Resolve a checked value at a compile-time demand. An open check rejects
@@ -101,11 +122,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let types = &self.checker.tables.types;
         let (per_copy, captures, temporaries) = self.body.expression_variables(&checked, types);
         if per_copy {
-            if let Some(&variable) = captures.first() {
-                self.checker
-                    .report_runtime_constant_read(self.body.variables.span(variable), span);
-                return None;
-            }
+            self.check_constant_reads(&captures, span)?;
             return Some((semantic_types::CheckedConstant::PerCopy(ty), None));
         }
         if ty == semantic_types::TypeId::VOID {

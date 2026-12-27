@@ -11,7 +11,6 @@ use ids::DeclarationCopy;
 use ids::DefId;
 use model::Callee;
 use model::editor_facts;
-use model::entries::Entry;
 use model::entries::ParameterKind;
 use model::semantic_types;
 use model::semantic_types::Type;
@@ -22,9 +21,30 @@ use tree::ast;
 
 use crate::Checker;
 use crate::builder;
+use crate::expression::expected::Expected;
+use crate::expression::expected::PartialType;
+use crate::functions::missing_arguments::ShortCall;
 use crate::reporting;
 use crate::scope;
 use crate::stack::Frame;
+
+/// An argument with no position yet may still fit both a runtime parameter
+/// and a constant. Decide its scope before checking its operands.
+pub(crate) enum Target<'a> {
+    Known(Expected<'a>),
+    Unplaced {
+        slots: &'a [(ParameterKind, Option<TypeId>)],
+        /// A type established without relying on the caller's control flow.
+        /// It can locate even an argument whose evaluation failed.
+        independent_type: &'a mut Option<TypeId>,
+    },
+}
+
+impl<'a> From<Expected<'a>> for Target<'a> {
+    fn from(hint: Expected<'a>) -> Self {
+        Self::Known(hint)
+    }
+}
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// Without a known signature, even `&x` could be a value or a type.
@@ -85,6 +105,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         type_arguments: List<ast::Type>,
         arguments: &[Id<ast::Expr>],
         span: Span,
+        context: Target<'_>,
     ) -> thir::Expr {
         let tree = &self.checker.module().ast;
         let callee_span = tree.exprs.span(callee);
@@ -137,14 +158,29 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 None
             }
         };
-        self.call_found(
-            found,
-            receiver,
-            written_owner,
-            callee_span,
-            type_arguments,
-            arguments,
-            span,
+        self.check_operands(
+            context,
+            |checker, ty| {
+                // A receiver was already checked in the surrounding scope.
+                let Some((_, signature)) = found else {
+                    return false;
+                };
+                let Type::Function { result, .. } = checker.tables.types[signature] else {
+                    return false;
+                };
+                receiver.is_none() && PartialType::Typed(result).fits(checker, ty)
+            },
+            |builder| {
+                builder.call_found(
+                    found,
+                    receiver,
+                    written_owner,
+                    callee_span,
+                    type_arguments,
+                    arguments,
+                    span,
+                )
+            },
         )
     }
 
@@ -185,6 +221,28 @@ impl builder::ThirBuilder<'_, '_, '_> {
             type_arguments = List::EMPTY;
         }
 
+        let (required, variadic) = match &self.checker.tables.types[pattern] {
+            Type::Function {
+                parameters,
+                variadic,
+                ..
+            } => {
+                let count = function.map_or(parameters.len(), |f| f.parameters.len());
+                (count - usize::from(*variadic) - first, *variadic)
+            }
+            _ => (arguments.len(), false), // recover_call checks each argument
+        };
+        let (mut fixed, mut rest) = arguments.split_at(required.min(arguments.len()));
+        let short = fixed.len() < required;
+        // A spread cannot bind a positional type, even when earlier arguments are missing.
+        if short
+            && variadic
+            && let Some(at) = fixed
+                .iter()
+                .position(|&id| matches!(tree.exprs[id], ast::Expr::Spread(_)))
+        {
+            fixed = &fixed[..at];
+        }
         let mut checked_early = Vec::new();
         let mut folded_uses = Vec::new();
         let mut missing_type = None;
@@ -198,8 +256,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 generic,
                 pattern,
                 type_arguments,
-                arguments,
+                fixed,
                 first,
+                short,
                 owner_type,
                 &mut missing_type,
                 &mut checked_early,
@@ -212,10 +271,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             (Some(target), pattern, None)
         };
         let Type::Function {
-            parameters,
-            result,
-            variadic,
-            ..
+            parameters, result, ..
         } = named.unwrap_or_else(|| self.checker.tables.types[signature].clone())
         else {
             self.body.has_errors = true;
@@ -228,9 +284,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.checker
                 .error(diagnostics::UNSAFE_OPERATION, message, callee_span);
         }
-        let required = function.map_or(parameters.len(), |f| f.parameters.len())
-            - usize::from(variadic)
-            - first;
         // Only a diagnostic needs to trace a method slot back to its interface.
         let source = |types: &semantic_types::Types| match target {
             Callee::Function(copy) => (copy.definition, None),
@@ -242,28 +295,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 (owner, Some(slot))
             }
         };
-        let (fixed, rest) = arguments.split_at(required.min(arguments.len()));
-        let short = fixed.len() < required;
-        if short || (!variadic && !rest.is_empty()) {
-            let message = reporting::argument_count_message(
-                text,
-                "argument",
-                required,
-                variadic,
-                arguments.len(),
+        let count_error = || {
+            reporting::argument_count_message(text, "argument", required, variadic, arguments.len())
+        };
+        if !variadic && let Some(&extra) = rest.first() {
+            self.report_argument_count(
+                count_error(),
+                tree.exprs.span(extra),
+                "unexpected argument",
+                source(&self.checker.tables.types),
             );
-            if let Some(&extra) = rest.first() {
-                let at = tree.exprs.span(extra);
-                self.report_extra_argument(
-                    message,
-                    at,
-                    source(&self.checker.tables.types),
-                    declaration,
-                );
-            } else {
-                self.checker
-                    .error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
-            }
             callee = None;
         }
 
@@ -272,7 +313,43 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let argument = self.check_receiver(place, parameters[0]);
             checked.push(argument.into());
         }
-        let recovering = callee.is_none();
+        let mut declared = function.map(|f| f.typed_parameters(&parameters).skip(first));
+        let mut parameter = |place| match &mut declared {
+            Some(slots) => slots.next().expect("a fixed argument has a parameter"),
+            None => (ParameterKind::Value, Some(parameters[first + place])),
+        };
+        let tail = variadic.then(|| {
+            *parameters
+                .last()
+                .expect("a variadic function ends in a slice")
+        });
+        let recovered = if short {
+            let mut slots: Vec<_> = (0..required).map(&mut parameter).collect();
+            if let Some(slice) = tail {
+                slots.push((ParameterKind::Variadic, Some(self.variadic_element(slice))));
+            }
+            let call = ShortCall {
+                arguments,
+                source: source(&self.checker.tables.types),
+                parameters: slots,
+                receiver: first,
+                callee: callee_span,
+                span,
+            };
+            let given = self.place_arguments(
+                &call,
+                required,
+                fixed.len(),
+                &mut checked_early,
+                count_error(),
+            );
+            (fixed, rest) = arguments.split_at(given.len());
+            callee = None;
+            Some((call, given))
+        } else {
+            None
+        };
+        let recovering = callee.is_none() && !short;
         let mut pass = |builder: &mut Self, argument: Id<thir::Expr>| {
             if builder.body.exprs[argument].is_invalid() {
                 callee = None;
@@ -280,27 +357,29 @@ impl builder::ThirBuilder<'_, '_, '_> {
             builder.reborrow_in_place(argument);
             checked.push(argument.into());
         };
-        let mut declared = function.map(|f| f.typed_parameters(&parameters).skip(first));
         let mut uses = folded_uses.into_iter().peekable();
+        // Several arguments may fit the same long run of parameters.
+        // Retain the alternatives only while checking one argument.
+        let mut choices = Vec::new();
         for (place, &argument) in fixed.iter().enumerate() {
-            let (kind, ty) = match &mut declared {
-                Some(slots) => slots.next().expect("a fixed argument has a parameter"),
-                None => (ParameterKind::Value, Some(parameters[first + place])),
+            let (kind, hint, position) = if let Some((call, given)) = &recovered {
+                call.target(self.checker, place, given, &mut choices)
+            } else {
+                let (kind, ty) = parameter(place);
+                (kind, ty.into(), Some(first + place))
             };
-            if kind != ParameterKind::Value {
+            if kind == ParameterKind::Type || (!short && kind == ParameterKind::Constant) {
                 if let Some((_, effect)) = uses.next_if(|&(at, _)| at == place) {
                     pass(self, effect);
                 }
                 continue;
             }
-            let parameter = ty.expect("a value parameter has a type");
             let early = if let Some(early) = checked_early.get_mut(place)
                 && (early.is_some() || recovering)
             {
                 let value = early
                     .take()
-                    .unwrap_or_else(|| self.inferred_argument(argument, Some(parameter)));
-                // A missing parameter type can itself make coercion fail.
+                    .unwrap_or_else(|| self.inferred_argument(argument, hint));
                 if value.is_invalid() {
                     missing_type = None;
                 }
@@ -308,16 +387,37 @@ impl builder::ThirBuilder<'_, '_, '_> {
             } else {
                 None
             };
-            let position = (!short).then_some(first + place);
-            let value = self.check_argument(argument, early, parameter, source, position);
+            if kind == ParameterKind::Constant {
+                let (definition, _) = source(&self.checker.tables.types);
+                if let Some((_, Some(uses))) =
+                    self.const_call_argument(definition, position, argument, hint, early)
+                {
+                    pass(self, uses);
+                }
+                continue;
+            }
+            let value = match hint {
+                Expected::Exact(ty) if !short || ty != TypeId::INVALID => {
+                    self.check_argument(argument, early, ty, source, position)
+                }
+                _ => early.unwrap_or_else(|| self.inferred_argument(argument, hint)),
+            };
             let id = self.body.add(value, tree.exprs.span(argument));
             pass(self, id);
         }
-        if variadic {
-            let parameter = *parameters
-                .last()
-                .expect("a variadic function ends in a slice");
-            let slice = self.check_variadic(rest, parameter, span);
+        if let Some(mut parameter) = tail {
+            if short && self.checker.tables.types.is_open(parameter) {
+                parameter = TypeId::INVALID;
+            }
+            let values = rest.iter().enumerate().map(|(i, &id)| {
+                (
+                    id,
+                    checked_early
+                        .get_mut(fixed.len() + i)
+                        .and_then(Option::take),
+                )
+            });
+            let slice = self.check_variadic(values, parameter, span);
             pass(self, slice);
         } else {
             for &extra in rest {
@@ -386,8 +486,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         thir::Expr::INVALID
     }
 
-    /// A short call can be missing an argument in the middle, so it has
-    /// no reliable parameter position to label.
+    /// Label a parameter only if the argument belongs to that one position.
     pub(crate) fn check_argument(
         &mut self,
         argument: Id<ast::Expr>,
@@ -410,23 +509,21 @@ impl builder::ThirBuilder<'_, '_, '_> {
         thir::Expr::INVALID
     }
 
-    fn report_extra_argument(
+    pub(super) fn report_argument_count(
         &mut self,
         message: String,
-        extra: Span,
+        at: Span,
+        label: &str,
         (owner, method): (DefId, Option<u32>),
-        declaration: Option<(DefId, &Entry)>,
     ) {
+        let entry = model::program::entry(self.checker.modules, owner);
         let name = match method {
-            None => declaration.expect("a function has an entry").1.name,
-            Some(slot) => {
-                let methods = model::program::entry(self.checker.modules, owner).members();
-                methods[slot as usize]
-            }
+            None => entry.name,
+            Some(slot) => entry.members()[slot as usize],
         };
         let caller = self.checker.current_declaration();
         let error = Diagnostic::new(diagnostics::WRONG_ARGUMENT_COUNT, message)
-            .label(caller, extra, "unexpected argument")
+            .label(caller, at, label)
             .label(owner, name.span, "declared here");
         self.checker.report(error);
     }
@@ -622,7 +719,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
 impl Checker<'_, '_> {
     /// Read the written signature in its module. Positions include `self`
     /// and type parameters passed in parentheses.
-    fn parameter_span(&mut self, owner: DefId, method: Option<u32>, position: usize) -> Span {
+    pub(super) fn parameter_span(
+        &mut self,
+        owner: DefId,
+        method: Option<u32>,
+        position: usize,
+    ) -> Span {
         let frame = Frame {
             source: DeclarationCopy {
                 definition: owner,

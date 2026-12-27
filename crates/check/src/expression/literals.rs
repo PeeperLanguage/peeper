@@ -11,6 +11,7 @@ use model::semantic_types::CheckedConstant;
 use model::semantic_types::Conversion;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
+use model::semantic_types::Types;
 use model::thir::Expr;
 use model::thir::ExprKind;
 use model::thir::Stmt;
@@ -19,6 +20,7 @@ use tree::ast;
 use tree::operators::Precedence;
 
 use crate::builder;
+use crate::expression::expected::Expected;
 use crate::expression::unsuffixed_literal;
 
 /// How many values the entries of an array literal give, or one spread
@@ -64,6 +66,30 @@ impl EntryCount {
     }
 }
 
+/// A literal can fill nested optionals and takes a distinct type's storage
+/// type. Converting that value to the distinct type still requires a cast.
+pub(super) fn literal_target(types: &Types, mut ty: TypeId) -> TypeId {
+    loop {
+        let owner = types.identity(ty);
+        let Type::Optional { value } = *owner else {
+            return owner.underlying().unwrap_or(ty);
+        };
+        ty = value;
+    }
+}
+
+pub(super) fn none_value(types: &Types, ty: TypeId) -> Option<Expr> {
+    let kind = match types.identity(ty) {
+        Type::RawPointer { .. } => ExprKind::Constant(constant::Value::Null),
+        Type::Optional { .. } => ExprKind::Variant {
+            case: model::layout::OPTIONAL_NONE,
+            payload: None,
+        },
+        _ => return None,
+    };
+    Some(Expr { ty, kind })
+}
+
 impl builder::ThirBuilder<'_, '_, '_> {
     /// The string literal at `span`, a `&str` or with its `c` a `&cstr` (`ty`):
     /// its bytes.
@@ -76,23 +102,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// `none`, written at `span`: the null raw pointer of the type
-    /// `expected`, which must be a raw pointer type.
     pub(crate) fn check_none(&mut self, span: Span, expected: Option<TypeId>) -> Expr {
-        match expected.map(|ty| (ty, self.checker.tables.types.identity(ty))) {
-            Some((ty, Type::RawPointer { .. })) => Expr {
-                ty,
-                kind: ExprKind::Constant(constant::Value::Null),
-            },
-            Some((ty, Type::Optional { .. })) => Expr {
-                ty,
-                kind: ExprKind::Variant {
-                    case: model::layout::OPTIONAL_NONE,
-                    payload: None,
-                },
-            },
-            Some((_, Type::Invalid)) => Expr::INVALID,
-            Some((ty, _)) => {
+        match expected {
+            Some(TypeId::INVALID) => Expr::INVALID,
+            Some(ty) => {
+                if let Some(value) = none_value(&self.checker.tables.types, ty) {
+                    return value;
+                }
                 let message = format!(
                     "mismatched types: expected `{}`, found `none`",
                     self.checker.type_text(ty)
@@ -120,21 +136,23 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// type, each entry is checked for its own errors.
     pub(crate) fn check_entries(
         &mut self,
-        entries: impl Iterator<Item = Id<ast::Expr>>,
+        entries: impl Iterator<Item = (Id<ast::Expr>, Option<Expr>)>,
         element: Option<TypeId>,
         alone_in: Option<TypeId>,
         infer_length: bool,
     ) -> (Vec<NonZeroU32>, Option<EntryCount>, Option<TypeId>) {
         let tree = &self.checker.module().ast;
         let mut element = element;
+        let unknown = element == Some(TypeId::INVALID);
+        let mut peer = None;
         let mut parts: Vec<NonZeroU32> = Vec::with_capacity(entries.size_hint().0);
         let mut total = Some(EntryCount::known(0));
-        for entry in entries {
+        for (entry, early) in entries {
             let hint = element.filter(|&element| element != TypeId::INVALID);
             let (part, count) = if let ast::Expr::Spread(values) = tree.exprs[entry] {
                 let demand = infer_length && self.in_constant;
                 let values = tree.unparenthesized(values);
-                let spread = self.add_spread(values, element.unwrap_or(TypeId::INVALID), demand);
+                let spread = self.add_spread(values, element, demand);
                 let types = &self.checker.tables.types;
                 let element =
                     *element.get_or_insert_with(|| match types[self.body.exprs[spread].ty] {
@@ -150,8 +168,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     continue;
                 };
                 checked
+            } else if unknown {
+                parts.push(self.check_unknown_entry(entry, early, &mut peer).into());
+                continue;
             } else {
-                let value = self.add_expr(entry, hint);
+                let value = match early {
+                    Some(value) => self.body.add(value, tree.exprs.span(entry)),
+                    None => self.add_expr(entry, hint),
+                };
                 // The first value decides the element type: it must be one.
                 if element.is_none() && self.reports_no_value(value, "hold") {
                     element = Some(TypeId::INVALID);
@@ -256,6 +280,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
+    pub(crate) fn variadic_element(&self, parameter: TypeId) -> TypeId {
+        self.checker.tables.types[parameter]
+            .elements()
+            .map_or(TypeId::INVALID, |(element, _)| element)
+    }
+
     /// The slice a `...` `parameter` takes from `values`, the last arguments
     /// of the call written at `span`: a slice spread alone, passed as it is,
     /// else a slice of an array made from them, as `&[values]` would be.
@@ -263,19 +293,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// reach the variables named.
     pub(crate) fn check_variadic(
         &mut self,
-        values: &[Id<ast::Expr>],
+        values: impl ExactSizeIterator<Item = (Id<ast::Expr>, Option<Expr>)>,
         parameter: TypeId,
         span: Span,
     ) -> Id<Expr> {
         let tree = &self.checker.module().ast;
-        let element = self.checker.tables.types[parameter]
-            .elements()
-            .map_or(TypeId::INVALID, |(element, _)| element);
-        let (parts, count) = if let [only] = *values
+        let element = self.variadic_element(parameter);
+        let mut values = values.peekable();
+        let (parts, count) = if values.len() == 1
+            && let Some(&(only, _)) = values.peek()
             && let ast::Expr::Spread(spread) = tree.exprs[only]
         {
             let written = tree.unparenthesized(spread);
-            let spread = self.add_spread(written, element, false);
+            let spread = self.add_spread(written, Some(element), false);
             if matches!(
                 self.checker.tables.types[self.body.exprs[spread].ty],
                 Type::Slice { .. } | Type::Reference { .. }
@@ -301,8 +331,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
         } else {
             let alone_in = (values.len() == 1).then_some(parameter);
-            let (parts, count, _) =
-                self.check_entries(values.iter().copied(), Some(element), alone_in, false);
+            let (parts, count, _) = self.check_entries(values, Some(element), alone_in, false);
             (parts, count)
         };
         let Some(count) = count.filter(|_| element != TypeId::INVALID) else {
@@ -384,10 +413,55 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
+    /// Different arrays can both become slices, and different structs can
+    /// implement one interface. Only compare scalar peers without a target.
+    fn check_unknown_entry(
+        &mut self,
+        entry: Id<ast::Expr>,
+        early: Option<Expr>,
+        peer: &mut Option<(Id<ast::Expr>, TypeId)>,
+    ) -> Id<Expr> {
+        let tree = &self.checker.module().ast;
+        let checked = early.unwrap_or_else(|| self.check_expr(entry, Expected::Unknown));
+        let ty = self.checker.tables.types.identity(checked.ty);
+        let span = tree.exprs.span(entry);
+        if !ty.is_number() && !matches!(ty, Type::Bool) {
+            return self.body.add(checked, span);
+        }
+        let Some((first, ty)) = *peer else {
+            *peer = Some((entry, checked.ty));
+            return self.body.add(checked, span);
+        };
+        let (checked, shared) = self.check_peer(first, ty, entry, checked);
+        if shared != ty {
+            *peer = Some((entry, shared));
+        }
+        let value = self
+            .coerce(checked, entry, shared)
+            .unwrap_or_else(|(error, _)| {
+                let owner = self.checker.current_declaration();
+                self.checker.report(error.label(
+                    owner,
+                    tree.exprs.span(first),
+                    "element type inferred here",
+                ));
+                Expr::INVALID
+            });
+        self.body.add(value, span)
+    }
+
     /// The written `values` of a spread into `element`s, checked.
-    fn add_spread(&mut self, values: Id<ast::Expr>, element: TypeId, demand: bool) -> Id<Expr> {
+    fn add_spread(
+        &mut self,
+        values: Id<ast::Expr>,
+        element: Option<TypeId>,
+        demand: bool,
+    ) -> Id<Expr> {
         // Only an integer element has ranges, whose ends then take its type.
-        let hint = self.checker.tables.types.range(element);
+        let hint = element.and_then(|element| match element {
+            TypeId::INVALID => Some(element),
+            _ => self.checker.tables.types.range(element),
+        });
         if !demand {
             return self.add_expr(values, hint);
         }
@@ -501,6 +575,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
         else {
             unreachable!("only range counts are left")
         };
+        // Its end was reported, or can fit the type that is not known.
+        if let ExprKind::Range { start, end, .. } = exprs[spread].kind
+            && (exprs[start].is_invalid() || exprs[end].is_invalid())
+        {
+            return None;
+        }
         let Type::Integer(integer) = types[range_element] else {
             return Some((spread, EntryCount::per_copy()));
         };
@@ -581,22 +661,27 @@ impl builder::ThirBuilder<'_, '_, '_> {
         hint: Option<TypeId>,
     ) -> (Id<Expr>, Id<Expr>, TypeId) {
         let tree = &self.checker.module().ast;
-        let literal_start = unsuffixed_literal(tree, start).is_some();
-        let (first, second) = if literal_start {
+        let (written, second) = if unsuffixed_literal(tree, start).is_some() {
             (end, start)
         } else {
             (start, end)
         };
-        let first = self.add_expr(first, hint);
-        let ty = self.body.exprs[first].ty;
+        let first = self.add_expr(written, hint);
+        let mut ty = self.body.exprs[first].ty;
         // Only a type a range holds is given to the other end: matching it
         // to one the range rejects would blame that end too.
-        let second = if self.checker.tables.types.range_holds(ty) {
-            self.add_required(second, ty)
-        } else {
+        let second = if !self.checker.tables.types.range_holds(ty) {
             self.add_expr(second, hint)
+        } else if hint == Some(TypeId::INVALID) {
+            let checked = self.check_expr(second, hint);
+            let (checked, shared) = self.check_peer(written, ty, second, checked);
+            ty = shared;
+            let value = self.require(checked, second, shared);
+            self.body.add(value, tree.exprs.span(second))
+        } else {
+            self.add_required(second, ty)
         };
-        if literal_start {
+        if written == end {
             (second, first, ty)
         } else {
             (first, second, ty)

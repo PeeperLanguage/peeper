@@ -243,13 +243,13 @@ impl Printer<'_> {
             let (kind, color) = match note.kind {
                 NoteKind::Note => ("note", CYAN),
                 _ if note.has_sure_fix() => ("fix", GREEN),
-                NoteKind::Help(_) | NoteKind::Guess(_) => ("help", GREEN),
+                _ => ("help", GREEN),
             };
             let pad = self.width + 1;
             _ = write!(self.out, "{:pad$}", "");
             self.paint(color, format_args!("= {kind}: "));
             _ = writeln!(self.out, "{}", note.text);
-            after_fixed_lines = self.write_fixed_lines(note.fixes());
+            after_fixed_lines = self.write_fixed_lines(&note.shown_edits);
         }
         self.out.push('\n');
     }

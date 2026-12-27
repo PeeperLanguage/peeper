@@ -1,0 +1,198 @@
+fn tail(a: bool, b: bool, c: bool, rest: ...i64) {}
+fn generic<T>(a: T, b: bool, c: bool, rest: ...T) {}
+fn mixed(a: i32, b: f64) {}
+fn widths(a: i32, b: i64) {}
+
+fn check(xs: &[]i64, n: i64) {
+    tail(n, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+    //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+    tail(xs..., n); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+    //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+    tail(true, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+    generic(true, xs...); //~ error[T0006]: `generic` takes at least 3 arguments, but 2 were given
+    generic(n, true, true, xs...);
+    tail(true, true, true, xs...);
+    tail(true, true, true, n, [n]...);
+
+    mixed(1 / (1 / 2)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    mixed(0, 1 / (1 / 2));
+    mixed(1 / 0); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    mixed(0, 1 / 0);
+    mixed(1 / (1 / 2), 0); //~ error[T0004]: division by zero
+    widths(1 / (65536 * 65536)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    widths(0, 1 / (65536 * 65536));
+    widths(1 / 0); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    let lost: Missing = 1 / (1 / 2); //~ error[T0002]: unknown type `Missing`
+}
+
+fn choose<T>(a: T, b: i64) {}
+fn first<T>(a: T, b: ?i32) {}
+
+fn main() {
+    choose(5000000000); //~ error[T0006]: `choose` takes 2 arguments, but 1 was given
+    first(none); //~ error[T0006]: `first` takes 2 arguments, but 1 was given
+    widths(1 + (1 / 0)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    widths((1 / 0) + 1); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    choose(true, 5000000000);
+    first(true, none);
+}
+
+fn read(ok: bool, values: &[]i32) {}
+fn opts(a: [2]?i32, b: [2]?i64) {}
+fn take(x: i32, const flag: bool) {}
+fn both(const n: u8, value: u8) {}
+
+fn recover(o: ?i32) -> i32 {
+    read(true, &unsafe [1]);
+    read(&[1]); //~ error[T0006]: `read` takes 2 arguments, but 1 was given
+    //~ fixed: read(/* bool */, &[1]);
+    read(&unsafe [1]); //~ error[T0006]: `read` takes 2 arguments, but 1 was given
+    //~ fixed: read(/* bool */, &unsafe [1]);
+    read(&unsafe [true]); //~ error[T0006]: `read` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+    opts([1, none], [1, none]);
+    opts([1, none]); //~ error[T0006]: `opts` takes 2 arguments, but 1 was given
+    take(o orelse return 5, true);
+    take(o orelse return 5); //~ error[T0006]: `take` takes 2 arguments, but 1 was given
+    both(300); //~ error[T0006]: `both` takes 2 arguments, but 1 was given
+    //~ error[L0003]: literal `300` does not fit `u8`
+    return 1;
+}
+
+fn rows(a: [2]&[]i32, b: [2]&[]i64) {}
+fn spread<T>(T: type, flag: bool, rest: ...i32) {}
+fn wide(ok: bool, n: i64) {}
+fn fixed(const a: i32, const b: i64) {}
+fn same(const a: i32, const b: i32) {}
+
+fn alternatives(o: ?i32, n: i32) -> i32 {
+    let x = [1];
+    let y = [2, 3];
+    rows([&x, &y], [&[1], &[2]]);
+    rows([&x, &y]); //~ error[T0006]: `rows` takes 2 arguments, but 1 was given
+    spread(i32, true, [1]...);
+    spread([1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+    spread([true]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+    //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[1]bool`
+
+    wide(true, -(if true { 5000000000 } else { 1 }));
+    wide(-(if true { 5000000000 } else { 1 })); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
+    wide((if true { 5000000000 } else { 1 }) + 1); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
+    widths((1 / 0) + n); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+
+    fixed(n); //~ error[T0006]: `fixed` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    same(o orelse return 5); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    //~ error[T0016]: `return` never produces a value
+    return 1;
+}
+
+fn broken(const a: Missing, flag: bool) {} //~ error[T0002]: unknown type `Missing`
+
+fn failed_parameter(n: i32) {
+    broken(n, true);
+    broken(n); //~ error[T0006]: `broken` takes 2 arguments, but 1 was given
+    broken(n, 1); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+    broken(unknown, true); //~ error[T0002]: unknown name `unknown`
+}
+
+fn f(a: i32) -> i32 { return a; }
+fn first_const(const n: i32, flag: bool) {}
+fn last_const(flag: bool, const n: i32) {}
+fn either(const n: i32, other: i32) {}
+
+fn nested(o: ?i32, values: [1]i32) -> i32 {
+    same(-f(1), 2);
+    same(-f()); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    //~ error[T0006]: `f` takes 1 argument, but 0 were given
+    same(f({ let y: bool = 1; 1 })); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+    first_const(f(o orelse return 5)); //~ error[T0006]: `first_const` takes 2 arguments, but 1 was given
+    //~ error[T0016]: `return` never produces a value
+    first_const(values[{ let bad: bool = 1; 0 }]); //~ error[T0006]: `first_const` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+    for {
+        first_const(-(o orelse break)); //~ error[T0006]: `first_const` takes 2 arguments, but 1 was given
+        //~ error[P0004]: `break` never produces a value
+        last_const(-(o orelse continue)); //~ error[T0006]: `last_const` takes 2 arguments, but 1 was given
+        //~ error[P0004]: `continue` never produces a value
+        same((o orelse break) as i32); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+        //~ error[P0004]: `break` never produces a value
+        same(values[o orelse break]); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+        //~ error[P0004]: `break` never produces a value
+        last_const((o orelse break) |> f()); //~ error[T0006]: `last_const` takes 2 arguments, but 1 was given
+        //~ error[P0004]: `break` never produces a value
+        either(-(o orelse break)); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+        take(f(o orelse break)); //~ error[T0006]: `take` takes 2 arguments, but 1 was given
+        take(f(o orelse break), true);
+        break;
+    }
+    return 1;
+}
+
+fn floats(a: f32, b: f64) {}
+fn fixed_floats(const a: f32, const b: f64) {}
+fn one_fixed(const a: f32, b: f64) {}
+
+fn float_arguments(x: f32) {
+    fixed_floats(x); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    one_fixed(x); //~ error[T0006]: `one_fixed` takes 2 arguments, but 1 was given
+    one_fixed(0, x);
+    floats(1 & 3); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    //~ error[T0004]: operator `&` cannot be applied to any matching parameter type
+    floats(1 / 0); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    mixed(1 & 3); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    mixed(1 & 3, 1 / 0);
+}
+
+fn narrow(a: i8, b: u8) {}
+fn wider(a: u8, b: i64) {}
+
+fn numeric_arguments() {
+    floats(~1); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    //~ error[T0004]: operator `~` cannot be applied to any matching parameter type
+    widths(-(1 / 0)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    narrow(300); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+    //~ error[L0003]: literal `300` does not fit any matching parameter type
+    narrow(-128); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+    narrow(255); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+    wider(5000000000); //~ error[T0006]: `wider` takes 2 arguments, but 1 was given
+    floats(1e39); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    floats(1e500); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    //~ error[L0003]: literal `1e500` does not fit any matching parameter type
+    narrow(-128, 255);
+    wider(0, 5000000000);
+    floats(0, 1e39);
+}
+
+fn ignore(x: f32) -> f32 { return 7; }
+
+fn required_reads(x: f32) {
+    fixed_floats(1 + x); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    fixed_floats(x + 1); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    fixed_floats(-(1 + x)); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    fixed_floats(1 + if true { x } else { 4f32 }); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    fixed_floats(1 + if false { x } else { 4f32 }); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    fixed_floats(1 + ignore(x)); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    one_fixed(1 + x); //~ error[T0006]: `one_fixed` takes 2 arguments, but 1 was given
+    fixed_floats(1 + ignore(x), 0);
+    one_fixed(0, 1 + x);
+    let bad: Missing; //~ error[T0002]: unknown type `Missing`
+    fixed_floats(1 + bad); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+}
+
+fn repeated_width(x: i32) {
+    same(1 + x); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+}

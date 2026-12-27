@@ -77,6 +77,7 @@ pub(crate) fn check_range(
     };
     let hint = expected.and_then(|ty| match builder.checker.tables.types[ty] {
         semantic_types::Type::Range { element, .. } => Some(element),
+        semantic_types::Type::Invalid => Some(ty),
         _ => None,
     });
     let (start, end, element) = builder.check_range_ends(start, end, hint);

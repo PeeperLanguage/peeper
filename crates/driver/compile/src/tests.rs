@@ -1833,6 +1833,42 @@ fn call_labels_follow_names_inside_an_imported_signature() {
 }
 
 #[test]
+fn missing_arguments_are_examples_only_and_follow_the_call() {
+    let lib = ("app:lib", "fn Take(a: i32, b: bool, c: i32) {}");
+    let mut results = Results::reusable();
+    for space in ["", "\n\n", ""] {
+        let text = format!("import \"app:lib\";{space}fn main() {{ lib::Take(true); }}");
+        let files = [lib, ("app:main", &text)];
+        (results, _) = rechecked_functions(&files, results);
+        let report = reported(&load(&files), &results);
+        let [error] = report.diagnostics.as_slice() else {
+            panic!("{:?}", report.diagnostics);
+        };
+        let labels: Vec<_> = error
+            .labels
+            .iter()
+            .map(|label| {
+                let (file, span) = report.sources.locate(&label.at);
+                file.slice(span)
+            })
+            .collect();
+        assert_eq!(labels, ["true", "a: i32", "c: i32"]);
+        let [example] = error.notes.as_slice() else {
+            panic!("{:?}", error.notes);
+        };
+        assert!(example.fixes().is_empty());
+        let [before, after] = example.shown_edits.as_slice() else {
+            panic!("{example:?}");
+        };
+        assert_eq!(before.new_text, "/* i32 */, ");
+        assert_eq!(after.new_text, ", /* i32 */");
+        let at = text.find("true").unwrap();
+        assert_eq!(report.sources.locate(&before.at).1, source::Span::at(at));
+        assert_eq!(report.sources.locate(&after.at).1, source::Span::at(at + 4));
+    }
+}
+
+#[test]
 fn a_signature_edit_checks_its_importers() {
     let (first, _) = recompile(&[UTILS, OTHER, MAIN], Results::reusable());
     let utils = (
@@ -2142,6 +2178,27 @@ fn messages_kept_as_fresh(steps: &[&[(&str, &str)]]) -> Vec<Vec<String>> {
         previous = Some(program);
     }
     all
+}
+
+#[test]
+fn editing_a_nested_constant_argument_keeps_both_call_errors() {
+    let complete = "fn same(const a: i32, const b: i32) {}
+        fn f(a: i32) -> i32 { return a; }
+        fn main() { same(-f(1), 2); }";
+    let short = complete.replace("f(1), 2", "f()");
+    let valid = [("app:main", complete)];
+    let broken = [("app:main", short.as_str())];
+    let edits = messages_kept_as_fresh(&[&valid, &broken, &valid, &broken]);
+    assert!(edits[0].is_empty(), "{edits:?}");
+    assert_eq!(
+        edits[1],
+        [
+            "`same` takes 2 arguments, but 1 was given",
+            "`f` takes 1 argument, but 0 were given",
+        ]
+    );
+    assert!(edits[2].is_empty(), "{edits:?}");
+    assert_eq!(edits[3], edits[1]);
 }
 
 #[test]

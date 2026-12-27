@@ -59,7 +59,10 @@ pub(crate) fn check_tuple_literal(
     for (place, part) in tree.children.lists.items(parts).enumerate() {
         let value = match &given {
             Some(given) => builder.add_required(part, given[place]),
-            None => builder.add_expr(part, None),
+            None => builder.add_expr(
+                part,
+                expected.filter(|&ty| ty == semantic_types::TypeId::INVALID),
+            ),
         };
         if builder.reports_no_value(value, "hold") {
             part_types.push(semantic_types::TypeId::INVALID);

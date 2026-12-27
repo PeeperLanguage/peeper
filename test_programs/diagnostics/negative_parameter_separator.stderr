@@ -69,6 +69,9 @@
 [T0006]: `twice` takes 2 arguments, but 1 was given
    --> src/main.peep:13:5
    |
+ 1 | fn twice(n i32) -> i32 { //~ error[P0002]: expected `:` after a name or `,` between parameters
+   |          ----- an argument may be missing here
+...
 12 | fn main() {
 13 |     twice(1); //~ error[T0006]: `twice` takes 2 arguments, but 1 was given
    |     ^^^^^^^^

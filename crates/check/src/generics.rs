@@ -24,6 +24,7 @@ use tree::ast;
 
 use crate::Checker;
 use crate::builder;
+use crate::expression::expected::Expected;
 use copies::SignatureCheck;
 
 /// What a call or an interface conversion needs from a closed function.
@@ -133,6 +134,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         type_arguments: List<ast::Type>,
         arguments: &[Id<ast::Expr>],
         first: usize,
+        short: bool,
         owner_type: Option<TypeId>,
         missing_type: &mut Option<String>,
         checked_early: &mut Vec<Option<thir::Expr>>,
@@ -142,25 +144,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> (Option<DeclarationCopy>, TypeId, Option<Type>) {
         let modules = self.checker.modules;
         let function_entry = entry.function();
-        let Type::Function {
-            parameters,
-            variadic,
-            ..
-        } = &self.checker.tables.types[pattern]
-        else {
+        let Type::Function { parameters, .. } = &self.checker.tables.types[pattern] else {
             return (None, pattern, None);
         };
-        // A short call still checks the supplied arguments. The caller reports the count.
-        let required = function_entry.parameters.len() - first - usize::from(*variadic);
         let parameters = parameters.clone();
-        let values = || {
-            fixed_values(function_entry, &parameters, first)
-                .take_while(|&(place, ..)| place < arguments.len())
-        };
+        let values = || fixed_values(function_entry, &parameters, first);
         // In Box<T>::method<U>, T comes before U in the copy key.
         let owner_count = function_entry.owner_parameters;
         let type_parameters = owner_count + function_entry.type_positions.len();
-        let short = arguments.len() < required;
         let mut failed = short;
         let mut types_found = vec![None; type_parameters];
         self.checker
@@ -201,7 +192,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
                 failed = true;
             }
-        } else if types_found.contains(&None) {
+        } else if !short && types_found.contains(&None) {
             failed |= self.infer_type_arguments(
                 definition,
                 arguments,
@@ -211,7 +202,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
             );
         }
         // A failed argument keeps its slot so later parameters still line up.
-        let mut given = vec![ConstArgument::Type(TypeId::INVALID); entry.copy_parameters.len()];
+        // A missing argument can shift every value. Until the order is known
+        // keep unbound types as written instead of inferring them by position.
+        let mut given = if short && types_found.contains(&None) {
+            let own = self.checker.own_arguments(definition);
+            self.checker.tables.types.arguments(own).to_vec()
+        } else {
+            vec![ConstArgument::Type(TypeId::INVALID); entry.copy_parameters.len()]
+        };
         for (index, found) in types_found.into_iter().enumerate() {
             if let Some(ty) = found {
                 let ty = self.checker.type_argument(ty, span);
@@ -241,8 +239,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 failed = true;
             }
         }
+        // Short calls check constants after matching arguments to parameters.
         let constants = values().filter(|&(_, kind, _)| kind == ParameterKind::Constant);
-        for (index, (place, _, declared)) in (type_parameters..given.len()).zip(constants) {
+        let known = if short { type_parameters } else { given.len() };
+        for (index, (place, _, declared)) in (type_parameters..known).zip(constants) {
             let mut ty = declared;
             if self.checker.tables.types.is_open(ty) {
                 let prefix = DeclarationCopy {
@@ -257,9 +257,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
             let Some((mut value, uses)) = self.const_call_argument(
                 definition,
-                (!short).then_some(first + place),
+                Some(first + place),
                 arguments[place],
-                ty,
+                Expected::Exact(ty),
                 checked_early.get_mut(place).and_then(Option::take),
             ) else {
                 failed = true; // reported
@@ -376,12 +376,21 @@ impl builder::ThirBuilder<'_, '_, '_> {
 
     /// An argument in a call being inferred. A `void` expression can
     /// neither supply a type nor be passed to the recovered parameter.
-    pub(crate) fn inferred_argument(
+    pub(crate) fn inferred_argument<'t>(
         &mut self,
         argument: Id<ast::Expr>,
-        hint: Option<TypeId>,
+        hint: impl Into<Expected<'t>>,
     ) -> thir::Expr {
-        let checked = self.check_expr(argument, hint);
+        let checked = self.check_may_leave(argument, hint);
+        self.argument_value(argument, checked)
+    }
+
+    pub(crate) fn argument_value(
+        &mut self,
+        argument: Id<ast::Expr>,
+        checked: thir::Expr,
+    ) -> thir::Expr {
+        let checked = self.value_or_exit(argument, checked);
         if checked.ty == TypeId::VOID {
             let written = self.checker.module().ast.exprs.span(argument);
             let message = "this expression has no value to pass";
@@ -393,15 +402,26 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 
     /// Check and evaluate a value argument needed while compiling.
-    fn const_call_argument(
+    pub(crate) fn const_call_argument(
         &mut self,
         definition: DefId,
         position: Option<usize>,
         argument: Id<ast::Expr>,
-        ty: TypeId,
+        hint: Expected<'_>,
         checked_early: Option<thir::Expr>,
     ) -> Option<(semantic_types::CheckedConstant, Option<Id<thir::Expr>>)> {
+        let inferred = checked_early.is_some() || matches!(hint, Expected::Candidates(_));
         let checked = self.check_in_constant(|builder| {
+            // A failed declaration blocks evaluation. When all possible
+            // slots require a constant, its own type is enough to check it.
+            let ty = match hint {
+                Expected::Exact(ty) => ty,
+                Expected::Unknown => TypeId::INVALID,
+                Expected::Infer | Expected::Candidates(_) => match &checked_early {
+                    Some(value) => value.ty,
+                    None => return builder.inferred_argument(argument, hint),
+                },
+            };
             builder.check_argument(
                 argument,
                 checked_early,
@@ -411,6 +431,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
             )
         });
         let written = self.checker.module().ast.exprs.span(argument);
+        if inferred && checked.is_invalid() {
+            let (_, required, _) = self
+                .body
+                .expression_variables(&checked, &self.checker.tables.types);
+            self.check_constant_reads(&required, written)?;
+            return None;
+        }
         let (constant, uses) = self.known_constant(checked, written)?;
         match constant {
             semantic_types::CheckedConstant::Known(semantic_types::Constant {

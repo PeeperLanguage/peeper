@@ -21,7 +21,6 @@ fn main() {
     item.set(false); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 
     three(1, true); //~ error[T0006]: `three` takes 3 arguments, but 2 were given
-    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
     pair(bool, true); //~ error[T0006]: `pair` takes 3 arguments, but 2 were given
-    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    //~ fixed: pair(bool, /* i32 */, true);
 }

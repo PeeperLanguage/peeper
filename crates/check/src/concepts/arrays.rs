@@ -60,10 +60,17 @@ pub(crate) fn check_array_literal(
     let given = expected
         .map(|ty| types.real(ty))
         .and_then(|ty| Some((ty, types[ty].elements()?)));
-    let element = given.map(|(_, (element, _))| element);
+    let element = given
+        .map(|(_, (element, _))| element)
+        .or_else(|| expected.filter(|&ty| ty == semantic_types::TypeId::INVALID));
     let length = given.and_then(|(ty, (_, length))| Some((ty, length?)));
     let entries = builder.checker.module().ast.children.lists.items(entries);
-    let (parts, count, element) = builder.check_entries(entries, element, None, length.is_none());
+    let (parts, count, element) = builder.check_entries(
+        entries.map(|id| (id, None)),
+        element,
+        None,
+        length.is_none(),
+    );
     let Some(element) = element else {
         let message = "`[]` has no values to give its type: write the type it is \
                        given, as `let values: [0]i32 = [];`";

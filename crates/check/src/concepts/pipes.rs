@@ -1,6 +1,7 @@
 //! Pipes: `value |> f(arguments)` is checked as the call `f(value, arguments)`.
 
 use crate::builder;
+use crate::functions::calls::Target;
 use arena::Id;
 use model::thir;
 use source::Span;
@@ -14,6 +15,7 @@ pub(crate) fn check_pipe(
     value: Id<ast::Expr>,
     target: Id<ast::Expr>,
     span: Span,
+    context: Target<'_>,
 ) -> thir::Expr {
     let tree = &builder.checker.module().ast;
     let ast::Expr::Call {
@@ -48,7 +50,7 @@ pub(crate) fn check_pipe(
     };
     let mut given = vec![value];
     given.extend(tree.children.lists.items(arguments));
-    builder.check_call(callee, type_arguments, &given, span)
+    builder.check_call(callee, type_arguments, &given, span, context)
 }
 
 #[cfg(test)]

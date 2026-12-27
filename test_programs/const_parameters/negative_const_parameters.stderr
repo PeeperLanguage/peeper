@@ -128,9 +128,18 @@
 [T0006]: `Size` takes 1 argument, but 0 were given
    --> src/main.peep:59:13
    |
+ 1 | // Type arguments and compile-time values have different rules.
+ 2 | fn Size<T>(T: type) -> usize {
+   |            ------- missing argument
+...
 58 | fn main() {
 59 |     println(Size()); //~ error[T0006]: `Size` takes 1 argument, but 0 were given
    |             ^^^^^^
+   |
+   = help: provide the missing argument
+   |
+59 |     println(Size(/* type */)); //~ error[T0006]: `Size` takes 1 argument, but 0 were given
+   |                  ++ ++++ ++
 
 [T0021]: `5` is a value, not a type
    --> src/main.peep:60:18
@@ -190,8 +199,19 @@
 [T0006]: `Scaled` takes 2 arguments, but 0 were given
    --> src/main.peep:72:13
    |
+22 | struct Point { x: i32 }
+23 | fn Scaled(const factor: i64, x: i64) -> i64 { return x * factor; }
+   |           -----------------  ------ missing argument
+   |           |
+   |           missing argument
+...
 71 |     // A `const` parameter counts among the arguments.
 72 |     println(Scaled()); //~ error[T0006]: `Scaled` takes 2 arguments, but 0 were given
    |             ^^^^^^^^
+   |
+   = help: provide the missing arguments
+   |
+72 |     println(Scaled(/* i64 */, /* i64 */)); //~ error[T0006]: `Scaled` takes 2 arguments, but 0 were given
+   |                    ++ +++ +++ ++ +++ ++
 
 Compilation failed with 26 error(s)

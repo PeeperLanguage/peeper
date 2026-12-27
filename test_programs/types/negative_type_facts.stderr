@@ -72,6 +72,17 @@
 19 |     is_signed(); //~ error[T0006]: `is_signed` takes 1 argument, but 0 were given
    |     ^^^^^^^^^^^
 
+   --> <libraries>/core/src/global.peep:18:17
+   |
+17 | #[builtin]
+18 | fn is_signed<T>(T: type) -> bool;
+   |                 ------- missing argument
+   |
+   = help: provide the missing argument
+   |
+19 |     is_signed(/* type */); //~ error[T0006]: `is_signed` takes 1 argument, but 0 were given
+   |               ++ ++++ ++
+
 [T0002]: unknown type `Missing`
    --> src/main.peep:20:13
    |

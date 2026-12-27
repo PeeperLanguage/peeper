@@ -396,14 +396,21 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// too (`choice_type`): neither is made one.
     pub(crate) fn check_way(&mut self, value: Id<ast::Expr>, target: &mut Option<TypeId>) -> Expr {
         let checked = self.check_may_leave(value, *target);
-        let checked = match *target {
-            Some(ty) if !checked.ty.gives_no_value() => self.require(checked, value, ty),
-            _ => checked,
-        };
-        if target.is_none() && !checked.ty.gives_no_value() {
-            *target = Some(checked.ty);
+        if checked.ty.gives_no_value() {
+            return checked;
         }
-        checked
+        match *target {
+            None => {
+                *target = Some(checked.ty);
+                checked
+            }
+            // An unknown target blocks conversion, but the branch still reads its value.
+            Some(TypeId::INVALID) => Expr {
+                ty: TypeId::INVALID,
+                ..checked
+            },
+            Some(ty) => self.require(checked, value, ty),
+        }
     }
 
     /// A block inside the current one, made for the code at `span`, of the

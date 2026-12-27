@@ -1,0 +1,1010 @@
+[T0006]: `tail` takes at least 3 arguments, but 2 were given
+  --> src/main.peep:7:10
+  |
+1 | fn tail(a: bool, b: bool, c: bool, rest: ...i64) {}
+  |         -------  -------  ------- missing argument
+  |         |        |
+  |         |        missing argument
+  |         missing argument
+...
+6 | fn check(xs: &[]i64, n: i64) {
+7 |     tail(n, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+  |          ^
+  |
+  = help: provide the missing arguments
+  |
+7 |     tail(/* bool */, /* bool */, /* bool */, n, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+  |          ++ ++++ +++ ++ ++++ +++ ++ ++++ +++
+
+[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+  --> src/main.peep:7:13
+  |
+6 | fn check(xs: &[]i64, n: i64) {
+7 |     tail(n, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+  |             ^^^^^
+
+[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+  --> src/main.peep:9:10
+  |
+8 |     //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+9 |     tail(xs..., n); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+  |          ^^^^^
+
+[T0006]: `tail` takes at least 3 arguments, but 2 were given
+  --> src/main.peep:9:10
+  |
+1 | fn tail(a: bool, b: bool, c: bool, rest: ...i64) {}
+  |         -------  -------  ------- missing argument
+  |         |        |
+  |         |        missing argument
+  |         missing argument
+...
+8 |     //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+9 |     tail(xs..., n); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+  |          ^^^^^
+  |
+  = help: provide the missing arguments
+  |
+9 |     tail(/* bool */, /* bool */, /* bool */, xs..., n); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+  |          ++ ++++ +++ ++ ++++ +++ ++ ++++ +++
+
+[T0006]: `tail` takes at least 3 arguments, but 2 were given
+   --> src/main.peep:11:16
+   |
+ 1 | fn tail(a: bool, b: bool, c: bool, rest: ...i64) {}
+   |         ------------------------- an argument may be missing here
+...
+10 |     //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+11 |     tail(true, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+   |                ^^^^^
+
+[T0006]: `generic` takes at least 3 arguments, but 2 were given
+   --> src/main.peep:12:19
+   |
+ 1 | fn tail(a: bool, b: bool, c: bool, rest: ...i64) {}
+ 2 | fn generic<T>(a: T, b: bool, c: bool, rest: ...T) {}
+   |               ---------------------- an argument may be missing here
+...
+11 |     tail(true, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+12 |     generic(true, xs...); //~ error[T0006]: `generic` takes at least 3 arguments, but 2 were given
+   |                   ^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:17:5
+   |
+ 2 | fn generic<T>(a: T, b: bool, c: bool, rest: ...T) {}
+ 3 | fn mixed(a: i32, b: f64) {}
+   |          -------------- an argument may be missing here
+...
+17 |     mixed(1 / (1 / 2)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:19:5
+   |
+ 2 | fn generic<T>(a: T, b: bool, c: bool, rest: ...T) {}
+ 3 | fn mixed(a: i32, b: f64) {}
+   |          -------------- an argument may be missing here
+...
+18 |     mixed(0, 1 / (1 / 2));
+19 |     mixed(1 / 0); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:21:15
+   |
+20 |     mixed(0, 1 / 0);
+21 |     mixed(1 / (1 / 2), 0); //~ error[T0004]: division by zero
+   |               ^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:22:5
+   |
+ 3 | fn mixed(a: i32, b: f64) {}
+ 4 | fn widths(a: i32, b: i64) {}
+   |           -------------- an argument may be missing here
+...
+21 |     mixed(1 / (1 / 2), 0); //~ error[T0004]: division by zero
+22 |     widths(1 / (65536 * 65536)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:24:5
+   |
+ 3 | fn mixed(a: i32, b: f64) {}
+ 4 | fn widths(a: i32, b: i64) {}
+   |           -------------- an argument may be missing here
+...
+23 |     widths(0, 1 / (65536 * 65536));
+24 |     widths(1 / 0); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:24:16
+   |
+23 |     widths(0, 1 / (65536 * 65536));
+24 |     widths(1 / 0); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                ^
+
+[T0002]: unknown type `Missing`
+   --> src/main.peep:26:15
+   |
+25 |     //~ error[T0004]: division by zero
+26 |     let lost: Missing = 1 / (1 / 2); //~ error[T0002]: unknown type `Missing`
+   |               ^^^^^^^
+
+[T0006]: `choose` takes 2 arguments, but 1 was given
+   --> src/main.peep:33:5
+   |
+29 | fn choose<T>(a: T, b: i64) {}
+   |              ------------ an argument may be missing here
+...
+32 | fn main() {
+33 |     choose(5000000000); //~ error[T0006]: `choose` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^
+
+[T0006]: `first` takes 2 arguments, but 1 was given
+   --> src/main.peep:34:5
+   |
+29 | fn choose<T>(a: T, b: i64) {}
+30 | fn first<T>(a: T, b: ?i32) {}
+   |             ------------- an argument may be missing here
+...
+33 |     choose(5000000000); //~ error[T0006]: `choose` takes 2 arguments, but 1 was given
+34 |     first(none); //~ error[T0006]: `first` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:35:5
+   |
+ 3 | fn mixed(a: i32, b: f64) {}
+ 4 | fn widths(a: i32, b: i64) {}
+   |           -------------- an argument may be missing here
+...
+34 |     first(none); //~ error[T0006]: `first` takes 2 arguments, but 1 was given
+35 |     widths(1 + (1 / 0)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:35:21
+   |
+34 |     first(none); //~ error[T0006]: `first` takes 2 arguments, but 1 was given
+35 |     widths(1 + (1 / 0)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                     ^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:37:5
+   |
+ 3 | fn mixed(a: i32, b: f64) {}
+ 4 | fn widths(a: i32, b: i64) {}
+   |           -------------- an argument may be missing here
+...
+36 |     //~ error[T0004]: division by zero
+37 |     widths((1 / 0) + 1); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:37:17
+   |
+36 |     //~ error[T0004]: division by zero
+37 |     widths((1 / 0) + 1); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                 ^
+
+[T0006]: `read` takes 2 arguments, but 1 was given
+   --> src/main.peep:50:10
+   |
+43 | fn read(ok: bool, values: &[]i32) {}
+   |         -------- missing argument
+...
+49 |     read(true, &unsafe [1]);
+50 |     read(&[1]); //~ error[T0006]: `read` takes 2 arguments, but 1 was given
+   |          ^^^^
+   |
+   = help: provide the missing argument
+   |
+50 |     read(/* bool */, &[1]); //~ error[T0006]: `read` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0006]: `read` takes 2 arguments, but 1 was given
+   --> src/main.peep:52:10
+   |
+43 | fn read(ok: bool, values: &[]i32) {}
+   |         -------- missing argument
+...
+51 |     //~ fixed: read(/* bool */, &[1]);
+52 |     read(&unsafe [1]); //~ error[T0006]: `read` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+52 |     read(/* bool */, &unsafe [1]); //~ error[T0006]: `read` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0006]: `read` takes 2 arguments, but 1 was given
+   --> src/main.peep:54:10
+   |
+43 | fn read(ok: bool, values: &[]i32) {}
+   |         -------- missing argument
+...
+53 |     //~ fixed: read(/* bool */, &unsafe [1]);
+54 |     read(&unsafe [true]); //~ error[T0006]: `read` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+54 |     read(/* bool */, &unsafe [true]); //~ error[T0006]: `read` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:54:19
+   |
+53 |     //~ fixed: read(/* bool */, &unsafe [1]);
+54 |     read(&unsafe [true]); //~ error[T0006]: `read` takes 2 arguments, but 1 was given
+   |                   ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+54 |     read(&unsafe [true as i32]); //~ error[T0006]: `read` takes 2 arguments, but 1 was given
+   |                        ++ +++
+
+[T0006]: `opts` takes 2 arguments, but 1 was given
+   --> src/main.peep:58:5
+   |
+43 | fn read(ok: bool, values: &[]i32) {}
+44 | fn opts(a: [2]?i32, b: [2]?i64) {}
+   |         ---------------------- an argument may be missing here
+...
+57 |     opts([1, none], [1, none]);
+58 |     opts([1, none]); //~ error[T0006]: `opts` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^
+
+[T0006]: `take` takes 2 arguments, but 1 was given
+   --> src/main.peep:60:5
+   |
+44 | fn opts(a: [2]?i32, b: [2]?i64) {}
+45 | fn take(x: i32, const flag: bool) {}
+   |         ------------------------ an argument may be missing here
+...
+59 |     take(o orelse return 5, true);
+60 |     take(o orelse return 5); //~ error[T0006]: `take` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `both` takes 2 arguments, but 1 was given
+   --> src/main.peep:61:5
+   |
+45 | fn take(x: i32, const flag: bool) {}
+46 | fn both(const n: u8, value: u8) {}
+   |         ---------------------- an argument may be missing here
+...
+60 |     take(o orelse return 5); //~ error[T0006]: `take` takes 2 arguments, but 1 was given
+61 |     both(300); //~ error[T0006]: `both` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^
+
+[L0003]: literal `300` does not fit `u8`
+   --> src/main.peep:61:10
+   |
+60 |     take(o orelse return 5); //~ error[T0006]: `take` takes 2 arguments, but 1 was given
+61 |     both(300); //~ error[T0006]: `both` takes 2 arguments, but 1 was given
+   |          ^^^
+
+[T0006]: `rows` takes 2 arguments, but 1 was given
+   --> src/main.peep:76:5
+   |
+66 | fn rows(a: [2]&[]i32, b: [2]&[]i64) {}
+   |         -------------------------- an argument may be missing here
+...
+75 |     rows([&x, &y], [&[1], &[2]]);
+76 |     rows([&x, &y]); //~ error[T0006]: `rows` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^
+
+[T0006]: `spread` takes at least 2 arguments, but 1 was given
+   --> src/main.peep:78:12
+   |
+66 | fn rows(a: [2]&[]i32, b: [2]&[]i64) {}
+67 | fn spread<T>(T: type, flag: bool, rest: ...i32) {}
+   |              -------  ---------- missing argument
+   |              |
+   |              missing argument
+...
+77 |     spread(i32, true, [1]...);
+78 |     spread([1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+   |            ^^^^^^
+   |
+   = help: provide the missing arguments
+   |
+78 |     spread(/* type */, /* bool */, [1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+   |            ++ ++++ +++ ++ ++++ +++
+
+[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[1]bool`
+   --> src/main.peep:79:12
+   |
+78 |     spread([1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+79 |     spread([true]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+   |            ^^^^^^
+
+[T0006]: `spread` takes at least 2 arguments, but 1 was given
+   --> src/main.peep:79:12
+   |
+66 | fn rows(a: [2]&[]i32, b: [2]&[]i64) {}
+67 | fn spread<T>(T: type, flag: bool, rest: ...i32) {}
+   |              -------  ---------- missing argument
+   |              |
+   |              missing argument
+...
+78 |     spread([1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+79 |     spread([true]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+   |            ^^^^^^^^^
+   |
+   = help: provide the missing arguments
+   |
+79 |     spread(/* type */, /* bool */, [true]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+   |            ++ ++++ +++ ++ ++++ +++
+
+[T0006]: `wide` takes 2 arguments, but 1 was given
+   --> src/main.peep:83:5
+   |
+67 | fn spread<T>(T: type, flag: bool, rest: ...i32) {}
+68 | fn wide(ok: bool, n: i64) {}
+   |         ---------------- an argument may be missing here
+...
+82 |     wide(true, -(if true { 5000000000 } else { 1 }));
+83 |     wide(-(if true { 5000000000 } else { 1 })); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `wide` takes 2 arguments, but 1 was given
+   --> src/main.peep:84:5
+   |
+67 | fn spread<T>(T: type, flag: bool, rest: ...i32) {}
+68 | fn wide(ok: bool, n: i64) {}
+   |         ---------------- an argument may be missing here
+...
+83 |     wide(-(if true { 5000000000 } else { 1 })); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
+84 |     wide((if true { 5000000000 } else { 1 }) + 1); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:85:5
+   |
+ 3 | fn mixed(a: i32, b: f64) {}
+ 4 | fn widths(a: i32, b: i64) {}
+   |           -------------- an argument may be missing here
+...
+84 |     wide((if true { 5000000000 } else { 1 }) + 1); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
+85 |     widths((1 / 0) + n); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:85:17
+   |
+84 |     wide((if true { 5000000000 } else { 1 }) + 1); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
+85 |     widths((1 / 0) + n); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                 ^
+
+[T0006]: `fixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:88:5
+   |
+68 | fn wide(ok: bool, n: i64) {}
+69 | fn fixed(const a: i32, const b: i64) {}
+   |          -------------------------- an argument may be missing here
+...
+88 |     fixed(n); //~ error[T0006]: `fixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:88:11
+   |
+72 | fn alternatives(o: ?i32, n: i32) -> i32 {
+   |                          - `n` gets its value only when the program runs
+...
+88 |     fixed(n); //~ error[T0006]: `fixed` takes 2 arguments, but 1 was given
+   |           ^
+
+[T0006]: `same` takes 2 arguments, but 1 was given
+   --> src/main.peep:90:5
+   |
+69 | fn fixed(const a: i32, const b: i64) {}
+70 | fn same(const a: i32, const b: i32) {}
+   |         -------------------------- an argument may be missing here
+...
+89 |     //~ error[T0004]: the value of a constant must be known at compile time
+90 |     same(o orelse return 5); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0016]: `return` never produces a value
+   --> src/main.peep:90:19
+   |
+89 |     //~ error[T0004]: the value of a constant must be known at compile time
+90 |     same(o orelse return 5); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+   |                   ^^^^^^^^ a compile-time value needs one
+
+[T0002]: unknown type `Missing`
+   --> src/main.peep:95:20
+   |
+95 | fn broken(const a: Missing, flag: bool) {} //~ error[T0002]: unknown type `Missing`
+   |                    ^^^^^^^
+
+[T0006]: `broken` takes 2 arguments, but 1 was given
+   --> src/main.peep:99:5
+   |
+95 | fn broken(const a: Missing, flag: bool) {} //~ error[T0002]: unknown type `Missing`
+   |                             ---------- missing argument
+...
+98 |     broken(n, true);
+99 |     broken(n); //~ error[T0006]: `broken` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+99 |     broken(n, /* bool */); //~ error[T0006]: `broken` takes 2 arguments, but 1 was given
+   |             + ++ ++++ ++
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+    --> src/main.peep:100:15
+    |
+ 95 | fn broken(const a: Missing, flag: bool) {} //~ error[T0002]: unknown type `Missing`
+    |                             ---------- parameter declared here
+...
+ 99 |     broken(n); //~ error[T0006]: `broken` takes 2 arguments, but 1 was given
+100 |     broken(n, 1); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+    |               ^
+
+[T0002]: unknown name `unknown`
+    --> src/main.peep:101:12
+    |
+100 |     broken(n, 1); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+101 |     broken(unknown, true); //~ error[T0002]: unknown name `unknown`
+    |            ^^^^^^^
+
+[T0006]: `same` takes 2 arguments, but 1 was given
+    --> src/main.peep:111:5
+    |
+ 69 | fn fixed(const a: i32, const b: i64) {}
+ 70 | fn same(const a: i32, const b: i32) {}
+    |         -------------------------- an argument may be missing here
+...
+110 |     same(-f(1), 2);
+111 |     same(-f()); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^
+
+[T0006]: `f` takes 1 argument, but 0 were given
+    --> src/main.peep:111:11
+    |
+104 | fn f(a: i32) -> i32 { return a; }
+    |      ------ missing argument
+...
+110 |     same(-f(1), 2);
+111 |     same(-f()); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    |           ^^^
+    |
+    = help: provide the missing argument
+    |
+111 |     same(-f(/* i32 */)); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    |             ++ +++ ++
+
+[T0006]: `same` takes 2 arguments, but 1 was given
+    --> src/main.peep:113:5
+    |
+ 69 | fn fixed(const a: i32, const b: i64) {}
+ 70 | fn same(const a: i32, const b: i32) {}
+    |         -------------------------- an argument may be missing here
+...
+112 |     //~ error[T0006]: `f` takes 1 argument, but 0 were given
+113 |     same(f({ let y: bool = 1; 1 })); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+    --> src/main.peep:113:28
+    |
+112 |     //~ error[T0006]: `f` takes 1 argument, but 0 were given
+113 |     same(f({ let y: bool = 1; 1 })); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    |                            ^
+
+[T0006]: `first_const` takes 2 arguments, but 1 was given
+    --> src/main.peep:115:5
+    |
+104 | fn f(a: i32) -> i32 { return a; }
+105 | fn first_const(const n: i32, flag: bool) {}
+    |                              ---------- missing argument
+...
+114 |     //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+115 |     first_const(f(o orelse return 5)); //~ error[T0006]: `first_const` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+115 |     first_const(f(o orelse return 5), /* bool */); //~ error[T0006]: `first_const` takes 2 arguments, but 1 was given
+    |                                     + ++ ++++ ++
+
+[T0016]: `return` never produces a value
+    --> src/main.peep:115:28
+    |
+114 |     //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+115 |     first_const(f(o orelse return 5)); //~ error[T0006]: `first_const` takes 2 arguments, but 1 was given
+    |                            ^^^^^^^^ a compile-time value needs one
+
+[T0006]: `first_const` takes 2 arguments, but 1 was given
+    --> src/main.peep:117:5
+    |
+104 | fn f(a: i32) -> i32 { return a; }
+105 | fn first_const(const n: i32, flag: bool) {}
+    |                              ---------- missing argument
+...
+116 |     //~ error[T0016]: `return` never produces a value
+117 |     first_const(values[{ let bad: bool = 1; 0 }]); //~ error[T0006]: `first_const` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+117 |     first_const(values[{ let bad: bool = 1; 0 }], /* bool */); //~ error[T0006]: `first_const` takes 2 arguments, but 1 was given
+    |                                                 + ++ ++++ ++
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+    --> src/main.peep:117:42
+    |
+116 |     //~ error[T0016]: `return` never produces a value
+117 |     first_const(values[{ let bad: bool = 1; 0 }]); //~ error[T0006]: `first_const` takes 2 arguments, but 1 was given
+    |                                          ^
+
+[T0006]: `first_const` takes 2 arguments, but 1 was given
+    --> src/main.peep:120:9
+    |
+104 | fn f(a: i32) -> i32 { return a; }
+105 | fn first_const(const n: i32, flag: bool) {}
+    |                              ---------- missing argument
+...
+119 |     for {
+120 |         first_const(-(o orelse break)); //~ error[T0006]: `first_const` takes 2 arguments, but 1 was given
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+120 |         first_const(-(o orelse break), /* bool */); //~ error[T0006]: `first_const` takes 2 arguments, but 1 was given
+    |                                      + ++ ++++ ++
+
+[P0004]: `break` never produces a value
+    --> src/main.peep:120:32
+    |
+119 |     for {
+120 |         first_const(-(o orelse break)); //~ error[T0006]: `first_const` takes 2 arguments, but 1 was given
+    |                                ^^^^^ a compile-time value needs one
+
+[T0006]: `last_const` takes 2 arguments, but 1 was given
+    --> src/main.peep:122:20
+    |
+105 | fn first_const(const n: i32, flag: bool) {}
+106 | fn last_const(flag: bool, const n: i32) {}
+    |               ---------- missing argument
+...
+121 |         //~ error[P0004]: `break` never produces a value
+122 |         last_const(-(o orelse continue)); //~ error[T0006]: `last_const` takes 2 arguments, but 1 was given
+    |                    ^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+122 |         last_const(/* bool */, -(o orelse continue)); //~ error[T0006]: `last_const` takes 2 arguments, but 1 was given
+    |                    ++ ++++ +++
+
+[P0004]: `continue` never produces a value
+    --> src/main.peep:122:31
+    |
+121 |         //~ error[P0004]: `break` never produces a value
+122 |         last_const(-(o orelse continue)); //~ error[T0006]: `last_const` takes 2 arguments, but 1 was given
+    |                               ^^^^^^^^ a compile-time value needs one
+
+[T0006]: `same` takes 2 arguments, but 1 was given
+    --> src/main.peep:124:9
+    |
+ 69 | fn fixed(const a: i32, const b: i64) {}
+ 70 | fn same(const a: i32, const b: i32) {}
+    |         -------------------------- an argument may be missing here
+...
+123 |         //~ error[P0004]: `continue` never produces a value
+124 |         same((o orelse break) as i32); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[P0004]: `break` never produces a value
+    --> src/main.peep:124:24
+    |
+123 |         //~ error[P0004]: `continue` never produces a value
+124 |         same((o orelse break) as i32); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    |                        ^^^^^ a compile-time value needs one
+
+[T0006]: `same` takes 2 arguments, but 1 was given
+    --> src/main.peep:126:9
+    |
+ 69 | fn fixed(const a: i32, const b: i64) {}
+ 70 | fn same(const a: i32, const b: i32) {}
+    |         -------------------------- an argument may be missing here
+...
+125 |         //~ error[P0004]: `break` never produces a value
+126 |         same(values[o orelse break]); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[P0004]: `break` never produces a value
+    --> src/main.peep:126:30
+    |
+125 |         //~ error[P0004]: `break` never produces a value
+126 |         same(values[o orelse break]); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    |                              ^^^^^ a compile-time value needs one
+
+[T0006]: `last_const` takes 2 arguments, but 1 was given
+    --> src/main.peep:128:20
+    |
+105 | fn first_const(const n: i32, flag: bool) {}
+106 | fn last_const(flag: bool, const n: i32) {}
+    |               ---------- missing argument
+...
+127 |         //~ error[P0004]: `break` never produces a value
+128 |         last_const((o orelse break) |> f()); //~ error[T0006]: `last_const` takes 2 arguments, but 1 was given
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+128 |         last_const(/* bool */, (o orelse break) |> f()); //~ error[T0006]: `last_const` takes 2 arguments, but 1 was given
+    |                    ++ ++++ +++
+
+[P0004]: `break` never produces a value
+    --> src/main.peep:128:30
+    |
+127 |         //~ error[P0004]: `break` never produces a value
+128 |         last_const((o orelse break) |> f()); //~ error[T0006]: `last_const` takes 2 arguments, but 1 was given
+    |                              ^^^^^ a compile-time value needs one
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:130:9
+    |
+106 | fn last_const(flag: bool, const n: i32) {}
+107 | fn either(const n: i32, other: i32) {}
+    |           ------------------------ an argument may be missing here
+...
+129 |         //~ error[P0004]: `break` never produces a value
+130 |         either(-(o orelse break)); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `take` takes 2 arguments, but 1 was given
+    --> src/main.peep:131:9
+    |
+ 44 | fn opts(a: [2]?i32, b: [2]?i64) {}
+ 45 | fn take(x: i32, const flag: bool) {}
+    |                 ---------------- missing argument
+...
+130 |         either(-(o orelse break)); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+131 |         take(f(o orelse break)); //~ error[T0006]: `take` takes 2 arguments, but 1 was given
+    |         ^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+131 |         take(f(o orelse break), /* bool */); //~ error[T0006]: `take` takes 2 arguments, but 1 was given
+    |                               + ++ ++++ ++
+
+[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:143:5
+    |
+138 | fn floats(a: f32, b: f64) {}
+139 | fn fixed_floats(const a: f32, const b: f64) {}
+    |                 -------------------------- an argument may be missing here
+...
+142 | fn float_arguments(x: f32) {
+143 |     fixed_floats(x); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:143:18
+    |
+142 | fn float_arguments(x: f32) {
+    |                    - `x` gets its value only when the program runs
+143 |     fixed_floats(x); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    |                  ^
+
+[T0006]: `one_fixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:145:5
+    |
+139 | fn fixed_floats(const a: f32, const b: f64) {}
+140 | fn one_fixed(const a: f32, b: f64) {}
+    |              -------------------- an argument may be missing here
+...
+144 |     //~ error[T0004]: the value of a constant must be known at compile time
+145 |     one_fixed(x); //~ error[T0006]: `one_fixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:147:5
+    |
+138 | fn floats(a: f32, b: f64) {}
+    |           -------------- an argument may be missing here
+...
+146 |     one_fixed(0, x);
+147 |     floats(1 & 3); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^
+
+[T0004]: operator `&` cannot be applied to any matching parameter type
+    --> src/main.peep:147:14
+    |
+146 |     one_fixed(0, x);
+147 |     floats(1 & 3); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |              ^
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:149:5
+    |
+138 | fn floats(a: f32, b: f64) {}
+    |           -------------- an argument may be missing here
+...
+148 |     //~ error[T0004]: operator `&` cannot be applied to any matching parameter type
+149 |     floats(1 / 0); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:150:5
+    |
+  2 | fn generic<T>(a: T, b: bool, c: bool, rest: ...T) {}
+  3 | fn mixed(a: i32, b: f64) {}
+    |          -------------- an argument may be missing here
+...
+149 |     floats(1 / 0); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+150 |     mixed(1 & 3); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:158:5
+    |
+138 | fn floats(a: f32, b: f64) {}
+    |           -------------- an argument may be missing here
+...
+157 | fn numeric_arguments() {
+158 |     floats(~1); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^
+
+[T0004]: operator `~` cannot be applied to any matching parameter type
+    --> src/main.peep:158:12
+    |
+157 | fn numeric_arguments() {
+158 |     floats(~1); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |            ^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+    --> src/main.peep:160:5
+    |
+  3 | fn mixed(a: i32, b: f64) {}
+  4 | fn widths(a: i32, b: i64) {}
+    |           -------------- an argument may be missing here
+...
+159 |     //~ error[T0004]: operator `~` cannot be applied to any matching parameter type
+160 |     widths(-(1 / 0)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+    --> src/main.peep:160:18
+    |
+159 |     //~ error[T0004]: operator `~` cannot be applied to any matching parameter type
+160 |     widths(-(1 / 0)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |                  ^
+
+[T0006]: `narrow` takes 2 arguments, but 1 was given
+    --> src/main.peep:162:5
+    |
+154 | fn narrow(a: i8, b: u8) {}
+    |           ------------ an argument may be missing here
+...
+161 |     //~ error[T0004]: division by zero
+162 |     narrow(300); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^
+
+[L0003]: literal `300` does not fit any matching parameter type
+    --> src/main.peep:162:12
+    |
+161 |     //~ error[T0004]: division by zero
+162 |     narrow(300); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+    |            ^^^
+
+[T0006]: `narrow` takes 2 arguments, but 1 was given
+    --> src/main.peep:164:5
+    |
+154 | fn narrow(a: i8, b: u8) {}
+    |           ------------ an argument may be missing here
+...
+163 |     //~ error[L0003]: literal `300` does not fit any matching parameter type
+164 |     narrow(-128); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^
+
+[T0006]: `narrow` takes 2 arguments, but 1 was given
+    --> src/main.peep:165:5
+    |
+154 | fn narrow(a: i8, b: u8) {}
+    |           ------------ an argument may be missing here
+...
+164 |     narrow(-128); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+165 |     narrow(255); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^
+
+[T0006]: `wider` takes 2 arguments, but 1 was given
+    --> src/main.peep:166:5
+    |
+154 | fn narrow(a: i8, b: u8) {}
+155 | fn wider(a: u8, b: i64) {}
+    |          ------------- an argument may be missing here
+...
+165 |     narrow(255); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+166 |     wider(5000000000); //~ error[T0006]: `wider` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:167:5
+    |
+138 | fn floats(a: f32, b: f64) {}
+    |           -------------- an argument may be missing here
+...
+166 |     wider(5000000000); //~ error[T0006]: `wider` takes 2 arguments, but 1 was given
+167 |     floats(1e39); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:168:5
+    |
+138 | fn floats(a: f32, b: f64) {}
+    |           -------------- an argument may be missing here
+...
+167 |     floats(1e39); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+168 |     floats(1e500); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^
+
+[L0003]: literal `1e500` does not fit any matching parameter type
+    --> src/main.peep:168:12
+    |
+167 |     floats(1e39); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+168 |     floats(1e500); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |            ^^^^^
+
+[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:178:5
+    |
+138 | fn floats(a: f32, b: f64) {}
+139 | fn fixed_floats(const a: f32, const b: f64) {}
+    |                 -------------------------- an argument may be missing here
+...
+177 | fn required_reads(x: f32) {
+178 |     fixed_floats(1 + x); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:178:18
+    |
+177 | fn required_reads(x: f32) {
+    |                   - `x` gets its value only when the program runs
+178 |     fixed_floats(1 + x); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    |                  ^^^^^
+
+[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:180:5
+    |
+138 | fn floats(a: f32, b: f64) {}
+139 | fn fixed_floats(const a: f32, const b: f64) {}
+    |                 -------------------------- an argument may be missing here
+...
+179 |     //~ error[T0004]: the value of a constant must be known at compile time
+180 |     fixed_floats(x + 1); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:180:18
+    |
+177 | fn required_reads(x: f32) {
+    |                   - `x` gets its value only when the program runs
+...
+179 |     //~ error[T0004]: the value of a constant must be known at compile time
+180 |     fixed_floats(x + 1); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    |                  ^^^^^
+
+[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:182:5
+    |
+138 | fn floats(a: f32, b: f64) {}
+139 | fn fixed_floats(const a: f32, const b: f64) {}
+    |                 -------------------------- an argument may be missing here
+...
+181 |     //~ error[T0004]: the value of a constant must be known at compile time
+182 |     fixed_floats(-(1 + x)); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:182:18
+    |
+177 | fn required_reads(x: f32) {
+    |                   - `x` gets its value only when the program runs
+...
+181 |     //~ error[T0004]: the value of a constant must be known at compile time
+182 |     fixed_floats(-(1 + x)); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    |                  ^^^^^^^^
+
+[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:184:5
+    |
+138 | fn floats(a: f32, b: f64) {}
+139 | fn fixed_floats(const a: f32, const b: f64) {}
+    |                 -------------------------- an argument may be missing here
+...
+183 |     //~ error[T0004]: the value of a constant must be known at compile time
+184 |     fixed_floats(1 + if true { x } else { 4f32 }); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:184:18
+    |
+177 | fn required_reads(x: f32) {
+    |                   - `x` gets its value only when the program runs
+...
+183 |     //~ error[T0004]: the value of a constant must be known at compile time
+184 |     fixed_floats(1 + if true { x } else { 4f32 }); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:186:5
+    |
+138 | fn floats(a: f32, b: f64) {}
+139 | fn fixed_floats(const a: f32, const b: f64) {}
+    |                 -------------------------- an argument may be missing here
+...
+185 |     //~ error[T0004]: the value of a constant must be known at compile time
+186 |     fixed_floats(1 + if false { x } else { 4f32 }); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:187:5
+    |
+138 | fn floats(a: f32, b: f64) {}
+139 | fn fixed_floats(const a: f32, const b: f64) {}
+    |                 -------------------------- an argument may be missing here
+...
+186 |     fixed_floats(1 + if false { x } else { 4f32 }); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+187 |     fixed_floats(1 + ignore(x)); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `one_fixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:188:5
+    |
+139 | fn fixed_floats(const a: f32, const b: f64) {}
+140 | fn one_fixed(const a: f32, b: f64) {}
+    |              -------------------- an argument may be missing here
+...
+187 |     fixed_floats(1 + ignore(x)); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+188 |     one_fixed(1 + x); //~ error[T0006]: `one_fixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^
+
+[T0002]: unknown type `Missing`
+    --> src/main.peep:191:14
+    |
+190 |     one_fixed(0, 1 + x);
+191 |     let bad: Missing; //~ error[T0002]: unknown type `Missing`
+    |              ^^^^^^^
+
+[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:192:5
+    |
+138 | fn floats(a: f32, b: f64) {}
+139 | fn fixed_floats(const a: f32, const b: f64) {}
+    |                 -------------------------- an argument may be missing here
+...
+191 |     let bad: Missing; //~ error[T0002]: unknown type `Missing`
+192 |     fixed_floats(1 + bad); //~ error[T0006]: `fixed_floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `same` takes 2 arguments, but 1 was given
+    --> src/main.peep:196:5
+    |
+ 69 | fn fixed(const a: i32, const b: i64) {}
+ 70 | fn same(const a: i32, const b: i32) {}
+    |         -------------------------- an argument may be missing here
+...
+195 | fn repeated_width(x: i32) {
+196 |     same(1 + x); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:196:10
+    |
+195 | fn repeated_width(x: i32) {
+    |                   - `x` gets its value only when the program runs
+196 |     same(1 + x); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
+    |          ^^^^^
+
+Compilation failed with 97 error(s)
