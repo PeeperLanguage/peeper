@@ -15,6 +15,11 @@ use tree::operators::Precedence;
 use crate::builder;
 use crate::expression::entries::EntryCount;
 
+/// A lone spread of either type goes through the parameter's normal borrow check.
+pub(crate) fn by_reference(source: &Type) -> bool {
+    matches!(source, Type::Slice { .. } | Type::Reference { .. })
+}
+
 impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn add_spread(
         &mut self,
@@ -108,17 +113,24 @@ impl builder::ThirBuilder<'_, '_, '_> {
         written: Id<ast::Expr>,
         value: Id<Expr>,
         element: TypeId,
-        alone_in: Option<TypeId>,
+        destination: Option<TypeId>,
     ) -> Diagnostic {
         let types = &self.checker.tables.types;
         let found = self.body.exprs[value].ty;
         let source = &types[found];
-        let fits = match source {
-            Type::Reference { .. } => alone_in.is_some_and(|parameter| {
-                types.direct_conversion(found, parameter) == Conversion::Reborrow
-            }),
+        let borrowed = by_reference(source);
+        let writes = destination.and_then(|ty| types[ty].borrows());
+        let fits = match destination {
+            Some(to) if borrowed && writes.is_some() => {
+                matches!(
+                    types.direct_conversion(found, to),
+                    Conversion::Same | Conversion::Reborrow
+                )
+            }
+            // A slice supplies no length and its elements can only be copied.
             _ => source.elements().is_some_and(|(from, _)| {
                 types.direct_conversion(from, element) == Conversion::Same
+                    && (!borrowed || (destination.is_some() && types.is_copy(from)))
             }),
         };
         if !fits {
@@ -129,16 +141,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let Some(fixes) = self.append_fixes(written, "...", Precedence::Lowest) else {
             return mismatch;
         };
-        let Some(parameter) = alone_in else {
-            return mismatch.guess(spread, fixes);
-        };
-        let writes = types[parameter].borrows() == Some(true);
-        match (source, writes) {
-            (Type::Slice { mutable: false, .. }, true) => mismatch,
-            (Type::Reference { .. } | Type::Slice { .. }, _) => mismatch.help(spread, fixes),
-            (_, false) if types.is_copy(found) => mismatch.help(spread, fixes),
-            (_, false) => mismatch.guess(spread, fixes),
-            (_, true) => {
+        match writes {
+            Some(mutable) if borrowed || (!mutable && types.is_copy(found)) => {
+                mismatch.help(spread, fixes)
+            }
+            None | Some(false) => mismatch.guess(spread, fixes),
+            Some(true) => {
                 let (start, decider) = self.place_root(value);
                 let writable = match (decider, &self.body.exprs[start].kind) {
                     (Some(decider), _) => self.writes_through(self.body.exprs[decider].ty),

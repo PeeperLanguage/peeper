@@ -21,6 +21,7 @@ use tree::ast;
 
 use crate::Checker;
 use crate::builder;
+use crate::concepts::spreads;
 use crate::expression::expected::Expected;
 use crate::expression::expected::PartialType;
 use crate::functions::missing_arguments::ShortCall;
@@ -477,10 +478,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         {
             let written = tree.unparenthesized(operand);
             let spread = self.add_spread(written, Some(element), false);
-            if matches!(
-                self.checker.tables.types[self.body.exprs[spread].ty],
-                Type::Slice { .. } | Type::Reference { .. }
-            ) {
+            if spreads::by_reference(&self.checker.tables.types[self.body.exprs[spread].ty]) {
                 let slice = self.body.exprs[spread].clone();
                 self.body.exprs[spread] = self.require(slice, written, parameter);
                 return Some(spread);

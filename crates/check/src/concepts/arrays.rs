@@ -61,7 +61,7 @@ pub(crate) fn check_array_literal(
     let (parts, count, element) = builder.check_entries(
         entries.map(|id| (id, None)),
         element,
-        None,
+        length.map(|(ty, _)| ty),
         length.is_none(),
     );
     let Some(element) = element else {

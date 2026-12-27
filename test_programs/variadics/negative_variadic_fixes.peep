@@ -50,18 +50,24 @@ fn guessed(a: [2]i32, s: &[]i32, points: [1]Point) {
     rows(points); //~ error[T0001]: mismatched types: expected `Point`, found `[1]Point`
     //~ help: add `...` to spread its values
     //~ fixed: rows(points...);
-    let beside = sum(1, s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+    let beside = sum(1, a); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
     //~ help: add `...` to spread its values
-    //~ fixed: let beside = sum(1, s...);
+    //~ fixed: let beside = sum(1, a...);
+    let fixed: [2]i32 = [1, s]; //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+    //~ help: add `...` to spread its values
+    //~ fixed: let fixed: [2]i32 = [1, s...];
     let in_literal = [0, a]; //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
     //~ help: add `...` to spread its values
     //~ fixed: let in_literal = [0, a...];
 }
 
-fn no_fix(a: [2]i32, s: &[]i32) {
+fn no_fix(a: [2]i32, s: &[]i32, points: &[]Point) {
     bump(s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
     bump(&a); //~ error[T0001]: mismatched types: expected `i32`, found `&[2]i32`
     let beside = sum(1, &a); //~ error[T0001]: mismatched types: expected `i32`, found `&[2]i32`
+    let mixed = sum(1, s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+    let inferred = [1, s]; //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+    let moved: [1]Point = [points]; //~ error[T0001]: mismatched types: expected `Point`, found `&[]Point`
 }
 
 fn main() {}

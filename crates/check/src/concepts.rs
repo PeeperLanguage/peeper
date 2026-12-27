@@ -13,6 +13,6 @@ pub(crate) mod printing;
 pub(crate) mod ranges;
 pub(crate) mod raw_pointers;
 pub(crate) mod slices;
-mod spreads;
+pub(crate) mod spreads;
 pub(crate) mod structs;
 pub(crate) mod tuples;

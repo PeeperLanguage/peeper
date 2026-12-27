@@ -120,49 +120,82 @@
 50 |     rows(points...); //~ error[T0001]: mismatched types: expected `Point`, found `[1]Point`
    |                +++
 
-[T0001]: mismatched types: expected `i32`, found `&[]i32`
+[T0001]: mismatched types: expected `i32`, found `[2]i32`
    --> src/main.peep:53:25
    |
 52 |     //~ fixed: rows(points...);
-53 |     let beside = sum(1, s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+53 |     let beside = sum(1, a); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
    |                         ^
    |
    = help: add `...` to spread its values
    |
-53 |     let beside = sum(1, s...); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+53 |     let beside = sum(1, a...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
    |                          +++
 
-[T0001]: mismatched types: expected `i32`, found `[2]i32`
-   --> src/main.peep:56:26
+[T0001]: mismatched types: expected `i32`, found `&[]i32`
+   --> src/main.peep:56:29
    |
-55 |     //~ fixed: let beside = sum(1, s...);
-56 |     let in_literal = [0, a]; //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+55 |     //~ fixed: let beside = sum(1, a...);
+56 |     let fixed: [2]i32 = [1, s]; //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+   |                             ^
+   |
+   = help: add `...` to spread its values
+   |
+56 |     let fixed: [2]i32 = [1, s...]; //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+   |                              +++
+
+[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   --> src/main.peep:59:26
+   |
+58 |     //~ fixed: let fixed: [2]i32 = [1, s...];
+59 |     let in_literal = [0, a]; //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
    |                          ^
    |
    = help: add `...` to spread its values
    |
-56 |     let in_literal = [0, a...]; //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+59 |     let in_literal = [0, a...]; //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
    |                           +++
 
 [T0001]: mismatched types: expected `i32`, found `&[]i32`
-   --> src/main.peep:62:10
+   --> src/main.peep:65:10
    |
-61 | fn no_fix(a: [2]i32, s: &[]i32) {
-62 |     bump(s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+64 | fn no_fix(a: [2]i32, s: &[]i32, points: &[]Point) {
+65 |     bump(s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
    |          ^
 
 [T0001]: mismatched types: expected `i32`, found `&[2]i32`
-   --> src/main.peep:63:10
+   --> src/main.peep:66:10
    |
-62 |     bump(s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
-63 |     bump(&a); //~ error[T0001]: mismatched types: expected `i32`, found `&[2]i32`
+65 |     bump(s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+66 |     bump(&a); //~ error[T0001]: mismatched types: expected `i32`, found `&[2]i32`
    |          ^^
 
 [T0001]: mismatched types: expected `i32`, found `&[2]i32`
-   --> src/main.peep:64:25
+   --> src/main.peep:67:25
    |
-63 |     bump(&a); //~ error[T0001]: mismatched types: expected `i32`, found `&[2]i32`
-64 |     let beside = sum(1, &a); //~ error[T0001]: mismatched types: expected `i32`, found `&[2]i32`
+66 |     bump(&a); //~ error[T0001]: mismatched types: expected `i32`, found `&[2]i32`
+67 |     let beside = sum(1, &a); //~ error[T0001]: mismatched types: expected `i32`, found `&[2]i32`
    |                         ^^
 
-Compilation failed with 15 error(s)
+[T0001]: mismatched types: expected `i32`, found `&[]i32`
+   --> src/main.peep:68:24
+   |
+67 |     let beside = sum(1, &a); //~ error[T0001]: mismatched types: expected `i32`, found `&[2]i32`
+68 |     let mixed = sum(1, s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+   |                        ^
+
+[T0001]: mismatched types: expected `i32`, found `&[]i32`
+   --> src/main.peep:69:24
+   |
+68 |     let mixed = sum(1, s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+69 |     let inferred = [1, s]; //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+   |                        ^
+
+[T0001]: mismatched types: expected `Point`, found `&[]Point`
+   --> src/main.peep:70:28
+   |
+69 |     let inferred = [1, s]; //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+70 |     let moved: [1]Point = [points]; //~ error[T0001]: mismatched types: expected `Point`, found `&[]Point`
+   |                            ^^^^^^
+
+Compilation failed with 19 error(s)

@@ -48,13 +48,13 @@ impl EntryCount {
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// A missing element type is inferred from the first entry. An invalid
-    /// one still checks each entry for its own errors. `alone_in` identifies
-    /// the one argument that could be lent directly to a variadic parameter.
+    /// one still checks each entry for its own errors. A destination supplies
+    /// a fixed array length or accepts a lone variadic argument directly.
     pub(crate) fn check_entries(
         &mut self,
         entries: impl Iterator<Item = (Id<ast::Expr>, Option<Expr>)>,
         element: Option<TypeId>,
-        alone_in: Option<TypeId>,
+        destination: Option<TypeId>,
         infer_length: bool,
     ) -> (Vec<NonZeroU32>, Option<EntryCount>, Option<TypeId>) {
         let tree = &self.checker.module().ast;
@@ -98,7 +98,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         .coerce(checked, entry, element)
                         .unwrap_or_else(|failure| {
                             let diagnostic =
-                                self.help_spread(failure, entry, value, element, alone_in);
+                                self.help_spread(failure, entry, value, element, destination);
                             self.checker.report(diagnostic);
                             Expr::INVALID
                         });
