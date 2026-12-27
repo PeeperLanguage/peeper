@@ -48,20 +48,22 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         check: impl FnOnce(&mut Self) -> thir::Expr,
     ) -> thir::Expr {
-        let outer = std::mem::replace(&mut self.in_constant, true);
+        let outer = std::mem::replace(&mut self.evaluation, builder::Evaluation::Constant);
         self.leave_targets.push(builder::LeaveTarget::ConstantValue);
-        let checked = self.check_for_evaluation(check);
+        let checked = self
+            .check_for_evaluation(check)
+            .unwrap_or(thir::Expr::INVALID);
         self.leave_targets.pop();
-        self.in_constant = outer;
+        self.evaluation = outer;
         checked
     }
 
-    /// Reject evaluation after an error in this expression. A declaration
-    /// checked on the way files its own errors under its own result.
+    /// A reported error bars evaluation, but the caller may still need the
+    /// operands for flow. Errors in other declarations belong to their checks.
     pub(crate) fn check_for_evaluation(
         &mut self,
         check: impl FnOnce(&mut Self) -> thir::Expr,
-    ) -> thir::Expr {
+    ) -> Result<thir::Expr, thir::Expr> {
         let by = self.checker.frame().result;
         let module = self.checker.tables.result_module(by).index();
         let before = self.checker.tables.module_checks[module]
@@ -78,13 +80,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
             .diagnostics
             .has_error_since(by, before)
         {
-            return thir::Expr::INVALID;
+            return Err(checked);
         }
         if failed {
             // An unsettled width blocks evaluation of `1 + x`, but it still needs x.
             checked.ty = semantic_types::TypeId::INVALID;
         }
-        checked
+        Ok(checked)
     }
 
     /// A generic copy or a missing argument can leave a calculation undecided.

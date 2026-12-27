@@ -24,3 +24,59 @@ fn main() {
     pair(bool, true); //~ error[T0006]: `pair` takes 3 arguments, but 2 were given
     //~ fixed: pair(bool, /* i32 */, true);
 }
+
+fn slots<T>(flag: bool, n: i32, T: type, x: u8) {}
+fn give<T>(flag: bool, T: type, x: T) {}
+fn types<T, U>(T: type, U: type, x: i32) {}
+fn inferred<T>(const n: T, flag: bool) {}
+struct Box<T> { value: T }
+struct Field { y: bool }
+fn take<T, U>(p: &T, U: type, other: ?T, field: Field) {}
+
+fn incomplete(n: i32) {
+    slots(true, n, bool, 1);
+    slots(n, [unknown]); //~ error[T0006]: `slots` takes 4 arguments, but 2 were given
+    //~ error[T0002]: unknown name `unknown`
+    slots(1, 2.5); //~ error[T0006]: `slots` takes 4 arguments, but 2 were given
+    //~ error[T0001]: mismatched types: expected `u8`, found `f64`
+    give(true, i32, n);
+    give(i32, n); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+    //~ fixed: give(/* bool */, i32, n);
+    give(true, n); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+    //~ fixed: give(true, /* type */, n);
+    give(u8, 300); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+    //~ error[L0003]: literal `300` does not fit `u8`
+    types(i32, n); //~ error[T0006]: `types` takes 3 arguments, but 2 were given
+    slots(true, n, Box::<i32>, 1);
+    slots(n, Box::<i32>, 1); //~ error[T0006]: `slots` takes 4 arguments, but 3 were given
+    let range = [n];
+    give(true, range[0]); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+    give(true, range[i32]); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+    give(true, [0]i32, []);
+    give(true, []); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+    inferred(n); //~ error[T0006]: `inferred` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+
+    let p = Box::<i32>::{ value = n };
+    take(&p, bool, .{ value = 1 }, .{ y = true });
+    take(&p, bool, .{ value = 1 }); //~ error[T0006]: `take` takes 4 arguments, but 3 were given
+}
+
+fn select<T, U>(T: type, x: T, U: type, flag: bool) {}
+fn scope<T>(T: type, x: T, const n: i32) {}
+fn chain<A, B, C>(A: type, flag: bool, name: &str, B: type, x: B, C: type, y: A) {}
+
+fn omitted(n: i32) {
+    select(u8, 30, i32, true);
+    select(u8, 300, i32, true); //~ error[L0003]: literal `300` does not fit `u8`
+    select(u8, 300); //~ error[T0006]: `select` takes 4 arguments, but 2 were given
+    //~ error[L0003]: literal `300` does not fit `u8`
+    //~ fixed: select(u8, 300, /* type */, /* bool */);
+    select(u8, true); //~ error[T0006]: `select` takes 4 arguments, but 2 were given
+    scope(bool, false, 1);
+    scope(bool, false, -n); //~ error[T0004]: the value of a constant must be known at compile time
+    scope(bool, -n); //~ error[T0006]: `scope` takes 3 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    chain(bool, true, "v", u8, 300); //~ error[T0006]: `chain` takes 7 arguments, but 5 were given
+    //~ error[L0003]: literal `300` does not fit `u8`
+}

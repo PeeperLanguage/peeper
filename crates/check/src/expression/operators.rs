@@ -231,7 +231,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         // In a constant's value, `false && x` and `true || x` are the left
         // operand: `x` is checked but, as when the program runs, not run.
-        let skips_right = self.in_constant
+        let skips_right = matches!(self.evaluation, builder::Evaluation::Constant)
             && matches!(
                 (op, &left.kind),
                 (
@@ -242,8 +242,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     ExprKind::Constant(constant::Value::Bool(true))
                 )
             );
-        let in_constant = self.in_constant;
-        self.in_constant = in_constant && !skips_right;
+        if skips_right {
+            self.evaluation = builder::Evaluation::Runtime;
+        }
         let right = self.check_binary_right(
             op,
             left.ty,
@@ -253,7 +254,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             None,
             open.then_some(expected),
         );
-        self.in_constant = in_constant;
+        if skips_right {
+            self.evaluation = builder::Evaluation::Constant;
+        }
         // Even a failed operation can have operands with independent effects.
         let (right, ty) = match right {
             Err(right) => (right, TypeId::INVALID),

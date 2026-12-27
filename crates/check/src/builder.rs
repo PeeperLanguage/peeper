@@ -12,6 +12,7 @@ use source::Span;
 use tree::ast::Ident;
 
 use crate::Checker;
+use crate::expression::places::Projection;
 
 /// Only a declaration that accepts `mut` can offer it as a fix.
 pub(crate) enum Binding {
@@ -48,6 +49,14 @@ pub(crate) enum LeaveTarget {
     ConstantValue,
 }
 
+/// An unplaced argument can have a known type before we know whether
+/// it will run at compile time. Its projections wait for that choice.
+pub(crate) enum Evaluation {
+    Runtime,
+    Constant,
+    Unplaced(Vec<Projection>),
+}
+
 /// Building the THIR of one piece of code: a function's body, or a
 /// constant's value. It checks the code as it builds it.
 pub(crate) struct ThirBuilder<'a, 'c, 'p> {
@@ -67,9 +76,7 @@ pub(crate) struct ThirBuilder<'a, 'c, 'p> {
     pub(crate) leave_targets: Vec<LeaveTarget>,
     /// Whether the code being checked is in an `unsafe` statement.
     pub(crate) in_unsafe: bool,
-    /// Whether this expression must supply a compile-time value. Expression
-    /// evaluation itself happens at a demand, after checking.
-    pub(crate) in_constant: bool,
+    pub(crate) evaluation: Evaluation,
 }
 
 impl<'a, 'c, 'p> ThirBuilder<'a, 'c, 'p> {
@@ -90,7 +97,7 @@ impl<'a, 'c, 'p> ThirBuilder<'a, 'c, 'p> {
             block,
             leave_targets: vec![outermost],
             in_unsafe: false,
-            in_constant: false,
+            evaluation: Evaluation::Runtime,
         }
     }
 

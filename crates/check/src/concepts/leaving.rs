@@ -13,9 +13,7 @@ use tree::operators::BinaryOp;
 use crate::Checker;
 use crate::builder;
 
-/// `return` or `return value`, at `span`: it leaves the innermost function,
-/// whose result the value is checked against, and no value run at compile
-/// time on its own (`report_no_value_produced`).
+/// A `return` leaves the innermost function. It cannot cross a constant boundary.
 pub(crate) fn check_return(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Option<Id<ast::Expr>>,
@@ -25,7 +23,7 @@ pub(crate) fn check_return(
         .find(|target| !matches!(target, builder::LeaveTarget::Loop));
     // Every builder's outermost target is a function or a compile-time value.
     let Some(&builder::LeaveTarget::Function { result }) = function else {
-        report_no_value_produced(builder.checker, "return", diagnostics::INVALID_RETURN, span);
+        report_constant_jump(builder.checker, &thir::ExprKind::Return(None), span);
         if let Some(value) = value {
             builder.add_expr(value, None); // for its own errors
         }
@@ -190,22 +188,12 @@ pub(crate) fn report_constant_jump(
     span: Span,
 ) {
     // The checked expression's span can include parentheses and comments.
-    let word = match jump {
-        thir::ExprKind::Break => "break",
-        thir::ExprKind::Continue => "continue",
-        _ => unreachable!("only a loop jump needs an enclosing loop"),
+    let (word, code) = match jump {
+        thir::ExprKind::Break => ("break", diagnostics::INVALID_STATEMENT),
+        thir::ExprKind::Continue => ("continue", diagnostics::INVALID_STATEMENT),
+        thir::ExprKind::Return(_) => ("return", diagnostics::INVALID_RETURN),
+        _ => unreachable!("only a jump needs an enclosing function or loop"),
     };
-    report_no_value_produced(checker, word, diagnostics::INVALID_STATEMENT, span);
-}
-
-/// Reports `word`, a `return`, `break` or `continue` at `span`, stopped by a
-/// value worked out at compile time: it would leave that value without one.
-fn report_no_value_produced(
-    checker: &mut Checker<'_, '_>,
-    word: &str,
-    code: diagnostics::Code,
-    span: Span,
-) {
     let owner = checker.current_declaration();
     let diagnostic = Diagnostic::new(code, format!("`{word}` never produces a value")).label(
         owner,

@@ -457,15 +457,18 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             let value = self.body.add(value, span);
             statements.push(self.body.add(Stmt::Expression(value), span).into());
         }
-        let statements = self.body.children.lists.add(&statements);
-        let closed = self.block;
-        self.body.blocks[closed].statements = statements;
-        let tail = tail.map(|tail| {
+        self.body.blocks[self.block].statements = self.body.children.lists.add(&statements);
+        let checked_tail = tail.map(|tail| {
             let value = self.check_way(tail, target);
             self.body
                 .add(value, self.checker.module().ast.exprs.span(tail))
         });
-        self.body.blocks[closed].tail = tail;
+        self.body.blocks[self.block].tail = checked_tail;
+        self.restore_scope(enclosing)
+    }
+
+    /// Restore the enclosing names even when checking the tail was deferred.
+    pub(crate) fn restore_scope(&mut self, enclosing: (Id<Block>, usize)) -> Id<Block> {
         let file = &self.checker.module().ast.file;
         for declared in self.names.drain(self.block_start..).rev() {
             let name = file.slice(self.body.declared_at(declared.local));
@@ -474,6 +477,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 None => self.innermost.remove(name),
             };
         }
+        let closed = self.block;
         (self.block, self.block_start) = enclosing;
         closed
     }
@@ -537,8 +541,23 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// recorded (`Checker::record`). `None` after reporting that nothing
     /// declares it.
     pub(crate) fn resolve(&mut self, span: Span) -> Option<Symbol> {
-        let file = &self.checker.module().ast.file;
-        let name = file.slice(span);
+        let found = self.lookup(span);
+        if found.is_none() {
+            let file = &self.checker.module().ast.file;
+            let locals = self
+                .names
+                .iter()
+                .map(|declared| file.slice(self.body.declared_at(declared.local)));
+            self.checker
+                .report_unknown_name(file.slice(span), span, locals);
+        }
+        found
+    }
+
+    /// A missing name in an incomplete call needs its parameter's namespace
+    /// before we can suggest a replacement.
+    pub(crate) fn lookup(&mut self, span: Span) -> Option<Symbol> {
+        let name = self.checker.module().ast.file.slice(span);
         if let Some(declared) = self.local_binding(name) {
             let symbol = Symbol::Local(declared.local);
             let fact = match declared.site {
@@ -548,14 +567,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             self.checker.record(span, fact);
             return Some(symbol);
         }
-        let Some(symbol) = self.checker.resolve_global(name) else {
-            let locals = self
-                .names
-                .iter()
-                .map(|declared| file.slice(self.body.declared_at(declared.local)));
-            self.checker.report_unknown_name(name, span, locals);
-            return None;
-        };
+        let symbol = self.checker.resolve_global(name)?;
         self.checker.record(span, FactKind::Name(symbol));
         Some(symbol)
     }

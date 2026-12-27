@@ -11,6 +11,7 @@ use ids::DeclarationCopy;
 use ids::DefId;
 use model::Callee;
 use model::editor_facts;
+use model::entries::FunctionEntry;
 use model::entries::ParameterKind;
 use model::semantic_types;
 use model::semantic_types::Type;
@@ -22,29 +23,28 @@ use tree::ast;
 use crate::Checker;
 use crate::builder;
 use crate::concepts::spreads;
+use crate::declaration::ArgumentRole;
 use crate::expression::expected::Expected;
 use crate::expression::expected::PartialType;
+use crate::expression::expected::Target;
 use crate::functions::missing_arguments::ShortCall;
 use crate::reporting;
 use crate::scope;
 use crate::stack::Frame;
 
-/// An argument with no position yet may still fit both a runtime parameter
-/// and a constant. Decide its scope before checking its operands.
-pub(crate) enum Target<'a> {
-    Known(Expected<'a>),
-    Unplaced {
-        slots: &'a [(ParameterKind, Option<TypeId>)],
-        /// A type established without relying on the caller's control flow.
-        /// It can locate even an argument whose evaluation failed.
-        independent_type: &'a mut Option<TypeId>,
-    },
-}
-
-impl<'a> From<Expected<'a>> for Target<'a> {
-    fn from(hint: Expected<'a>) -> Self {
-        Self::Known(hint)
-    }
+/// Interface methods have only value parameters. A declared function may
+/// also have types in its written parameter list.
+pub(super) fn fixed_parameters<'a>(
+    function: Option<&'a FunctionEntry>,
+    parameters: &'a [TypeId],
+    first: usize,
+    count: usize,
+) -> impl ExactSizeIterator<Item = (ParameterKind, Option<TypeId>)> + 'a {
+    let mut declared = function.map(|f| f.typed_parameters(parameters).skip(first));
+    (first..first + count).map(move |place| match &mut declared {
+        Some(slots) => slots.next().expect("a fixed argument has a parameter"),
+        None => (ParameterKind::Value, Some(parameters[place])),
+    })
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
@@ -77,15 +77,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     source::grow_stack(|| self.unbound_argument(part));
                 }
             }
-            // A value named `range` can itself be indexed.
-            ast::Expr::Index { value, .. }
-                if let name = tree.file.slice(tree.exprs.span(value))
-                    && name == semantic_types::builtin::RANGE
-                    && !self.innermost.contains_key(name)
-                    && self.checker.resolve_global(name).is_none() =>
-            {
-                self.checker.expression_type(argument);
-            }
+            ast::Expr::Index { .. }
+                if matches!(self.expression_type(argument, false), ArgumentRole::Type(_)) => {}
             ast::Expr::Spread(value) => return self.check_expr(value, None),
             _ => return self.check_expr(argument, None),
         }
@@ -107,12 +100,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
         arguments: &[Id<ast::Expr>],
         span: Span,
         context: Target<'_>,
-    ) -> thir::Expr {
+    ) -> Result<thir::Expr, PartialType> {
         let tree = &self.checker.module().ast;
         let callee_span = tree.exprs.span(callee);
         let mut receiver = None;
         let mut written_owner = None;
         let found = match tree.exprs[callee] {
+            _ if let Target::Resolved(callee, signature, owner) = context => {
+                written_owner = owner;
+                Some((callee, signature))
+            }
             ast::Expr::Name { .. } => {
                 let symbol = match self.resolve(callee_span) {
                     // Their errors were reported.
@@ -149,7 +146,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     for &argument in arguments {
                         self.unbound_argument(argument);
                     }
-                    return thir::Expr::UNDECIDED;
+                    return Ok(thir::Expr::UNDECIDED);
                 }
                 None => None,
             },
@@ -161,15 +158,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         self.check_operands(
             context,
-            |checker, ty| {
-                // A receiver was already checked in the surrounding scope.
-                let Some((_, signature)) = found else {
-                    return false;
-                };
+            |checker| {
+                let (callee, signature) = found?;
                 let Type::Function { result, .. } = checker.tables.types[signature] else {
-                    return false;
+                    return None;
                 };
-                receiver.is_none() && PartialType::Typed(result).fits(checker, ty)
+                // A receiver has already been checked in the caller's scope.
+                (receiver.is_none() && !checker.tables.types.is_open(result))
+                    .then_some(PartialType::Call(callee, signature, written_owner))
             },
             |builder| {
                 builder.call_found(
@@ -247,7 +243,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut checked_early = Vec::new();
         let mut folded_uses = Vec::new();
         let mut missing_type = None;
-        let (callee, signature, named) = if let Some(generic) =
+        let mut bindings = Vec::new();
+        let (callee, mut signature, named) = if let Some(generic) =
             declaration.filter(|(_, entry)| !entry.copy_parameters.is_empty())
         {
             let owner_type = receiver
@@ -259,7 +256,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 type_arguments,
                 fixed,
                 first,
-                short,
+                short.then_some(&mut bindings),
                 owner_type,
                 &mut missing_type,
                 &mut checked_early,
@@ -271,24 +268,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         } else {
             (Some(target), pattern, None)
         };
-        let Type::Function {
-            parameters, result, ..
-        } = named.unwrap_or_else(|| self.checker.tables.types[signature].clone())
-        else {
-            self.body.has_errors = true;
-            let kinds = function.map_or(&[][..], |f| &f.parameters[first..]);
-            return self.recover_call(arguments, kinds, &checked_early, pattern);
-        };
         let mut callee = callee.filter(|_| !self.checker.tables.types.signature_failed(signature));
-        if !self.in_unsafe && function.is_some_and(|f| f.unsafe_to_call()) {
-            let message = format!("calling `{text}` is allowed only in `unsafe` code");
-            self.checker
-                .error(diagnostics::UNSAFE_OPERATION, message, callee_span);
-        }
         // Only a diagnostic needs to trace a method slot back to its interface.
         let source = |types: &semantic_types::Types| match target {
             Callee::Function(copy) => (copy.definition, None),
             Callee::Method(slot) => {
+                let Type::Function { parameters, .. } = &types[pattern] else {
+                    unreachable!("a method has a function type")
+                };
                 let interface = types[parameters[0]].pointee().unwrap_or(parameters[0]);
                 let owner = types[interface]
                     .definition()
@@ -299,6 +286,43 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let count_error = || {
             reporting::argument_count_message(text, "argument", required, variadic, arguments.len())
         };
+        let recovered = if short {
+            let mut call = ShortCall {
+                arguments,
+                source: source(&self.checker.tables.types),
+                parameters: Vec::with_capacity(required + usize::from(variadic)),
+                receiver: first,
+                callee: callee_span,
+                span,
+            };
+            let (given, resolved) = self.place_arguments(
+                &mut call,
+                required,
+                fixed.len(),
+                (signature, &mut bindings),
+                &mut checked_early,
+                count_error(),
+            );
+            signature = resolved;
+            (fixed, rest) = arguments.split_at(given.len());
+            callee = None;
+            Some((call, given))
+        } else {
+            None
+        };
+        let Type::Function {
+            parameters, result, ..
+        } = named.unwrap_or_else(|| self.checker.tables.types[signature].clone())
+        else {
+            self.body.has_errors = true;
+            let kinds = function.map_or(&[][..], |f| &f.parameters[first..]);
+            return self.recover_call(arguments, kinds, &checked_early, pattern);
+        };
+        if !self.in_unsafe && function.is_some_and(|f| f.unsafe_to_call()) {
+            let message = format!("calling `{text}` is allowed only in `unsafe` code");
+            self.checker
+                .error(diagnostics::UNSAFE_OPERATION, message, callee_span);
+        }
         if !variadic && let Some(&extra) = rest.first() {
             self.report_argument_count(
                 count_error(),
@@ -314,42 +338,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let argument = self.check_receiver(place, parameters[0]);
             checked.push(argument.into());
         }
-        let mut declared = function.map(|f| f.typed_parameters(&parameters).skip(first));
-        let mut parameter = |place| match &mut declared {
-            Some(slots) => slots.next().expect("a fixed argument has a parameter"),
-            None => (ParameterKind::Value, Some(parameters[first + place])),
-        };
+        let mut declared = fixed_parameters(function, &parameters, first, required);
         let tail = variadic.then(|| {
             *parameters
                 .last()
                 .expect("a variadic function ends in a slice")
         });
-        let recovered = if short {
-            let mut slots: Vec<_> = (0..required).map(&mut parameter).collect();
-            if let Some(slice) = tail {
-                slots.push((ParameterKind::Variadic, Some(self.variadic_element(slice))));
-            }
-            let call = ShortCall {
-                arguments,
-                source: source(&self.checker.tables.types),
-                parameters: slots,
-                receiver: first,
-                callee: callee_span,
-                span,
-            };
-            let given = self.place_arguments(
-                &call,
-                required,
-                fixed.len(),
-                &mut checked_early,
-                count_error(),
-            );
-            (fixed, rest) = arguments.split_at(given.len());
-            callee = None;
-            Some((call, given))
-        } else {
-            None
-        };
         let recovering = callee.is_none() && !short;
         let mut pass = |builder: &mut Self, argument: Id<thir::Expr>| {
             if builder.body.exprs[argument].is_invalid() {
@@ -366,7 +360,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let (kind, hint, position) = if let Some((call, given)) = &recovered {
                 call.target(self.checker, place, given, &mut choices)
             } else {
-                let (kind, ty) = parameter(place);
+                let (kind, ty) = declared.next().expect("a fixed parameter");
                 (kind, ty.into(), Some(first + place))
             };
             if kind == ParameterKind::Type || (!short && kind == ParameterKind::Constant) {
@@ -454,7 +448,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    fn variadic_element(&self, parameter: TypeId) -> TypeId {
+    pub(super) fn variadic_element(&self, parameter: TypeId) -> TypeId {
         self.checker.tables.types[parameter]
             .elements()
             .map_or(TypeId::INVALID, |(element, _)| element)
@@ -483,15 +477,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 self.body.exprs[spread] = self.require(slice, written, parameter);
                 return Some(spread);
             }
-            let (part, count) =
+            let count =
                 self.count_spread(spread, &mut Some(element), tree.exprs.span(written), false)?;
             if let Some((at, reason)) = count.later {
                 self.checker.error(diagnostics::TYPE_MISMATCH, reason, at);
                 return None;
             }
-            self.array_from_entries(&[part.into()], element, None, Some(count), span)
+            self.array_from_entries(&[spread.into()], element, None, Some(count), span)
         } else {
-            let (parts, count, _) = self.check_entries(values, Some(element), alone, false);
+            let (parts, count, _) = self.check_entries(values, Some(element), alone, false, None);
             if element != TypeId::INVALID
                 && let Some((spread, reason)) = count.and_then(|count| count.later)
             {

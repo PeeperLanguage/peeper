@@ -417,7 +417,7 @@ pub enum EvaluationStatus {
     Ready,
     /// An open or incomplete expression supplies only its required reads.
     Deferred,
-    /// A jump needs a loop outside the expression.
+    /// A jump needs a function or loop outside the expression.
     OuterJump(Id<Expr>),
 }
 
@@ -907,8 +907,8 @@ impl Body {
             let Some(next) = pending.pop() else { break };
             expression = &self.exprs[next];
             if all_parts
-                && !in_loop
-                && matches!(expression.kind, ExprKind::Break | ExprKind::Continue)
+                && (matches!(expression.kind, ExprKind::Return(_))
+                    || !in_loop && matches!(expression.kind, ExprKind::Break | ExprKind::Continue))
             {
                 // A later open operand can still defer the whole calculation.
                 evaluation = EvaluationStatus::OuterJump(next);

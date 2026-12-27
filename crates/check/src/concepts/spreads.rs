@@ -36,9 +36,26 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return self.add_expr(values, hint);
         }
         // An inferred length may need the value before the outer constant finishes.
-        let checked = self.check_for_evaluation(|builder| builder.check_expr(values, hint));
-        self.body
-            .add(checked, self.checker.module().ast.exprs.span(values))
+        let span = self.checker.module().ast.exprs.span(values);
+        let mut inferred = TypeId::INVALID;
+        let checked = self.check_for_evaluation(|builder| {
+            let operand = builder.check_expr(values, hint);
+            inferred = operand.ty;
+            operand
+        });
+        let checked = match checked {
+            Ok(value)
+                if value.ty != inferred
+                    && matches!(self.evaluation, builder::Evaluation::Unplaced(_)) =>
+            {
+                // A blocked operand can still require a length in the caller.
+                let failed = self.body.add(value, span);
+                self.failed_expr(inferred, &[failed.into()])
+            }
+            Ok(value) => value,
+            Err(_) => Expr::INVALID,
+        };
+        self.body.add(checked, span)
     }
 
     /// The first spread can supply the element type. Later spreads must
@@ -49,7 +66,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         element: &mut Option<TypeId>,
         entry: Span,
         demand: bool,
-    ) -> Option<(Id<Expr>, EntryCount)> {
+    ) -> Option<EntryCount> {
         let ty = self.body.exprs[spread].ty;
         let types = &self.checker.tables.types;
         let mut gives = |from| {
@@ -67,15 +84,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         match *source {
             Type::Array { element: from, .. } if gives(from) => {
                 let length = source.elements().and_then(|(_, length)| length);
-                let count = length.map_or(EntryCount::per_copy(), EntryCount::known);
-                return Some((spread, count));
+                return Some(length.map_or(EntryCount::per_copy(), EntryCount::known));
             }
             Type::Slice {
                 mutable,
                 element: from,
             } if gives(from) => {
-                let count = self.check_slice_spread(spread, from, mutable, entry)?;
-                return Some((spread, count));
+                return self.check_slice_spread(spread, from, mutable, entry);
             }
             Type::Range { element: from } if gives(from) => {
                 return self.count_range_spread(spread, from, entry, demand);
@@ -87,7 +102,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return None;
         }
         if source.is_decided_per_copy() {
-            return Some((spread, EntryCount::per_copy()));
+            return Some(EntryCount::per_copy());
         }
         let message = if element == TypeId::INVALID {
             let found = self.checker.type_text(ty);

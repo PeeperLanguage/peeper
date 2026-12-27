@@ -24,6 +24,7 @@ use tree::ast;
 
 use crate::Checker;
 use crate::builder;
+use crate::declaration::ArgumentRole;
 use crate::expression::expected::Expected;
 use copies::SignatureCheck;
 
@@ -35,17 +36,6 @@ pub(crate) enum FunctionUse {
 }
 
 impl Checker<'_, '_> {
-    /// The value type the argument `argument` is read as where a parameter
-    /// takes a type: a type the parser read (`ast::Expr::Type`), or a value
-    /// spelled like a type, a name, a path, `&x`, `&mut x` or `range[x]`.
-    /// Anything else is reported as not a type.
-    pub(crate) fn resolve_type_argument(&mut self, argument: Id<ast::Expr>) -> TypeId {
-        let resolved = self.expression_type(argument);
-        let span = self.module().ast.exprs.span(argument);
-        let resolved = self.value_type_at(resolved, span);
-        self.type_argument(resolved, span)
-    }
-
     /// `ty`, a type argument written or found at `span`, when a copy can be
     /// made for it; an owned interface is reported.
     pub(crate) fn type_argument(&mut self, ty: TypeId, span: Span) -> TypeId {
@@ -53,6 +43,65 @@ impl Checker<'_, '_> {
             return self.not_supported(span, "owned interfaces as type arguments");
         }
         ty
+    }
+
+    pub(crate) fn positional_type(&mut self, ty: TypeId, span: Span) -> TypeId {
+        let ty = self.value_type_at(ty, span);
+        self.type_argument(ty, span)
+    }
+
+    /// Each round may only add bindings. If an earlier placement is no
+    /// longer certain, its dependent types are unsafe to report.
+    pub(crate) fn bind_placed_types(
+        &mut self,
+        definition: DefId,
+        given: &mut [ConstArgument],
+        supplied: impl Fn(usize) -> Option<TypeId>,
+    ) -> Result<bool, ()> {
+        let function = model::program::entry(self.modules, definition).function();
+        let mut changed = false;
+        for (index, &position) in function.type_positions.iter().enumerate() {
+            let Some(position) = position else { continue };
+            let slot = function.owner_parameters + index;
+            let ConstArgument::Type(current) = given[slot] else {
+                unreachable!("a type parameter holds a type")
+            };
+            let ty = supplied(position);
+            if ty == Some(current) {
+                continue;
+            }
+            if self.tables.types[current]
+                != (Type::Parameter {
+                    definition,
+                    place: slot as u32,
+                })
+            {
+                return Err(());
+            }
+            if let Some(ty) = ty {
+                given[slot] = ConstArgument::Type(ty);
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Keep known parameter and result types when a call cannot make a copy.
+    pub(crate) fn recover_signature(
+        &mut self,
+        definition: DefId,
+        pattern: TypeId,
+        given: &[ConstArgument],
+        span: Span,
+    ) -> TypeId {
+        if !self.tables.types.is_open(pattern) {
+            return pattern;
+        }
+        let written = DeclarationCopy {
+            definition,
+            arguments: self.tables.types.const_arguments(given),
+        };
+        self.in_call_signature(written, span, SignatureCheck::Project(pattern))
     }
 
     /// The receiver or written owner supplies its own already-bound types.
@@ -90,7 +139,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// A generic body checked on its own is never lowered. Only uses
     /// evaluated at compile time need a function copy during that check.
     pub(crate) fn function_use(&self) -> FunctionUse {
-        if !self.in_constant && self.checker.frame().is_generic_declaration() {
+        if !matches!(self.evaluation, builder::Evaluation::Constant)
+            && self.checker.frame().is_generic_declaration()
+        {
             FunctionUse::SignatureOnly
         } else {
             FunctionUse::Concrete
@@ -98,21 +149,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 
     /// Resolve a positional type argument or a constraint's subject.
-    /// A local value cannot supply a type, even if its name looks like one.
     pub(crate) fn written_type_argument(&mut self, argument: Id<ast::Expr>) -> TypeId {
-        let tree = &self.checker.module().ast;
-        let written = tree.exprs.span(argument);
-        if let ast::Expr::Name { .. } = tree.exprs[argument]
-            && let name = tree.file.slice(written)
-            && let Some(&builder::Declared { local, .. }) = self.local_binding(name)
-            && self.checker.resolve_global(name).is_none()
-        {
-            let symbol = thir::Symbol::Local(local);
-            return self
-                .checker
-                .type_named_by(symbol, written, List::EMPTY, written);
-        }
-        self.checker.resolve_type_argument(argument)
+        let ArgumentRole::Type(ty) = self.expression_type(argument, true) else {
+            unreachable!("a required type reports any value or missing name")
+        };
+        let span = self.checker.module().ast.exprs.span(argument);
+        self.checker.positional_type(ty, span)
     }
 
     /// Resolve the type and `const` arguments of a generic call. `owner_type`
@@ -134,7 +176,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         type_arguments: List<ast::Type>,
         arguments: &[Id<ast::Expr>],
         first: usize,
-        short: bool,
+        short_call: Option<&mut Vec<ConstArgument>>,
         owner_type: Option<TypeId>,
         missing_type: &mut Option<String>,
         checked_early: &mut Vec<Option<thir::Expr>>,
@@ -152,22 +194,23 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // In Box<T>::method<U>, T comes before U in the copy key.
         let owner_count = function_entry.owner_parameters;
         let type_parameters = owner_count + function_entry.type_positions.len();
+        let short = short_call.is_some();
         let mut failed = short;
         let mut types_found = vec![None; type_parameters];
         self.checker
             .find_owner_arguments(owner_type, &mut types_found[..owner_count]);
-        // Bind all positional types before inferring or checking any value.
-        let own = &mut types_found[owner_count..];
-        for (slot, &position) in own.iter_mut().zip(&function_entry.type_positions) {
-            if let Some(position) = position {
-                let ty = arguments
-                    .get(position - first)
-                    .map_or(TypeId::INVALID, |&argument| {
-                        self.written_type_argument(argument)
-                    });
-                *slot = Some(ty);
+        // A missing argument can shift a written type. Wait for placement.
+        if !short {
+            for (slot, &position) in types_found[owner_count..]
+                .iter_mut()
+                .zip(&function_entry.type_positions)
+            {
+                if let Some(position) = position {
+                    *slot = Some(self.written_type_argument(arguments[position - first]));
+                }
             }
         }
+        let own = &mut types_found[owner_count..];
         if !type_arguments.is_empty() {
             let count = function_entry.angle_parameters().count();
             if type_arguments.len() == count {
@@ -239,6 +282,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 failed = true;
             }
         }
+        // A short call with positional types needs its bindings during
+        // placement, before the scope of a constant argument is known.
+        if let Some(bindings) = short_call
+            && function_entry.parameters.contains(&ParameterKind::Type)
+        {
+            let signature = if owner_count != 0 || !type_arguments.is_empty() {
+                self.checker
+                    .recover_signature(definition, pattern, &given, span)
+            } else {
+                pattern
+            };
+            *bindings = given;
+            return (None, signature, None);
+        }
         // Short calls check constants after matching arguments to parameters.
         let constants = values().filter(|&(_, kind, _)| kind == ParameterKind::Constant);
         let known = if short { type_parameters } else { given.len() };
@@ -275,16 +332,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
         }
         if failed {
-            if !self.checker.tables.types.is_open(pattern) {
-                return (None, pattern, None);
-            }
-            let written = DeclarationCopy {
-                definition,
-                arguments: self.checker.tables.types.const_arguments(&given),
-            };
-            let ty =
-                self.checker
-                    .in_call_signature(written, span, SignatureCheck::Project(pattern));
+            let ty = self
+                .checker
+                .recover_signature(definition, pattern, &given, span);
             return (None, ty, None);
         }
         let (shared, written) = self
@@ -412,15 +462,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Option<(semantic_types::CheckedConstant, Option<Id<thir::Expr>>)> {
         let inferred = checked_early.is_some() || matches!(hint, Expected::Candidates(_));
         let checked = self.check_in_constant(|builder| {
-            // A failed declaration blocks evaluation. When all possible
-            // slots require a constant, its own type is enough to check it.
+            // A failed declaration has an invalid type. An open parameter can
+            // still demand a constant checked with the argument's own type.
             let ty = match hint {
                 Expected::Exact(ty) => ty,
-                Expected::Unknown => TypeId::INVALID,
-                Expected::Infer | Expected::Candidates(_) => match &checked_early {
-                    Some(value) => value.ty,
-                    None => return builder.inferred_argument(argument, hint),
-                },
+                Expected::Infer | Expected::Unknown | Expected::Candidates(_) => {
+                    match &checked_early {
+                        Some(value) => value.ty,
+                        None => return builder.inferred_argument(argument, hint),
+                    }
+                }
             };
             builder.check_argument(
                 argument,

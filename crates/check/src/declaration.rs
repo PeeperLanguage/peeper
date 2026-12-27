@@ -532,12 +532,16 @@ impl Checker<'_, '_> {
     /// The type the name written at `span` stands for, its name recorded: a
     /// built-in type or a top-level declaration (`resolve_type`).
     pub(crate) fn named_type_at(&mut self, span: Span) -> TypeId {
-        let tree = &self.module().ast;
-        let name = tree.file.slice(span);
-        let symbol = self.resolve_global(name);
+        let symbol = self.resolve_global(self.module().ast.file.slice(span));
         if let Some(symbol) = symbol {
             self.record(span, FactKind::Name(symbol));
         }
+        self.resolved_type_name(span, symbol)
+    }
+
+    pub(crate) fn resolved_type_name(&mut self, span: Span, symbol: Option<Symbol>) -> TypeId {
+        let tree = &self.module().ast;
+        let name = tree.file.slice(span);
         match symbol {
             // Text alone has no fixed size: only a reference to it is a
             // value (`text_view`). A type parameter given `&str`
@@ -615,10 +619,15 @@ impl Checker<'_, '_> {
     ) -> TypeId {
         let tree = &self.module().ast;
         let span = tree.types.span(path);
-        let ast::Type::Path(segments) = tree.types[path] else {
-            unreachable!("only a path is resolved as one")
+        let last = match tree.types[path] {
+            ast::Type::Path(segments) => tree
+                .children
+                .lists
+                .items(segments)
+                .last()
+                .expect("a path has a name"),
+            _ => path,
         };
-        let last = (tree.children.lists.items(segments).last()).expect("a path has a name");
         let name = if let ast::Type::Generic { name, .. } = tree.types[last] {
             Span {
                 start: span.start,
@@ -641,62 +650,123 @@ impl Checker<'_, '_> {
         };
         self.reference_type(mutable, target)
     }
+}
 
-    /// `resolve_type_argument` before it is made a value's type, as
-    /// `resolve_type` is.
-    pub(crate) fn expression_type(&mut self, expression: Id<ast::Expr>) -> TypeId {
+impl builder::ThirBuilder<'_, '_, '_> {
+    /// The same syntax can denote a type or a value. An unbound name alone
+    /// (including within a tuple or reference) settles neither.
+    pub(crate) fn expression_type(
+        &mut self,
+        expression: Id<ast::Expr>,
+        required: bool,
+    ) -> ArgumentRole {
         source::grow_stack(|| {
-            let tree = &self.module().ast;
+            let tree = &self.checker.module().ast;
             let span = tree.exprs.span(expression);
-            match tree.exprs[expression] {
-                ast::Expr::Type(ty) | ast::Expr::Path(ty) => self.resolve_type(ty),
-                ast::Expr::Name { .. } => self.named_type_at(span),
-                ast::Expr::Parentheses(inner) => self.expression_type(inner),
+            let ty = match tree.exprs[expression] {
+                ast::Expr::Path(path) if !required => {
+                    let Some((symbol, _, arguments)) = self.checker.resolve_path(path) else {
+                        return ArgumentRole::Unresolved;
+                    };
+                    if !symbol.is_type() {
+                        return ArgumentRole::Value;
+                    }
+                    self.checker.path_type(path, symbol, arguments)
+                }
+                ast::Expr::Type(ty) | ast::Expr::Path(ty) => self.checker.resolve_type(ty),
+                ast::Expr::Name { .. } => {
+                    let symbol = self.lookup(span);
+                    if !required {
+                        match symbol {
+                            None => return ArgumentRole::Unresolved,
+                            Some(symbol) if !symbol.is_type() => return ArgumentRole::Value,
+                            Some(_) => {}
+                        }
+                    }
+                    self.checker.resolved_type_name(span, symbol)
+                }
+                ast::Expr::Parentheses(inner) => return self.expression_type(inner, required),
                 ast::Expr::Tuple(parts) => {
-                    let parts = (tree.children.lists.items(parts))
-                        .map(|part| {
-                            let resolved = self.expression_type(part);
-                            self.value_type_at(resolved, tree.exprs.span(part))
-                        })
-                        .collect();
-                    crate::concepts::tuples::tuple_type(self, parts, span)
+                    let mut fields = Vec::with_capacity(parts.len());
+                    let mut unknown = Vec::new();
+                    for part in tree.children.lists.items(parts) {
+                        match self.expression_type(part, required) {
+                            ArgumentRole::Value => return ArgumentRole::Value,
+                            ArgumentRole::Unresolved => unknown.push(part),
+                            ArgumentRole::Type(ty) => {
+                                fields.push(self.checker.value_type_at(ty, tree.exprs.span(part)));
+                            }
+                        }
+                    }
+                    if !unknown.is_empty() {
+                        if fields.is_empty() {
+                            return ArgumentRole::Unresolved;
+                        }
+                        for part in unknown {
+                            self.expression_type(part, true);
+                        }
+                        return ArgumentRole::Type(TypeId::INVALID);
+                    }
+                    crate::concepts::tuples::tuple_type(self.checker, fields.into(), span)
                 }
                 ast::Expr::Reference { mutable, value } => {
                     let target = tree.exprs.span(value);
-                    // A type's parentheses leave no node: `&(str)` is `&str`.
-                    let mut named = value;
-                    while let ast::Expr::Parentheses(inner) = tree.exprs[named] {
-                        named = inner;
-                    }
+                    let named = tree.unparenthesized(value);
                     if let ast::Expr::Name { .. } = tree.exprs[named]
-                        && let Some(view) = self.text_view(mutable, tree.exprs.span(named), span)
+                        && let Some(view) =
+                            self.checker
+                                .text_view(mutable, tree.exprs.span(named), span)
                     {
-                        return view;
+                        return ArgumentRole::Type(view);
                     }
-                    let resolved = self.expression_type(value);
-                    self.reference_to(mutable, resolved, target)
+                    match self.expression_type(value, required) {
+                        ArgumentRole::Type(ty) => self.checker.reference_to(mutable, ty, target),
+                        other => return other,
+                    }
                 }
                 ast::Expr::Index { value, index }
                     if let ast::Expr::Name { .. } = tree.exprs[value]
                         && tree.file.slice(tree.exprs.span(value))
                             == semantic_types::builtin::RANGE =>
                 {
-                    let element = self.resolve_type_argument(index);
-                    let range = self.range_type(element, span);
-                    let name = tree.exprs.span(value);
-                    self.record(name, FactKind::Name(Symbol::Builtin(range)));
+                    // A value named `range` can itself be indexed.
+                    let name = semantic_types::builtin::RANGE;
+                    let required = required
+                        || (!self.innermost.contains_key(name)
+                            && self.checker.resolve_global(name).is_none());
+                    let element = match self.expression_type(index, required) {
+                        ArgumentRole::Type(ty) => {
+                            self.checker.positional_type(ty, tree.exprs.span(index))
+                        }
+                        other => return other,
+                    };
+                    let range = self.checker.range_type(element, span);
+                    self.checker.record(
+                        tree.exprs.span(value),
+                        FactKind::Name(Symbol::Builtin(range)),
+                    );
                     range
                 }
+                _ if !required => return ArgumentRole::Value,
                 ast::Expr::Invalid => TypeId::INVALID, // the parser reported it
                 _ => {
                     let text = tree.file.slice(span);
                     let message = format!("`{text}` is a value, not a type");
-                    self.error(diagnostics::NOT_A_TYPE, message, span)
+                    self.checker.error(diagnostics::NOT_A_TYPE, message, span)
                 }
-            }
+            };
+            ArgumentRole::Type(ty)
         })
     }
+}
 
+pub(crate) enum ArgumentRole {
+    Type(TypeId),
+    Value,
+    Unresolved,
+}
+
+impl Checker<'_, '_> {
     /// The type a type expression of the module's tree stands for, its names
     /// recorded (`record`). A named type stays a name (`Type::Named`) until
     /// its declaration is checked; a value's type is `resolve_value_type`. A

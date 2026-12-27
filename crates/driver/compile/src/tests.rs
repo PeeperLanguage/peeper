@@ -2202,6 +2202,47 @@ fn editing_a_nested_constant_argument_keeps_both_call_errors() {
 }
 
 #[test]
+fn changing_a_type_argument_can_require_a_constant() {
+    let ordinary = "fn need<T>(T: type, x: T, const count: i32) {}
+        fn id<T>(x: T) -> T { return x; }
+        fn g(n: i32) { need(i32, id(n)); }";
+    let constant = ordinary.replace("need(i32", "need(bool");
+    let mixed = [("app:main", ordinary)];
+    let forced = [("app:main", constant.as_str())];
+    let edits = messages_kept_as_fresh(&[&mixed, &forced, &mixed]);
+    let count = "`need` takes 3 arguments, but 2 were given";
+    assert_eq!(edits[0], [count]);
+    assert_eq!(
+        edits[1],
+        [
+            count,
+            "the value of a constant must be known at compile time"
+        ]
+    );
+    assert_eq!(edits[2], edits[0]);
+}
+
+#[test]
+fn a_shifted_type_argument_still_depends_on_its_declaration() {
+    let main = (
+        "app:main",
+        "import \"app:lib\";
+        fn take<T, U>(flag: bool, T: type, n: T, U: type) {}
+        fn main() { take(lib::Number, 300); }",
+    );
+    let narrow = [("app:lib", "type Number = u8;"), main];
+    let wide = [("app:lib", "type Number = i32;"), main];
+    let edits = messages_kept_as_fresh(&[&narrow, &wide, &narrow]);
+    let count = "`take` takes 4 arguments, but 2 were given";
+    assert_eq!(
+        edits[0],
+        [count, "literal `300` does not fit `Number (aka u8)`"]
+    );
+    assert_eq!(edits[1], [count]);
+    assert_eq!(edits[2], edits[0]);
+}
+
+#[test]
 fn reordering_imports_keeps_the_same_cast_edit_as_a_fresh_check() {
     let lib = ("app:lib", "type UserId u64; fn Take(id: UserId) {}");
     let main = |first, second| {

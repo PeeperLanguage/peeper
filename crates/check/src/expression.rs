@@ -7,7 +7,7 @@ pub(crate) mod expected;
 mod literals;
 mod names;
 pub(crate) mod operators;
-mod places;
+pub(crate) mod places;
 
 use arena::Id;
 use diagnostics::Code;
@@ -19,7 +19,6 @@ use model::semantic_types::Constant;
 use model::semantic_types::Conversion;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
-use model::semantic_types::Types;
 use model::thir::Expr;
 use model::thir::ExprKind;
 use source::Span;
@@ -28,7 +27,8 @@ use tree::operators::Precedence;
 
 use crate::builder;
 use crate::conformance::Conformance;
-use crate::functions::calls::Target;
+use crate::declaration::ArgumentRole;
+use crate::expression::expected::Target;
 use expected::Expected;
 use expected::PartialType;
 
@@ -362,10 +362,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Result<Expr, PartialType> {
         // A long chain of operators, calls or parentheses is a deep recursion.
         let checked = source::grow_stack(|| {
-            let context = context.into();
-            let hint = match context {
-                Target::Known(hint) => Some(hint),
-                Target::Unplaced { .. } => None,
+            let mut context = context.into();
+            let (hint, accepts_type, pending) = match &mut context {
+                Target::Known(hint) => (Some(*hint), false, None),
+                Target::Projected(slot) => (Some(Expected::Infer), false, Some(&mut **slot)),
+                Target::Resolved(..) => (Some(Expected::Unknown), false, None),
+                Target::Unplaced { accepts_type, .. } => (None, *accepts_type, None),
             };
             let tree = &self.checker.module().ast;
             let span = tree.exprs.span(expression);
@@ -381,13 +383,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
             };
             let literal_type = || literal_hint().map(Expected::target);
             let unknown = PartialType::Typed(TypeId::UNDECIDED);
-            let operand = |types: &Types, ty| {
-                let target = literals::literal_target(types, ty);
-                (ty != TypeId::INVALID
-                    && !types.is_open(target)
-                    && !matches!(types.identity(target), Type::Interface { .. }))
-                .then_some(target)
-            };
             let number_target = || match literal_hint() {
                 Some(hint) => Ok(hint),
                 None => {
@@ -400,16 +395,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         let length = CheckedConstant::PerCopy(self.checker.tables.types.usize);
                         PartialType::Typed(self.checker.array_type(TypeId::UNDECIDED, length, span))
                     })?;
-                    crate::concepts::arrays::check_array_literal(self, entries, expected, span)
+                    crate::concepts::arrays::check_array_literal(
+                        self, entries, expected, span, pending,
+                    )
                 }
                 ast::Expr::Tuple(parts) => {
                     let expected = literal_type().ok_or_else(|| {
                         let fields = vec![TypeId::UNDECIDED; parts.len()];
-                        PartialType::Typed(crate::concepts::tuples::tuple_type(
-                            self.checker,
-                            fields.into(),
-                            span,
-                        ))
+                        let shape =
+                            crate::concepts::tuples::tuple_type(self.checker, fields.into(), span);
+                        self.composite_argument(expression, shape, accepts_type)
                     })?;
                     crate::concepts::tuples::check_tuple_literal(self, parts, expected, span)
                 }
@@ -423,7 +418,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     crate::concepts::optionals::check_or_else(self, value, fallback)
                 }
                 ast::Expr::Pipe { value, target } => {
-                    crate::concepts::pipes::check_pipe(self, value, target, span, context)
+                    crate::concepts::pipes::check_pipe(self, value, target, span, context)?
                 }
                 ast::Expr::Return(value) => {
                     crate::concepts::leaving::check_return(self, value, span)
@@ -435,9 +430,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ast::Expr::Continue => {
                     crate::concepts::leaving::check_jump(self, ExprKind::Continue, span)
                 }
-                ast::Expr::Block(block) => {
-                    let mut target = target.ok_or(unknown)?;
-                    let block = self.check_block(block, &mut target);
+                ast::Expr::Block(written) => {
+                    let block = if !matches!(context, Target::Known(_))
+                        && tree.blocks[written].statements.is_empty()
+                        && let Some(tail) = tree.blocks[written].tail
+                    {
+                        let enclosing = self.open_block(tree.blocks.span(written));
+                        let value = self.check_with_target(tail, context.value_only());
+                        let closed = self.restore_scope(enclosing);
+                        let checked = self.body.add(value?, tree.exprs.span(tail));
+                        self.body.blocks[closed].tail = Some(checked);
+                        closed
+                    } else {
+                        self.check_block(written, &mut target.ok_or(unknown)?)
+                    };
                     Expr {
                         ty: self.block_type(block),
                         kind: ExprKind::Block(block),
@@ -463,7 +469,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 } => (self.assign(target, op, value, op_span)).unwrap_or(Expr::INVALID),
                 ast::Expr::Unsafe(value) => {
                     let enclosing = std::mem::replace(&mut self.in_unsafe, true);
-                    let checked = self.check_with_target(value, context);
+                    let checked = self.check_with_target(value, context.value_only());
                     self.in_unsafe = enclosing;
                     return checked;
                 }
@@ -540,7 +546,18 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     Expr::INVALID
                 }
                 ast::Expr::Name { .. } => {
-                    let symbol = self.resolve(span);
+                    let symbol = if accepts_type {
+                        let symbol = self
+                            .lookup(span)
+                            .ok_or(PartialType::Unresolved(TypeId::UNDECIDED))?;
+                        if symbol.is_type() {
+                            let ty = self.checker.resolved_type_name(span, Some(symbol));
+                            return Err(PartialType::TypeArgument(ty));
+                        }
+                        Some(symbol)
+                    } else {
+                        self.resolve(span)
+                    };
                     let value = self.check_symbol_value(symbol, span);
                     if let Target::Unplaced {
                         independent_type, ..
@@ -556,13 +573,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     let expected = number_target()?;
                     self.check_operands(
                         context,
-                        |checker, ty| {
-                            let types = &checker.tables.types;
-                            operand(types, ty)
-                                .is_none_or(|ty| operators::unary_takes(types, op, ty))
-                        },
+                        |_| Some(PartialType::Unary(op)),
                         |builder| builder.check_unary(op, value, span, expected),
-                    )
+                    )?
                 }
                 ast::Expr::Binary {
                     op,
@@ -583,20 +596,22 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     };
                     self.check_operands(
                         context,
-                        |checker, ty| {
-                            if op.compares() {
-                                return PartialType::Typed(TypeId::BOOL).fits(checker, ty);
-                            }
-                            let types = &checker.tables.types;
-                            operand(types, ty)
-                                .is_none_or(|ty| operators::operator_takes(types, op, ty))
+                        |_| {
+                            Some(if op.compares() {
+                                PartialType::Typed(TypeId::BOOL)
+                            } else {
+                                PartialType::Binary(op)
+                            })
                         },
                         |builder| builder.check_binary(op, op_span, left, right, hint),
-                    )
+                    )?
                 }
                 ast::Expr::Invalid => Expr::INVALID, // the parser reported it
                 // Only an argument that takes a type reads one.
                 ast::Expr::Type(ty) => {
+                    if accepts_type {
+                        return Err(PartialType::TypeArgument(self.checker.resolve_type(ty)));
+                    }
                     let message = format!("`{}` is a type, not a value", tree.file.slice(span));
                     let mut diagnostic = Diagnostic::new(diagnostics::INVALID_OPERATION, message)
                         .label(self.checker.current_declaration(), span, "");
@@ -617,12 +632,21 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
                 // A function as a value is refused, so a type's arguments
                 // before it are needed only by a case.
-                ast::Expr::Path(path) => match self.checker.resolve_value_path(path) {
-                    Some((model::thir::Symbol::Case { place, .. }, Some(owner))) => {
-                        crate::concepts::enums::check_case_value(self, owner, place, span)
+                ast::Expr::Path(path) => {
+                    let Some(found) = self.checker.resolve_path(path) else {
+                        return Ok(Expr::INVALID);
+                    };
+                    if found.0.is_type() && accepts_type {
+                        let ty = self.checker.path_type(path, found.0, found.2);
+                        return Err(PartialType::TypeArgument(ty));
                     }
-                    found => self.check_symbol_value(found.map(|(symbol, _)| symbol), span),
-                },
+                    match self.checker.as_value_path(path, found) {
+                        Some((model::thir::Symbol::Case { place, .. }, Some(owner))) => {
+                            crate::concepts::enums::check_case_value(self, owner, place, span)
+                        }
+                        found => self.check_symbol_value(found.map(|(symbol, _)| symbol), span),
+                    }
+                }
                 ast::Expr::Call {
                     callee,
                     type_arguments,
@@ -630,9 +654,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 } => {
                     let arguments: Vec<Id<ast::Expr>> =
                         tree.children.lists.items(arguments).collect();
-                    self.check_call(callee, type_arguments, &arguments, span, context)
+                    self.check_call(callee, type_arguments, &arguments, span, context)?
                 }
-                ast::Expr::Selector { value, field } => self.check_field(value, field),
+                ast::Expr::Selector { value, field } => self.check_field(value, field, span),
                 ast::Expr::Spread(values) => {
                     self.add_expr(values, None); // for its own errors
                     let message = "`...` spreads into an array literal or a `...` parameter";
@@ -640,11 +664,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         .error(diagnostics::INVALID_OPERATION, message, span);
                     Expr::INVALID
                 }
-                ast::Expr::Index { value, index } => self.check_index(value, index, span),
+                ast::Expr::Index { value, index } => {
+                    if accepts_type
+                        && let ArgumentRole::Type(ty) = self.expression_type(expression, false)
+                    {
+                        return Err(PartialType::TypeArgument(ty));
+                    }
+                    self.check_index(value, index, span)
+                }
                 ast::Expr::Dereference(value) => self.check_dereference(value, span),
                 ast::Expr::Reference { mutable, value } => {
                     let expected = literal_type().ok_or_else(|| {
-                        PartialType::Typed(self.checker.reference_type(mutable, TypeId::UNDECIDED))
+                        let shape = self.checker.reference_type(mutable, TypeId::UNDECIDED);
+                        self.composite_argument(expression, shape, accepts_type)
                     })?;
                     self.check_reference(mutable, value, span, expected)
                 }
@@ -669,6 +701,22 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.body.has_errors |= value.is_invalid();
         }
         checked
+    }
+
+    fn composite_argument(
+        &mut self,
+        expression: Id<ast::Expr>,
+        shape: TypeId,
+        accepts_type: bool,
+    ) -> PartialType {
+        if accepts_type {
+            match self.expression_type(expression, false) {
+                ArgumentRole::Type(ty) => return PartialType::TypeArgument(ty),
+                ArgumentRole::Unresolved => return PartialType::Unresolved(shape),
+                ArgumentRole::Value => {}
+            }
+        }
+        PartialType::Typed(shape)
     }
 
     /// The expression `&value`, or `&mut value` when `mutable`, at `span`.

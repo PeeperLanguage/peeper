@@ -1,0 +1,140 @@
+fn types<T, U>(flag: bool, T: type, U: type) {}
+fn first<T>(T: type, flag: bool) {}
+fn tagged<T>(T: type, flag: bool, x: i32) {}
+fn tuple<T>(T: type, p: (i32, i32)) {}
+fn last<T>(x: i32, T: type) {}
+fn id<T>(x: T) -> T { return x; }
+
+fn names(count: i32) {
+    types(true, i32, bool);
+    types(true, coun); //~ error[T0006]: `types` takes 3 arguments, but 2 were given
+    //~ error[T0002]: unknown type `coun`
+    tagged(coun, true); //~ error[T0006]: `tagged` takes 3 arguments, but 2 were given
+    //~ error[T0002]: unknown type `coun`
+    first((i32, i32), true);
+    first((Missing, i32)); //~ error[T0006]: `first` takes 2 arguments, but 1 was given
+    //~ error[T0002]: unknown type `Missing`
+    first(&Missing); //~ error[T0006]: `first` takes 2 arguments, but 1 was given
+    //~ error[T0002]: unknown type `Missing`
+    first(&count); //~ error[T0006]: `first` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `bool`, found `&i32`
+    first(unsafe i32); //~ error[T0006]: `first` takes 2 arguments, but 1 was given
+    //~ error[T0004]: `i32` is a type, not a value
+    tuple((Missing, i32)); //~ error[T0006]: `tuple` takes 2 arguments, but 1 was given
+    //~ error[T0002]: unknown type `Missing`
+    last(id::<i32>); //~ error[T0006]: `last` takes 2 arguments, but 1 was given
+    //~ error[T0043]: paths with type arguments are not supported
+}
+
+fn narrow<T>(T: type, x: T, a: bool, b: i32) {}
+fn scoped<T, U>(T: type, x: T, const n: i32, U: type, b: bool) {}
+fn read(n: i32) -> i32 { return n; }
+fn fixed<T>(T: type, const n: i32) {}
+fn mixed(a: i32, const b: u8) {}
+fn choose<T, U>(a: bool, T: type, x: T, U: type, b: bool) -> T { return x; }
+
+fn values(n: i32, d: f64) {
+    narrow(u8, 300, missing()); //~ error[T0006]: `narrow` takes 4 arguments, but 3 were given
+    //~ error[L0003]: literal `300` does not fit `u8`
+    //~ error[T0002]: unknown name `missing`
+    narrow(u8, 300, [missing]); //~ error[T0006]: `narrow` takes 4 arguments, but 3 were given
+    //~ error[L0003]: literal `300` does not fit `u8`
+    //~ error[T0002]: unknown name `missing`
+    scoped(bool, false, -1, u8, true);
+    scoped(bool, -n); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    scoped(bool, n + 1); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    scoped(i32, -n); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    scoped(bool, read(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    scoped(i32, read(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    fixed(n as i32); //~ error[T0006]: `fixed` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    mixed(-d); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `mixed` takes `f64`
+    let ok: i32 = choose(true, i32, 1, bool, false);
+    let unknown: i32 = choose(bool, 1); //~ error[T0006]: `choose` takes 5 arguments, but 2 were given
+}
+
+fn ignore(n: i32) -> i32 { return 7; }
+
+fn placed(n: i32, a: [1]i32, o: ?i32) {
+    scoped(bool, id(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    scoped(bool, id::<i32>(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    scoped(bool, n as i32); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    scoped(bool, a[0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    scoped(bool, ({ n })); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    scoped(bool, unsafe read(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    scoped(bool, id(ignore(n))); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    scoped(bool, false, id(ignore(n)), u8, true);
+    scoped(i32, id(n)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    scoped(i32, n, 3, u8, true);
+    scoped(bool, id(o orelse return)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0016]: `return` never produces a value
+    for {
+        scoped(i32, id(o orelse break)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+        scoped(bool, id(o orelse break)); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+        //~ error[P0004]: `break` never produces a value
+        break;
+    }
+}
+
+fn earlier<T>(T: type, const a: i32, const b: i32, x: T, z: bool) {}
+fn later<T>(T: type, a: i32, b: i32, x: T, const z: bool) {}
+fn two<T, U>(T: type, a: i32, x: T, U: type, z: i32, k: bool) {}
+
+fn shifted(o: ?i32, d: f64) {
+    two(f64, d, u8, bool); //~ error[T0006]: `two` takes 6 arguments, but 4 were given
+    //~ error[T0004]: `bool` is a type, not a value
+    for {
+        earlier(bool, d, (o orelse break) as i32); //~ error[T0006]: `earlier` takes 5 arguments, but 3 were given
+        //~ error[T0001]: mismatched types: expected `i32`, found `f64`
+        //~ error[P0004]: `break` never produces a value
+        later(bool, d, (o orelse break) as i32); //~ error[T0006]: `later` takes 5 arguments, but 3 were given
+        //~ error[T0001]: mismatched types: expected `i32`, found `f64`
+        break;
+    }
+}
+
+fn take(flag: bool, const count: i32, x: u8) {}
+
+fn failures(bad: Missing, n: i32) { //~ error[T0002]: unknown type `Missing`
+    take(read(missing), 300); //~ error[T0006]: `take` takes 3 arguments, but 2 were given
+    //~ error[T0002]: unknown name `missing`
+    //~ error[L0003]: literal `300` does not fit `u8`
+    take(id::<i32>(bad), 300); //~ error[T0006]: `take` takes 3 arguments, but 2 were given
+    //~ error[L0003]: literal `300` does not fit `u8`
+    take(read(missing), n); //~ error[T0006]: `take` takes 3 arguments, but 2 were given
+    //~ error[T0002]: unknown name `missing`
+}
+
+fn lengths(n: i32) {
+    scoped(bool, [(0..read(3))...].len as i32); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    scoped(bool, id(&[(0..read(3))...][1]).*); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    scoped(bool, [(0..read(2))..., true][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    scoped(bool, [(0..read([(0..read(n))...][0]))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    scoped(bool, [(0..read([(0..read({ let x: i32; x }))...][0]))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0039]: `x` is used before it is set
+    scoped(bool, [(0..read(3))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    scoped(i32, [(0..read(3))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0001]: a range needs constant ends and step; give the array a type with its length
+    scoped(bool, id([(0..ignore(n))...][0])); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    scoped(bool, [(0..read(n))...][0]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    scoped(bool, [(0..read(1))..., (0..read(2))...][3]); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0004]: index `3` is outside `[3]i32`, whose length is 3
+    scoped(bool, [missing, (0..read(n))...].len as i32); //~ error[T0006]: `scoped` takes 5 arguments, but 2 were given
+    //~ error[T0002]: unknown name `missing`
+    //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn main() {}

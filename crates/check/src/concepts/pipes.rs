@@ -1,7 +1,8 @@
 //! Pipes: `value |> f(arguments)` is checked as the call `f(value, arguments)`.
 
 use crate::builder;
-use crate::functions::calls::Target;
+use crate::expression::expected::PartialType;
+use crate::expression::expected::Target;
 use arena::Id;
 use model::thir;
 use source::Span;
@@ -16,7 +17,7 @@ pub(crate) fn check_pipe(
     target: Id<ast::Expr>,
     span: Span,
     context: Target<'_>,
-) -> thir::Expr {
+) -> Result<thir::Expr, PartialType> {
     let tree = &builder.checker.module().ast;
     let ast::Expr::Call {
         callee,
@@ -46,7 +47,7 @@ pub(crate) fn check_pipe(
         {
             builder.add_member_owner(before, field);
         }
-        return thir::Expr::INVALID;
+        return Ok(thir::Expr::INVALID);
     };
     let mut given = vec![value];
     given.extend(tree.children.lists.items(arguments));

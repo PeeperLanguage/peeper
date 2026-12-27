@@ -85,4 +85,328 @@
 24 |     pair(bool, /* i32 */, true); //~ error[T0006]: `pair` takes 3 arguments, but 2 were given
    |                ++ +++ +++
 
-Compilation failed with 6 error(s)
+[T0006]: `slots` takes 4 arguments, but 2 were given
+   --> src/main.peep:38:11
+   |
+28 | fn slots<T>(flag: bool, n: i32, T: type, x: u8) {}
+   |             ----------          ------- missing argument
+   |             |
+   |             missing argument
+...
+37 |     slots(true, n, bool, 1);
+38 |     slots(n, [unknown]); //~ error[T0006]: `slots` takes 4 arguments, but 2 were given
+   |           ^
+   |
+   = help: provide the missing arguments
+   |
+38 |     slots(/* bool */, n, /* type */, [unknown]); //~ error[T0006]: `slots` takes 4 arguments, but 2 were given
+   |           ++ ++++ +++    ++ ++++ +++
+
+[T0002]: unknown name `unknown`
+   --> src/main.peep:38:15
+   |
+37 |     slots(true, n, bool, 1);
+38 |     slots(n, [unknown]); //~ error[T0006]: `slots` takes 4 arguments, but 2 were given
+   |               ^^^^^^^
+
+[T0006]: `slots` takes 4 arguments, but 2 were given
+   --> src/main.peep:40:11
+   |
+28 | fn slots<T>(flag: bool, n: i32, T: type, x: u8) {}
+   |             ----------          ------- missing argument
+   |             |
+   |             missing argument
+...
+39 |     //~ error[T0002]: unknown name `unknown`
+40 |     slots(1, 2.5); //~ error[T0006]: `slots` takes 4 arguments, but 2 were given
+   |           ^
+   |
+   = help: provide the missing arguments
+   |
+40 |     slots(/* bool */, 1, /* type */, 2.5); //~ error[T0006]: `slots` takes 4 arguments, but 2 were given
+   |           ++ ++++ +++    ++ ++++ +++
+
+[T0001]: mismatched types: expected `u8`, found `f64`
+   --> src/main.peep:40:14
+   |
+28 | fn slots<T>(flag: bool, n: i32, T: type, x: u8) {}
+   |                                          ----- parameter declared here
+...
+39 |     //~ error[T0002]: unknown name `unknown`
+40 |     slots(1, 2.5); //~ error[T0006]: `slots` takes 4 arguments, but 2 were given
+   |              ^^^
+   |
+   = help: add `as u8` to convert, which can change the value
+   |
+40 |     slots(1, 2.5 as u8); //~ error[T0006]: `slots` takes 4 arguments, but 2 were given
+   |                  ++ ++
+
+[T0006]: `give` takes 3 arguments, but 2 were given
+   --> src/main.peep:43:10
+   |
+28 | fn slots<T>(flag: bool, n: i32, T: type, x: u8) {}
+29 | fn give<T>(flag: bool, T: type, x: T) {}
+   |            ---------- missing argument
+...
+42 |     give(true, i32, n);
+43 |     give(i32, n); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+   |          ^^^
+   |
+   = help: provide the missing argument
+   |
+43 |     give(/* bool */, i32, n); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+   |          ++ ++++ +++
+
+[T0006]: `give` takes 3 arguments, but 2 were given
+   --> src/main.peep:45:16
+   |
+28 | fn slots<T>(flag: bool, n: i32, T: type, x: u8) {}
+29 | fn give<T>(flag: bool, T: type, x: T) {}
+   |                        ------- missing argument
+...
+44 |     //~ fixed: give(/* bool */, i32, n);
+45 |     give(true, n); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+   |                ^
+   |
+   = help: provide the missing argument
+   |
+45 |     give(true, /* type */, n); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+   |                ++ ++++ +++
+
+[T0006]: `give` takes 3 arguments, but 2 were given
+   --> src/main.peep:47:10
+   |
+28 | fn slots<T>(flag: bool, n: i32, T: type, x: u8) {}
+29 | fn give<T>(flag: bool, T: type, x: T) {}
+   |            ---------- missing argument
+...
+46 |     //~ fixed: give(true, /* type */, n);
+47 |     give(u8, 300); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+   |          ^^
+   |
+   = help: provide the missing argument
+   |
+47 |     give(/* bool */, u8, 300); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+   |          ++ ++++ +++
+
+[L0003]: literal `300` does not fit `u8`
+   --> src/main.peep:47:14
+   |
+46 |     //~ fixed: give(true, /* type */, n);
+47 |     give(u8, 300); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+   |              ^^^
+
+[T0006]: `types` takes 3 arguments, but 2 were given
+   --> src/main.peep:49:16
+   |
+29 | fn give<T>(flag: bool, T: type, x: T) {}
+30 | fn types<T, U>(T: type, U: type, x: i32) {}
+   |                ---------------- an argument may be missing here
+...
+48 |     //~ error[L0003]: literal `300` does not fit `u8`
+49 |     types(i32, n); //~ error[T0006]: `types` takes 3 arguments, but 2 were given
+   |                ^
+
+[T0006]: `slots` takes 4 arguments, but 3 were given
+   --> src/main.peep:51:11
+   |
+28 | fn slots<T>(flag: bool, n: i32, T: type, x: u8) {}
+   |             ---------- missing argument
+...
+50 |     slots(true, n, Box::<i32>, 1);
+51 |     slots(n, Box::<i32>, 1); //~ error[T0006]: `slots` takes 4 arguments, but 3 were given
+   |           ^
+   |
+   = help: provide the missing argument
+   |
+51 |     slots(/* bool */, n, Box::<i32>, 1); //~ error[T0006]: `slots` takes 4 arguments, but 3 were given
+   |           ++ ++++ +++
+
+[T0006]: `give` takes 3 arguments, but 2 were given
+   --> src/main.peep:53:16
+   |
+28 | fn slots<T>(flag: bool, n: i32, T: type, x: u8) {}
+29 | fn give<T>(flag: bool, T: type, x: T) {}
+   |                        ------- missing argument
+...
+52 |     let range = [n];
+53 |     give(true, range[0]); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+   |                ^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+53 |     give(true, /* type */, range[0]); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+   |                ++ ++++ +++
+
+[T0006]: `give` takes 3 arguments, but 2 were given
+   --> src/main.peep:54:5
+   |
+28 | fn slots<T>(flag: bool, n: i32, T: type, x: u8) {}
+29 | fn give<T>(flag: bool, T: type, x: T) {}
+   |                                 ---- missing argument
+...
+53 |     give(true, range[0]); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+54 |     give(true, range[i32]); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+54 |     give(true, range[i32], /* range[i32] */); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+   |                          + ++ ++++++++++ ++
+
+[T0006]: `give` takes 3 arguments, but 2 were given
+   --> src/main.peep:56:16
+   |
+28 | fn slots<T>(flag: bool, n: i32, T: type, x: u8) {}
+29 | fn give<T>(flag: bool, T: type, x: T) {}
+   |                        ------- missing argument
+...
+55 |     give(true, [0]i32, []);
+56 |     give(true, []); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+   |                ^^
+   |
+   = help: provide the missing argument
+   |
+56 |     give(true, /* type */, []); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+   |                ++ ++++ +++
+
+[T0006]: `inferred` takes 2 arguments, but 1 was given
+   --> src/main.peep:57:5
+   |
+30 | fn types<T, U>(T: type, U: type, x: i32) {}
+31 | fn inferred<T>(const n: T, flag: bool) {}
+   |                            ---------- missing argument
+...
+56 |     give(true, []); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+57 |     inferred(n); //~ error[T0006]: `inferred` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+57 |     inferred(n, /* bool */); //~ error[T0006]: `inferred` takes 2 arguments, but 1 was given
+   |               + ++ ++++ ++
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:57:14
+   |
+36 | fn incomplete(n: i32) {
+   |               - `n` gets its value only when the program runs
+...
+56 |     give(true, []); //~ error[T0006]: `give` takes 3 arguments, but 2 were given
+57 |     inferred(n); //~ error[T0006]: `inferred` takes 2 arguments, but 1 was given
+   |              ^
+
+[T0006]: `take` takes 4 arguments, but 3 were given
+   --> src/main.peep:62:5
+   |
+33 | struct Field { y: bool }
+34 | fn take<T, U>(p: &T, U: type, other: ?T, field: Field) {}
+   |                               ----------------------- an argument may be missing here
+...
+61 |     take(&p, bool, .{ value = 1 }, .{ y = true });
+62 |     take(&p, bool, .{ value = 1 }); //~ error[T0006]: `take` takes 4 arguments, but 3 were given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[L0003]: literal `300` does not fit `u8`
+   --> src/main.peep:71:16
+   |
+70 |     select(u8, 30, i32, true);
+71 |     select(u8, 300, i32, true); //~ error[L0003]: literal `300` does not fit `u8`
+   |                ^^^
+
+[T0006]: `select` takes 4 arguments, but 2 were given
+   --> src/main.peep:72:5
+   |
+65 | fn select<T, U>(T: type, x: T, U: type, flag: bool) {}
+   |                                -------  ---------- missing argument
+   |                                |
+   |                                missing argument
+...
+71 |     select(u8, 300, i32, true); //~ error[L0003]: literal `300` does not fit `u8`
+72 |     select(u8, 300); //~ error[T0006]: `select` takes 4 arguments, but 2 were given
+   |     ^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing arguments
+   |
+72 |     select(u8, 300, /* type */, /* bool */); //~ error[T0006]: `select` takes 4 arguments, but 2 were given
+   |                   + ++ ++++ +++ ++ ++++ ++
+
+[L0003]: literal `300` does not fit `u8`
+   --> src/main.peep:72:16
+   |
+71 |     select(u8, 300, i32, true); //~ error[L0003]: literal `300` does not fit `u8`
+72 |     select(u8, 300); //~ error[T0006]: `select` takes 4 arguments, but 2 were given
+   |                ^^^
+
+[T0006]: `select` takes 4 arguments, but 2 were given
+   --> src/main.peep:75:5
+   |
+65 | fn select<T, U>(T: type, x: T, U: type, flag: bool) {}
+   |                 ---------------------------------- an argument may be missing here
+...
+74 |     //~ fixed: select(u8, 300, /* type */, /* bool */);
+75 |     select(u8, true); //~ error[T0006]: `select` takes 4 arguments, but 2 were given
+   |     ^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:77:24
+   |
+69 | fn omitted(n: i32) {
+   |            - `n` gets its value only when the program runs
+...
+76 |     scope(bool, false, 1);
+77 |     scope(bool, false, -n); //~ error[T0004]: the value of a constant must be known at compile time
+   |                        ^^
+
+[T0006]: `scope` takes 3 arguments, but 2 were given
+   --> src/main.peep:78:17
+   |
+65 | fn select<T, U>(T: type, x: T, U: type, flag: bool) {}
+66 | fn scope<T>(T: type, x: T, const n: i32) {}
+   |                      ---- missing argument
+...
+77 |     scope(bool, false, -n); //~ error[T0004]: the value of a constant must be known at compile time
+78 |     scope(bool, -n); //~ error[T0006]: `scope` takes 3 arguments, but 2 were given
+   |                 ^^
+   |
+   = help: provide the missing argument
+   |
+78 |     scope(bool, /* bool */, -n); //~ error[T0006]: `scope` takes 3 arguments, but 2 were given
+   |                 ++ ++++ +++
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:78:17
+   |
+69 | fn omitted(n: i32) {
+   |            - `n` gets its value only when the program runs
+...
+77 |     scope(bool, false, -n); //~ error[T0004]: the value of a constant must be known at compile time
+78 |     scope(bool, -n); //~ error[T0006]: `scope` takes 3 arguments, but 2 were given
+   |                 ^^
+
+[T0006]: `chain` takes 7 arguments, but 5 were given
+   --> src/main.peep:80:5
+   |
+66 | fn scope<T>(T: type, x: T, const n: i32) {}
+67 | fn chain<A, B, C>(A: type, flag: bool, name: &str, B: type, x: B, C: type, y: A) {}
+   |                                                                   -------  ---- missing argument
+   |                                                                   |
+   |                                                                   missing argument
+...
+79 |     //~ error[T0004]: the value of a constant must be known at compile time
+80 |     chain(bool, true, "v", u8, 300); //~ error[T0006]: `chain` takes 7 arguments, but 5 were given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing arguments
+   |
+80 |     chain(bool, true, "v", u8, 300, /* type */, /* bool */); //~ error[T0006]: `chain` takes 7 arguments, but 5 were given
+   |                                   + ++ ++++ +++ ++ ++++ ++
+
+[L0003]: literal `300` does not fit `u8`
+   --> src/main.peep:80:32
+   |
+79 |     //~ error[T0004]: the value of a constant must be known at compile time
+80 |     chain(bool, true, "v", u8, 300); //~ error[T0006]: `chain` takes 7 arguments, but 5 were given
+   |                                ^^^
+
+Compilation failed with 31 error(s)

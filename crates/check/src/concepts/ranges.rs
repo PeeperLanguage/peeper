@@ -152,7 +152,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         element: semantic_types::TypeId,
         entry: Span,
         demand: bool,
-    ) -> Option<(Id<thir::Expr>, EntryCount)> {
+    ) -> Option<EntryCount> {
         let span = self.body.exprs.span(spread);
         let uncounted = "a range needs constant ends and step";
         let exprs = &self.body.exprs;
@@ -167,7 +167,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return None;
         }
         let semantic_types::Type::Integer(integer) = self.checker.tables.types[element] else {
-            return Some((spread, EntryCount::per_copy()));
+            return Some(EntryCount::per_copy());
         };
         let mut capture_uses = None;
         let count = if let thir::ExprKind::Range {
@@ -183,12 +183,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
         } else {
             if !matches!(exprs[spread].kind, thir::ExprKind::Constant(_)) {
                 if !demand {
-                    return Some((spread, EntryCount::later(entry, uncounted)));
+                    return Some(EntryCount::later(entry, uncounted));
                 }
                 let (value, uses) = self.known_constant(self.body.exprs[spread].clone(), span)?;
                 capture_uses = uses;
                 let semantic_types::CheckedConstant::Known(value) = value else {
-                    return Some((spread, EntryCount::per_copy()));
+                    return Some(EntryCount::per_copy());
                 };
                 // Lower the result once, keeping any moves and borrows from evaluation.
                 self.body.exprs[spread].kind = thir::ExprKind::Constant(value.value);
@@ -216,22 +216,17 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if !self.checker.length_fits(count.as_slice(), span) {
             return None;
         }
-        let spread = if let Some(uses) = capture_uses {
+        if let Some(uses) = capture_uses {
             let block = self.add_block(span, |builder| {
                 vec![builder.body.add(thir::Stmt::Expression(uses), span)]
             });
-            self.body.blocks[block].tail = Some(spread);
-            self.body.add(
-                thir::Expr {
-                    ty: self.body.exprs[spread].ty,
-                    kind: thir::ExprKind::Block(block),
-                },
-                span,
-            )
-        } else {
-            spread
-        };
-        Some((spread, EntryCount::known(count.as_slice()[0]))) // it fits a `usize`
+            // Keep the spread's ID. Its array may already hold it.
+            let value = &mut self.body.exprs[spread];
+            let kind = std::mem::replace(&mut value.kind, thir::ExprKind::Block(block));
+            let tail = thir::Expr { ty: value.ty, kind };
+            self.body.blocks[block].tail = Some(self.body.add(tail, span));
+        }
+        Some(EntryCount::known(count.as_slice()[0])) // it fits a `usize`
     }
 }
 
