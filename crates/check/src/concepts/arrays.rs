@@ -1,20 +1,19 @@
-//! Arrays: the checker's file for `[N]T` and the array literal `[ ... ]`,
-//! as the parser reads them. The checker gives a
-//! `Type::Array` and an `ExprKind::ArrayLiteral`, so the phases after it know
-//! nothing of this file. A literal's entries and their `...` spreads are
-//! checked in `expression/literals.rs`, as a call to a `...` parameter checks
-//! them too; slices in `slices.rs`. Indexing an array or a slice and their
-//! `.len` are here; which values take them, the dispatch decides
-//! (`expression/places.rs`).
+//! Array types, literals, indexing and length. Both written arrays and
+//! arrays built for a call use the same length checks and THIR construction.
+
+use std::num::NonZeroU32;
 
 use crate::Checker;
 use crate::builder;
 use crate::destructure;
+use crate::expression::literals::EntryCount;
 use arena::Id;
 use arena::List;
 use diagnostics::suggest::nearest_name;
 use mir::constant;
 use model::semantic_types;
+use model::semantic_types::CheckedConstant;
+use model::semantic_types::TypeId;
 use model::thir;
 use source::Span;
 use tree::ast;
@@ -42,18 +41,12 @@ pub(crate) fn resolve_array_type(
     checker.array_type(element, length, span)
 }
 
-/// `[entries]`, written at `span`: an array of the values its entries
-/// give, each a `T`, or a spread of a range, an array or a slice
-/// (`count_spread`). `T` and the length are those of the `expected` array
-/// type, if one is expected (a slice gives only `T`); else `T` is the first
-/// entry's type, and the length the number of values they give. A slice,
-/// or a range whose count is not known now, is counted when the program
-/// runs, so its literal needs an expected length, which the entries known
-/// now must not already pass.
+/// An expected slice gives the element type alone. Without a hint, the
+/// first entry supplies the type, so an empty literal needs a hint.
 pub(crate) fn check_array_literal(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     entries: List<ast::Expr>,
-    expected: Option<semantic_types::TypeId>,
+    expected: Option<TypeId>,
     span: Span,
 ) -> thir::Expr {
     let types = &builder.checker.tables.types;
@@ -62,7 +55,7 @@ pub(crate) fn check_array_literal(
         .and_then(|ty| Some((ty, types[ty].elements()?)));
     let element = given
         .map(|(_, (element, _))| element)
-        .or_else(|| expected.filter(|&ty| ty == semantic_types::TypeId::INVALID));
+        .or_else(|| expected.filter(|&ty| ty == TypeId::INVALID));
     let length = given.and_then(|(ty, (_, length))| Some((ty, length?)));
     let entries = builder.checker.module().ast.children.lists.items(entries);
     let (parts, count, element) = builder.check_entries(
@@ -79,15 +72,68 @@ pub(crate) fn check_array_literal(
             .error(diagnostics::MISSING_TYPE, message, span);
         return thir::Expr::INVALID;
     };
-    let Some(ty) = count
-        .filter(|_| element != semantic_types::TypeId::INVALID)
-        .and_then(|count| builder.array_literal_type(element, length, count, span))
-    else {
-        return builder.failed_expr(semantic_types::TypeId::INVALID, &parts);
-    };
-    thir::Expr {
-        ty,
-        kind: thir::ExprKind::ArrayLiteral(builder.body.children.lists.add(&parts)),
+    builder
+        .array_from_entries(&parts, element, length, count, span)
+        .unwrap_or_else(|| builder.failed_expr(TypeId::INVALID, &parts))
+}
+
+impl builder::ThirBuilder<'_, '_, '_> {
+    /// A declared length can be checked at runtime. Inference needs a
+    /// count now, or in each concrete copy of a generic function.
+    pub(crate) fn array_from_entries(
+        &mut self,
+        parts: &[NonZeroU32],
+        element: TypeId,
+        length: Option<(TypeId, u64)>,
+        count: Option<EntryCount>,
+        span: Span,
+    ) -> Option<thir::Expr> {
+        let EntryCount {
+            known,
+            later,
+            per_copy,
+        } = count.filter(|_| element != TypeId::INVALID)?;
+        let ty = match (length, later) {
+            (None, Some((spread, reason))) => {
+                let message = format!("{reason}; give the array a type with its length");
+                self.checker
+                    .error(diagnostics::TYPE_MISMATCH, message, spread);
+                return None;
+            }
+            (None, None) if per_copy => {
+                let length = CheckedConstant::PerCopy(self.checker.tables.types.usize);
+                self.checker.array_type(element, length, span)
+            }
+            (None, None) => {
+                if !self
+                    .checker
+                    .length_fits(&[known as u64, (known >> 64) as u64], span)
+                {
+                    return None;
+                }
+                let length = self.checker.tables.types.array_length(known as u64);
+                self.checker.array_type(element, length, span)
+            }
+            (Some((ty, length)), later) => {
+                let length = u128::from(length);
+                let more = later.is_some() || per_copy;
+                if known > length || (!more && known < length) {
+                    let found = if more { "at least " } else { "" };
+                    let message = format!(
+                        "`{}` needs {length} values, found {found}{known}",
+                        self.checker.type_text(ty)
+                    );
+                    self.checker
+                        .error(diagnostics::TYPE_MISMATCH, message, span);
+                    return None;
+                }
+                ty
+            }
+        };
+        Some(thir::Expr {
+            ty,
+            kind: thir::ExprKind::ArrayLiteral(self.body.children.lists.add(parts)),
+        })
     }
 }
 

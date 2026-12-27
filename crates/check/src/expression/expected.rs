@@ -76,7 +76,7 @@ impl PartialType {
 impl builder::ThirBuilder<'_, '_, '_> {
     /// A provisional number can take the other operand's type. Never fold
     /// using a width that the eventual target might change.
-    pub(super) fn check_peer(
+    pub(crate) fn check_peer(
         &mut self,
         first: Id<ast::Expr>,
         ty: TypeId,

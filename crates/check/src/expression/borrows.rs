@@ -40,7 +40,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
 
     /// A borrow of the checked place `place` as `ty`, a reference or slice
     /// (`check_lending`).
-    pub(super) fn borrow_as(&mut self, ty: TypeId, place: Id<Expr>) -> Expr {
+    pub(crate) fn borrow_as(&mut self, ty: TypeId, place: Id<Expr>) -> Expr {
         self.check_lending(ty, place);
         Expr {
             ty,

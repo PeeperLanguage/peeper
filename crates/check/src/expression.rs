@@ -3,7 +3,7 @@
 
 pub(crate) mod borrows;
 pub(crate) mod expected;
-mod literals;
+pub(crate) mod literals;
 mod names;
 pub(crate) mod operators;
 mod places;

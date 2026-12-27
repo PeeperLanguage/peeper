@@ -5,11 +5,56 @@
 //! (`expression/places.rs`).
 
 use crate::builder;
+use crate::expression::literals::EntryCount;
 use arena::Id;
 use mir::constant;
 use model::semantic_types;
 use model::thir;
+use source::Span;
 use tree::ast;
+
+/// A spread copies elements out of a slice. It cannot move them.
+pub(crate) fn check_slice_spread(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    spread: Id<thir::Expr>,
+    element: semantic_types::TypeId,
+    mutable: bool,
+    entry: Span,
+) -> Option<EntryCount> {
+    let span = builder.body.exprs.span(spread);
+    if !builder.checker.tables.types.is_copy(element) {
+        let owner = builder.checker.current_declaration();
+        let slice_text = builder.checker.type_text(builder.body.exprs[spread].ty);
+        let element_text = builder.checker.type_text(element);
+        let diagnostic = diagnostics::Diagnostic::new(
+            diagnostics::PARTIAL_MOVE,
+            "cannot move an element out of a slice",
+        )
+        .label(
+            owner,
+            span,
+            format!(
+                "`...` copies each element of this `{slice_text}`, and \
+                 `{element_text}` moves"
+            ),
+        );
+        builder.checker.report(diagnostic);
+        return None;
+    }
+    // Spreading reads the elements. A mutable slice in a place stays usable.
+    if mutable && builder.reads_a_place(spread) {
+        let shared = (builder.checker.tables.types).intern(semantic_types::Type::Slice {
+            mutable: false,
+            element,
+        });
+        let reference = builder.body.exprs[spread].clone();
+        builder.body.exprs[spread] = builder.reborrow(reference, span, shared);
+    }
+    Some(EntryCount::later(
+        entry,
+        "a slice's type does not specify its length",
+    ))
+}
 
 /// The slice, `&mut` when `mutable`, of the elements of `array`, a checked
 /// array or slice in a place, of the type `viewed`, from `start` up to `end`,

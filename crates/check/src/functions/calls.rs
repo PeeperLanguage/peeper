@@ -417,7 +417,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         .and_then(Option::take),
                 )
             });
-            let slice = self.check_variadic(values, parameter, span);
+            let slice = self
+                .check_variadic(values, parameter, span)
+                .unwrap_or_else(|| self.body.add(thir::Expr::INVALID, span));
             pass(self, slice);
         } else {
             for &extra in rest {
@@ -449,6 +451,65 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 arguments: self.body.children.lists.add(&checked),
             },
         }
+    }
+
+    fn variadic_element(&self, parameter: TypeId) -> TypeId {
+        self.checker.tables.types[parameter]
+            .elements()
+            .map_or(TypeId::INVALID, |(element, _)| element)
+    }
+
+    /// A lone slice or reference can be lent directly. Otherwise borrow a
+    /// temporary array, so writes through `...mut T` affect its elements only.
+    fn check_variadic(
+        &mut self,
+        values: impl ExactSizeIterator<Item = (Id<ast::Expr>, Option<thir::Expr>)>,
+        parameter: TypeId,
+        span: Span,
+    ) -> Option<Id<thir::Expr>> {
+        let tree = &self.checker.module().ast;
+        let element = self.variadic_element(parameter);
+        let mut values = values.peekable();
+        let alone = (values.len() == 1).then_some(parameter);
+        let array = if alone.is_some()
+            && let Some(&(only, _)) = values.peek()
+            && let ast::Expr::Spread(operand) = tree.exprs[only]
+        {
+            let written = tree.unparenthesized(operand);
+            let spread = self.add_spread(written, Some(element), false);
+            if matches!(
+                self.checker.tables.types[self.body.exprs[spread].ty],
+                Type::Slice { .. } | Type::Reference { .. }
+            ) {
+                let slice = self.body.exprs[spread].clone();
+                self.body.exprs[spread] = self.require(slice, written, parameter);
+                return Some(spread);
+            }
+            let (part, count) =
+                self.count_spread(spread, &mut Some(element), tree.exprs.span(written), false)?;
+            if let Some((at, reason)) = count.later {
+                self.checker.error(diagnostics::TYPE_MISMATCH, reason, at);
+                return None;
+            }
+            self.array_from_entries(&[part.into()], element, None, Some(count), span)
+        } else {
+            let (parts, count, _) = self.check_entries(values, Some(element), alone, false);
+            if element != TypeId::INVALID
+                && let Some((spread, reason)) = count.and_then(|count| count.later)
+            {
+                let message = format!(
+                    "{reason}, so a call cannot build an array around it; pass a slice as the \
+                     only argument for `...`"
+                );
+                self.checker
+                    .error(diagnostics::TYPE_MISMATCH, message, spread);
+                return None;
+            }
+            self.array_from_entries(&parts, element, None, count, span)
+        }?;
+        let place = self.body.add(array, span);
+        let slice = self.borrow_as(parameter, place);
+        Some(self.body.add(slice, span))
     }
 
     /// Without a signature, still check arguments for independent errors.
