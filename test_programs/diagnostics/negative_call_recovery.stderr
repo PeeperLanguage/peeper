@@ -1022,4 +1022,66 @@
 196 |     same(1 + x); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
     |          ^^^^^
 
-Compilation failed with 97 error(s)
+[T0006]: `fixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:201:5
+    |
+ 68 | fn wide(ok: bool, n: i64) {}
+ 69 | fn fixed(const a: i32, const b: i64) {}
+    |          -------------------------- an argument may be missing here
+...
+200 | fn selected_arm(n: i32) {
+201 |     fixed(match true { true => n, false => 7 }); //~ error[T0006]: `fixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:201:11
+    |
+200 | fn selected_arm(n: i32) {
+    |                 - `n` gets its value only when the program runs
+201 |     fixed(match true { true => n, false => 7 }); //~ error[T0006]: `fixed` takes 2 arguments, but 1 was given
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `fixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:203:5
+    |
+ 68 | fn wide(ok: bool, n: i64) {}
+ 69 | fn fixed(const a: i32, const b: i64) {}
+    |          -------------------------- an argument may be missing here
+...
+202 |     //~ error[T0004]: the value of a constant must be known at compile time
+203 |     fixed(match -0.0 { 0.0 => n, _ => 7 }); //~ error[T0006]: `fixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:203:11
+    |
+200 | fn selected_arm(n: i32) {
+    |                 - `n` gets its value only when the program runs
+...
+202 |     //~ error[T0004]: the value of a constant must be known at compile time
+203 |     fixed(match -0.0 { 0.0 => n, _ => 7 }); //~ error[T0006]: `fixed` takes 2 arguments, but 1 was given
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `fixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:205:5
+    |
+ 68 | fn wide(ok: bool, n: i64) {}
+ 69 | fn fixed(const a: i32, const b: i64) {}
+    |          -------------------------- an argument may be missing here
+...
+204 |     //~ error[T0004]: the value of a constant must be known at compile time
+205 |     fixed(match 2 { 1 => n, _ => 7 }); //~ error[T0006]: `fixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:206:5
+    |
+106 | fn last_const(flag: bool, const n: i32) {}
+107 | fn either(const n: i32, other: i32) {}
+    |           ------------------------ an argument may be missing here
+...
+205 |     fixed(match 2 { 1 => n, _ => 7 }); //~ error[T0006]: `fixed` takes 2 arguments, but 1 was given
+206 |     either(match true { true => n, false => 7 }); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 103 error(s)

@@ -189,7 +189,7 @@ struct Arm {
 /// Its value is the arms' (`ThirBuilder::check_way`), checked against
 /// `target`.
 ///
-/// The tests and bindings share the place prepared by `destructure::subject`.
+/// `destructure::subject` prepares one subject for all tests and bindings.
 /// `match &x` and `match &mut x` give each name a reference into the
 /// value. The subject may be of any type. Every value must be matched: by a
 /// last `_` or name, or arm by arm, every case of a type with cases or
@@ -277,9 +277,13 @@ fn check_arms(
             checked.push(Arm { test: None, block });
             continue;
         };
-        let place = builder
-            .body
-            .add(builder.body.exprs[subject.place].clone(), pattern_span);
+        // Only a place needs a use span per arm. A wide constant can be large.
+        let place = match &builder.body.exprs[subject.place].kind {
+            thir::ExprKind::Constant(_) => subject.place,
+            _ => builder
+                .body
+                .add(builder.body.exprs[subject.place].clone(), pattern_span),
+        };
         let binds = destructure::Binds {
             lends: subject.lends,
             visible_from,

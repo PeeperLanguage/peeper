@@ -196,3 +196,13 @@ fn repeated_width(x: i32) {
     same(1 + x); //~ error[T0006]: `same` takes 2 arguments, but 1 was given
     //~ error[T0004]: the value of a constant must be known at compile time
 }
+
+fn selected_arm(n: i32) {
+    fixed(match true { true => n, false => 7 }); //~ error[T0006]: `fixed` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    fixed(match -0.0 { 0.0 => n, _ => 7 }); //~ error[T0006]: `fixed` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    fixed(match 2 { 1 => n, _ => 7 }); //~ error[T0006]: `fixed` takes 2 arguments, but 1 was given
+    either(match true { true => n, false => 7 }); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    fixed(match 2 { 1 => n, _ => 7 }, 0);
+}

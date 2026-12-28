@@ -280,26 +280,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let right = self.body.add(right, right_span);
             return self.failed_expr(ty, &[left.into(), right.into()]);
         }
-        // An offset of `none` is an address. Comparisons through references
-        // or by parts need the same element operations as at run time.
         if ty != TypeId::INVALID
-            && let (ExprKind::Constant(left_value), ExprKind::Constant(right_value)) =
-                (&left.kind, &right.kind)
-            && !matches!((op, left_value), (BinaryOp::Add, constant::Value::Null))
-            && self.checker.tables.types[left.ty].compares_held()
+            && let Some(kind) = self.fold_binary(op, &left, &right)
         {
-            let folded = crate::fold::operators::binary(
-                op,
-                &self.checker.tables.types[left.ty],
-                left_value,
-                &self.checker.tables.types[right.ty],
-                right_value,
-            )
-            .expect("known traps were reported before folding");
-            return Expr {
-                ty,
-                kind: ExprKind::Constant(folded),
-            };
+            return Expr { ty, kind };
         }
         Expr {
             ty,
@@ -309,6 +293,24 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 right: self.body.add(right, right_span),
             },
         }
+    }
+
+    /// Value patterns and written operators must agree, including for `-0.0 == 0.0`.
+    pub(crate) fn fold_binary(&self, op: BinaryOp, left: &Expr, right: &Expr) -> Option<ExprKind> {
+        let (ExprKind::Constant(a), ExprKind::Constant(b)) = (&left.kind, &right.kind) else {
+            return None;
+        };
+        // An offset of `none` is an address. Comparisons through references
+        // or by parts need the same element operations as at run time.
+        let types = &self.checker.tables.types;
+        if matches!((op, a), (BinaryOp::Add, constant::Value::Null))
+            || !types[left.ty].compares_held()
+        {
+            return None;
+        }
+        let value = crate::fold::operators::binary(op, &types[left.ty], a, &types[right.ty], b)
+            .expect("known traps were reported before folding");
+        Some(ExprKind::Constant(value))
     }
 
     /// Validates `op` and converts its right operand for a checked left type.

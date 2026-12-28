@@ -316,7 +316,7 @@ pub(crate) fn declare_unknown_names(
     }
 }
 
-/// The place shared by all tests and bindings of a pattern.
+/// The place or scalar constant shared by a pattern's tests and bindings.
 #[derive(Clone, Copy)]
 pub(crate) struct Subject {
     pub(crate) place: Id<thir::Expr>,
@@ -356,7 +356,7 @@ pub(crate) fn reached(
 }
 
 /// Evaluate indexes and bounds checks once, even when no binding reads the place.
-/// A reference still lends its parts. Other computed values need a variable.
+/// Keep scalar constants visible to pattern equality. A reference still lends its parts.
 pub(crate) fn subject(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     checked: Id<thir::Expr>,
@@ -365,7 +365,11 @@ pub(crate) fn subject(
     let span = builder.body.exprs.span(checked);
     let ty = builder.body.exprs[checked].ty;
     let (value_type, lends) = reached(&builder.checker.tables.types, ty);
-    let place = if lends.is_none() && builder.reads_a_place(checked) {
+    let place = if let thir::ExprKind::Constant(_) = builder.body.exprs[checked].kind
+        && builder.checker.tables.types[ty].compares_held()
+    {
+        checked
+    } else if lends.is_none() && builder.reads_a_place(checked) {
         let root = builder.field_base(checked);
         if matches!(builder.body.exprs[root].kind, thir::ExprKind::Variable(_)) {
             checked

@@ -168,6 +168,7 @@ fn main() {
     println(found(0), found(4), found(none));
     println(byte(255), byte(3));
     println(zero(-0.0), zero(0.5));
+    println(match -0.0 { 0.0 => 1, _ => 0 }, match Limit { 0 => 0, n => n });
     println(holds::<i32>(5), holds::<i32>(none), full(Wrap::<i32>::Full::(2)), full(Wrap::<i32>::Empty));
     // A borrowed subject compares what it borrows.
     let n = 10;

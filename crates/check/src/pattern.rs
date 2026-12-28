@@ -61,9 +61,8 @@ pub(crate) struct CheckedPattern {
     pub(crate) matches: Matches,
 }
 
-/// The pattern `pattern` of the value `value`, a place, its names bound as
-/// `binds` says. `None` after an error, with each name it gives declared of
-/// no known type.
+/// Check `pattern` against `value`, binding names as `binds` says.
+/// On error, declare its names with unknown types and return `None`.
 pub(crate) fn check_pattern(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
@@ -165,9 +164,7 @@ fn names_constant(builder: &mut builder::ThirBuilder<'_, '_, '_>, span: Span) ->
     }
 }
 
-/// That `value`, a place, equals `checked`, the value a pattern written at
-/// `span` gives, which must be known when compiling: compared as `==`
-/// compares, so it applies to every type `==` takes.
+/// A value pattern must be constant and compares with the subject using `==`.
 pub(crate) fn check_value(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
@@ -227,14 +224,16 @@ pub(crate) fn check_value(
             payload: Box::new(matches),
         };
     }
-    let right = builder.body.add(checked, span);
-    let test = thir::Expr {
-        ty: semantic_types::TypeId::BOOL,
-        kind: thir::ExprKind::Binary {
+    let kind = builder
+        .fold_binary(equal, &builder.body.exprs[value], &checked)
+        .unwrap_or_else(|| thir::ExprKind::Binary {
             op: equal,
             left: value,
-            right,
-        },
+            right: builder.body.add(checked, span),
+        });
+    let test = thir::Expr {
+        ty: semantic_types::TypeId::BOOL,
+        kind,
     };
     Some(CheckedPattern {
         test: Some(builder.body.add(test, span)),
