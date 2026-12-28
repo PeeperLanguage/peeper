@@ -390,15 +390,9 @@ impl Checker<'_, '_> {
         if own == semantic_types::TypeId::INVALID {
             return own;
         }
-        let invalid = self
-            .part_types_given(given, span)
-            .contains(&Some(semantic_types::TypeId::INVALID));
-        // A distinct type's operations use this exact target. A saved
-        // signature can be reused only when the projection is current.
-        if invalid || self.tables.types.identity(named).underlying().is_some() {
+        let parts = self.part_types_given(given, span);
+        if parts.contains(&Some(semantic_types::TypeId::INVALID)) {
             self.tables.read_result(Checking::Declaration(given));
-        }
-        if invalid {
             return semantic_types::TypeId::INVALID;
         }
         named

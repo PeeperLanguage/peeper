@@ -61,6 +61,9 @@ pub(super) struct ModuleResolution {
 pub(super) enum Read {
     /// A declaration's type, signature or value, or a body needed at compile time.
     Result(Checking),
+    /// A distinct target such as `Number<T>` has no saved result of its own.
+    /// Its reader inherits the inputs and restores the target when they hold.
+    Projection(DeclarationCopy),
     /// That a name of the owner in a module stands for the declaration it
     /// found: the declaration's own name, looked up there now, finds it.
     Found(ModuleId, scope::Owner, DefId),
@@ -138,7 +141,7 @@ impl ModuleChecks {
         self.results.iter().map(|(&result, kept)| {
             let reads = kept.reads.iter().filter_map(|(read, _)| match *read {
                 Read::Result(result) => Some(result),
-                Read::Found(..) | Read::Name(..) | Read::Names(..) => None,
+                Read::Projection(_) | Read::Found(..) | Read::Name(..) | Read::Names(..) => None,
             });
             (result, reads)
         })
@@ -174,10 +177,14 @@ impl Tables {
         let reads = if self.records_reads {
             let result = Checking::Declaration(given);
             let module = self.result_module(result).index();
-            self.work[module]
+            let mut reads = self.work[module]
                 .reads
                 .remove(&result)
-                .expect("an open check records its reads")
+                .expect("an open check records its reads");
+            if self.types.has_definition(given) {
+                reads.insert(Read::Projection(given));
+            }
+            reads
         } else {
             FxHashSet::default()
         };
@@ -457,6 +464,9 @@ impl<'p> Checker<'_, 'p> {
         }
         for &member in group {
             for (read, fingerprint) in &previous.results[&member].reads {
+                if matches!(read, Read::Projection(_)) {
+                    continue; // Its inputs are checked in this same list.
+                }
                 if let Read::Result(Checking::Body(copy)) = *read {
                     if !self.tables.reused_body(copy) {
                         return false;
@@ -510,10 +520,16 @@ impl<'p> Checker<'_, 'p> {
         for fact in &mut facts {
             move_span(result.definition(), &mut fact.span, &shifts);
         }
+        let reads = kept.reads.iter().map(|entry| {
+            if let (Read::Projection(copy), _) = *entry {
+                self.tables.types.reuse_definition(copy);
+            }
+            entry.clone()
+        });
         let kept = Kept {
             text: kept.text,
             places,
-            reads: kept.reads.clone(),
+            reads: reads.collect(),
             facts,
             reused: true,
         };
@@ -605,7 +621,7 @@ impl<'p> Checker<'_, 'p> {
     fn fingerprint(&self, read: &Read) -> Option<u64> {
         Some(match read {
             Read::Result(Checking::Declaration(copy)) => self.declaration_fingerprint(*copy)?,
-            Read::Result(Checking::Body(_)) => return None,
+            Read::Result(Checking::Body(_)) | Read::Projection(_) => return None,
             Read::Found(module, owner, definition) => {
                 let declared = &self.modules[definition.module.index()].declarations;
                 let found = (declared.get(definition.index)).and_then(|entry| {

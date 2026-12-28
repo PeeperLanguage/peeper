@@ -6079,6 +6079,25 @@ fn a_type_argument_can_point_back_to_its_owner() {
 }
 
 #[test]
+fn editing_a_body_reuses_its_signature_with_nested_distinct_types() {
+    let source = "type Base<T> i32;
+type Number<T> Base<T>;
+fn Read<T>(xs: [1]Number<T>) {}
+fn main() {}";
+    let first = load(&[("app:main", source)]);
+    let (results, _) = checked_modules(&first, Results::reusable());
+    let read = source.replace("Number<T>) {}", "Number<T>) { for x in xs {} }");
+    let edited = load_after(&[("app:main", &read)], project::Load::Reuse(&first));
+    let (results, _) = checked_modules(&edited, results);
+    assert!(messages(&edited, &results).is_empty());
+    // Only the signature of Read could be reused. Its body changed.
+    assert!(results.reused().any(|id| {
+        let file = &edited.modules[id.module.index()].ast.file;
+        model::program::entry(&edited.modules, id).name.text(file) == "Read"
+    }));
+}
+
+#[test]
 fn a_kept_signature_preserves_its_open_distinct_types() {
     let empty = "type N<T> i32;
 fn Read<T>(xs: [1]N<T>) {}

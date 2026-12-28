@@ -513,7 +513,11 @@ Built as planned, with these differences:
   Otherwise the checker labels a shared error at the first live site in
   source order and omits it when no caller remains. A concrete field
   can inherit its open parent's site while keeping its own copy name.
-  Open projections live in their declaration's module for one compile.
+- **Open types share their inputs with each reader.** For `type N<T> i32`,
+  a saved signature containing `[1]N<T>` needs the definition of `N<T>`
+  when checking a new body. The open check itself lasts one compile.
+  Its reader inherits its dependencies and records `Read::Projection` so
+  reuse can restore that exact definition once the dependencies still hold.
 - **A false `where` is each caller's error.** The copy's check keeps which
   constraints are false (`Copied::false_constraints`) and reports nothing;
   each use reports them at the call, primary there (`use_copy`). A copy
