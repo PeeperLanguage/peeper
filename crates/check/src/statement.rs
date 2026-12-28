@@ -34,6 +34,10 @@ use crate::Checking;
 use crate::builder;
 use crate::builder::BindingSite;
 use crate::concepts::leaving;
+use crate::expression::expected::DeferredStep;
+use crate::expression::expected::Expected;
+use crate::expression::expected::PartialType;
+use crate::expression::expected::Target;
 use crate::functions::Signature;
 use crate::results::Declaration;
 
@@ -293,7 +297,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     pub(crate) fn check_block(
         &mut self,
         block: Id<ast::Block>,
-        target: &mut Option<TypeId>,
+        target: &mut Target<'_>,
     ) -> Id<Block> {
         let tree = &self.checker.module().ast;
         let enclosing = self.open_block(tree.blocks.span(block));
@@ -309,24 +313,27 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         condition: Id<ast::Expr>,
         then: Option<Id<ast::Block>>,
         otherwise: Option<Id<ast::Expr>>,
-        mut target: Option<TypeId>,
+        mut target: Target<'_>,
         span: Span,
-    ) -> Expr {
+    ) -> Result<Expr, PartialType> {
         let condition = self.add_required(condition, TypeId::BOOL);
         let Some(then) = then else {
-            return Expr::INVALID; // missing after a syntax error
+            return Ok(Expr::INVALID); // missing after a syntax error
         };
         // Without `else`, the `if` gives no value, so `then` gives none
         // either: unless one is needed, where the `if` itself is reported.
-        target = match target {
-            expected if otherwise.is_some() => expected,
-            Some(ty) if !ty.gives_no_value() && ty != TypeId::INVALID => None,
-            _ => Some(TypeId::VOID),
-        };
+        if otherwise.is_none() {
+            target = match target.result() {
+                Some(ty) if !ty.gives_no_value() && ty != TypeId::INVALID => {
+                    Target::Known(Expected::Infer)
+                }
+                _ => Target::Known(Expected::Exact(TypeId::VOID)),
+            };
+        }
         if let ExprKind::Constant(constant::Value::Bool(taken)) = self.body.exprs[condition].kind
             && !self.checker.frame().is_original()
         {
-            return match (taken, otherwise) {
+            return Ok(match (taken, otherwise) {
                 (true, _) => {
                     let then = self.check_block(then, &mut target);
                     let ty = self.block_type(then);
@@ -340,31 +347,32 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                         kind: ExprKind::Block(then),
                     }
                 }
-                (false, Some(otherwise)) => self.check_way(otherwise, &mut target),
+                (false, Some(otherwise)) => {
+                    let Target::Known(mut hint) = target else {
+                        return self.check_with_target(otherwise, target.value_only());
+                    };
+                    self.check_way(otherwise, &mut hint)
+                }
                 (false, None) => Expr {
                     ty: TypeId::VOID,
                     kind: ExprKind::Block(self.body.add_empty_block(Some(self.block), span)),
                 },
-            };
+            });
         }
         let then = self.check_block(then, &mut target);
         let then_type = self.block_type(then);
-        let otherwise = otherwise.map(|otherwise| {
-            let value = self.check_way(otherwise, &mut target);
-            self.body
-                .add(value, self.checker.module().ast.exprs.span(otherwise))
-        });
+        let otherwise = otherwise.map(|otherwise| self.add_way(otherwise, &mut target));
         // Without `else`, the way past the `if` gives nothing.
         let otherwise_type =
             otherwise.map_or(TypeId::VOID, |otherwise| self.body.exprs[otherwise].ty);
-        Expr {
-            ty: self.choice_type([then_type, otherwise_type], target),
+        Ok(Expr {
+            ty: self.choice_type([then_type, otherwise_type], target.result()),
             kind: ExprKind::If {
                 condition,
                 then,
                 otherwise,
             },
-        }
+        })
     }
 
     /// The type of a choice whose ways give `ways`, checked against
@@ -388,28 +396,23 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         }
     }
 
-    /// One of the values that together give a value of one type: a block's
-    /// tail, an `if`'s or a `match`'s ways. With `target`, the type the
-    /// values before it gave or the one expected, `value` must be one; else
-    /// the type it gives becomes `target`. A value of `never` fits any type,
-    /// and a choice that gives nothing makes the one it is in give nothing
-    /// too (`choice_type`): neither is made one.
-    pub(crate) fn check_way(&mut self, value: Id<ast::Expr>, target: &mut Option<TypeId>) -> Expr {
-        let checked = self.check_may_leave(value, *target);
+    /// The first branch that produces a value sets the inferred type.
+    /// A branch that leaves never needs a conversion.
+    pub(crate) fn check_way(&mut self, value: Id<ast::Expr>, expected: &mut Expected<'_>) -> Expr {
+        let checked = self.check_may_leave(value, *expected);
         if checked.ty.gives_no_value() {
             return checked;
         }
-        match *target {
-            None => {
-                *target = Some(checked.ty);
+        match *expected {
+            Expected::Infer => {
+                *expected = Expected::Exact(checked.ty);
                 checked
             }
-            // An unknown target blocks conversion, but the branch still reads its value.
-            Some(TypeId::INVALID) => Expr {
+            Expected::Exact(ty) if ty != TypeId::INVALID => self.require(checked, value, ty),
+            _ => Expr {
                 ty: TypeId::INVALID,
                 ..checked
             },
-            Some(ty) => self.require(checked, value, ty),
         }
     }
 
@@ -448,7 +451,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         written: ast::Block,
         enclosing: (Id<Block>, usize),
         first: &[Id<Stmt>],
-        target: &mut Option<TypeId>,
+        target: &mut Target<'_>,
     ) -> Id<Block> {
         let (mut statements, mut tail, reaches_tail) = self.check_statements(first, written);
         if !reaches_tail && let Some(tail) = tail.take() {
@@ -458,28 +461,109 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             statements.push(self.body.add(Stmt::Expression(value), span).into());
         }
         self.body.blocks[self.block].statements = self.body.children.lists.add(&statements);
-        let checked_tail = tail.map(|tail| {
-            let value = self.check_way(tail, target);
-            self.body
-                .add(value, self.checker.module().ast.exprs.span(tail))
-        });
-        self.body.blocks[self.block].tail = checked_tail;
-        self.restore_scope(enclosing)
+        self.body.blocks[self.block].tail = tail.map(|tail| self.add_way(tail, target));
+        if let Target::Unplaced {
+            steps, saved_names, ..
+        } = target
+            && **saved_names > self.block_start
+        {
+            steps.push(DeferredStep::Leave(self.block_start));
+            **saved_names = self.block_start;
+        }
+        self.pop_names(self.block_start);
+        let closed = self.block;
+        (self.block, self.block_start) = enclosing;
+        closed
     }
 
-    /// Restore the enclosing names even when checking the tail was deferred.
-    pub(crate) fn restore_scope(&mut self, enclosing: (Id<Block>, usize)) -> Id<Block> {
+    /// Use each checked result once. Only values waiting for a type need their names back.
+    pub(crate) fn finish_branches(
+        &mut self,
+        mut value: Expr,
+        steps: Vec<DeferredStep>,
+        hint: Expected<'_>,
+    ) -> Expr {
+        let ty = hint.target().unwrap_or(TypeId::INVALID);
+        let mut valid = !value.is_invalid();
+        for step in steps {
+            let (written, result, block, pending) = match step {
+                DeferredStep::Enter(names) => {
+                    for declared in names {
+                        let span = self.body.declared_at(declared.local);
+                        let name = self.checker.module().ast.file.slice(span);
+                        self.push_name(
+                            name,
+                            declared.local,
+                            declared.site,
+                            declared.read_only_kind,
+                        );
+                    }
+                    continue;
+                }
+                DeferredStep::Leave(start) => {
+                    self.pop_names(start);
+                    continue;
+                }
+                DeferredStep::Join(id) => {
+                    self.body.exprs[id].ty = ty;
+                    continue;
+                }
+                DeferredStep::Value {
+                    written,
+                    result,
+                    block,
+                    pending_in_unsafe,
+                    ..
+                } => (written, result, block, pending_in_unsafe),
+            };
+            let outer = std::mem::replace(&mut self.block, block);
+            let mut checked = if let Some(in_unsafe) = pending {
+                let old = std::mem::replace(&mut self.in_unsafe, in_unsafe);
+                let checked = self.check_may_leave(written, hint);
+                self.in_unsafe = old;
+                checked
+            } else {
+                std::mem::replace(&mut self.body.exprs[result], Expr::INVALID)
+            };
+            if ty != TypeId::INVALID {
+                checked = self.require(checked, written, ty);
+            }
+            self.block = outer;
+            valid &= !checked.is_invalid();
+            self.body.exprs[result] = checked;
+        }
+        if !value.ty.gives_no_value() {
+            value.ty = if valid { ty } else { TypeId::INVALID };
+        }
+        value
+    }
+
+    fn pop_names(&mut self, start: usize) {
         let file = &self.checker.module().ast.file;
-        for declared in self.names.drain(self.block_start..).rev() {
+        for declared in self.names.drain(start..).rev() {
             let name = file.slice(self.body.declared_at(declared.local));
             match declared.hides {
                 Some(outer) => self.innermost.insert(name, outer),
                 None => self.innermost.remove(name),
             };
         }
-        let closed = self.block;
-        (self.block, self.block_start) = enclosing;
-        closed
+    }
+
+    /// Restoring a name for a deferred expression must not redeclare it or emit editor facts twice.
+    fn push_name(
+        &mut self,
+        text: &'p str,
+        local: Local,
+        site: BindingSite,
+        read_only_kind: Option<&'static str>,
+    ) {
+        let hides = self.innermost.insert(text, self.names.len());
+        self.names.push(builder::Declared {
+            local,
+            site,
+            read_only_kind,
+            hides,
+        });
     }
 
     /// Binds `local` in a block or the enclosing parameter list.
@@ -519,13 +603,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         if self.checker.report_type_name_taken(span, symbol, "a value") {
             return;
         }
-        let hides = self.innermost.insert(text, self.names.len());
-        self.names.push(builder::Declared {
-            local,
-            site,
-            read_only_kind,
-            hides,
-        });
+        self.push_name(text, local, site, read_only_kind);
         match local {
             Local::Variable(id) => self.body.variables[id].visible_from = visible_from,
             Local::Constant(id) => self.body.constants[id].visible_from = visible_from,

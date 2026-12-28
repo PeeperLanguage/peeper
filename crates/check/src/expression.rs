@@ -362,7 +362,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Result<Expr, PartialType> {
         // A long chain of operators, calls or parentheses is a deep recursion.
         let checked = source::grow_stack(|| {
-            let context = context.into();
+            let mut context = context.into();
             let (hint, accepts_type) = match &context {
                 Target::Known(hint) => (Some(*hint), false),
                 Target::Resolved(..) => (Some(Expected::Unknown), false),
@@ -381,7 +381,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 _ => hint,
             };
             let literal_type = || literal_hint().map(Expected::target);
-            let unknown = PartialType::Typed(TypeId::UNDECIDED);
             let number_target = || match literal_hint() {
                 Some(hint) => Ok(hint),
                 None => {
@@ -409,8 +408,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
                 ast::Expr::Char { .. } => crate::concepts::chars::check_char_literal(self, span),
                 ast::Expr::OrElse { value, fallback } => {
-                    // The fallback may leave the function, forbidden in a constant.
-                    target.ok_or(unknown)?;
                     crate::concepts::optionals::check_or_else(self, value, fallback)
                 }
                 ast::Expr::Pipe { value, target } => {
@@ -427,19 +424,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     crate::concepts::leaving::check_jump(self, ExprKind::Continue, span)
                 }
                 ast::Expr::Block(written) => {
-                    let block = if !matches!(context, Target::Known(_))
-                        && tree.blocks[written].statements.is_empty()
-                        && let Some(tail) = tree.blocks[written].tail
-                    {
-                        let enclosing = self.open_block(tree.blocks.span(written));
-                        let value = self.check_with_target(tail, context.value_only());
-                        let closed = self.restore_scope(enclosing);
-                        let checked = self.body.add(value?, tree.exprs.span(tail));
-                        self.body.blocks[closed].tail = Some(checked);
-                        closed
-                    } else {
-                        self.check_block(written, &mut target.ok_or(unknown)?)
-                    };
+                    let block = self.check_block(written, &mut context);
                     Expr {
                         ty: self.block_type(block),
                         kind: ExprKind::Block(block),
@@ -449,14 +434,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     condition,
                     then,
                     otherwise,
-                } => self.check_if(condition, then, otherwise, target.ok_or(unknown)?, span),
-                ast::Expr::Match { subject, arms } => crate::concepts::matching::check_match(
-                    self,
-                    subject,
-                    arms,
-                    target.ok_or(unknown)?,
-                    span,
-                ),
+                } => self.check_if(condition, then, otherwise, context, span)?,
+                ast::Expr::Match { subject, arms } => {
+                    crate::concepts::matching::check_match(self, subject, arms, &mut context, span)
+                }
                 ast::Expr::Assign {
                     target,
                     op,
@@ -554,14 +535,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     } else {
                         self.resolve(span)
                     };
-                    let value = self.check_symbol_value(symbol, span);
-                    if let Target::Unplaced {
-                        independent_type, ..
-                    } = context
-                    {
-                        *independent_type = Some(value.ty); // A name has no operands.
-                    }
-                    value
+                    self.check_symbol_value(symbol, span)
                 }
                 ast::Expr::Number => self.check_number(span, None, number_target()?),
                 ast::Expr::Parentheses(inner) => return self.check_with_target(inner, context),

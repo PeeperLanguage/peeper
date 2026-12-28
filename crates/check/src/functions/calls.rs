@@ -286,7 +286,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let count_error = || {
             reporting::argument_count_message(text, "argument", required, variadic, arguments.len())
         };
-        let recovered = if short {
+        let mut recovered = if short {
             let mut call = ShortCall {
                 arguments,
                 source: source(&self.checker.tables.types),
@@ -295,7 +295,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 callee: callee_span,
                 span,
             };
-            let (given, resolved) = self.place_arguments(
+            let (given, in_order, resolved) = self.place_arguments(
                 &mut call,
                 required,
                 fixed.len(),
@@ -306,7 +306,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             signature = resolved;
             (fixed, rest) = arguments.split_at(given.len());
             callee = None;
-            Some((call, given))
+            Some((call, given.into_iter(), in_order))
         } else {
             None
         };
@@ -357,8 +357,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // Retain the alternatives only while checking one argument.
         let mut choices = Vec::new();
         for (place, &argument) in fixed.iter().enumerate() {
-            let (kind, hint, position) = if let Some((call, given)) = &recovered {
-                call.target(self.checker, place, given, &mut choices)
+            let (kind, hint, position) = if let Some((call, given, in_order)) = &mut recovered {
+                let arg = given.next().expect("one placement per fixed argument");
+                self.finish_argument(
+                    call,
+                    place,
+                    arg,
+                    *in_order,
+                    &mut checked_early[place],
+                    &mut choices,
+                )
             } else {
                 let (kind, ty) = declared.next().expect("a fixed parameter");
                 (kind, ty.into(), Some(first + place))

@@ -263,11 +263,16 @@
    |
 44 | fn opts(a: [2]?i32, b: [2]?i64) {}
 45 | fn take(x: i32, const flag: bool) {}
-   |         ------------------------ an argument may be missing here
+   |                 ---------------- missing argument
 ...
 59 |     take(o orelse return 5, true);
 60 |     take(o orelse return 5); //~ error[T0006]: `take` takes 2 arguments, but 1 was given
    |     ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+60 |     take(o orelse return 5, /* bool */); //~ error[T0006]: `take` takes 2 arguments, but 1 was given
+   |                           + ++ ++++ ++
 
 [T0006]: `both` takes 2 arguments, but 1 was given
    --> src/main.peep:61:5
@@ -341,26 +346,36 @@
    |            ++ ++++ +++ ++ ++++ +++
 
 [T0006]: `wide` takes 2 arguments, but 1 was given
-   --> src/main.peep:83:5
+   --> src/main.peep:83:10
    |
 67 | fn spread<T>(T: type, flag: bool, rest: ...i32) {}
 68 | fn wide(ok: bool, n: i64) {}
-   |         ---------------- an argument may be missing here
+   |         -------- missing argument
 ...
 82 |     wide(true, -(if true { 5000000000 } else { 1 }));
 83 |     wide(-(if true { 5000000000 } else { 1 })); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+83 |     wide(/* bool */, -(if true { 5000000000 } else { 1 })); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
 
 [T0006]: `wide` takes 2 arguments, but 1 was given
-   --> src/main.peep:84:5
+   --> src/main.peep:84:10
    |
 67 | fn spread<T>(T: type, flag: bool, rest: ...i32) {}
 68 | fn wide(ok: bool, n: i64) {}
-   |         ---------------- an argument may be missing here
+   |         -------- missing argument
 ...
 83 |     wide(-(if true { 5000000000 } else { 1 })); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
 84 |     wide((if true { 5000000000 } else { 1 }) + 1); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+84 |     wide(/* bool */, (if true { 5000000000 } else { 1 }) + 1); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
 
 [T0006]: `widths` takes 2 arguments, but 1 was given
    --> src/main.peep:85:5

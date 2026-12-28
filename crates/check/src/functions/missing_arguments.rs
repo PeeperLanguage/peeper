@@ -14,6 +14,7 @@ use tree::ast;
 
 use crate::Checker;
 use crate::builder;
+use crate::expression::expected::DeferredStep;
 use crate::expression::expected::Expected;
 use crate::expression::expected::PartialType;
 use crate::expression::expected::Target;
@@ -31,6 +32,7 @@ pub(super) struct ShortCall<'a> {
 
 pub(super) struct Placement {
     input: PartialType,
+    branches: Vec<DeferredStep>,
     calls: Vec<DeferredCall>,
     /// No parameter in the ordered window fits. Only the final signature
     /// can tell us whether the argument fits elsewhere.
@@ -65,14 +67,27 @@ fn constant_only(slots: &[(ParameterKind, Option<TypeId>)], fits: impl Fn(TypeId
         == Some(ParameterKind::Constant)
 }
 
+impl Placement {
+    /// Every branch that can supply a value must fit the same parameter.
+    fn inputs(&self) -> impl Iterator<Item = PartialType> {
+        self.branches
+            .iter()
+            .filter_map(|step| match step {
+                DeferredStep::Value { input, .. } => Some(*input),
+                DeferredStep::Join(_) | DeferredStep::Enter(_) | DeferredStep::Leave(_) => None,
+            })
+            .chain(self.branches.is_empty().then_some(self.input))
+    }
+}
+
 impl ShortCall<'_> {
-    fn fits(&self, checker: &Checker<'_, '_>, input: PartialType, at: usize) -> bool {
+    fn fits(&self, checker: &Checker<'_, '_>, arg: &Placement, at: usize) -> bool {
         match self.parameters[at].1 {
             None => matches!(
-                input,
+                arg.input,
                 PartialType::TypeArgument(_) | PartialType::Unresolved(_)
             ),
-            Some(ty) => input.fits(checker, ty),
+            Some(ty) => arg.inputs().all(|input| input.fits(checker, ty)),
         }
     }
 
@@ -83,17 +98,16 @@ impl ShortCall<'_> {
         at == arg.last
             || to == self.parameters[arg.first].1
             || (arg.misfit && to.is_some())
-            || self.fits(checker, arg.input, at)
+            || self.fits(checker, arg, at)
     }
 
-    pub(super) fn target<'t>(
+    fn target<'t>(
         &self,
         checker: &Checker<'_, '_>,
-        place: usize,
-        given: &[Option<Placement>],
+        arg: Option<&Placement>,
         choices: &'t mut Vec<TypeId>,
     ) -> (ParameterKind, Expected<'t>, Option<usize>) {
-        let Some(arg) = &given[place] else {
+        let Some(arg) = arg else {
             return (ParameterKind::Value, Expected::Unknown, None);
         };
         let position = (arg.first == arg.last).then_some(self.receiver + arg.first);
@@ -149,19 +163,37 @@ impl builder::ThirBuilder<'_, '_, '_> {
         result: impl FnOnce(&Checker<'_, '_>) -> Option<PartialType>,
         check: impl FnOnce(&mut Self) -> thir::Expr,
     ) -> Result<thir::Expr, PartialType> {
-        if let Target::Unplaced {
-            mixed: Some(slots),
+        let Target::Unplaced {
+            mixed,
             independent_type,
             ..
         } = target
-            && let Some(input) = result(self.checker)
-        {
+        else {
+            return Ok(check(self));
+        };
+        let Some(input) = result(self.checker) else {
+            return Ok(check(self));
+        };
+        // An unsettled width still rules out a boolean slot for arithmetic.
+        // After an operand error, trust only an established result type.
+        let check = |builder: &mut Self| {
+            let value = if matches!(input, PartialType::Unary(_) | PartialType::Binary(_)) {
+                match builder.check_for_evaluation(check) {
+                    Ok(value) if value.ty == TypeId::INVALID => {
+                        *independent_type = Some(input);
+                        return value;
+                    }
+                    Ok(value) | Err(value) => value,
+                }
+            } else {
+                check(builder)
+            };
+            *independent_type = Some(PartialType::Typed(value.ty));
+            value
+        };
+        if let Some(slots) = mixed {
             if constant_only(slots, |ty| input.fits(self.checker, ty)) {
-                return Ok(self.check_in_constant(|builder| {
-                    let value = check(builder);
-                    *independent_type = Some(value.ty);
-                    value
-                }));
+                return Ok(self.check_in_constant(check));
             }
             // Binding a type or placing a later argument can rule out
             // the last runtime slot. Wait before allowing jumps out.
@@ -178,8 +210,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         written: Id<ast::Expr>,
         slots: &[(ParameterKind, Option<TypeId>)],
-        calls: &mut Vec<DeferredCall>,
-    ) -> (PartialType, Option<thir::Expr>) {
+        arg: &mut Placement,
+    ) -> Option<thir::Expr> {
         let mut accepts_type = false;
         let mut constant = false;
         let mut runtime = false;
@@ -191,32 +223,33 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
         }
         if !constant && !runtime {
-            return (
-                PartialType::TypeArgument(self.written_type_argument(written)),
-                None,
-            );
+            arg.input = PartialType::TypeArgument(self.written_type_argument(written));
+            return None;
         }
         let mixed = (constant && runtime).then_some(slots);
-        let mut independent_type = None;
-        let mut partial = None;
+        let mut deferred = false;
         let mut check = |builder: &mut Self| {
-            let context = Target::Unplaced {
+            let mut saved_names = builder.names.len();
+            let (input, value) = builder.check_partial(
+                written,
                 mixed,
                 accepts_type,
-                independent_type: &mut independent_type,
+                &mut arg.branches,
+                &mut saved_names,
+            );
+            arg.input = input;
+            let Some(mut value) = value else {
+                deferred = true;
+                return thir::Expr::UNDECIDED;
             };
-            match builder.check_with_target(written, context) {
-                Ok(value) => {
-                    let value = builder.argument_value(written, value);
-                    // A failed operand can block evaluation without changing the result type.
-                    independent_type.get_or_insert(value.ty);
-                    value
-                }
-                Err(input) => {
-                    partial = Some(input);
-                    thir::Expr::UNDECIDED
-                }
+            if value.ty.gives_no_value() && !arg.branches.is_empty() {
+                value = builder.finish_branches(
+                    value,
+                    std::mem::take(&mut arg.branches),
+                    Expected::Unknown,
+                );
             }
+            builder.argument_value(written, value)
         };
         let value = if !runtime {
             self.check_in_constant(check)
@@ -225,7 +258,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 self.check_before_demand(|builder| builder.check_for_evaluation(check));
             match checked {
                 Ok(value) => {
-                    *calls = found;
+                    arg.calls = found;
                     value
                 }
                 Err(_) => thir::Expr::INVALID,
@@ -233,20 +266,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         } else {
             check(self)
         };
-        if let Some(input) = partial {
-            if let PartialType::TypeArgument(ty) = input {
-                let span = self.checker.module().ast.exprs.span(written);
-                return (
-                    PartialType::TypeArgument(self.checker.positional_type(ty, span)),
-                    None,
-                );
-            }
-            return (input, None);
+        if let PartialType::TypeArgument(ty) = arg.input {
+            let span = self.checker.module().ast.exprs.span(written);
+            arg.input = PartialType::TypeArgument(self.checker.positional_type(ty, span));
         }
-        (
-            PartialType::Typed(independent_type.unwrap_or(value.ty)),
-            Some(value),
-        )
+        (!deferred).then_some(value)
     }
 
     /// Find the earliest and latest possible positions. Only the pass given
@@ -266,16 +290,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         for (place, arg) in given.iter_mut().enumerate() {
             let last = if variadic { required } else { place + gaps };
             if let Some(early) = &mut early {
-                let (input, checked) = self.check_unplaced(
+                early[place] = self.check_unplaced(
                     call.arguments[place],
                     &call.parameters[earliest..=last],
-                    &mut arg.calls,
+                    arg,
                 );
-                early[place] = checked;
-                arg.input = input;
             }
             let input = arg.input;
-            let mut first = (next..=last).find(|&at| call.fits(self.checker, input, at));
+            let mut first = (next..=last).find(|&at| call.fits(self.checker, arg, at));
             let misfit = first.is_none() && !matches!(input, PartialType::TypeArgument(_));
             if misfit {
                 first = (next..=last).find(|&at| call.parameters[at].1.is_some());
@@ -404,7 +426,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             arg.misfit
                 && (0..arg.first)
                     .chain(arg.last + 1..call.parameters.len())
-                    .any(|at| call.fits(self.checker, arg.input, at))
+                    .any(|at| call.fits(self.checker, arg, at))
         });
         if reordered {
             (false, initial)
@@ -424,10 +446,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         signature: (TypeId, &mut [ConstArgument]),
         early: &mut Vec<Option<thir::Expr>>,
         message: String,
-    ) -> (Vec<Option<Placement>>, TypeId) {
+    ) -> (Vec<Placement>, bool, TypeId) {
         let mut given = Vec::new();
         given.resize_with(call.arguments.len(), || Placement {
             input: PartialType::Typed(TypeId::UNDECIDED),
+            branches: Vec::new(),
             calls: Vec::new(),
             misfit: false,
             first: required,
@@ -444,53 +467,31 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         // A call can move into the variadic tail. Finish its operands
         // before handing those values to the ordinary spread checker.
-        let mut placed: Vec<_> = given
-            .into_iter()
-            .enumerate()
-            .map(|(place, arg)| self.finish_argument(call, place, arg, in_order, &mut early[place]))
-            .collect();
-        placed.truncate(tail);
-        (placed, resolved)
+        for (i, arg) in given.drain(tail..).enumerate() {
+            let place = tail + i;
+            self.finish_argument(
+                call,
+                place,
+                arg,
+                in_order,
+                &mut early[place],
+                &mut Vec::new(),
+            );
+        }
+        (given, in_order, resolved)
     }
 
-    /// Finish only work that needed the final positions. Without a reliable
-    /// match, check values without blaming a particular parameter.
-    fn finish_argument(
+    /// Finish deferred operands with the same role and type that the call will use.
+    pub(super) fn finish_argument<'t>(
         &mut self,
         call: &ShortCall<'_>,
         place: usize,
         mut arg: Placement,
         in_order: bool,
         early: &mut Option<thir::Expr>,
-    ) -> Option<Placement> {
+        choices: &'t mut Vec<TypeId>,
+    ) -> (ParameterKind, Expected<'t>, Option<usize>) {
         let written = call.arguments[place];
-        if !arg.calls.is_empty() || matches!(arg.input, PartialType::Call(..)) {
-            let slots = &call.parameters[arg.first..=arg.last];
-            let constant = in_order
-                && constant_only(slots, |ty| arg.misfit || arg.input.fits(self.checker, ty));
-            if let PartialType::Call(callee, signature, owner) = arg.input {
-                let resume = |builder: &mut Self| {
-                    let target = Target::Resolved(callee, signature, owner);
-                    let value = builder
-                        .check_with_target(written, target)
-                        .expect("resolved call");
-                    builder.argument_value(written, value)
-                };
-                *early = Some(if constant {
-                    self.check_in_constant(resume)
-                } else {
-                    resume(self)
-                });
-            } else {
-                let calls = std::mem::take(&mut arg.calls);
-                if constant {
-                    let value = early.take().expect("checked argument with deferred calls");
-                    *early = Some(self.require_calls(value, calls));
-                } else {
-                    self.defer_calls(calls);
-                }
-            }
-        }
         if matches!(arg.input, PartialType::Unresolved(_))
             && in_order
             && (arg.first..=arg.last)
@@ -498,17 +499,52 @@ impl builder::ThirBuilder<'_, '_, '_> {
         {
             arg.input = PartialType::TypeArgument(self.written_type_argument(written));
         }
-        if matches!(arg.input, PartialType::TypeArgument(_)) {
-            return Some(arg);
+        let placed = in_order || matches!(arg.input, PartialType::TypeArgument(_));
+        let target = call.target(self.checker, placed.then_some(&arg), choices);
+        let (kind, hint, _) = target;
+        let constant = kind == ParameterKind::Constant;
+        // Only describe a single offending type when every branch agrees.
+        let misfit = (in_order && arg.misfit && arg.first != arg.last).then(|| {
+            let mut inputs = arg.inputs();
+            let first = inputs.next().unwrap_or(arg.input);
+            if inputs.all(|other| other == first) {
+                first
+            } else {
+                arg.input
+            }
+        });
+        if !arg.branches.is_empty() || matches!(arg.input, PartialType::Call(..)) {
+            let finish = |builder: &mut Self| {
+                if let PartialType::Call(callee, signature, owner) = arg.input {
+                    let target = Target::Resolved(callee, signature, owner);
+                    let value = builder
+                        .check_with_target(written, target)
+                        .expect("resolved call");
+                    builder.argument_value(written, value)
+                } else {
+                    let value = early.take().expect("choice with checked branches");
+                    builder.finish_branches(value, arg.branches, hint)
+                }
+            };
+            *early = Some(if constant {
+                self.check_in_constant(finish)
+            } else {
+                finish(self)
+            });
         }
-        if !in_order {
-            return None;
+        if !arg.calls.is_empty() {
+            if constant {
+                let value = early.take().expect("checked argument with deferred calls");
+                *early = Some(self.require_calls(value, arg.calls));
+            } else {
+                self.defer_calls(arg.calls);
+            }
         }
-        if arg.misfit && arg.first != arg.last {
-            *early = Some(self.check_misfit(call, place, arg.input, early.take()));
-            return None;
+        if let Some(input) = misfit {
+            *early = Some(self.check_misfit(call, place, input, early.take()));
+            return (ParameterKind::Value, Expected::Unknown, None);
         }
-        Some(arg)
+        target
     }
 
     fn check_misfit(
@@ -527,10 +563,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         let unknown = form.map(|_| TypeId::INVALID);
         let value = early.unwrap_or_else(|| self.inferred_argument(written, unknown));
+        let found = match input {
+            PartialType::Typed(ty) if !self.checker.tables.types.is_open(ty) => ty,
+            _ => value.ty,
+        };
         let found = match form {
             Some(form) => form.to_owned(),
-            None if value.ty == TypeId::INVALID => return value,
-            None => format!("`{}`", self.checker.type_text(value.ty)),
+            None if found == TypeId::INVALID => return value,
+            None => format!("`{}`", self.checker.type_text(found)),
         };
         let message = format!(
             "no parameter of `{}` takes {found}",

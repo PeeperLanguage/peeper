@@ -1,0 +1,536 @@
+[T0006]: `need` takes 2 arguments, but 1 was given
+  --> src/main.peep:7:10
+  |
+1 | fn need(flag: bool, const count: i32) {}
+  |         ---------- missing argument
+...
+6 |     let v = if true { n } else { 7 };
+7 |     need(v); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+  |          ^
+  |
+  = help: provide the missing argument
+  |
+7 |     need(/* bool */, v); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+  |          ++ ++++ +++
+
+[T0004]: the value of a constant must be known at compile time
+  --> src/main.peep:7:10
+  |
+5 | fn choices(n: i32, opt: ?i32) {
+6 |     let v = if true { n } else { 7 };
+  |         - `v` gets its value only when the program runs
+7 |     need(v); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+  |          ^
+
+[T0004]: the value of a constant must be known at compile time
+  --> src/main.peep:9:16
+  |
+5 | fn choices(n: i32, opt: ?i32) {
+  |            - `n` gets its value only when the program runs
+...
+8 |     //~ error[T0004]: the value of a constant must be known at compile time
+9 |     need(true, if true { n } else { 7 }); //~ error[T0004]: the value of a constant must be known at compile time
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:10:10
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+ 9 |     need(true, if true { n } else { 7 }); //~ error[T0004]: the value of a constant must be known at compile time
+10 |     need(if true { n } else { 7 }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+10 |     need(/* bool */, if true { n } else { 7 }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:10:10
+   |
+ 5 | fn choices(n: i32, opt: ?i32) {
+   |            - `n` gets its value only when the program runs
+...
+ 9 |     need(true, if true { n } else { 7 }); //~ error[T0004]: the value of a constant must be known at compile time
+10 |     need(if true { n } else { 7 }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:13:10
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+12 |     //~ error[T0004]: the value of a constant must be known at compile time
+13 |     need(match true { true => n, false => 7 }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+13 |     need(/* bool */, match true { true => n, false => 7 }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:13:10
+   |
+ 5 | fn choices(n: i32, opt: ?i32) {
+   |            - `n` gets its value only when the program runs
+...
+12 |     //~ error[T0004]: the value of a constant must be known at compile time
+13 |     need(match true { true => n, false => 7 }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:15:10
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+14 |     //~ error[T0004]: the value of a constant must be known at compile time
+15 |     need({ let m = n; m }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+15 |     need(/* bool */, { let m = n; m }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:15:10
+   |
+ 5 | fn choices(n: i32, opt: ?i32) {
+   |            - `n` gets its value only when the program runs
+...
+14 |     //~ error[T0004]: the value of a constant must be known at compile time
+15 |     need({ let m = n; m }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:17:10
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+16 |     //~ error[T0004]: the value of a constant must be known at compile time
+17 |     need(opt orelse 7); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+17 |     need(/* bool */, opt orelse 7); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:17:10
+   |
+ 5 | fn choices(n: i32, opt: ?i32) {
+   |                    --- `opt` gets its value only when the program runs
+...
+16 |     //~ error[T0004]: the value of a constant must be known at compile time
+17 |     need(opt orelse 7); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:21:10
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+20 |     need(true, if false { n } else { 7 });
+21 |     need(if false { n } else { 7 }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+21 |     need(/* bool */, if false { n } else { 7 }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+   --> src/main.peep:23:5
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+ 2 | fn either(value: i32, const count: i32) {} //~ label: an argument may be missing here
+   |           ---------------------------- an argument may be missing here
+...
+22 |     //~ fixed: need(/* bool */, if false { n } else { 7 });
+23 |     either(if true { n } else { 7 }); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:24:5
+   |
+ 2 | fn either(value: i32, const count: i32) {} //~ label: an argument may be missing here
+ 3 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+23 |     either(if true { n } else { 7 }); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+24 |     widths(if true { 1 } else { 2 }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:31:10
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+30 | fn uncalled<U>(n: i32, small: u8) {
+31 |     need(first(n, 7)); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+31 |     need(/* bool */, first(n, 7)); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:31:10
+   |
+29 | // No caller prepares a concrete body for these calls.
+30 | fn uncalled<U>(n: i32, small: u8) {
+   |                - `n` gets its value only when the program runs
+31 |     need(first(n, 7)); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:33:10
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+32 |     //~ error[T0004]: the value of a constant must be known at compile time
+33 |     need(first(7, n)); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+33 |     need(/* bool */, first(7, n)); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:34:10
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+33 |     need(first(7, n)); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+34 |     need(small as i32); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+34 |     need(/* bool */, small as i32); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:34:10
+   |
+29 | // No caller prepares a concrete body for these calls.
+30 | fn uncalled<U>(n: i32, small: u8) {
+   |                        ----- `small` gets its value only when the program runs
+...
+33 |     need(first(7, n)); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+34 |     need(small as i32); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:45:12
+   |
+ 2 | fn either(value: i32, const count: i32) {} //~ label: an argument may be missing here
+ 3 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ----- missing argument
+...
+44 |     widths(if true { 1 } else { 2 }, if true { 1 } else { n });
+45 |     widths(if true { 1 } else { n }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+45 |     widths(/* u8 */, if true { 1 } else { n }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |            ++ ++ +++
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:47:12
+   |
+ 2 | fn either(value: i32, const count: i32) {} //~ label: an argument may be missing here
+ 3 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ----- missing argument
+...
+46 |     //~ fixed: widths(/* u8 */, if true { 1 } else { n });
+47 |     widths(if true { n } else { 1 }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+47 |     widths(/* u8 */, if true { n } else { 1 }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |            ++ ++ +++
+
+[T0006]: `narrow` takes 2 arguments, but 1 was given
+   --> src/main.peep:49:5
+   |
+38 | fn narrow(a: u8, b: i8) {}
+   |           ------------ an argument may be missing here
+...
+48 |     //~ fixed: widths(/* u8 */, if true { n } else { 1 });
+49 |     narrow(if true { 300 } else { 2 }); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[L0003]: literal `300` does not fit any matching parameter type
+   --> src/main.peep:49:22
+   |
+48 |     //~ fixed: widths(/* u8 */, if true { n } else { 1 });
+49 |     narrow(if true { 300 } else { 2 }); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+   |                      ^^^
+
+[T0006]: `ordered` takes 3 arguments, but 2 were given
+   --> src/main.peep:51:5
+   |
+38 | fn narrow(a: u8, b: i8) {}
+39 | fn ordered(a: u8, b: i64, flag: bool) {}
+   |                           ---------- missing argument
+...
+50 |     //~ error[L0003]: literal `300` does not fit any matching parameter type
+51 |     ordered({ 300 }, 8); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+   |     ^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+51 |     ordered({ 300 }, 8, /* bool */); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+   |                       + ++ ++++ ++
+
+[L0003]: literal `300` does not fit `u8`
+   --> src/main.peep:51:15
+   |
+50 |     //~ error[L0003]: literal `300` does not fit any matching parameter type
+51 |     ordered({ 300 }, 8); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+   |               ^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:53:5
+   |
+ 2 | fn either(value: i32, const count: i32) {} //~ label: an argument may be missing here
+ 3 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+52 |     //~ error[L0003]: literal `300` does not fit `u8`
+53 |     widths({ none }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `widths` takes `none`
+   --> src/main.peep:53:12
+   |
+52 |     //~ error[L0003]: literal `300` does not fit `u8`
+53 |     widths({ none }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |            ^^^^^^^^
+
+[T0006]: `optional` takes 2 arguments, but 1 was given
+   --> src/main.peep:55:14
+   |
+39 | fn ordered(a: u8, b: i64, flag: bool) {}
+40 | fn optional(flag: bool, value: ?u8) {}
+   |             ---------- missing argument
+...
+54 |     //~ error[T0001]: no parameter of `widths` takes `none`
+55 |     optional(if m { none } else { 7 }); //~ error[T0006]: `optional` takes 2 arguments, but 1 was given
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+55 |     optional(/* bool */, if m { none } else { 7 }); //~ error[T0006]: `optional` takes 2 arguments, but 1 was given
+   |              ++ ++++ +++
+
+[T0006]: `pair` takes 2 arguments, but 1 was given
+   --> src/main.peep:57:10
+   |
+40 | fn optional(flag: bool, value: ?u8) {}
+41 | fn pair(flag: bool, value: (i32, ?u8)) {}
+   |         ---------- missing argument
+...
+56 |     //~ fixed: optional(/* bool */, if m { none } else { 7 });
+57 |     pair(match opt { ?m => (m, none), none => (if m { 1 } else { 0 }, none) }); //~ error[T0006]: `pair` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+57 |     pair(/* bool */, match opt { ?m => (m, none), none => (if m { 1 } else { 0 }, none) }); //~ error[T0006]: `pair` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:59:10
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+58 |     //~ fixed: pair(/* bool */, match opt { ?m => (m, none), none => (if m { 1 } else { 0 }, none) });
+59 |     need({ let m = n; 1 + (if true { m } else { 7 }) }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+59 |     need(/* bool */, { let m = n; 1 + (if true { m } else { 7 }) }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:59:10
+   |
+43 | fn paths(n: i32, m: bool, opt: ?i32, p: *i32) {
+   |          - `n` gets its value only when the program runs
+...
+58 |     //~ fixed: pair(/* bool */, match opt { ?m => (m, none), none => (if m { 1 } else { 0 }, none) });
+59 |     need({ let m = n; 1 + (if true { m } else { 7 }) }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `optional` takes 2 arguments, but 1 was given
+   --> src/main.peep:62:14
+   |
+39 | fn ordered(a: u8, b: i64, flag: bool) {}
+40 | fn optional(flag: bool, value: ?u8) {}
+   |             ---------- missing argument
+...
+61 |     //~ error[T0004]: the value of a constant must be known at compile time
+62 |     optional({ 1 + (if m { 1 } else { 2 }) }); //~ error[T0006]: `optional` takes 2 arguments, but 1 was given
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+62 |     optional(/* bool */, { 1 + (if m { 1 } else { 2 }) }); //~ error[T0006]: `optional` takes 2 arguments, but 1 was given
+   |              ++ ++++ +++
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:64:10
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+63 |     //~ fixed: optional(/* bool */, { 1 + (if m { 1 } else { 2 }) });
+64 |     need(1 + (if true { n } else { 7 })); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+64 |     need(/* bool */, 1 + (if true { n } else { 7 })); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:64:10
+   |
+43 | fn paths(n: i32, m: bool, opt: ?i32, p: *i32) {
+   |          - `n` gets its value only when the program runs
+...
+63 |     //~ fixed: optional(/* bool */, { 1 + (if m { 1 } else { 2 }) });
+64 |     need(1 + (if true { n } else { 7 })); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:66:10
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+65 |     //~ error[T0004]: the value of a constant must be known at compile time
+66 |     need(1 + (if false { n } else { 7 })); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+66 |     need(/* bool */, 1 + (if false { n } else { 7 })); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:68:10
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+67 |     //~ fixed: need(/* bool */, 1 + (if false { n } else { 7 }));
+68 |     need(-(if true { n } else { 7 })); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+68 |     need(/* bool */, -(if true { n } else { 7 })); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:68:10
+   |
+43 | fn paths(n: i32, m: bool, opt: ?i32, p: *i32) {
+   |          - `n` gets its value only when the program runs
+...
+67 |     //~ fixed: need(/* bool */, 1 + (if false { n } else { 7 }));
+68 |     need(-(if true { n } else { 7 })); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:70:10
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+69 |     //~ error[T0004]: the value of a constant must be known at compile time
+70 |     need(-(if false { n } else { 7 })); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+70 |     need(/* bool */, -(if false { n } else { 7 })); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0006]: `pair` takes 2 arguments, but 1 was given
+   --> src/main.peep:72:10
+   |
+40 | fn optional(flag: bool, value: ?u8) {}
+41 | fn pair(flag: bool, value: (i32, ?u8)) {}
+   |         ---------- missing argument
+...
+71 |     //~ fixed: need(/* bool */, -(if false { n } else { 7 }));
+72 |     pair(unsafe { (p.*, none) }); //~ error[T0006]: `pair` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+72 |     pair(/* bool */, unsafe { (p.*, none) }); //~ error[T0006]: `pair` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0006]: `pair` takes 2 arguments, but 1 was given
+   --> src/main.peep:74:10
+   |
+40 | fn optional(flag: bool, value: ?u8) {}
+41 | fn pair(flag: bool, value: (i32, ?u8)) {}
+   |         ---------- missing argument
+...
+73 |     //~ fixed: pair(/* bool */, unsafe { (p.*, none) });
+74 |     pair({ (p.*, none) }); //~ error[T0006]: `pair` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+74 |     pair(/* bool */, { (p.*, none) }); //~ error[T0006]: `pair` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0045]: following a raw pointer is allowed only in `unsafe` code
+   --> src/main.peep:74:13
+   |
+73 |     //~ fixed: pair(/* bool */, unsafe { (p.*, none) });
+74 |     pair({ (p.*, none) }); //~ error[T0006]: `pair` takes 2 arguments, but 1 was given
+   |             ^
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:76:5
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+   |         ---------------------------- an argument may be missing here
+...
+75 |     //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+76 |     need(if m { n } else {}); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: this expression has no value to pass
+   --> src/main.peep:76:10
+   |
+75 |     //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+76 |     need(if m { n } else {}); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 43 error(s)

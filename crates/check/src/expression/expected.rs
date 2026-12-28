@@ -5,6 +5,7 @@ use model::Callee;
 use model::entries::ParameterKind;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
+use model::thir;
 use model::thir::Expr;
 use tree::ast;
 use tree::operators::BinaryOp;
@@ -16,7 +17,9 @@ use crate::Checker;
 use crate::builder;
 use crate::concepts::structs;
 
-/// What context tells us before checking a value.
+/// What the surrounding code tells us about a value's type. In `let n: u8 = 7`
+/// the literal must fit `u8`. In `let n = 7` we can infer its type. If a missing
+/// argument leaves several types possible, choosing one could invent an error.
 #[derive(Clone, Copy)]
 pub(crate) enum Expected<'a> {
     Infer,
@@ -27,7 +30,7 @@ pub(crate) enum Expected<'a> {
 }
 
 impl Expected<'_> {
-    pub(super) fn target(self) -> Option<TypeId> {
+    pub(crate) fn target(self) -> Option<TypeId> {
         match self {
             Self::Infer => None,
             Self::Exact(ty) => Some(ty),
@@ -42,7 +45,10 @@ impl From<Option<TypeId>> for Expected<'_> {
     }
 }
 
-/// A checked expression may need to wait for the context that will use it.
+/// How to check an expression when its parameter is still in doubt.
+/// Given `fn either(x: i32, const y: i32)`, the type of `read(n)` in
+/// `either(read(n))` can fit both parameters. We can look up `read` once
+/// and wait to check `n` until we know whether a constant is required.
 pub(crate) enum Target<'a> {
     Known(Expected<'a>),
     Resolved(Callee, TypeId, Option<TypeId>),
@@ -51,12 +57,30 @@ pub(crate) enum Target<'a> {
         accepts_type: bool,
         /// A type established without relying on the caller's control flow.
         /// It can locate even an argument whose evaluation failed.
-        independent_type: &'a mut Option<TypeId>,
+        independent_type: &'a mut Option<PartialType>,
+        steps: &'a mut Vec<DeferredStep>,
+        /// Names up to this depth will already be visible when the next operand resumes.
+        saved_names: &'a mut usize,
     },
 }
 
 impl Target<'_> {
-    /// A block or `unsafe` passes on its value, but cannot supply a type.
+    pub(crate) fn result(&self) -> Option<TypeId> {
+        match self {
+            Self::Known(hint) => hint.target(),
+            Self::Unplaced { .. } => Some(TypeId::UNDECIDED),
+            Self::Resolved(..) => unreachable!("only calls resume with a resolved callee"),
+        }
+    }
+
+    /// The intermediate blocks and tests of a choice take its final type.
+    pub(crate) fn join(&mut self, id: Id<Expr>) {
+        if let Self::Unplaced { steps, .. } = self {
+            steps.push(DeferredStep::Join(id));
+        }
+    }
+
+    /// `unsafe` passes on a value, but cannot supply a type.
     pub(crate) fn value_only(mut self) -> Self {
         if let Self::Unplaced { accepts_type, .. } = &mut self {
             *accepts_type = false;
@@ -71,9 +95,10 @@ impl<'a> From<Expected<'a>> for Target<'a> {
     }
 }
 
-/// Evidence available before choosing an expected type. A reference to an
-/// unknown type, for example, can still become a slice by ordinary conversion.
-#[derive(Clone, Copy, Debug)]
+/// What the expression itself tells us before we know its expected type.
+/// Given `fn optional(flag: bool, value: ?u8)`, `optional(none)` rules out
+/// `flag` even though `none` alone cannot tell us the optional holds a `u8`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PartialType {
     TypeArgument(TypeId),
     /// Its result can locate the argument before its operands have a scope.
@@ -127,7 +152,103 @@ impl PartialType {
     }
 }
 
+/// When an argument is missing, use each possible result to find which
+/// parameter fits, then finish checking the expression without starting over.
+/// Given `fn pair(flag: bool, value: (i32, ?u8))`, each call below lacks `flag`.
+///
+/// - `pair(if ok { (1, none) } else { (2, none) })`
+/// - `pair(match opt { ?m => (m, none), none => (0, none) })`
+/// - `pair({ let x = 1; (x, none) })`
+/// - `pair(unsafe { (p.*, none) })`
+///
+/// Each `Value` can rule out `bool` before we know that `none` needs `?u8`.
+/// To finish a value, restore its original `unsafe` permission and use `Enter`
+/// and `Leave` to make `m` or `x` visible only in its own scope. `Join` gives
+/// nested expressions the same result type as their branches.
+pub(crate) enum DeferredStep {
+    Value {
+        written: Id<ast::Expr>,
+        result: Id<Expr>,
+        input: PartialType,
+        block: Id<thir::Block>,
+        /// A deferred operand must retain permission to use unsafe operations.
+        pending_in_unsafe: Option<bool>,
+    },
+    Join(Id<Expr>),
+    Enter(Vec<builder::Declared>),
+    Leave(usize),
+}
+
 impl builder::ThirBuilder<'_, '_, '_> {
+    /// An argument and each of its branches can establish a type before
+    /// the surrounding call tells us how to check the value.
+    pub(crate) fn check_partial(
+        &mut self,
+        written: Id<ast::Expr>,
+        mixed: Option<&[(ParameterKind, Option<TypeId>)]>,
+        accepts_type: bool,
+        steps: &mut Vec<DeferredStep>,
+        saved_names: &mut usize,
+    ) -> (PartialType, Option<Expr>) {
+        let mut independent_type = None;
+        let context = Target::Unplaced {
+            mixed,
+            accepts_type,
+            independent_type: &mut independent_type,
+            steps,
+            saved_names,
+        };
+        match self.check_with_target(written, context) {
+            Ok(value) => {
+                let input = match independent_type {
+                    Some(input) => input,
+                    None if value.ty.gives_no_value() => PartialType::Typed(TypeId::INVALID),
+                    None => PartialType::Typed(value.ty),
+                };
+                (input, Some(value))
+            }
+            Err(input) => (input, None),
+        }
+    }
+
+    /// Record leaf values in a flat list, even in a long chain of else-if blocks.
+    pub(crate) fn add_way(&mut self, written: Id<ast::Expr>, target: &mut Target<'_>) -> Id<Expr> {
+        let span = self.checker.module().ast.exprs.span(written);
+        let (steps, saved_names) = match target {
+            Target::Known(hint) => {
+                let value = self.check_way(written, hint);
+                return self.body.add(value, span);
+            }
+            Target::Unplaced {
+                steps, saved_names, ..
+            } => (steps, saved_names),
+            Target::Resolved(..) => unreachable!("only calls resume with a resolved callee"),
+        };
+        let start = steps.len();
+        let (input, value) = self.check_partial(written, None, false, steps, saved_names);
+        let pending_in_unsafe = value.is_none().then_some(self.in_unsafe);
+        let result = self.body.add(value.unwrap_or(Expr::UNDECIDED), span);
+        if self.body.exprs[result].ty.gives_no_value() {
+            return result;
+        }
+        if steps.len() != start {
+            target.join(result);
+            return result;
+        }
+        if pending_in_unsafe.is_some() && **saved_names < self.names.len() {
+            steps.push(DeferredStep::Enter(self.names[**saved_names..].to_vec()));
+            **saved_names = self.names.len();
+        }
+        steps.push(DeferredStep::Value {
+            written,
+            result,
+            input,
+            block: self.block,
+            pending_in_unsafe,
+        });
+        result
+    }
+
     /// A provisional number can take the other operand's type. Never fold
     /// using a width that the eventual target might change.
     pub(crate) fn check_peer(

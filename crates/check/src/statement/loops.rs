@@ -20,6 +20,8 @@ use tree::ast::Ident;
 
 use crate::builder;
 use crate::builder::Binding;
+use crate::expression::expected::Expected;
+use crate::expression::expected::Target;
 
 const LOOP_INDEX: Binding = Binding::ReadOnly("loop index");
 const LOOP_VALUE: Binding = Binding::ReadOnly("loop value");
@@ -35,7 +37,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Id<Block> {
         self.leave_targets.push(builder::LeaveTarget::Loop);
         let written = self.checker.module().ast.blocks[body];
-        let body = self.close_block(written, enclosing, first, &mut Some(TypeId::VOID));
+        let body = self.close_block(
+            written,
+            enclosing,
+            first,
+            &mut Target::Known(Expected::Exact(TypeId::VOID)),
+        );
         self.leave_targets.pop();
         body
     }

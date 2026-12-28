@@ -20,6 +20,7 @@ use tree::ast;
 use crate::Checker;
 use crate::builder;
 use crate::destructure;
+use crate::expression::expected::Target;
 use crate::pattern;
 
 /// The pattern every value matches, for a part a pattern does not test.
@@ -201,7 +202,7 @@ pub(crate) fn check_match(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     subject: Id<ast::Expr>,
     arms: List<ast::MatchArm>,
-    mut target: Option<semantic_types::TypeId>,
+    target: &mut Target<'_>,
     span: Span,
 ) -> thir::Expr {
     let checked = builder.add_expr(subject, None);
@@ -213,11 +214,9 @@ pub(crate) fn check_match(
     let subject = destructure::subject(builder, checked, &mut statements);
     // An invalid one was reported.
     let subject = (ty != semantic_types::TypeId::INVALID).then_some(subject);
-    let checked_arms = check_arms(builder, subject, subject_span, arms, &mut target);
-    let ways: Vec<semantic_types::TypeId> = (checked_arms.iter())
-        .map(|arm| builder.block_type(arm.block))
-        .collect();
-    let ty = builder.choice_type(ways, target);
+    let checked_arms = check_arms(builder, subject, subject_span, arms, target);
+    let ways = checked_arms.iter().map(|arm| builder.block_type(arm.block));
+    let ty = builder.choice_type(ways, target.result());
     // From the last arm to the first, each `else` the arms after it.
     let mut otherwise: Option<Id<thir::Expr>> = None;
     for arm in checked_arms.into_iter().rev() {
@@ -230,7 +229,9 @@ pub(crate) fn check_match(
             },
             None => thir::ExprKind::Block(arm.block),
         };
-        otherwise = Some(builder.body.add(thir::Expr { ty, kind }, block_span));
+        let step = builder.body.add(thir::Expr { ty, kind }, block_span);
+        target.join(step);
+        otherwise = Some(step);
     }
     builder.block = outer;
     builder.body.blocks[holder].statements = builder.body.children.lists.add(&statements);
@@ -252,7 +253,7 @@ fn check_arms(
     subject: Option<destructure::Subject>,
     subject_span: Span,
     arms: List<ast::MatchArm>,
-    target: &mut Option<semantic_types::TypeId>,
+    target: &mut Target<'_>,
 ) -> Vec<Arm> {
     let tree = &builder.checker.module().ast;
     let mut reachable = Vec::with_capacity(arms.len());

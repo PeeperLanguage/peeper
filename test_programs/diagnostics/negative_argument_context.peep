@@ -35,4 +35,46 @@ fn uncalled<U>(n: i32, small: u8) {
     //~ error[T0004]: the value of a constant must be known at compile time
 }
 
+fn narrow(a: u8, b: i8) {}
+fn ordered(a: u8, b: i64, flag: bool) {}
+fn optional(flag: bool, value: ?u8) {}
+fn pair(flag: bool, value: (i32, ?u8)) {}
+
+fn paths(n: i32, m: bool, opt: ?i32, p: *i32) {
+    widths(if true { 1 } else { 2 }, if true { 1 } else { n });
+    widths(if true { 1 } else { n }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ fixed: widths(/* u8 */, if true { 1 } else { n });
+    widths(if true { n } else { 1 }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ fixed: widths(/* u8 */, if true { n } else { 1 });
+    narrow(if true { 300 } else { 2 }); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+    //~ error[L0003]: literal `300` does not fit any matching parameter type
+    ordered({ 300 }, 8); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+    //~ error[L0003]: literal `300` does not fit `u8`
+    widths({ none }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `widths` takes `none`
+    optional(if m { none } else { 7 }); //~ error[T0006]: `optional` takes 2 arguments, but 1 was given
+    //~ fixed: optional(/* bool */, if m { none } else { 7 });
+    pair(match opt { ?m => (m, none), none => (if m { 1 } else { 0 }, none) }); //~ error[T0006]: `pair` takes 2 arguments, but 1 was given
+    //~ fixed: pair(/* bool */, match opt { ?m => (m, none), none => (if m { 1 } else { 0 }, none) });
+    need({ let m = n; 1 + (if true { m } else { 7 }) }); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ fixed: need(/* bool */, { let m = n; 1 + (if true { m } else { 7 }) });
+    //~ error[T0004]: the value of a constant must be known at compile time
+    optional({ 1 + (if m { 1 } else { 2 }) }); //~ error[T0006]: `optional` takes 2 arguments, but 1 was given
+    //~ fixed: optional(/* bool */, { 1 + (if m { 1 } else { 2 }) });
+    need(1 + (if true { n } else { 7 })); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    need(1 + (if false { n } else { 7 })); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ fixed: need(/* bool */, 1 + (if false { n } else { 7 }));
+    need(-(if true { n } else { 7 })); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ error[T0004]: the value of a constant must be known at compile time
+    need(-(if false { n } else { 7 })); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ fixed: need(/* bool */, -(if false { n } else { 7 }));
+    pair(unsafe { (p.*, none) }); //~ error[T0006]: `pair` takes 2 arguments, but 1 was given
+    //~ fixed: pair(/* bool */, unsafe { (p.*, none) });
+    pair({ (p.*, none) }); //~ error[T0006]: `pair` takes 2 arguments, but 1 was given
+    //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+    need(if m { n } else {}); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ error[T0004]: this expression has no value to pass
+}
+
 fn main() {}

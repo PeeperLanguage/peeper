@@ -2202,6 +2202,29 @@ fn editing_a_nested_constant_argument_keeps_both_call_errors() {
 }
 
 #[test]
+fn editing_a_missing_argument_keeps_the_selected_match_arm() {
+    let open = "fn need(const a: i32, const b: i64) {}
+        fn g(n: i32) { need(match true { true => 7, false => n }); }";
+    let fixed = open.replace("const a: i32", "flag: bool");
+    let reads = fixed.replace("match true", "match false");
+    let ambiguous = [("app:main", open)];
+    let skipped = [("app:main", fixed.as_str())];
+    let required = [("app:main", reads.as_str())];
+    let edits = messages_kept_as_fresh(&[&ambiguous, &skipped, &required, &ambiguous]);
+    let count = "`need` takes 2 arguments, but 1 was given";
+    assert_eq!(edits[0], [count]);
+    assert_eq!(edits[1], [count]);
+    assert_eq!(
+        edits[2],
+        [
+            count,
+            "the value of a constant must be known at compile time"
+        ]
+    );
+    assert_eq!(edits[3], edits[0]);
+}
+
+#[test]
 fn changing_a_type_argument_can_require_a_constant() {
     let ordinary = "fn need<T>(T: type, x: T, const count: i32) {}
         fn id<T>(x: T) -> T { return x; }

@@ -138,7 +138,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         let checked = self.check_expr(operand, expected);
         if checked.ty == TypeId::INVALID {
-            return Expr::INVALID;
+            let operand = self.body.add(checked, operand_span);
+            return self.failed_expr(TypeId::INVALID, &[operand.into()]);
         }
         let types = &self.checker.tables.types;
         let ty = &types[checked.ty];
@@ -355,7 +356,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         } else if op.short_circuits() {
             // It runs only when the left one does not decide: a way of a
             // choice, as an `if`'s.
-            self.check_way(right_operand, &mut Some(left))
+            self.check_way(right_operand, &mut Expected::Exact(left))
         } else {
             let (checked, right_type) = if let Some(hint) = open {
                 let checked = self.check_expr(right_operand, hint);

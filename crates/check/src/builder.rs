@@ -27,6 +27,7 @@ pub(crate) enum BindingSite {
 }
 
 /// A name declared in a block, and what it stands for.
+#[derive(Clone)]
 pub(crate) struct Declared {
     pub(crate) local: Local,
     pub(crate) site: BindingSite,
