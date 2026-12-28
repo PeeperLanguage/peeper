@@ -135,14 +135,13 @@ impl Types {
                 Conversion::Refused
             }
         };
-        // A struct given an open type has no copy to hold its members, and a
-        // type each copy decides may be a struct: in some copy, each has them.
+        // An open name already has a declaration to check for methods.
         let to_interface = |ty: TypeId| {
-            if self.can_implement(ty) {
-                Conversion::ToInterface
-            } else if self[ty].is_decided_per_copy()
-                || (self.is_open(ty) && matches!(self[ty], Type::Named { .. }))
+            if self.can_implement(ty)
+                || (self.is_open(ty) && matches!(self.identity(ty), Type::Named { .. }))
             {
+                Conversion::ToInterface
+            } else if self[ty].is_decided_per_copy() {
                 Conversion::Undecided
             } else {
                 Conversion::Refused

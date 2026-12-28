@@ -132,26 +132,19 @@ pub(crate) fn represent(types: &Types, ty: &Type) -> Option<Representation> {
     })
 }
 
-/// Whether `part` can be placed in a tuple or an optional now: it has a
-/// representation and is not open. An open array still has one, a `Repeat`
-/// of an element not laid out; what holds an open part is laid out in each
-/// copy, where its parts are known.
+/// A repeat has storage only when both its count and its base are known.
 fn placeable(types: &Types, part: TypeId) -> bool {
-    !types.is_open(part) && types.representation(part).is_some()
+    match types.representation(part) {
+        Some(Representation::Repeat { base, count }) => {
+            count.is_some() && types.representation(*base).is_some()
+        }
+        other => other.is_some(),
+    }
 }
 
 /// An open type can already have storage, as `&T` and `[2]*T` do.
-/// A repeat stores its innermost element and the product of all lengths.
-pub(crate) fn depends_on_copy(types: &Types, ty: TypeId) -> bool {
-    if !types.is_open(ty) {
-        return false;
-    }
-    match types.representation(ty) {
-        Some(Representation::Repeat { base, count }) => {
-            count.is_none() || types.representation(*base).is_none()
-        }
-        other => other.is_none(),
-    }
+pub fn depends_on_copy(types: &Types, ty: TypeId) -> bool {
+    types.is_open(ty) && !placeable(types, ty)
 }
 
 /// The record of `fields`, complete types in order: each field at the next

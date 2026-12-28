@@ -15,18 +15,9 @@ pub mod field {
 }
 
 impl Types {
-    /// Whether a range holds values of `element`: an integer type (an alias
-    /// is looked through), or an open one (`is_open`), which each copy
-    /// checks.
-    pub fn range_holds(&self, element: TypeId) -> bool {
-        matches!(self[element], Type::Integer(_)) || self.is_open(element)
-    }
-
-    /// The type `range[element]`, `None` when a range does not hold
-    /// `element` (`range_holds`). Its step's type is the unsigned integer as
-    /// wide as `element`.
+    /// The step of `range[element]` is the unsigned integer as wide as `element`.
     pub fn range(&mut self, element: TypeId) -> Option<TypeId> {
-        if !self.range_holds(element) {
+        if !self[element].can_be_integer() {
             return None;
         }
         let element = self.real(element);

@@ -20,5 +20,5 @@ fn pack<T>(view: &[]Box<T>, boxes: [1]Box<T>) {
 }
 
 fn concrete(view: &[]Box<i32>, boxes: [1]Box<i32>) {
-    pack(view, boxes); //~ label: in `pack<i32>`, the copy made here
+    pack(view, boxes);
 }

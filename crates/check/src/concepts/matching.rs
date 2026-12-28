@@ -255,6 +255,10 @@ fn check_arms(
 ) -> Vec<Arm> {
     let tree = &builder.checker.module().ast;
     let mut reachable = Vec::with_capacity(arms.len());
+    // A case still tests the subject, but a bare T has no set of cases yet.
+    let coverage = subject.filter(|subject| {
+        !builder.checker.tables.types[builder.body.exprs[subject.place].ty].is_decided_per_copy()
+    });
     let mut pattern_failed = false;
     let mut checked = Vec::with_capacity(arms.len());
     for arm in tree.children.lists.items(arms) {
@@ -297,7 +301,9 @@ fn check_arms(
                 mut bindings,
                 matches,
             }) => {
-                record_coverage(builder.checker, &mut reachable, pattern_span, matches);
+                if coverage.is_some() {
+                    record_coverage(builder.checker, &mut reachable, pattern_span, matches);
+                }
                 // The last arm needs no test, even when it is the only one.
                 if arms.len() == 1 {
                     subject.locate_if_ignored(builder.body, &mut bindings);
@@ -309,7 +315,7 @@ fn check_arms(
         let block = builder.close_block(written, enclosing, &bindings, target);
         checked.push(Arm { test, block });
     }
-    let Some(subject) = subject.filter(|_| !pattern_failed) else {
+    let Some(subject) = coverage.filter(|_| !pattern_failed) else {
         return checked;
     };
     let missing = missing_cases(

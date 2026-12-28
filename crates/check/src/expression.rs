@@ -143,6 +143,26 @@ impl builder::ThirBuilder<'_, '_, '_> {
             .expect("only a refused conversion returns None"))
     }
 
+    /// Indexes and range steps can require an integer before its width is known.
+    pub(crate) fn require_integer(&mut self, value: Id<Expr>, role: &str) -> Option<()> {
+        let ty = self.body.exprs[value].ty;
+        if self.checker.tables.types[ty].can_be_integer() {
+            return Some(());
+        }
+        if ty != TypeId::INVALID {
+            let message = format!(
+                "{role} must be an integer, found `{}`",
+                self.checker.type_text(ty)
+            );
+            self.checker.error(
+                diagnostics::TYPE_MISMATCH,
+                message,
+                self.body.exprs.span(value),
+            );
+        }
+        None
+    }
+
     /// The message for a value of the type `found` where one of `expected`
     /// is needed.
     pub(crate) fn mismatch_message(&self, expected: TypeId, found: TypeId) -> String {
@@ -256,7 +276,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
             Some(Conformance::SignatureOnly) => {
                 return Expr {
                     ty: to,
-                    kind: ExprKind::Undecided,
+                    kind: if self.checker.tables.types.is_open(target) {
+                        ExprKind::Convert(self.body.add(expr, span))
+                    } else {
+                        ExprKind::Undecided
+                    },
                 };
             }
             Some(Conformance::Methods(methods)) => methods,
@@ -506,7 +530,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         return Ok(self.check_expr(literal, Some(ty)));
                     }
                     if types.identity(ty).is_decided_per_copy() {
-                        self.check_expr(literal, None);
+                        self.check_expr(literal, Some(TypeId::UNDECIDED));
                         return Ok(Expr {
                             ty,
                             kind: ExprKind::Undecided,
@@ -709,7 +733,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let slice = matches!(types[ty], Type::Slice { .. });
             types[ty]
                 .pointee()
-                .or((slice || ty == TypeId::INVALID).then_some(ty))
+                .or(slice.then_some(ty))
+                .or_else(|| self.unknown_part(expected))
         });
         let place = self.add_expr(value, target);
         let named = tree.unparenthesized(value);

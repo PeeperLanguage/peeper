@@ -86,12 +86,16 @@ What depends on a type each copy decides (a bare `T`, or `Undecided`,
 `Type::is_decided_per_copy`) is left to each copy, silently, in the own
 check. A type that only holds one, as `[2]T` or `Box<T>`, is still an
 array or a struct, and what is wrong for it whatever `T` is, is reported:
-`-pair` or `let flag: bool = pair` for `pair: [2]T`.
+`-pair` or `let flag: bool = pair` for `pair: [2]T`. A slice spread copies
+its elements, so spreading `&[]Box<T>` fails even before a call when
+`Box` is a struct. Spreading `&[]T` waits for the element type.
 
 | Case | Own check gives |
 | --- | --- |
-| `t[0]`, `t.*`, `t.x`, `t.Name()` on a bare `T` | `Expr::UNDECIDED` (a call's arguments are checked) |
-| a conversion that some copy makes and another refuses: `T` to `i64`, `&mut T` to `&i32`, `&Box<T>` to an interface reference | `Conversion::Undecided` (`Types::could_be_same`) |
+| `t.*`, `t.x`, `t.Name()` on a bare `T` | `Expr::UNDECIDED` (a call's arguments are checked) |
+| `t[i]`, `&t[i..]` on a bare `T` | check the index and keep the operation. The element is undecided, the slice has type `&[]_` |
+| a conversion that some copy makes and another refuses, such as `T` to `i64` or `&mut T` to `&i32` | `Conversion::Undecided` (`Types::could_be_same`) |
+| `&Box<T>` to an interface reference | check the named type's methods and known signature parts. Build a method table only for a concrete receiver |
 | an operator on a bare `T` | the operator's own result type |
 | printing a bare `T`, or a reference to one | the value is left out |
 | `for` over a bare `T`, or a reference to one | the body is checked as a range's, its value undecided |
@@ -102,6 +106,11 @@ array or a struct, and what is wrong for it whatever `T` is, is reported:
 
 An open struct, such as `Box<T>` inside a generic body, stays
 `Type::Named`: it has no copy and no layout, since its size is each copy's.
+
+In `size_of(T) + first(7, xs[i])` with a fixed array and a fully typed
+`first`, computing the index needs `i`. Only the interpreter can tell
+whether `first` reads that element. It checks this when the whole constant
+can run. A direct calculation such as `n + 1` still needs `n` immediately.
 
 The declaration's checked fields or enum payloads are part of its
 fingerprint. Given open arguments, the checker shares the resolved parts

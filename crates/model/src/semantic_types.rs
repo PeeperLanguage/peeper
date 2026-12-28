@@ -249,6 +249,11 @@ impl Type {
         matches!(self, Type::Parameter { .. } | Type::Undecided)
     }
 
+    /// A copy can make `T` an integer, but never `[2]T`.
+    pub fn can_be_integer(&self) -> bool {
+        matches!(self, Type::Integer(_)) || self.is_decided_per_copy()
+    }
+
     /// A loan held directly. An owned interface holds an exclusive loan
     /// on its payload. Composite values count their parts in `Types::holds_loans`.
     fn own_loan(&self) -> Option<bool> {
@@ -987,10 +992,13 @@ impl Types {
             }
             Type::Optional { value } => self.is_copy(value),
             Type::Tuple { .. } => self.parts(&self[id]).all(|part| self.is_copy(part)),
-            Type::Struct { .. } | Type::Enum { .. } | Type::Interface { .. } => false,
-            // Before instantiation, Box<T> can still be a name. As with T,
-            // each concrete copy checks moves against the resolved type.
-            Type::Named { .. } | Type::Parameter { .. } | Type::Undecided => true,
+            // A struct or enum still moves before its layout is known.
+            // Indexing above already follows a distinct type to its base.
+            Type::Named { .. }
+            | Type::Struct { .. }
+            | Type::Enum { .. }
+            | Type::Interface { .. } => false,
+            Type::Parameter { .. } | Type::Undecided => true,
             Type::Invalid | Type::Void | Type::Never | Type::Function { .. } => true,
             Type::Alias { .. } => unreachable!("indexing `Types` looks through aliases"),
         }
@@ -1392,7 +1400,7 @@ impl Types {
                 };
                 _ = write!(out, "{}", name_of(parameter));
             }
-            Type::Undecided => out.push_str("{undecided}"),
+            Type::Undecided => out.push('_'),
             Type::Array { .. } => {
                 let mut base = id;
                 while let Type::Array { element, length } = &self[base] {

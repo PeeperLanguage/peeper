@@ -28,7 +28,6 @@ pub(crate) fn tuple_type(
         return semantic_types::TypeId::INVALID;
     }
     let tuple = (checker.tables.types).intern(semantic_types::Type::Tuple { parts });
-    // An open one is laid out in each copy.
     let Some(&layout::Representation::Record { size, holders, .. }) =
         checker.tables.types.representation(tuple)
     else {
@@ -58,10 +57,7 @@ pub(crate) fn check_tuple_literal(
     for (place, part) in tree.children.lists.items(parts).enumerate() {
         let value = match &given {
             Some(given) => builder.add_required(part, given[place]),
-            None => builder.add_expr(
-                part,
-                expected.filter(|&ty| ty == semantic_types::TypeId::INVALID),
-            ),
+            None => builder.add_expr(part, builder.unknown_part(expected)),
         };
         if builder.reports_no_value(value, "hold") {
             part_types.push(semantic_types::TypeId::INVALID);

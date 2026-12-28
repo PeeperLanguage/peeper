@@ -771,7 +771,10 @@ impl Body {
                 ExprKind::Convert(value) => {
                     let from = self.exprs[value].ty;
                     (types.is_open(from) || types.is_open(expr.ty))
-                        && types.direct_conversion(from, expr.ty) == Conversion::Undecided
+                        && matches!(
+                            types.direct_conversion(from, expr.ty),
+                            Conversion::Undecided | Conversion::ToInterface
+                        )
                 }
                 ExprKind::Binary {
                     op: BinaryOp::EqualTo | BinaryOp::NotEqualTo,
@@ -821,6 +824,33 @@ impl Body {
         Some(types.case_constant(self.exprs[value].ty, constant).1 == case)
     }
 
+    /// In `size_of(T) + first(7, xs[i])`, computing the index needs i.
+    /// Only the callee can decide whether it reads xs[i]. A slice or a
+    /// dereference still needs the address stored in its base.
+    fn push_argument_reads(
+        &self,
+        mut argument: Id<Expr>,
+        types: &Types,
+        pending: &mut Vec<Id<Expr>>,
+    ) {
+        loop {
+            match self.exprs[argument].kind {
+                ExprKind::Variable(_) => return,
+                ExprKind::Field { value, .. } => argument = value,
+                ExprKind::Index { array, index }
+                    if matches!(types[self.exprs[array].ty], Type::Array { .. }) =>
+                {
+                    pending.push(index);
+                    argument = array;
+                }
+                _ => {
+                    pending.push(argument);
+                    return;
+                }
+            }
+        }
+    }
+
     /// Visits evaluated expressions and their block-local declarations. An
     /// open check follows only branches the condition guarantees will run,
     /// a loop's body only when it is sure to run once: a `for` without a
@@ -860,6 +890,21 @@ impl Body {
             match expression.kind {
                 // Only the interpreter can tell whether a closed call reads its arguments.
                 ExprKind::Call { .. } if recovering => {}
+                ExprKind::Call {
+                    callee, arguments, ..
+                } if !all_parts => {
+                    let mut inputs = self.children.lists.items(arguments);
+                    match callee {
+                        Callee::Method(_) => pending.extend(inputs.next()), // dispatch reads the receiver
+                        Callee::Function(copy) if types.arguments_open(copy.arguments) => {
+                            pending.extend(inputs.by_ref());
+                        }
+                        Callee::Function(_) => {}
+                    }
+                    for argument in inputs {
+                        self.push_argument_reads(argument, types, &mut pending);
+                    }
+                }
                 ExprKind::Block(block) => blocks.push((block, in_loop)),
                 ExprKind::If {
                     condition,

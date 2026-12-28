@@ -12,6 +12,7 @@ use model::editor_facts::FactKind;
 use model::entries::BUILTIN_ATTRIBUTE;
 use model::entries::EXTERN_ATTRIBUTE;
 use model::entries::EntryKind;
+use model::layout::depends_on_copy;
 use model::layout::layout;
 use model::semantic_types;
 use model::semantic_types::CheckedConstant;
@@ -374,7 +375,7 @@ impl Checker<'_, '_> {
             None => CheckedConstant::PerCopy(self.tables.types.usize),
         };
         let ty = self.tables.types.intern(Type::Array { element, length });
-        if self.tables.types.is_open(ty) {
+        if depends_on_copy(&self.tables.types, ty) {
             return ty;
         }
         let (size, _) = layout(&self.tables.types, ty);

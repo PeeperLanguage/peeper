@@ -1,0 +1,217 @@
+[P0011]: a range's values must be integers, found `[2]T`
+  --> src/main.peep:6:15
+  |
+5 | fn Unused<T>(x: T, box: &Box<T>, items: [2]T) {
+6 |     let bad = items..items; //~ error[P0011]: a range's values must be integers, found `[2]T`
+  |               ^^^^^^^^^^^^
+
+[T0001]: `is` takes an enum value, found `&Box<T>`
+  --> src/main.peep:7:15
+  |
+6 |     let bad = items..items; //~ error[P0011]: a range's values must be integers, found `[2]T`
+7 |     let tag = box is E::One; //~ error[T0001]: `is` takes an enum value, found `&Box<T>`
+  |               ^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+  --> src/main.peep:8:23
+  |
+7 |     let tag = box is E::One; //~ error[T0001]: `is` takes an enum value, found `&Box<T>`
+8 |     let number: i32 = x is E::One; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+  |                       ^^^^^^^^^^^
+  |
+  = help: add `as i32` to convert, which can change the value
+  |
+8 |     let number: i32 = (x is E::One) as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+  |                       +           + ++ +++
+
+[T0001]: an index must be an integer, found `bool`
+  --> src/main.peep:9:21
+  |
+8 |     let number: i32 = x is E::One; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+9 |     let element = x[true]; //~ error[T0001]: an index must be an integer, found `bool`
+  |                     ^^^^
+
+[T0001]: an index must be an integer, found `bool`
+   --> src/main.peep:10:29
+   |
+ 9 |     let element = x[true]; //~ error[T0001]: an index must be an integer, found `bool`
+10 |     let bad_end = &items[x..true]; //~ error[T0001]: an index must be an integer, found `bool`
+   |                             ^^^^
+
+[T0001]: mismatched types: expected `bool`, found `&[]_`
+   --> src/main.peep:11:27
+   |
+10 |     let bad_end = &items[x..true]; //~ error[T0001]: an index must be an integer, found `bool`
+11 |     let bad_slice: bool = &x[..]; //~ error[T0001]: mismatched types: expected `bool`, found `&[]_`
+   |                           ^^^^^^
+
+[T0001]: a range's step must be an integer, found `bool`
+   --> src/main.peep:12:25
+   |
+11 |     let bad_slice: bool = &x[..]; //~ error[T0001]: mismatched types: expected `bool`, found `&[]_`
+12 |     let bad_step = x..x:true; //~ error[T0001]: a range's step must be an integer, found `bool`
+   |                         ^^^^
+
+[T0004]: a range's step must not be zero
+   --> src/main.peep:13:26
+   |
+12 |     let bad_step = x..x:true; //~ error[T0001]: a range's step must be an integer, found `bool`
+13 |     let zero_step = x..x:0; //~ error[T0004]: a range's step must not be zero
+   |                          ^
+
+[L0003]: literal `300u8` does not fit `u8`
+   --> src/main.peep:14:23
+   |
+13 |     let zero_step = x..x:0; //~ error[T0004]: a range's step must not be zero
+14 |     let suffixed: T = 300u8; //~ error[L0003]: literal `300u8` does not fit `u8`
+   |                       ^^^^^
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:15:40
+   |
+14 |     let suffixed: T = 300u8; //~ error[L0003]: literal `300u8` does not fit `u8`
+15 |     let pair: (T, bool) = (5000000000, 42); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                                        ^^
+
+[P0011]: `[4097]&T` holds more than 4096 references and slices
+   --> src/main.peep:18:17
+   |
+18 | fn Holds<T>(xs: [4097]&T) {} //~ error[P0011]: `[4097]&T` holds more than 4096 references and slices
+   |                 ^^^^^^^^
+
+[P0011]: `[4097](?&T, bool)` holds more than 4096 references and slices
+   --> src/main.peep:19:18
+   |
+18 | fn Holds<T>(xs: [4097]&T) {} //~ error[P0011]: `[4097]&T` holds more than 4096 references and slices
+19 | fn Nested<T>(xs: [4097](?&T, bool)) {} //~ error[P0011]: `[4097](?&T, bool)` holds more than 4096 references and slices
+   |                  ^^^^^^^^^^^^^^^^^
+
+[T0001]: `Choice::<i32>::Empty` has no payload to match
+   --> src/main.peep:24:32
+   |
+23 |     match x {
+24 |         Choice::<i32>::Empty::(n) => {}, //~ error[T0001]: `Choice::<i32>::Empty` has no payload to match
+   |                                ^
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:28:53
+   |
+27 |     match y {
+28 |         Choice::<T>::Some::(n) => { let bad: bool = n; }, //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                                                     ^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:31:17
+   |
+21 | enum Choice<T> { Some: T, Empty }
+22 | fn Cases<T>(x: T, y: Choice<i32>) {
+   |             - `x` gets its value only when the program runs
+...
+30 |     }
+31 |     const tag = match x { Choice::<i32>::Some::(n) => 7, _ => 0, }; //~ error[T0004]: the value of a constant must be known at compile time
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: `Id` gives `i32`, but a constraint needs `bool`
+   --> src/main.peep:35:35
+   |
+34 | fn Id<T>(x: T) -> T { return x; }
+35 | fn Accept<T>(const x: T) where x: Id {} //~ error[T0001]: `Id` gives `i32`, but a constraint needs `bool`
+   |                                   ^^
+...
+67 |     Accept(false); //~ error[T0004]: `x: Id` is false for `Accept<bool, false>`
+68 |     Accept(1); //~ label: in `Accept<i32, 1>`, the copy made here
+   |     --------- in `Accept<i32, 1>`, the copy made here
+
+[L0003]: literal `5000000000` does not fit `u8`
+   --> src/main.peep:36:27
+   |
+35 | fn Accept<T>(const x: T) where x: Id {} //~ error[T0001]: `Id` gives `i32`, but a constraint needs `bool`
+36 | fn Big<T>() -> T { return 5000000000; } //~ error[L0003]: literal `5000000000` does not fit `u8`
+   |                           ^^^^^^^^^^
+...
+68 |     Accept(1); //~ label: in `Accept<i32, 1>`, the copy made here
+69 |     Big::<u8>(); //~ label: in `Big<u8>`, the copy made here
+   |     ----------- in `Big<u8>`, the copy made here
+
+[T0001]: `Box<T>` does not implement `Shown`: it has no method `Show`
+   --> src/main.peep:43:10
+   |
+42 | fn Missing<T>(x: &Box<T>, y: &Flag<T>, z: &Choice<T>) {
+43 |     Show(x); //~ error[T0001]: `Box<T>` does not implement `Shown`: it has no method `Show`
+   |          ^
+
+[T0001]: `Flag<T>` does not implement `Shown`: its `Show` is `fn(&Flag<T>) -> bool`, but `Shown` needs `fn(&Flag<T>) -> i32`
+   --> src/main.peep:44:10
+   |
+43 |     Show(x); //~ error[T0001]: `Box<T>` does not implement `Shown`: it has no method `Show`
+44 |     Show(y); //~ error[T0001]: `Flag<T>` does not implement `Shown`: its `Show` is `fn(&Flag<T>) -> bool`, but `Shown` needs `fn(&Flag<T>) -> i32`
+   |          ^
+
+[T0001]: `Choice<T>` does not implement `Shown`: only structs and distinct types can implement an interface
+   --> src/main.peep:45:10
+   |
+44 |     Show(y); //~ error[T0001]: `Flag<T>` does not implement `Shown`: its `Show` is `fn(&Flag<T>) -> bool`, but `Shown` needs `fn(&Flag<T>) -> i32`
+45 |     Show(z); //~ error[T0001]: `Choice<T>` does not implement `Shown`: only structs and distinct types can implement an interface
+   |          ^
+
+[T0001]: `Number<T>` does not implement `Source`: its `Get` can return a reference from parameters [2], but `Source` requires [1] (counting from 1)
+   --> src/main.peep:53:27
+   |
+52 | fn Pending<T>(x: &Number<T>) {
+53 |     let source: &Source = x; //~ error[T0001]: `Number<T>` does not implement `Source`: its `Get` can return a reference from parameters [2], but `Source` requires [1] (counting from 1)
+   |                           ^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:54:19
+   |
+51 | fn Number<T>::Show(&self) -> i32 { return 42; }
+52 | fn Pending<T>(x: &Number<T>) {
+   |               - `x` gets its value only when the program runs
+53 |     let source: &Source = x; //~ error[T0001]: `Number<T>` does not implement `Source`: its `Get` can return a reference from parameters [2], but `Source` requires [1] (counting from 1)
+54 |     const value = Show(x); //~ error[T0004]: the value of a constant must be known at compile time
+   |                   ^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:59:17
+   |
+57 | fn First<T>(a: T, b: T) -> T { return a; }
+58 | fn Compute<T>(n: i32, xs: [2]i32) {
+   |               - `n` gets its value only when the program runs
+59 |     const bad = (size_of(T) as i32) + First(7, n + 1); //~ error[T0004]: the value of a constant must be known at compile time
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:60:19
+   |
+57 | fn First<T>(a: T, b: T) -> T { return a; }
+58 | fn Compute<T>(n: i32, xs: [2]i32) {
+   |               - `n` gets its value only when the program runs
+59 |     const bad = (size_of(T) as i32) + First(7, n + 1); //~ error[T0004]: the value of a constant must be known at compile time
+60 |     const index = (size_of(T) as i32) + First(7, xs[n]); //~ error[T0004]: the value of a constant must be known at compile time
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:63:17
+   |
+61 | }
+62 | fn Read<T>(n: i32) {
+   |            - `n` gets its value only when the program runs
+63 |     const bad = (size_of(T) as i32) + First(n, 7); //~ error[T0004]: the value of a constant must be known at compile time
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+69 |     Big::<u8>(); //~ label: in `Big<u8>`, the copy made here
+70 |     Read::<u8>(1); //~ label: in `Read<u8>`, the copy made here
+   |     ------------- in `Read<u8>`, the copy made here
+
+[T0004]: `x: Id` is false for `Accept<bool, false>`
+   --> src/main.peep:67:5
+   |
+34 | fn Id<T>(x: T) -> T { return x; }
+35 | fn Accept<T>(const x: T) where x: Id {} //~ error[T0001]: `Id` gives `i32`, but a constraint needs `bool`
+   |                                -----
+...
+66 | fn main() {
+67 |     Accept(false); //~ error[T0004]: `x: Id` is false for `Accept<bool, false>`
+   |     ^^^^^^^^^^^^^
+
+Compilation failed with 26 error(s)

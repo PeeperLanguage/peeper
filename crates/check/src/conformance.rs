@@ -12,6 +12,7 @@ use model::thir;
 use source::Span;
 
 use crate::Checker;
+use crate::concepts::structs;
 use crate::constants::FunctionUse;
 use crate::scope;
 
@@ -42,11 +43,21 @@ impl Checker<'_, '_> {
                 "only a reference to a type with members converts to an interface reference"
             )
         };
+        let open = self.tables.types.is_open(ty);
+        if open && !self.tables.types.can_implement(ty) && !structs::has_fields(self, ty) {
+            let (ty, interface) = self.type_texts(ty, interface);
+            let message = format!(
+                "`{ty}` does not implement `{interface}`: only structs and distinct types can implement an interface"
+            );
+            self.error(diagnostics::TYPE_MISMATCH, message, span);
+            return None;
+        }
         let (definition, methods) = self.interface_methods(interface, span)?;
         let signatures = methods.to_vec();
         let declared = model::program::method_names(modules, definition)
             .expect("an interface declaration has methods");
-        let mut found = Some(Vec::with_capacity(signatures.len()));
+        // An open receiver has signatures, but no bodies to put in a table.
+        let mut found = (!open).then(|| Vec::with_capacity(signatures.len()));
         for (name, &signature) in declared.zip(&signatures) {
             let function = match self.name_in(owner.module, scope::Owner::Type(owner), name) {
                 Some(thir::Symbol::Function(function)) => Some(function),
@@ -68,7 +79,17 @@ impl Checker<'_, '_> {
                 }
                 Some(function) => {
                     let (copy, actual) = self.function_copy(function, ty, span, usage)?;
-                    if self.tables.types.same(actual, expected) {
+                    let types = &self.tables.types;
+                    // A copy can add inferred loan origins, but cannot erase
+                    // a known one such as `in other` when only `in self` is allowed.
+                    if types.same(actual, expected)
+                        || (open
+                            && types.could_be_same(actual, expected)
+                            && types
+                                .origins(actual)
+                                .iter()
+                                .all(|origin| types.origins(expected).contains(origin)))
+                    {
                         if matches!(
                             model::program::entry(modules, function).function().runs,
                             entries::Runs::C { .. }

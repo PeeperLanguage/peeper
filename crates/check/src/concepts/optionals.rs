@@ -26,7 +26,6 @@ pub(crate) fn resolve_optional_type(
         return value;
     }
     let optional = (checker.tables.types).intern(semantic_types::Type::Optional { value });
-    // An open one is laid out in each copy.
     let Some(&layout::Representation::Variants { size, holders, .. }) =
         checker.tables.types.representation(optional)
     else {

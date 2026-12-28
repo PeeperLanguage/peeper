@@ -12,28 +12,29 @@ use source::Span;
 use tree::ast;
 
 /// The slice, `&mut` when `mutable`, of the elements of `array`, a checked
-/// array or slice in a place, of the type `viewed`, from `start` up to `end`,
+/// array or slice in a place, from `start` up to `end`,
 /// `..=` when `inclusive`, written as the range `range`: each end left out
 /// or an integer, as an index is (`check_slice_ends`).
 pub(crate) fn check_slice(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     mutable: bool,
     array: Id<thir::Expr>,
-    viewed: semantic_types::TypeId,
+    (element, length): (semantic_types::TypeId, Option<u64>),
     [start, end]: [Option<Id<ast::Expr>>; 2],
     inclusive: bool,
     range: Id<ast::Expr>,
 ) -> thir::Expr {
-    let (element, length) = builder.checker.tables.types[viewed]
-        .elements()
-        .expect("only an array or a slice is sliced");
+    let viewed = builder.body.exprs[array].ty;
     let ends = check_slice_ends(builder, [start, end], inclusive, viewed, length, range);
     let Some([start, end]) = ends else {
         return thir::Expr::INVALID;
     };
     let slice =
         (builder.checker.tables.types).intern(semantic_types::Type::Slice { mutable, element });
-    builder.check_lending(slice, array);
+    // A mutable slice can lend its elements even through an immutable binding.
+    if !builder.checker.tables.types[viewed].is_decided_per_copy() {
+        builder.check_lending(slice, array);
+    }
     thir::Expr {
         ty: slice,
         kind: thir::ExprKind::Slice {
@@ -51,7 +52,7 @@ pub(crate) fn check_slice(
 /// type, `usize` for literals without a suffix. Ends known at compile
 /// time must be inside the array, or fit a `usize` for a slice, and in
 /// order when both are; `None` after an error.
-pub(crate) fn check_slice_ends(
+fn check_slice_ends(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     ends: [Option<Id<ast::Expr>>; 2],
     inclusive: bool,
@@ -68,7 +69,7 @@ pub(crate) fn check_slice_ends(
         ends => ends.map(|end| end.map(|end| builder.add_expr(end, usize))),
     };
     for end in ends.into_iter().flatten() {
-        builder.integer_index(end)?;
+        builder.require_integer(end, "an index")?;
     }
     let at = builder.checker.module().ast.exprs.span(range);
     builder.checked_slice_positions(viewed, length, ends, inclusive, at)?;

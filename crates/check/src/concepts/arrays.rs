@@ -54,7 +54,7 @@ pub(crate) fn check_array_literal(
         .and_then(|ty| Some((ty, types[ty].elements()?)));
     let element = given
         .map(|(_, (element, _))| element)
-        .or_else(|| expected.filter(|&ty| ty == TypeId::INVALID));
+        .or_else(|| builder.unknown_part(expected));
     let length = given.and_then(|(ty, (_, length))| Some((ty, length?)));
     let entries = builder.checker.module().ast.children.lists.items(entries);
     builder
@@ -199,10 +199,14 @@ pub(crate) fn valid_index(
             .not_supported(span, "range values as indexes");
         return false;
     }
-    let Some(integer) = builder.integer_index(index) else {
+    if builder.require_integer(index, "an index").is_none() {
         return false;
-    };
-    let thir::ExprKind::Constant(constant::Value::Integer(value)) = &builder.body.exprs[index].kind
+    }
+    let checked = &builder.body.exprs[index];
+    let (
+        semantic_types::Type::Integer(integer),
+        thir::ExprKind::Constant(constant::Value::Integer(value)),
+    ) = (&builder.checker.tables.types[checked.ty], &checked.kind)
     else {
         return true;
     };

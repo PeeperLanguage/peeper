@@ -146,7 +146,7 @@ fn full<T>(w: Wrap<T>) -> i32 {
 struct Box<T> { value: T }
 
 // Checking the declaration must not require a concrete copy of Box or Wrap.
-fn open<T>(b: Box<T>, maybe: ?Box<T>, w: Wrap<T>, boxes: &[]Box<T>) {
+fn open<T>(b: Box<T>, maybe: ?Box<T>, w: Wrap<T>, boxes: [1]Box<T>) {
     let (item, n) = (b, 1);
     println(n);
     match maybe {
@@ -157,7 +157,7 @@ fn open<T>(b: Box<T>, maybe: ?Box<T>, w: Wrap<T>, boxes: &[]Box<T>) {
         Wrap::<T>::Empty => {}
         other => {}
     }
-    let one: [1]Box<T> = [boxes...];
+    let [one] = boxes;
 }
 
 fn main() {

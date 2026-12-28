@@ -5831,7 +5831,6 @@ fn assert_edits_match_fresh(before: &str, after: &str) {
 /// An open struct in an array moves as the closed one does: a loop and a
 /// spread refuse to move an element out, destructuring takes them apart.
 #[test]
-#[ignore = "known bug: an open struct reaches `Types::is_copy` as a bare name"]
 fn an_open_struct_in_an_array_moves_as_a_closed_one() {
     let boxed = "struct Box<T> { x: T, }\n";
     let cases = [
@@ -5938,11 +5937,9 @@ fn every_borrow_of_an_interface_is_an_interface_reference() {
     }
 }
 
-/// A method of a generic interface with an open argument is called
-/// through a reference to it, borrowed or bound.
+/// A generic interface can be named, but using its methods is unsupported.
 #[test]
-#[ignore = "known bug: an open generic interface is never made a checked interface (step 14)"]
-fn a_method_of_an_open_generic_interface_is_called() {
+fn an_open_generic_interface_reports_unsupported_uses() {
     let interface = "iface I<T> { fn m(&self), }\nstruct S {}\nfn S::m(&self) {}\n";
     for function in [
         "fn f<T>(p: &(I<T>, i32)) {\n    let x = &p.0;\n    x.m();\n}",
@@ -5951,7 +5948,11 @@ fn a_method_of_an_open_generic_interface_is_called() {
         "fn f<T>(p: &?I<T>) {\n    let x = p orelse return;\n    x.m();\n}",
     ] {
         let text = format!("{interface}{function}\nfn main() {{}}");
-        assert_eq!(messages_of(&text), Vec::<String>::new(), "{text}");
+        assert_eq!(
+            messages_of(&text),
+            ["generic interface types are not supported"],
+            "{text}"
+        );
     }
 }
 
@@ -5988,7 +5989,6 @@ fn a_type_closed_by_a_generic_call_is_checked_as_written() {
 
 /// An array of `T` is no integer and no enum, whatever `T` is.
 #[test]
-#[ignore = "known bug: an open array passes checks its closed form fails"]
 fn an_open_array_is_refused_where_every_array_is() {
     let cases = [
         (
@@ -6076,6 +6076,23 @@ fn a_type_argument_can_point_back_to_its_owner() {
         ["owned interfaces as type arguments are not supported"]
     );
     assert!(errors[2].is_empty());
+}
+
+#[test]
+fn a_kept_signature_preserves_its_open_distinct_types() {
+    let empty = "type N<T> i32;
+fn Read<T>(xs: [1]N<T>) {}
+fn main() {}";
+    let read = empty.replace("N<T>) {}", "N<T>) { for x in xs {} }");
+    let moved = read.replace("type N<T> i32;", "struct N<T> { value: T }");
+    let initial = [("app:main", empty)];
+    let good = [("app:main", read.as_str())];
+    let bad = [("app:main", moved.as_str())];
+    let found = messages_kept_as_fresh(&[&initial, &good, &bad, &good, &initial, &good]);
+    assert_eq!(found[2], ["cannot move an element out of its array"]);
+    for step in [0, 1, 3, 4, 5] {
+        assert!(found[step].is_empty(), "{found:?}");
+    }
 }
 
 #[test]

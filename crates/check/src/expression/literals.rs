@@ -30,12 +30,23 @@ pub(super) fn none_value(types: &Types, ty: TypeId) -> Option<Expr> {
             case: model::layout::OPTIONAL_NONE,
             payload: None,
         },
+        target if target.is_decided_per_copy() => ExprKind::Undecided,
         _ => return None,
     };
     Some(Expr { ty, kind })
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
+    /// In `let p: T = (none, 1)`, the parts have targets, but only a copy
+    /// can name them. Inferring them now would reject `none` or fix a width.
+    pub(crate) fn unknown_part(&self, expected: Option<TypeId>) -> Option<TypeId> {
+        match &self.checker.tables.types[expected?] {
+            Type::Invalid => Some(TypeId::INVALID),
+            ty if ty.is_decided_per_copy() => Some(TypeId::UNDECIDED),
+            _ => None,
+        }
+    }
+
     /// The string literal at `span`, a `&str` or with its `c` a `&cstr` (`ty`):
     /// its bytes.
     pub(crate) fn string_literal(&mut self, span: Span, ty: TypeId) -> Expr {

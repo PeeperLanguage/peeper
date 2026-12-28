@@ -1,0 +1,71 @@
+enum E { One }
+struct Box<T> { value: T }
+
+// No call is needed to know these shapes.
+fn Unused<T>(x: T, box: &Box<T>, items: [2]T) {
+    let bad = items..items; //~ error[P0011]: a range's values must be integers, found `[2]T`
+    let tag = box is E::One; //~ error[T0001]: `is` takes an enum value, found `&Box<T>`
+    let number: i32 = x is E::One; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    let element = x[true]; //~ error[T0001]: an index must be an integer, found `bool`
+    let bad_end = &items[x..true]; //~ error[T0001]: an index must be an integer, found `bool`
+    let bad_slice: bool = &x[..]; //~ error[T0001]: mismatched types: expected `bool`, found `&[]_`
+    let bad_step = x..x:true; //~ error[T0001]: a range's step must be an integer, found `bool`
+    let zero_step = x..x:0; //~ error[T0004]: a range's step must not be zero
+    let suffixed: T = 300u8; //~ error[L0003]: literal `300u8` does not fit `u8`
+    let pair: (T, bool) = (5000000000, 42); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+}
+
+fn Holds<T>(xs: [4097]&T) {} //~ error[P0011]: `[4097]&T` holds more than 4096 references and slices
+fn Nested<T>(xs: [4097](?&T, bool)) {} //~ error[P0011]: `[4097](?&T, bool)` holds more than 4096 references and slices
+
+enum Choice<T> { Some: T, Empty }
+fn Cases<T>(x: T, y: Choice<i32>) {
+    match x {
+        Choice::<i32>::Empty::(n) => {}, //~ error[T0001]: `Choice::<i32>::Empty` has no payload to match
+        _ => {},
+    }
+    match y {
+        Choice::<T>::Some::(n) => { let bad: bool = n; }, //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+        _ => {},
+    }
+    const tag = match x { Choice::<i32>::Some::(n) => 7, _ => 0, }; //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn Id<T>(x: T) -> T { return x; }
+fn Accept<T>(const x: T) where x: Id {} //~ error[T0001]: `Id` gives `i32`, but a constraint needs `bool`
+fn Big<T>() -> T { return 5000000000; } //~ error[L0003]: literal `5000000000` does not fit `u8`
+
+iface Shown { fn Show(&self) -> i32, }
+struct Flag<T> { value: T }
+fn Flag<T>::Show(&self) -> bool { return true; }
+fn Show(value: &Shown) -> i32 { return value.Show(); }
+fn Missing<T>(x: &Box<T>, y: &Flag<T>, z: &Choice<T>) {
+    Show(x); //~ error[T0001]: `Box<T>` does not implement `Shown`: it has no method `Show`
+    Show(y); //~ error[T0001]: `Flag<T>` does not implement `Shown`: its `Show` is `fn(&Flag<T>) -> bool`, but `Shown` needs `fn(&Flag<T>) -> i32`
+    Show(z); //~ error[T0001]: `Choice<T>` does not implement `Shown`: only structs and distinct types can implement an interface
+}
+
+type Number<T> T;
+iface Source { fn Get(&self, other: &i32) -> &i32 in self, }
+fn Number<T>::Get(&self, other: &i32) -> &i32 in other { return other; }
+fn Number<T>::Show(&self) -> i32 { return 42; }
+fn Pending<T>(x: &Number<T>) {
+    let source: &Source = x; //~ error[T0001]: `Number<T>` does not implement `Source`: its `Get` can return a reference from parameters [2], but `Source` requires [1] (counting from 1)
+    const value = Show(x); //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn First<T>(a: T, b: T) -> T { return a; }
+fn Compute<T>(n: i32, xs: [2]i32) {
+    const bad = (size_of(T) as i32) + First(7, n + 1); //~ error[T0004]: the value of a constant must be known at compile time
+    const index = (size_of(T) as i32) + First(7, xs[n]); //~ error[T0004]: the value of a constant must be known at compile time
+}
+fn Read<T>(n: i32) {
+    const bad = (size_of(T) as i32) + First(n, 7); //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn main() {
+    Accept(false); //~ error[T0004]: `x: Id` is false for `Accept<bool, false>`
+    Accept(1); //~ label: in `Accept<i32, 1>`, the copy made here
+    Big::<u8>(); //~ label: in `Big<u8>`, the copy made here
+    Read::<u8>(1); //~ label: in `Read<u8>`, the copy made here
+}

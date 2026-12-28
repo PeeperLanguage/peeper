@@ -1,0 +1,64 @@
+//@ run
+
+enum Choice<T> { Some: T, Empty }
+type Truth = bool;
+
+fn Id<T>(x: T) -> T { return x; }
+fn Alias(x: bool) -> Truth { return x; }
+fn Accept<T>(const x: T) where x: Id {}
+fn Check(const x: bool) where x: Alias {}
+
+fn Empty<T>(x: &T) -> bool { return x is Choice::<i32>::Empty; }
+fn Read<T>(x: Choice<T>) -> i32 {
+    match x {
+        Choice::<i32>::Some::(n) => { return n; }
+        Choice::<i32>::Empty => { return 0; }
+    }
+}
+
+fn At<I>(xs: [2]i32, i: I) -> i32 {
+    let tail = &xs[i..];
+    return xs[i] + tail[0];
+}
+
+fn Big<T>() -> T { return 5000000000; }
+fn Sum<T>() -> T { return 1 + 5000000000; }
+fn Shift<T>() -> T { return 1 << 40; }
+fn Pair<T>() -> T { return (none, [5000000000]); }
+fn Range<T>(start: T) -> range[T] { return start..5000000001:5000000000; }
+fn NarrowEnd<T>(start: T) -> range[T] { return start..1u8:500; }
+fn Slice<T>(xs: T) -> i32 { return (&xs[..])[0]; }
+
+iface Shown { fn Show(&self) -> i32, }
+type Number<T> T;
+fn Number<T>::Show(&self) -> T { return self.* as T; }
+fn Show(value: &Shown) -> i32 { return value.Show(); }
+fn Display<T>(x: &Number<T>) -> i32 { return Show(x); }
+
+fn First<T>(a: T, b: T) -> T { return a; }
+struct Source { value: i32 }
+iface Reader { fn Read(&self, ignored: i32) -> i32, }
+fn Source::Read(&self, ignored: i32) -> i32 { return self.value; }
+fn Count<T>(ns: [2]i32) -> i32 {
+    const n = {
+        let source = Source::{ value = 7 };
+        let reader: &Reader = &source;
+        (size_of(T) as i32) + First(reader.Read(ns[0]), ns[1])
+    };
+    return n;
+}
+
+fn main() {
+    Accept(true);
+    Check(true);
+    let empty = Choice::<i32>::Empty;
+    println(Empty(&empty), Read(Choice::<i32>::Some::(7)));
+    println(At([3, 4], 1), Big::<u64>());
+    let pair = Pair::<(?i32, [1]u64)>();
+    println(pair.0 == none, pair.1[0]);
+    for x in Range(0i64) { println(x); }
+    let number = Number::<i32>::(42);
+    println(Display(&number), Count::<i32>([2, 3]));
+    println(Sum::<u64>(), Shift::<u64>(), Slice([6, 8]));
+    for x in NarrowEnd(0i64) { println(x); }
+}

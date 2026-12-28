@@ -102,6 +102,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ty,
                 kind: ExprKind::Constant(value),
             };
+        } else if literal.suffix.is_empty()
+            && let Some(ty) = expected.target()
+            && types[ty].is_decided_per_copy()
+        {
+            return Expr {
+                ty,
+                kind: ExprKind::Undecided,
+            };
         } else if expected.target() == Some(TypeId::INVALID) && literal.suffix.is_empty() {
             // Only the provisional width failed. A wider target may work.
             return self.failed_expr(ty, &[]);
@@ -205,7 +213,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             expected
         };
         let left = self.check_expr(left_operand, expected);
-        let open = expected.target() == Some(TypeId::INVALID)
+        let open = self.unknown_part(expected.target()).is_some()
             && (left.is_invalid() || leading_number(tree, left_operand).is_some());
         // Comparing with `none` reads only whether a value is held, so the
         // inner type needs no `==`.

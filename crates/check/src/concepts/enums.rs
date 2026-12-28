@@ -229,38 +229,18 @@ pub(crate) fn check_case_payload(
     variant(case, Some(payload))
 }
 
-/// The enum value `checked` names, as a place a test can read: itself, or
-/// what it refers to for a reference to an enum; with its enum type and how
-/// it is reached through a reference (`Some(mutable)`), if it is. `None`
-/// for a value of no enum, invalid after an error.
-fn enum_place(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    checked: Id<thir::Expr>,
-) -> Option<(Id<thir::Expr>, semantic_types::TypeId, Option<bool>)> {
-    let ty = builder.body.exprs[checked].ty;
-    let span = builder.body.exprs.span(checked);
-    let (target, through) = match builder.checker.tables.types[ty] {
-        semantic_types::Type::Reference { target, mutable } => (target, Some(mutable)),
-        _ => (ty, None),
-    };
-    payloads_of(builder.checker, target, span)?;
-    let Some(mutable) = through else {
-        return Some((checked, target, None));
-    };
-    let read = thir::Expr {
-        ty: target,
-        kind: thir::ExprKind::Dereference(checked),
-    };
-    Some((builder.body.add(read, span), target, Some(mutable)))
-}
-
 /// Reports `case` unless it is a case of `enum_type`.
 fn of_enum(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     case: Case,
     enum_type: semantic_types::TypeId,
 ) -> bool {
-    if builder.checker.tables.types.same(case.enum_type, enum_type) {
+    if builder
+        .checker
+        .tables
+        .types
+        .could_be_same(case.enum_type, enum_type)
+    {
         return true;
     }
     let message = format!(
@@ -283,23 +263,35 @@ pub(crate) fn check_case_test(
 ) -> thir::Expr {
     let checked = builder.add_expr(value, None);
     let named = case_named(builder, case);
-    let Some((place, enum_type, _)) = enum_place(builder, checked) else {
-        let ty = builder.body.exprs[checked].ty;
-        // An invalid or open one is reported, or each copy decides it.
-        if ty != semantic_types::TypeId::INVALID && !builder.checker.tables.types.is_open(ty) {
-            let message = format!(
-                "`is` takes an enum value, found `{}`",
-                builder.checker.type_text(ty)
-            );
-            let span = builder.body.exprs.span(checked);
-            builder
-                .checker
-                .error(diagnostics::TYPE_MISMATCH, message, span);
-        }
+    let ty = builder.body.exprs[checked].ty;
+    let span = builder.body.exprs.span(checked);
+    let (enum_type, through) = destructure::reached(&builder.checker.tables.types, ty);
+    if enum_type == semantic_types::TypeId::INVALID {
         return thir::Expr::INVALID;
-    };
+    }
+    if !builder.checker.tables.types[enum_type].is_decided_per_copy()
+        && payloads_of(builder.checker, enum_type, span).is_none()
+    {
+        let message = format!(
+            "`is` takes an enum value, found `{}`",
+            builder.checker.type_text(ty)
+        );
+        builder
+            .checker
+            .error(diagnostics::TYPE_MISMATCH, message, span);
+        return thir::Expr::INVALID;
+    }
     let Some(named) = named.filter(|&named| of_enum(builder, named, enum_type)) else {
         return thir::Expr::INVALID;
+    };
+    let place = if through.is_some() {
+        let read = thir::Expr {
+            ty: enum_type,
+            kind: thir::ExprKind::Dereference(checked),
+        };
+        builder.body.add(read, span)
+    } else {
+        checked
     };
     thir::Expr {
         ty: semantic_types::TypeId::BOOL,
@@ -331,9 +323,19 @@ pub(crate) fn check_case_pattern(
         }
         return None;
     };
-    let cases = payloads_of(builder.checker, enum_type, named.written).map_or(0, <[_]>::len);
-    let inner = match (inner, named.payload) {
+    // Either side can supply the known payload in `E<T>` against `E<i32>`.
+    let types = &builder.checker.tables.types;
+    let unknown = types[enum_type].is_decided_per_copy();
+    let owner = if types.is_open(enum_type) {
+        named.enum_type
+    } else {
+        enum_type
+    };
+    let payloads = payloads_of(builder.checker, owner, named.written)?;
+    let cases = payloads.len();
+    let inner = match (inner, payloads[named.place as usize]) {
         (None, _) => None,
+        (Some(inner), Some(_)) if unknown => Some((inner, semantic_types::TypeId::UNDECIDED)),
         (Some(inner), Some(payload_type)) => Some((inner, payload_type)),
         (Some(inner), None) => {
             let text = named.text(builder.checker);

@@ -38,6 +38,11 @@ fn check_range_step(
     };
     let step = match step_type {
         semantic_types::TypeId::INVALID => builder.add_expr(step, None),
+        semantic_types::TypeId::UNDECIDED => {
+            let checked = builder.add_expr(step, Some(step_type));
+            builder.require_integer(checked, "a range's step");
+            checked
+        }
         ty => builder.add_required(step, ty),
     };
     if let thir::ExprKind::Constant(constant::Value::Integer(limbs)) =
@@ -78,17 +83,16 @@ pub(crate) fn check_range(
     };
     let hint = expected.and_then(|ty| match builder.checker.tables.types[ty] {
         semantic_types::Type::Range { element, .. } => Some(element),
-        semantic_types::Type::Invalid => Some(ty),
-        _ => None,
+        _ => builder.unknown_part(expected),
     });
     let (start, end, element) = builder.check_range_ends(start, end, hint);
     let ty = builder.checker.range_type(element, span);
-    // A range of an open type has the step each copy finds.
     let types = &builder.checker.tables.types;
     let step_type = match types[ty] {
-        semantic_types::Type::Range { element } if !types.is_open(element) => {
-            types.range_step(element)
+        semantic_types::Type::Range { element } if types[element].is_decided_per_copy() => {
+            semantic_types::TypeId::UNDECIDED
         }
+        semantic_types::Type::Range { element } => types.range_step(element),
         _ => semantic_types::TypeId::INVALID,
     };
     let step = check_range_step(builder, step, step_type, span);
@@ -125,8 +129,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut ty = self.body.exprs[first].ty;
         // Only a type a range holds is given to the other end: matching it
         // to one the range rejects would blame that end too.
-        let second = if !self.checker.tables.types.range_holds(ty) {
+        let second = if !self.checker.tables.types[ty].can_be_integer() {
             self.add_expr(second, hint)
+        } else if self.checker.tables.types[ty].is_decided_per_copy() {
+            // Converting the other end to T would hide its type and any
+            // constant bound already available to a slice.
+            let other = self.add_expr(second, Some(ty));
+            if !self.checker.tables.types[self.body.exprs[other].ty].can_be_integer() {
+                ty = self.body.exprs[other].ty;
+            }
+            other
         } else if hint == Some(semantic_types::TypeId::INVALID) {
             let checked = self.check_expr(second, hint);
             let (checked, shared) = self.check_peer(written, ty, second, checked);

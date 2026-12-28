@@ -9,7 +9,6 @@
 use arena::Id;
 use diagnostics::Diagnostic;
 use model::editor_facts::FactKind;
-use model::semantic_types::Integer;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Expr;
@@ -24,6 +23,15 @@ use crate::concepts::arrays;
 use crate::concepts::slices;
 use crate::concepts::structs;
 use crate::concepts::tuples;
+
+/// Both `x[i]` and `&x[i..]` still check their bounds when x has type T.
+fn indexed_elements(ty: &Type) -> Option<(TypeId, Option<u64>)> {
+    if ty.is_decided_per_copy() {
+        Some((TypeId::UNDECIDED, None))
+    } else {
+        ty.elements()
+    }
+}
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `value.field`: a field of a struct, or of the struct a reference or
@@ -87,23 +95,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let array = self.through_pointer(array, self.body.exprs.span(array));
         let ty = self.body.exprs[array].ty;
         let index = self.add_expr(index, Some(self.checker.tables.types.usize));
-        let types = &self.checker.tables.types;
-        let mut result = TypeId::INVALID;
-        if let Some((element, length)) = types[ty].elements() {
-            if arrays::valid_index(self, ty, index, length) && !self.body.exprs[array].is_invalid()
-            {
-                return self.indexed_element(array, index, element);
+        let Some((element, length)) = indexed_elements(&self.checker.tables.types[ty]) else {
+            if ty != TypeId::INVALID {
+                let message = format!("`{}` cannot be indexed", self.checker.type_text(ty));
+                let span = self.body.exprs.span(array);
+                self.checker
+                    .error(diagnostics::INVALID_OPERATION, message, span);
             }
-            result = element;
-        } else if types[ty].is_decided_per_copy() {
-            return Expr::UNDECIDED;
-        } else if ty != TypeId::INVALID {
-            let message = format!("`{}` cannot be indexed", self.checker.type_text(ty));
-            let span = self.body.exprs.span(array);
-            self.checker
-                .error(diagnostics::INVALID_OPERATION, message, span);
+            return self.failed_expr(TypeId::INVALID, &[array.into(), index.into()]);
+        };
+        if arrays::valid_index(self, ty, index, length) && !self.body.exprs[array].is_invalid() {
+            self.indexed_element(array, index, element)
+        } else {
+            self.failed_expr(element, &[array.into(), index.into()])
         }
-        self.failed_expr(result, &[array.into(), index.into()])
     }
 
     /// A checked index or the counter of a loop over this array.
@@ -117,26 +122,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         Expr {
             ty: element,
             kind: ExprKind::Index { array, index },
-        }
-    }
-
-    /// The integer type of the checked index `index`; `None` after an error,
-    /// reported here for a type that is not an integer.
-    pub(crate) fn integer_index(&mut self, index: Id<Expr>) -> Option<Integer> {
-        let ty = self.body.exprs[index].ty;
-        match self.checker.tables.types[ty] {
-            Type::Integer(integer) => Some(integer),
-            Type::Invalid => None,
-            _ => {
-                let message = format!(
-                    "an index must be an integer, found `{}`",
-                    self.checker.type_text(ty)
-                );
-                let span = self.body.exprs.span(index);
-                self.checker
-                    .error(diagnostics::TYPE_MISMATCH, message, span);
-                None
-            }
         }
     }
 
@@ -183,14 +168,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // Written `r[i..j]`, so a message names that, as `r[i]`.
         let array = self.through_pointer(array, tree.exprs.span(indexed));
         let ty = self.body.exprs[array].ty;
-        let types = &self.checker.tables.types;
-        if types[ty].elements().is_some() {
-            return slices::check_slice(self, mutable, array, ty, [start, end], inclusive, range);
-        }
-        if types[ty].is_decided_per_copy() {
-            // The ends are checked as any slice's.
-            slices::check_slice_ends(self, [start, end], inclusive, ty, None, range);
-            return Expr::UNDECIDED;
+        if let Some(elements) = indexed_elements(&self.checker.tables.types[ty]) {
+            return slices::check_slice(
+                self,
+                mutable,
+                array,
+                elements,
+                [start, end],
+                inclusive,
+                range,
+            );
         }
         if ty != TypeId::INVALID {
             let message = format!("`{}` cannot be sliced", self.checker.type_text(ty));

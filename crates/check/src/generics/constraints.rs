@@ -130,7 +130,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 if checked.ty == semantic_types::TypeId::INVALID {
                     return None; // reported
                 }
-                if checked.ty != semantic_types::TypeId::BOOL {
+                if !self
+                    .checker
+                    .tables
+                    .types
+                    .could_be_same(checked.ty, semantic_types::TypeId::BOOL)
+                {
                     let ty = self.checker.type_text(checked.ty);
                     let message =
                         format!("`{bound_text}` gives `{ty}`, but a constraint needs `bool`");
