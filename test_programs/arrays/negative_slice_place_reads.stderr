@@ -1,12 +1,13 @@
-[T0007]: cannot mutably borrow `q.*` through shared reference `q`
-  --> src/main.peep:7:14
+[T0007]: cannot assign to `x.*` through shared reference `x`
+  --> src/main.peep:8:9
   |
 6 | fn through_shared(q: &&mut []i32) {
-  |                   - declared as a shared reference here
-7 |     for x in q.* { //~ error[T0007]: cannot mutably borrow `q.*` through shared reference `q`
-  |              ^^^
+7 |     for x in q.* {
+  |         - declared as a shared reference here
+8 |         x.* = 1; //~ error[T0007]: cannot assign to `x.*` through shared reference `x`
+  |         ^^^
   |
-  = help: make `q` a `&mut` reference
+  = help: make `x` a `&mut` reference
 
 [T0037]: `arr` is changed while a `&mut []` slice of it is still in use
    --> src/main.peep:14:9
@@ -45,4 +46,25 @@
    |                       |               read here
    |                       slice made here
 
-Compilation failed with 4 error(s)
+[T0007]: cannot mutably borrow `q.*[0]` through shared reference `q`
+   --> src/main.peep:30:18
+   |
+29 | fn explicit(q: &&mut []i32) {
+   |             - declared as a shared reference here
+30 |     let x = &mut q.*[0]; //~ error[T0007]: cannot mutably borrow `q.*[0]` through shared reference `q`
+   |                  ^^^^^^
+   |
+   = help: make `q` a `&mut` reference
+
+[T0007]: cannot mutably borrow `q.*` through shared reference `q`
+   --> src/main.peep:31:19
+   |
+29 | fn explicit(q: &&mut []i32) {
+   |             - declared as a shared reference here
+30 |     let x = &mut q.*[0]; //~ error[T0007]: cannot mutably borrow `q.*[0]` through shared reference `q`
+31 |     needs_mutable(q.*); //~ error[T0007]: cannot mutably borrow `q.*` through shared reference `q`
+   |                   ^^^
+   |
+   = help: make `q` a `&mut` reference
+
+Compilation failed with 6 error(s)

@@ -56,36 +56,32 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// Makes the checked place `place` one that can be lent as `ty`, a
-    /// reference or slice (`make_place`). A `&mut` or `&mut []` needs a place
-    /// that can be written, else that is reported but the place is still
-    /// lent, so checking goes on; a slice place lent again as a slice
-    /// (`lends_slice_elements`) is decided by its own type, never the
-    /// variable holding it, unless it is behind a shared reference, through
-    /// which nothing is written.
+    /// An explicit borrow or a parameter fixes the requested permission.
+    /// Report a conflict but keep checking with the requested type.
     pub(crate) fn check_lending(&mut self, ty: TypeId, place: Id<Expr>) {
         if self.checker.tables.types[ty].borrows() != Some(true) {
             self.make_place(place);
             return;
         }
+        let storage = self.lending_storage(place, ty);
+        self.check_writable(place, storage, PlaceUse::BorrowMutably);
+    }
+
+    /// A slice lends its elements even from an immutable variable, but
+    /// reaching it through a shared reference still prevents writes.
+    fn lending_storage(&mut self, place: Id<Expr>, ty: TypeId) -> Storage {
         let (start, storage) = self.place_root(place);
         // Each `&mut` of a constant gets a copy to change.
         let variable = self.place_variable(start);
-        let mut storage = storage.unwrap_or(Storage::Binding(variable));
-        if self
-            .checker
-            .tables
-            .types
-            .lends_slice_elements(self.body.exprs[place].ty, ty)
-        {
-            if matches!(storage, Storage::Through(_))
-                && !self.check_writable(place, storage, PlaceUse::BorrowMutably)
-            {
-                return;
-            }
-            storage = Storage::Through(place);
+        let storage = storage.unwrap_or(Storage::Binding(variable));
+        let types = &self.checker.tables.types;
+        if !types.lends_slice_elements(self.body.exprs[place].ty, ty) {
+            return storage;
         }
-        self.check_writable(place, storage, PlaceUse::BorrowMutably);
+        match storage {
+            Storage::Through(_) if !self.can_write(storage) => storage,
+            _ => Storage::Through(place),
+        }
     }
 
     /// `@place`, written at `span`: the address of the place
@@ -343,14 +339,45 @@ impl builder::ThirBuilder<'_, '_, '_> {
         )
     }
 
-    /// Makes `expr`, when it is a `&mut` or `&mut []` read out of a place
-    /// (`reads_a_place`), lend it again, so it is not moved: it stays usable
-    /// after the call or loop that takes `expr`.
+    fn needs_reborrow(&self, expr: Id<Expr>) -> bool {
+        self.reads_a_place(expr)
+            && self.checker.tables.types[self.body.exprs[expr].ty].borrows() == Some(true)
+    }
+
+    /// A loop infers its loan from the elements it can reach. For example,
+    /// `s: &mut &[]T` lets us replace the slice, but only read its elements.
+    pub(crate) fn lend_elements(&mut self, source: Id<Expr>) -> Id<Expr> {
+        if !self.needs_reborrow(source) {
+            return source;
+        }
+        let span = self.body.exprs.span(source);
+        let place = self.through_pointer(source, span);
+        let target = self.body.exprs[place].ty;
+        let storage = self.lending_storage(place, target);
+        let source_type = self.body.exprs[source].ty;
+        let ty = if self.can_write(storage) {
+            source_type
+        } else if let Type::Slice { element, .. } = self.checker.tables.types[source_type] {
+            self.checker.tables.types.intern(Type::Slice {
+                mutable: false,
+                element,
+            })
+        } else {
+            self.checker.reference_type(false, target)
+        };
+        let borrow = Expr {
+            ty,
+            kind: ExprKind::Borrow(place),
+        };
+        self.body.add(borrow, span)
+    }
+
+    /// Lend a mutable reference or slice again at its required type.
     pub(crate) fn reborrow_in_place(&mut self, expr: Id<Expr>) {
-        let ty = self.body.exprs[expr].ty;
-        if self.reads_a_place(expr) && self.checker.tables.types[ty].borrows() == Some(true) {
+        if self.needs_reborrow(expr) {
             let span = self.body.exprs.span(expr);
             let reference = self.body.exprs[expr].clone();
+            let ty = reference.ty;
             self.body.exprs[expr] = self.reborrow(reference, span, ty);
         }
     }

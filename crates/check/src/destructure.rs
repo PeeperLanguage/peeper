@@ -247,7 +247,7 @@ pub(crate) fn bind(
                 ty,
                 kind: thir::ExprKind::Borrow(value),
             };
-            builder.body.add(borrow, name.span)
+            builder.body.add(borrow, builder.body.exprs.span(value))
         }
     };
     let ty = builder.body.exprs[value].ty;
@@ -443,23 +443,10 @@ pub(crate) fn subject(
         builder.reborrow_in_place(checked);
         (checked, written_through)
     };
-    let held_type = builder.body.exprs[value].ty;
-    let variable = builder.add_hidden_variable(held_type, false, span);
-    builder.body.keep_temporaries(value, variable);
-    let set = builder.body.add(
-        thir::Stmt::Let {
-            variable,
-            value: Some(value),
-        },
-        span,
-    );
+    let (set, held) = builder.hold_in_block(value);
     statements.push(set.into());
-    let held = thir::Expr {
-        ty: held_type,
-        kind: thir::ExprKind::Variable(variable),
-    };
     Subject {
-        held: builder.body.add(held, span),
+        held,
         through,
         lends: written_through,
         value_type,

@@ -87,6 +87,27 @@ impl builder::ThirBuilder<'_, '_, '_> {
         thir::Stmt::Let { variable, value }
     }
 
+    /// Loops and patterns evaluate the source once. Keep anything it
+    /// borrows alive for as long as the hidden binding.
+    pub(crate) fn hold_in_block(
+        &mut self,
+        value: Id<thir::Expr>,
+    ) -> (Id<thir::Stmt>, Id<thir::Expr>) {
+        let span = self.body.exprs.span(value);
+        let ty = self.body.exprs[value].ty;
+        let variable = self.add_hidden_variable(ty, false, span);
+        self.body.keep_temporaries(value, variable);
+        let set = thir::Stmt::Let {
+            variable,
+            value: Some(value),
+        };
+        let read = thir::Expr {
+            ty,
+            kind: thir::ExprKind::Variable(variable),
+        };
+        (self.body.add(set, span), self.body.add(read, span))
+    }
+
     /// The variable `name` of the current block, visible from
     /// `visible_from`, which a statement the checker writes there sets: a
     /// loop's variable, set each pass, or a name a pattern gives.

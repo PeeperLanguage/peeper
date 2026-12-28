@@ -765,23 +765,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     body,
                 } => {
                     let iterable = self.add_expr(iterable, None);
-                    let types = &self.checker.tables.types;
-                    let ty = self.body.exprs[iterable].ty;
-                    let walked = if let Type::Reference { target, .. } = types[ty] {
-                        target
-                    } else {
-                        ty
-                    };
-                    // What walking a type each copy decides means, each copy
-                    // decides; the own check, never lowered, checks the body
-                    // as a range's.
-                    if matches!(types[ty], Type::Range { .. })
-                        || types[walked].is_decided_per_copy()
-                    {
-                        self.check_for_range(index, Some(value), iterable, body?)
-                    } else {
-                        self.check_for_array(index, value, iterable, body?)?
-                    }
+                    self.check_for_in(index, value, iterable, body?)
                 }
             };
             Some(self.body.add(checked_statement, span))

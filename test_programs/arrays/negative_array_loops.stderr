@@ -126,4 +126,26 @@
    |
    = help: make `v` a `&mut` reference
 
-Compilation failed with 13 error(s)
+[T0007]: cannot assign to `v.*` through shared reference `v`
+   --> src/main.peep:88:9
+   |
+86 | fn SharedSlice(s: &mut &[]i32) {
+87 |     for v in s {
+   |         - declared as a shared reference here
+88 |         v.* = 1; //~ error[T0007]: cannot assign to `v.*` through shared reference `v`
+   |         ^^^
+   |
+   = help: make `v` a `&mut` reference
+
+[T0007]: cannot assign to `v.*` through shared reference `v`
+   --> src/main.peep:94:9
+   |
+92 | fn SharedReference(s: & &mut []i32) {
+93 |     for v in s {
+   |         - declared as a shared reference here
+94 |         v.* = 1; //~ error[T0007]: cannot assign to `v.*` through shared reference `v`
+   |         ^^^
+   |
+   = help: make `v` a `&mut` reference
+
+Compilation failed with 15 error(s)

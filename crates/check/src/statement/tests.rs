@@ -104,6 +104,31 @@ fn loops() {
 }
 
 #[test]
+fn loop_and_index_allow_the_same_writes() {
+    for (ty, writable) in [
+        ("& &[]i32", false),
+        ("& &mut []i32", false),
+        ("&mut &[]i32", false),
+        ("&mut &mut []i32", true),
+    ] {
+        let (_, errors) = bodies(&format!(
+            "fn f(s: {ty}) {{ for v in s.* {{ let n = v.*; }} }}"
+        ));
+        assert!(errors.is_empty(), "{ty}: {errors:?}");
+        for operation in [
+            "let v = &mut s[0];",
+            "for v in s { v.* = 1; }",
+            "for v in s.* { v.* = 1; }",
+        ] {
+            let (_, errors) = bodies(&format!("fn f(s: {ty}) {{ {operation} }}"));
+            let codes: Vec<_> = errors.iter().map(|error| error.0).collect();
+            let expected: &[_] = if writable { &[] } else { &["T0007"] };
+            assert_eq!(codes, expected, "{ty}: {operation}");
+        }
+    }
+}
+
+#[test]
 fn names_shadow_until_their_block_ends() {
     let (bodies, reported) = bodies(
         "fn f(x: i32) {

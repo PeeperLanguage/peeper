@@ -139,6 +139,14 @@ pub(crate) fn check_length(
             .report_unknown(diagnostics::UNKNOWN_FIELD, field.span, message, meant);
         return thir::Expr::INVALID;
     }
+    length(builder, value, viewed)
+}
+
+pub(crate) fn length(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    value: Id<thir::Expr>,
+    viewed: TypeId,
+) -> thir::Expr {
     // An array's length is folded only where computing the array runs
     // nothing: a variable or constant, its fields and dereferences, and
     // elements at constant indexes, which are checked here. A call, a

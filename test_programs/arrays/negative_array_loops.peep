@@ -83,4 +83,16 @@ fn ReadOnlySliceElement(s: &[]i32) {
     }
 }
 
+fn SharedSlice(s: &mut &[]i32) {
+    for v in s {
+        v.* = 1; //~ error[T0007]: cannot assign to `v.*` through shared reference `v`
+    }
+}
+
+fn SharedReference(s: & &mut []i32) {
+    for v in s {
+        v.* = 1; //~ error[T0007]: cannot assign to `v.*` through shared reference `v`
+    }
+}
+
 fn main() {}

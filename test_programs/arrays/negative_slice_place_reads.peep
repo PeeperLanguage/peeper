@@ -4,8 +4,8 @@
 // spread is a loan of its own, kept as written.
 
 fn through_shared(q: &&mut []i32) {
-    for x in q.* { //~ error[T0007]: cannot mutably borrow `q.*` through shared reference `q`
-        x.* = 1;
+    for x in q.* {
+        x.* = 1; //~ error[T0007]: cannot assign to `x.*` through shared reference `x`
     }
 }
 
@@ -22,6 +22,13 @@ fn moved(arr: [1]&mut []i32) {
 fn written() {
     let mut v = [5];
     let a: [2]i32 = [(&mut v[..])..., v[0]]; //~ error[T0037]: `v` is read while a `&mut []` slice of it is still in use
+}
+
+fn needs_mutable(s: &mut []i32) {}
+
+fn explicit(q: &&mut []i32) {
+    let x = &mut q.*[0]; //~ error[T0007]: cannot mutably borrow `q.*[0]` through shared reference `q`
+    needs_mutable(q.*); //~ error[T0007]: cannot mutably borrow `q.*` through shared reference `q`
 }
 
 fn main() {}

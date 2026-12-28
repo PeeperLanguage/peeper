@@ -48,9 +48,13 @@ fn from_dereference(p: &mut &mut []i32) -> i32 {
     return a[3] + sum(p.*...);
 }
 
-fn through_shared(q: &&mut []i32) -> i32 {
+fn through_shared(s: &S) -> i32 {
+    let q = &s.xs;
     let a: [2]i32 = [q.*...];
-    return a[0] + sum(q.*...);
+    let mut total = a[0] + sum(q.*...);
+    for x in q.* { total = total + x.*; }
+    for x in s.xs { total = total + x.*; }
+    return total;
 }
 
 fn bump(ns: ...mut i32) {
@@ -75,7 +79,7 @@ fn main() {
     println(from_dereference(&mut r));
     println(v[0] + v[1]);
     let mut w = [3, 4];
-    let s = &mut w[..];
+    let s = S::{ xs = &mut w[..] };
     println(through_shared(&s));
     let mut b = [1];
     let mut c = [10];

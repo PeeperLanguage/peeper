@@ -6,6 +6,12 @@
 // pass gets a reference too, and a slice's length is read before the first
 // pass.
 struct Point { x: i32, y: i32 }
+struct Lines { all: &[]i32 }
+
+fn lines(calls: &mut i32, all: &[]i32) -> Lines in all {
+    calls.* = calls.* + 1;
+    return Lines::{ all = all };
+}
 
 fn make(calls: &mut i32) -> [3]i32 {
     calls.* = calls.* + 1;
@@ -141,6 +147,18 @@ fn main() -> i32 {
     let seen = shift(&mut row[1..]);
     let found = first_big_in(&row);
     println("slices:", seen, row[0], row[1], row[2], row[3], looped(&row), looped(&row[2..2]), found.*);
+
+    let mut data = [2, 3];
+    let mut edit: &mut []i32 = &mut data;
+    for value in &mut edit { value.* = value.* + 1; }
+    print("through references:");
+    for value in &edit { print("", value.*); }
+    let mut view: &[]i32 = &data;
+    let held = &mut view;
+    for value in held { print("", value.* + held[0]); }
+    let mut reads = 0;
+    for value in &lines(&mut reads, &data[1..]).all { print("", value.*); }
+    println(" calls", reads);
 
     let nothing: [0]i32 = [];
     for _, value in nothing {

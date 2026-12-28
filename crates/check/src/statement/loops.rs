@@ -13,13 +13,15 @@ use model::thir::Block;
 use model::thir::Expr;
 use model::thir::ExprKind;
 use model::thir::Stmt;
-use model::thir::Variable;
 use source::Span;
 use tree::ast;
 use tree::ast::Ident;
 
 use crate::builder;
 use crate::builder::Binding;
+use crate::concepts::arrays;
+use crate::destructure;
+use crate::expression::borrows::Storage;
 use crate::expression::expected::Expected;
 use crate::expression::expected::Target;
 
@@ -80,87 +82,39 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// `for value in items { body }` or `for index, value in items`, over an
-    /// array, a reference to one or a slice, computed once before the first
-    /// pass. Written as the code that runs it, a block of
-    ///
-    /// ```text
-    /// let items = <iterable>; // unnamed; ends after the loop
-    /// for index in 0..N { let value = items[index]; body }
-    /// ```
-    ///
-    /// where `N` is the array's length or `items.len`, and `value` is a copy
-    /// of the element, which must copy, or `&items.*[index]` or
-    /// `&mut items.*[index]` when `items` is a `&` or `&mut` reference
-    /// (`&items[index]` or `&mut items[index]` for a slice), which keeps the
-    /// elements borrowed for the whole loop. A `&mut []` variable is lent
-    /// again, so it is usable after the loop. Without `index`, the counter
-    /// is unnamed.
-    pub(super) fn check_for_array(
+    /// An array or slice loop stores the iterable once, then runs
+    /// `for index in 0..items.len { let value = items[index]; body }`.
+    /// When indexing goes through a loan, the binding borrows the element
+    /// with the same permission as a written access.
+    pub(super) fn check_for_in(
         &mut self,
         index: Option<Ident>,
         value: Ident,
         iterable: Id<Expr>,
         body: Id<ast::Block>,
-    ) -> Option<Stmt> {
-        self.reborrow_in_place(iterable);
-        let (items_type, span) = (self.body.exprs[iterable].ty, self.body.exprs.span(iterable));
+    ) -> Stmt {
+        let items_type = self.body.exprs[iterable].ty;
         let types = &self.checker.tables.types;
-        let (array, borrow) = match types[items_type] {
-            Type::Reference { target, mutable } => (target, Some(mutable)),
-            Type::Slice { mutable, .. } => (items_type, Some(mutable)),
-            _ => (items_type, None),
-        };
-        // After an error, the body is still checked, with an invalid `value`.
-        // A slice's length is read when the loop starts.
-        let (element, length) = types[array].elements().unwrap_or_else(|| {
-            if items_type != TypeId::INVALID {
-                self.checker.not_supported(
-                    span,
-                    "`for` over values other than ranges, arrays and slices",
-                );
-            }
-            (TypeId::INVALID, Some(0))
-        });
-        if borrow.is_none() && !self.checker.tables.types.is_copy(element) {
-            let owner = self.checker.current_declaration();
-            let array_text = self.checker.type_text(array);
-            let element_text = self.checker.type_text(element);
-            let diagnostic = Diagnostic::new(
-                diagnostics::PARTIAL_MOVE,
-                "cannot move an element out of its array",
-            )
-            .label(
-                owner,
-                span,
-                format!(
-                    "`for` takes each element of this `{array_text}`, and `{element_text}` moves"
-                ),
-            )
-            .help(
-                format!(
-                    "loop over `&{}` for a reference to each element",
-                    self.checker.module().ast.file.slice(span)
-                ),
-                Vec::new(),
-            );
-            self.checker.report(diagnostic);
+        let (viewed, _) = destructure::reached(types, items_type);
+        // Only a concrete copy knows how to iterate an open type.
+        if matches!(types[items_type], Type::Range { .. }) || types[viewed].is_decided_per_copy() {
+            return self.check_for_range(index, Some(value), iterable, body);
         }
-        // The unnamed `items`, in a block of its own that ends after the loop.
+
+        let elements = types[viewed].elements();
+        let iterable = if elements.is_some() {
+            self.lend_elements(iterable)
+        } else {
+            self.reborrow_in_place(iterable);
+            iterable
+        };
+        let span = self.body.exprs.span(iterable);
         let body_span = self.checker.module().ast.blocks.span(body);
         let whole = Span::new(span.start as usize, body_span.end as usize);
         let holder = self.body.add_empty_block(Some(self.block), whole);
         let outer = std::mem::replace(&mut self.block, holder);
-        let items = self.add_hidden_variable(items_type, false, span);
-        self.body.keep_temporaries(iterable, items);
-        let let_items = self.body.add(
-            Stmt::Let {
-                variable: items,
-                value: Some(iterable),
-            },
-            span,
-        );
-        // `for index in 0..N`, each pass first setting `value`.
+        let (let_items, read) = self.hold_in_block(iterable);
+
         let usize = self.checker.tables.types.usize;
         let pointer_bits = self.checker.tables.types.target.pointer_bits;
         let mut constant = |number: u64| {
@@ -172,22 +126,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.body.add(constant, span)
         };
         let start = constant(0);
-        let step = constant(1); // `usize` is its own step type
-        let end = if let Some(length) = length {
-            constant(length)
+        let step = constant(1);
+        let (array, element, end) = if let Some((element, _)) = elements {
+            let place = self.through_pointer(read, span);
+            let length = arrays::length(self, place, viewed);
+            (place, element, self.body.add(length, span))
         } else {
-            let read = self.body.add(
-                Expr {
-                    ty: items_type,
-                    kind: ExprKind::Variable(items),
-                },
-                span,
-            );
-            let length = Expr {
-                ty: usize,
-                kind: ExprKind::Length(read),
-            };
-            self.body.add(length, span)
+            if items_type != TypeId::INVALID {
+                self.checker.not_supported(
+                    span,
+                    "`for` over values other than ranges, arrays and slices",
+                );
+            }
+            // Keep checking the body with an invalid element.
+            (read, TypeId::INVALID, constant(0))
         };
         let range = self.body.add(
             Expr {
@@ -201,21 +153,33 @@ impl builder::ThirBuilder<'_, '_, '_> {
             },
             span,
         );
-        let enclosing = self.open_block(self.checker.module().ast.blocks.span(body));
+        let enclosing = self.open_block(body_span);
         let start = self.body.blocks.span(self.block).start;
         let counter = match index {
             Some(index) => self.declare_block_variable(usize, index, LOOP_INDEX, start),
             None => self.add_hidden_variable(usize, false, span),
         };
-        let (element_value, value_type) = self.array_element(items, counter, element, borrow, span);
-        let variable = self.declare_block_variable(value_type, value, LOOP_VALUE, start);
-        let let_value = self.body.add(
-            Stmt::Let {
-                variable,
-                value: Some(element_value),
+        let at = self.body.add(
+            Expr {
+                ty: usize,
+                kind: ExprKind::Variable(counter),
             },
-            value.span,
+            span,
         );
+        let access = self.indexed_element(array, at, element);
+        let item = self.body.add(access, span);
+        let lends = match self.place_root(item).1 {
+            Some(storage @ Storage::Through(_)) => Some(self.can_write(storage)),
+            _ => None,
+        };
+        if lends.is_none() && !self.checker.tables.types.is_copy(element) {
+            self.report_element_move(viewed, element, span);
+        }
+        let binds = destructure::Binds {
+            lends,
+            visible_from: start,
+        };
+        let let_value = destructure::bind(self, item, binds, value, LOOP_VALUE);
         let body = self.check_loop_body(body, enclosing, &[let_value]);
         let range = self.body.add(
             Stmt::ForRange {
@@ -233,61 +197,29 @@ impl builder::ThirBuilder<'_, '_, '_> {
             ty: TypeId::VOID,
             kind: ExprKind::Block(holder),
         };
-        Some(Stmt::Expression(self.body.add(holder, whole)))
+        Stmt::Expression(self.body.add(holder, whole))
     }
 
-    /// The value `check_for_array` gives `value` each pass, and its type:
-    /// `items[counter]`, or `&items.*[counter]` or `&mut items.*[counter]`
-    /// when `borrow` says `items` is a `&` or `&mut` reference to an array
-    /// of `element` (`&items[counter]` or `&mut items[counter]` for a
-    /// slice, as `s[i]` is written).
-    pub(super) fn array_element(
-        &mut self,
-        items: Id<Variable>,
-        counter: Id<Variable>,
-        element: TypeId,
-        borrow: Option<bool>,
-        span: Span,
-    ) -> (Id<Expr>, TypeId) {
-        let read = Expr {
-            ty: self.body.variables[items].ty,
-            kind: ExprKind::Variable(items),
-        };
-        let mut place = self.body.add(read, span);
-        if let Type::Reference { target, .. } =
-            self.checker.tables.types[self.body.variables[items].ty]
-        {
-            let referred = Expr {
-                ty: target,
-                kind: ExprKind::Dereference(place),
-            };
-            place = self.body.add(referred, span);
-        }
-        let at = self.body.add(
-            Expr {
-                ty: self.body.variables[counter].ty,
-                kind: ExprKind::Variable(counter),
-            },
+    fn report_element_move(&mut self, array: TypeId, element: TypeId, span: Span) {
+        let owner = self.checker.current_declaration();
+        let array_text = self.checker.type_text(array);
+        let element_text = self.checker.type_text(element);
+        let diagnostic = Diagnostic::new(
+            diagnostics::PARTIAL_MOVE,
+            "cannot move an element out of its array",
+        )
+        .label(
+            owner,
             span,
+            format!("`for` takes each element of this `{array_text}`, and `{element_text}` moves"),
+        )
+        .help(
+            format!(
+                "loop over `&{}` for a reference to each element",
+                self.checker.module().ast.file.slice(span)
+            ),
+            Vec::new(),
         );
-        let read = self.body.add(
-            Expr {
-                ty: element,
-                kind: ExprKind::Index {
-                    array: place,
-                    index: at,
-                },
-            },
-            span,
-        );
-        let Some(mutable) = borrow else {
-            return (read, element);
-        };
-        let ty = self.checker.reference_type(mutable, element);
-        let reference = Expr {
-            ty,
-            kind: ExprKind::Borrow(read),
-        };
-        (self.body.add(reference, span), ty)
+        self.checker.report(diagnostic);
     }
 }

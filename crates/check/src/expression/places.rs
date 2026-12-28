@@ -92,9 +92,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if let Some((element, length)) = types[ty].elements() {
             if arrays::valid_index(self, ty, index, length) && !self.body.exprs[array].is_invalid()
             {
-                self.make_place(array);
-                let kind = ExprKind::Index { array, index };
-                return Expr { ty: element, kind };
+                return self.indexed_element(array, index, element);
             }
             result = element;
         } else if types[ty].is_decided_per_copy() {
@@ -106,6 +104,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .error(diagnostics::INVALID_OPERATION, message, span);
         }
         self.failed_expr(result, &[array.into(), index.into()])
+    }
+
+    /// A checked index or the counter of a loop over this array.
+    pub(crate) fn indexed_element(
+        &mut self,
+        array: Id<Expr>,
+        index: Id<Expr>,
+        element: TypeId,
+    ) -> Expr {
+        self.make_place(array);
+        Expr {
+            ty: element,
+            kind: ExprKind::Index { array, index },
+        }
     }
 
     /// The integer type of the checked index `index`; `None` after an error,
