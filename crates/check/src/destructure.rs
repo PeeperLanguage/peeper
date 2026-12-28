@@ -313,11 +313,8 @@ pub(crate) fn declare_unknown_names(
     }
 }
 
-/// `bindings`, the statements that set the names a pattern of `subject`
-/// gives, then, when one of them takes a value that moves, a statement that
-/// moves the whole value: a pattern reads its parts without moving them
-/// (`ExprKind::Part`), and no value is left with a part moved. Moving it
-/// out of what a reference points to is reported where it is lowered.
+/// A whole binding moves like any other `let`. A part is read in place,
+/// so taking a noncopyable part must move the whole after all bindings.
 pub(crate) fn with_whole_moved(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     subject: Subject,
@@ -326,12 +323,16 @@ pub(crate) fn with_whole_moved(
     if subject.lends.is_some() {
         return bindings; // each name is a reference
     }
-    let types = &builder.checker.tables.types;
     let moving = bindings.iter().find(|&&binding| {
-        let thir::Stmt::Let { variable, .. } = builder.body.stmts[binding] else {
-            unreachable!("a pattern's name is set by a `let`")
+        let thir::Stmt::Let {
+            value: Some(value), ..
+        } = builder.body.stmts[binding]
+        else {
+            unreachable!("a pattern binding is a `let` with an initializer")
         };
-        !types.is_copy(builder.body.variables[variable].ty)
+        let source = &builder.body.exprs[value];
+        matches!(source.kind, thir::ExprKind::Part { .. })
+            && !builder.checker.tables.types.is_copy(source.ty)
     });
     if let Some(&moving) = moving {
         let span = builder.body.stmts.span(moving);

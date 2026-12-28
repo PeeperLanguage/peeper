@@ -4933,6 +4933,25 @@ fn array_elements_keep_their_own_loans() {
     }
 }
 
+#[test]
+fn a_whole_match_binding_reports_the_same_conflicts_as_let() {
+    let conflicts = |binding: &str| {
+        messages_of(&format!(
+            "struct Item {{ n: i32 }}
+             fn take(item: Item) {{
+                 let a = &item;
+                 let b = &item;
+                 let c = &item;
+                 {binding}
+                 let sum = a.n + b.n + c.n;
+             }}"
+        ))
+    };
+    let direct = conflicts("let taken = item;");
+    assert!(direct.iter().any(|message| message.contains("is moved")));
+    assert_eq!(conflicts("match item { taken => {} }"), direct);
+}
+
 /// A move in code that never runs moves nothing: it is not named, and the
 /// use before it in the loop was not moved by an earlier pass.
 #[test]

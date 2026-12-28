@@ -1,0 +1,11 @@
+//@ dump: mir
+
+struct Item { n: i32 }
+
+fn Take(items: [2]Item) {
+    match items {
+        both => {
+            let [first, _] = both;
+        }
+    }
+}

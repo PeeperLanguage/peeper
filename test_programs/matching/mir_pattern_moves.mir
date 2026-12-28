@@ -1,0 +1,10 @@
+fn Take:
+  bb0:
+    copy 8 both.1, items.0
+    moved 8 items.0
+    copy 4 first.2, both.1[+0]
+    moved 8 both.1
+    dead first.2
+    dead both.1
+    dead items.0
+    fall off at `}`
