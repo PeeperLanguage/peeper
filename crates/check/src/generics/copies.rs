@@ -24,7 +24,8 @@ use tree::ast;
 use super::uses::GenericUse;
 use crate::Checker;
 use crate::Checking;
-use crate::generics::FunctionUse;
+use crate::constants::DeferredCall;
+use crate::constants::FunctionUse;
 use crate::reporting;
 use crate::stack::Frame;
 
@@ -99,7 +100,7 @@ impl Checker<'_, '_> {
         copy: DeclarationCopy,
         own: semantic_types::TypeId,
         used_at: Span,
-        usage: FunctionUse,
+        usage: &mut FunctionUse<'_>,
         written: ConstArguments,
     ) -> semantic_types::TypeId {
         if copy.arguments == ConstArguments::NONE || own == semantic_types::TypeId::INVALID {
@@ -113,8 +114,16 @@ impl Checker<'_, '_> {
             }
             return self.in_call_signature(copy, used_at, SignatureCheck::Project(own));
         }
-        if usage == FunctionUse::Concrete {
-            return self.copy_type(copy, own, used_at, written);
+        match usage {
+            FunctionUse::Concrete => return self.copy_type(copy, own, used_at, written),
+            FunctionUse::SignatureOnly => {}
+            FunctionUse::Pending { calls, start } => calls.push(DeferredCall {
+                copy,
+                pattern: own,
+                span: used_at,
+                written,
+                requires_previous: calls.len() > *start,
+            }),
         }
         if let Some(&ty) = self.tables.deferred_signatures.get(&copy) {
             // What its types reach, which working it out read, for this

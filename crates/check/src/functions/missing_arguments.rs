@@ -14,12 +14,12 @@ use tree::ast;
 
 use crate::Checker;
 use crate::builder;
+use crate::constants::DeferredCall;
 use crate::expression::expected::DeferredStep;
 use crate::expression::expected::Expected;
 use crate::expression::expected::PartialType;
 use crate::expression::expected::Target;
 use crate::functions::calls::fixed_parameters;
-use crate::generics::DeferredCall;
 
 pub(super) struct ShortCall<'a> {
     pub(super) arguments: &'a [Id<ast::Expr>],

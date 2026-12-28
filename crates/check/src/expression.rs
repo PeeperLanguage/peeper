@@ -234,8 +234,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         Some(Expr { ty: to, kind })
     }
 
-    /// Check conformance for either interface conversion. An own check has
-    /// no method table when it only checked signatures, and is not lowered.
+    /// Only a conversion needs a method table. A `where T: Shape` check
+    /// can use the same conformance result without building one.
     fn interface_conversion(&mut self, expr: Expr, span: Span, to: TypeId) -> Expr {
         let types = &self.checker.tables.types;
         let (target, interface, share_mutable) = match (&types[expr.ty], &types[to]) {
@@ -249,20 +249,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
             ) => (target, interface, from_mutable && !mutable),
             _ => unreachable!("a reference converts to an interface reference"),
         };
-        let implementation =
-            match self
-                .checker
-                .interface_conformance(target, interface, span, self.function_use())
-            {
-                None => return Expr::INVALID, // reported
-                Some(Conformance::SignatureOnly) => {
-                    return Expr {
-                        ty: to,
-                        kind: ExprKind::Undecided,
-                    };
-                }
-                Some(Conformance::Implemented(id)) => id,
-            };
+        let methods = match self.check_function_group(|checker, usage| {
+            checker.interface_conformance(target, interface, span, usage)
+        }) {
+            None => return Expr::INVALID,
+            Some(Conformance::SignatureOnly) => {
+                return Expr {
+                    ty: to,
+                    kind: ExprKind::Undecided,
+                };
+            }
+            Some(Conformance::Methods(methods)) => methods,
+        };
+        let implementation = self.checker.tables.types.add_implementation(methods.into());
         let reference = if to == interface {
             self.owned_interface_reference(expr, span)
         } else if share_mutable {

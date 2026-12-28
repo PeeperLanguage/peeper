@@ -9,7 +9,6 @@ pub(crate) mod uses;
 
 use arena::Id;
 use arena::List;
-use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
 use mir::constant;
@@ -28,22 +27,6 @@ use crate::builder;
 use crate::declaration::ArgumentRole;
 use crate::expression::expected::Expected;
 use copies::SignatureCheck;
-
-/// What a call or an interface conversion needs from a closed function.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FunctionUse {
-    SignatureOnly,
-    Concrete,
-}
-
-/// An unused generic needs only the signature until a value must run.
-/// Keep the written arguments for constraint errors, even for a shared copy.
-pub(crate) struct DeferredCall {
-    copy: DeclarationCopy,
-    pattern: TypeId,
-    span: Span,
-    written: ConstArguments,
-}
 
 impl Checker<'_, '_> {
     /// `ty`, a type argument written or found at `span`, when a copy can be
@@ -146,89 +129,6 @@ fn fixed_values<'a>(
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
-    /// In a generic declaration, collect only the calls inside this operand.
-    /// A nested constant checks its own calls immediately.
-    pub(crate) fn check_before_demand<R>(
-        &mut self,
-        check: impl FnOnce(&mut Self) -> R,
-    ) -> (R, Vec<DeferredCall>) {
-        if self.function_use() == FunctionUse::Concrete {
-            return (check(self), Vec::new());
-        }
-        let outer = std::mem::replace(
-            &mut self.evaluation,
-            builder::Evaluation::Pending(Vec::new()),
-        );
-        let checked = check(self);
-        let builder::Evaluation::Pending(found) = std::mem::replace(&mut self.evaluation, outer)
-        else {
-            unreachable!("nested evaluation restores its scope")
-        };
-        (checked, found)
-    }
-
-    /// An outer constant may still need calls that the inner expression didn't run.
-    pub(crate) fn defer_calls(&mut self, calls: Vec<DeferredCall>) {
-        if let builder::Evaluation::Pending(outer) = &mut self.evaluation {
-            outer.extend(calls);
-        }
-    }
-
-    /// Request bodies for the expression being evaluated. An enclosing
-    /// operand may still have other pending calls, e.g. the array in
-    /// `&make_array()[..limit()]` when only `limit()` supplies the length.
-    pub(crate) fn finish_calls(&mut self, value: thir::Expr, span: Span) -> thir::Expr {
-        let builder::Evaluation::Pending(pending) = &mut self.evaluation else {
-            return value;
-        };
-        if pending.is_empty() {
-            return value;
-        }
-        let mut calls = std::mem::take(pending);
-        let needed = calls.extract_if(.., |call| {
-            span.start <= call.span.start && call.span.end <= span.end
-        });
-        let value = self.require_calls(value, needed);
-        self.defer_calls(calls);
-        value
-    }
-
-    pub(crate) fn require_calls(
-        &mut self,
-        mut value: thir::Expr,
-        calls: impl IntoIterator<Item = DeferredCall>,
-    ) -> thir::Expr {
-        // A failed constraint can leave a valid signature but no runnable body.
-        self.check_for_evaluation(|builder| {
-            for call in calls {
-                let signature = builder.checker.function_type_given(
-                    call.copy,
-                    call.pattern,
-                    call.span,
-                    FunctionUse::Concrete,
-                    call.written,
-                );
-                if builder.checker.tables.types.signature_failed(signature) {
-                    value = thir::Expr::INVALID;
-                }
-            }
-            value
-        })
-        .unwrap_or(thir::Expr::INVALID)
-    }
-
-    /// A generic body checked on its own is never lowered. Only uses
-    /// evaluated at compile time need a function copy during that check.
-    pub(crate) fn function_use(&self) -> FunctionUse {
-        if !matches!(self.evaluation, builder::Evaluation::Constant)
-            && self.checker.frame().is_generic_declaration()
-        {
-            FunctionUse::SignatureOnly
-        } else {
-            FunctionUse::Concrete
-        }
-    }
-
     /// Resolve a positional type argument or a constraint's subject.
     pub(crate) fn written_type_argument(&mut self, argument: Id<ast::Expr>) -> TypeId {
         let ArgumentRole::Type(ty) = self.expression_type(argument, true) else {
@@ -431,21 +331,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
             definition,
             arguments: written.unwrap_or(shared),
         };
-        if let builder::Evaluation::Pending(calls) = &mut self.evaluation {
-            calls.push(DeferredCall {
-                copy,
-                pattern,
-                span,
-                written: called.arguments,
-            });
-        }
-        let ty = self.checker.function_type_given(
-            copy,
-            pattern,
-            span,
-            self.function_use(),
-            called.arguments,
-        );
+        let mut usage = self.evaluation.function_use(self.checker);
+        let ty =
+            self.checker
+                .function_type_given(copy, pattern, span, &mut usage, called.arguments);
         let named = written.map(|_| {
             self.checker
                 .tables

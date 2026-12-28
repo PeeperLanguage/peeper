@@ -2228,6 +2228,48 @@ fn editing_a_missing_argument_keeps_the_selected_match_arm() {
 }
 
 #[test]
+fn editing_a_missing_argument_changes_when_interface_methods_are_needed() {
+    let short = "fn No<T>(T: type) -> bool { return false; }
+        struct B<T> { x: T }
+        iface I { fn a(&self) -> i32, fn b(&self) -> i32, }
+        fn B<T>::a(&self) -> i32 where T: No { return 1; }
+        fn B<T>::b(&self) -> i32 where T: No { return 2; }
+        fn read(v: &I) -> i32 { return v.a(); }
+        fn need(flag: bool, const n: i32) {}
+        fn unused<U>(x: &B<bool>) { need(read(x) as i32); }";
+    let full = short.replace("need(read", "need(true, read");
+    let mixed = short.replace("flag: bool", "flag: i32");
+    let twice = short.replace("read(x)", "(read(x) + read(x))");
+    let missing = short
+        .replace("::b(", "::other(")
+        .replace("need(read(x) as i32)", "let a = [(0..read(x))...]");
+    let required = [("app:main", short)];
+    let complete = [("app:main", full.as_str())];
+    let ambiguous = [("app:main", mixed.as_str())];
+    let separate = [("app:main", twice.as_str())];
+    let incomplete = [("app:main", missing.as_str())];
+    let edits = messages_kept_as_fresh(&[
+        &required,
+        &complete,
+        &ambiguous,
+        &separate,
+        &incomplete,
+        &required,
+    ]);
+    let count = "`need` takes 2 arguments, but 1 was given";
+    let constraint = "`T: No` is false for `B::a<bool>`";
+    assert_eq!(edits[0], [count, constraint]);
+    assert_eq!(edits[1], [constraint]);
+    assert_eq!(edits[2], [count]);
+    assert_eq!(edits[3], [count, constraint, constraint]);
+    assert_eq!(
+        edits[4],
+        ["`B<bool>` does not implement `I`: it has no method `b`"]
+    );
+    assert_eq!(edits[5], edits[0]);
+}
+
+#[test]
 fn changing_a_type_argument_can_require_a_constant() {
     let ordinary = "fn need<T>(T: type, x: T, const count: i32) {}
         fn id<T>(x: T) -> T { return x; }

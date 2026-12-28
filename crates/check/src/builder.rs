@@ -12,7 +12,7 @@ use source::Span;
 use tree::ast::Ident;
 
 use crate::Checker;
-use crate::generics::DeferredCall;
+use crate::constants::DeferredCall;
 
 /// Only a declaration that accepts `mut` can offer it as a fix.
 pub(crate) enum Binding {

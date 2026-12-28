@@ -44,3 +44,19 @@ fn main() {
 fn uncalled<T>(box: &Box<T>) { //~ label: `box` gets its value only when the program runs
     const number = show_ref(box); //~ error[T0004]: the value of a constant must be known at compile time
 }
+
+fn need(flag: bool, const count: i32) {}
+fn either(value: i32, const count: i32) {}
+
+fn pending<U>() {
+    const bad: Box<bool> = .{ value = true };
+    const good: Box<i32> = .{ value = 1 };
+    need(show_ref(&bad) as i32); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ error[T0004]: `T: is_int` is false for `Box::show<bool>`
+    either(show_ref(&bad) as i32); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    need((1 / (show_owned(good) - 4)) as i32); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ error[T0044]: this expression cannot be evaluated at compile time
+    let values = [(0..show_ref(&bad))...]; //~ error[T0004]: `T: is_int` is false for `Box::show<bool>`
+    let four = [(0..show_ref(&good))...];
+    let three: [3]i32 = four; //~ error[T0001]: mismatched types: expected `[3]i32`, found `[4]i32`
+}

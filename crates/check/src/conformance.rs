@@ -12,15 +12,14 @@ use model::thir;
 use source::Span;
 
 use crate::Checker;
-use crate::generics::FunctionUse;
+use crate::constants::FunctionUse;
 use crate::scope;
 
-/// A conformance either proves the signatures match or also supplies the
-/// method table used by lowering. Only the latter has checked `where`.
-#[derive(Clone, Copy)]
+/// A pending conversion may still need to run. Keep the methods in
+/// interface order so the conversion can build its table without a new lookup.
 pub(crate) enum Conformance {
     SignatureOnly,
-    Implemented(semantic_types::ImplementationId),
+    Methods(Vec<DeclarationCopy>),
 }
 
 impl Checker<'_, '_> {
@@ -28,14 +27,14 @@ impl Checker<'_, '_> {
     /// `interface`, for a value of `ty` used as one of the interface at
     /// `span`: for each method, `ty`'s function of its name and type, `self`
     /// being `ty`. A runtime use in a generic body's own check needs only
-    /// the signatures to match, with no method copies made. Other uses need
-    /// a method table. `None` after reporting a failed check.
+    /// the signatures to match, with no method copies made. `None` after
+    /// reporting a failed check.
     pub(crate) fn interface_conformance(
         &mut self,
         ty: semantic_types::TypeId,
         interface: semantic_types::TypeId,
         span: Span,
-        usage: FunctionUse,
+        usage: &mut FunctionUse<'_>,
     ) -> Option<Conformance> {
         let modules = self.modules;
         let Some(owner) = self.functions_of(ty) else {
@@ -77,7 +76,7 @@ impl Checker<'_, '_> {
                             self.not_supported(span, "C functions as interface methods");
                             return None;
                         }
-                        if usage == FunctionUse::SignatureOnly
+                        if matches!(usage, FunctionUse::SignatureOnly)
                             && copy.arguments != ConstArguments::NONE
                         {
                             found = None;
@@ -95,11 +94,7 @@ impl Checker<'_, '_> {
             self.error(diagnostics::TYPE_MISMATCH, message, span);
             return None;
         }
-        let Some(methods) = found else {
-            return Some(Conformance::SignatureOnly);
-        };
-        let implementation = self.tables.types.add_implementation(methods.into());
-        Some(Conformance::Implemented(implementation))
+        Some(found.map_or(Conformance::SignatureOnly, Conformance::Methods))
     }
 
     /// Explain mismatches using the signatures themselves, not their text.
@@ -158,7 +153,7 @@ impl Checker<'_, '_> {
         function: DefId,
         ty: semantic_types::TypeId,
         span: Span,
-        usage: FunctionUse,
+        usage: &mut FunctionUse<'_>,
     ) -> Option<(DeclarationCopy, semantic_types::TypeId)> {
         let owner_parameters = model::program::entry(self.modules, function)
             .function()

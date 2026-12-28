@@ -3,6 +3,8 @@
 use arena::Id;
 use diagnostics::Diagnostic;
 use eval::interpreter;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
 use model::entries;
 use model::semantic_types;
 use model::thir;
@@ -12,6 +14,40 @@ use tree::ast;
 use crate::Checker;
 use crate::builder;
 use crate::concepts::leaving;
+
+/// A use can require several functions, such as the methods of one conversion.
+pub(crate) enum FunctionUse<'a> {
+    SignatureOnly,
+    Concrete,
+    Pending {
+        calls: &'a mut Vec<DeferredCall>,
+        start: usize,
+    },
+}
+
+/// Preserve the written arguments for diagnostics even when copies are shared.
+pub(crate) struct DeferredCall {
+    pub(crate) copy: DeclarationCopy,
+    pub(crate) pattern: semantic_types::TypeId,
+    pub(crate) span: Span,
+    pub(crate) written: ConstArguments,
+    /// Skip the rest of a failed use, but check the next independent one.
+    pub(crate) requires_previous: bool,
+}
+
+impl builder::Evaluation {
+    /// An unused generic needs bodies only for values evaluated at compile time.
+    pub(crate) fn function_use(&mut self, checker: &Checker<'_, '_>) -> FunctionUse<'_> {
+        match self {
+            Self::Pending(calls) => FunctionUse::Pending {
+                start: calls.len(),
+                calls,
+            },
+            Self::Runtime if checker.frame().is_generic_declaration() => FunctionUse::SignatureOnly,
+            Self::Runtime | Self::Constant => FunctionUse::Concrete,
+        }
+    }
+}
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `const name: ty = value;`: a name for a value known at compile time.
@@ -56,6 +92,97 @@ impl builder::ThirBuilder<'_, '_, '_> {
         self.leave_targets.pop();
         self.evaluation = outer;
         checked
+    }
+
+    /// If a later signature fails, none of this group's bodies will run.
+    pub(crate) fn check_function_group<R>(
+        &mut self,
+        check: impl FnOnce(&mut Checker<'_, '_>, &mut FunctionUse<'_>) -> Option<R>,
+    ) -> Option<R> {
+        let mut usage = self.evaluation.function_use(self.checker);
+        let checked = check(self.checker, &mut usage);
+        if checked.is_none()
+            && let FunctionUse::Pending { calls, start } = usage
+        {
+            calls.truncate(start);
+        }
+        checked
+    }
+
+    /// In a generic declaration, collect only the calls inside this operand.
+    /// A nested constant checks its own calls immediately.
+    pub(crate) fn check_before_demand<R>(
+        &mut self,
+        check: impl FnOnce(&mut Self) -> R,
+    ) -> (R, Vec<DeferredCall>) {
+        if matches!(
+            self.evaluation.function_use(self.checker),
+            FunctionUse::Concrete
+        ) {
+            return (check(self), Vec::new());
+        }
+        let outer = std::mem::replace(
+            &mut self.evaluation,
+            builder::Evaluation::Pending(Vec::new()),
+        );
+        let checked = check(self);
+        let builder::Evaluation::Pending(found) = std::mem::replace(&mut self.evaluation, outer)
+        else {
+            unreachable!("nested evaluation restores its scope")
+        };
+        (checked, found)
+    }
+
+    /// An outer constant may still need calls that the inner expression didn't run.
+    pub(crate) fn defer_calls(&mut self, calls: Vec<DeferredCall>) {
+        if let builder::Evaluation::Pending(outer) = &mut self.evaluation {
+            outer.extend(calls);
+        }
+    }
+
+    /// Request bodies for the expression being evaluated. An enclosing
+    /// operand may still have other pending calls, e.g. the array in
+    /// `&make_array()[..limit()]` when only `limit()` supplies the length.
+    pub(crate) fn finish_calls(&mut self, value: thir::Expr, span: Span) -> thir::Expr {
+        let builder::Evaluation::Pending(pending) = &mut self.evaluation else {
+            return value;
+        };
+        if pending.is_empty() {
+            return value;
+        }
+        let mut calls = std::mem::take(pending);
+        let needed = calls.extract_if(.., |call| {
+            span.start <= call.span.start && call.span.end <= span.end
+        });
+        let value = self.require_calls(value, needed);
+        self.defer_calls(calls);
+        value
+    }
+
+    pub(crate) fn require_calls(
+        &mut self,
+        mut value: thir::Expr,
+        calls: impl IntoIterator<Item = DeferredCall>,
+    ) -> thir::Expr {
+        // A failed constraint can leave a valid signature but no runnable body.
+        self.check_for_evaluation(|builder| {
+            let mut failed = false;
+            for call in calls {
+                if failed && call.requires_previous {
+                    continue;
+                }
+                let signature =
+                    builder
+                        .checker
+                        .copy_type(call.copy, call.pattern, call.span, call.written);
+                failed = builder.checker.tables.types.signature_failed(signature);
+                if failed {
+                    value = thir::Expr::INVALID;
+                }
+            }
+            value
+        })
+        .unwrap_or(thir::Expr::INVALID)
     }
 
     /// A reported error bars evaluation, but the caller may still need the

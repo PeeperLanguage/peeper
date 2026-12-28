@@ -14,7 +14,7 @@ use tree::ast;
 
 use crate::Checker;
 use crate::builder;
-use crate::generics::FunctionUse;
+use crate::constants::FunctionUse;
 
 impl Checker<'_, '_> {
     /// Whether the constraints of `signature`, after `where`, hold for what
@@ -181,7 +181,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 // `None` after reporting what the type lacks.
                 return self
                     .checker
-                    .interface_conformance(ty, interface, span, FunctionUse::Concrete)
+                    .interface_conformance(ty, interface, span, &mut FunctionUse::Concrete)
                     .map(|_| true);
             }
             let message = format!("`{bound_text}` is an interface, which takes no arguments");

@@ -28,6 +28,9 @@ fn unused<U>() {
 fn show_through_interface<U>() {
     let good = Box::<i32>::{ value = 7 };
     println(show_ref(&good), show_owned(good));
+    const bound: Box<i32> = .{ value = 3 };
+    let values = [(0..show_ref(&bound))...];
+    println(values.len, values[2]);
 }
 
 iface Borrowed {

@@ -65,4 +65,81 @@
 45 |     const number = show_ref(box); //~ error[T0004]: the value of a constant must be known at compile time
    |                    ^^^^^^^^^^^^^
 
-Compilation failed with 6 error(s)
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:54:10
+   |
+48 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+53 |     const good: Box<i32> = .{ value = 1 };
+54 |     need(show_ref(&bad) as i32); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+54 |     need(/* bool */, show_ref(&bad) as i32); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0004]: `T: is_int` is false for `Box::show<bool>`
+   --> src/main.peep:54:19
+   |
+ 8 | where
+ 9 |     T: is_int
+   |     ---------
+...
+53 |     const good: Box<i32> = .{ value = 1 };
+54 |     need(show_ref(&bad) as i32); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |                   ^^^^
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+   --> src/main.peep:56:5
+   |
+48 | fn need(flag: bool, const count: i32) {}
+49 | fn either(value: i32, const count: i32) {}
+   |           ---------------------------- an argument may be missing here
+...
+55 |     //~ error[T0004]: `T: is_int` is false for `Box::show<bool>`
+56 |     either(show_ref(&bad) as i32); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `need` takes 2 arguments, but 1 was given
+   --> src/main.peep:57:10
+   |
+48 | fn need(flag: bool, const count: i32) {}
+   |         ---------- missing argument
+...
+56 |     either(show_ref(&bad) as i32); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+57 |     need((1 / (show_owned(good) - 4)) as i32); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+57 |     need(/* bool */, (1 / (show_owned(good) - 4)) as i32); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ++ ++++ +++
+
+[T0044]: this expression cannot be evaluated at compile time
+   --> src/main.peep:57:10
+   |
+56 |     either(show_ref(&bad) as i32); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+57 |     need((1 / (show_owned(good) - 4)) as i32); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ division by zero
+
+[T0004]: `T: is_int` is false for `Box::show<bool>`
+   --> src/main.peep:59:32
+   |
+ 8 | where
+ 9 |     T: is_int
+   |     ---------
+...
+58 |     //~ error[T0044]: this expression cannot be evaluated at compile time
+59 |     let values = [(0..show_ref(&bad))...]; //~ error[T0004]: `T: is_int` is false for `Box::show<bool>`
+   |                                ^^^^
+
+[T0001]: mismatched types: expected `[3]i32`, found `[4]i32`
+   --> src/main.peep:61:25
+   |
+60 |     let four = [(0..show_ref(&good))...];
+61 |     let three: [3]i32 = four; //~ error[T0001]: mismatched types: expected `[3]i32`, found `[4]i32`
+   |                         ^^^^
+
+Compilation failed with 13 error(s)
