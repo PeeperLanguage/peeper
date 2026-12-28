@@ -19,7 +19,6 @@ use crate::loans::holders::Held;
 use crate::loans::holders::HolderOf;
 use crate::loans::holders::Holders;
 use crate::loans::holders::Lent;
-use crate::loans::places::exactly_named_slot;
 use crate::predecessors;
 
 /// What is in `a` or `b`, both in order, in order and once each.
@@ -101,10 +100,8 @@ pub(super) struct StoreBehindPointer {
 
 /// Where a write behind a pointer lands (`Holders::stored_through`).
 pub(super) struct Reached {
-    /// The pointer's own holders, which hold what it points to holds.
-    pointer: Range<usize>,
-    /// The holders of each variable here it may point into.
-    variables: Vec<Range<usize>>,
+    /// The pointer's holders and those of the parts it may point into.
+    holders: Vec<usize>,
     /// The parameter holders whose pointee, the caller's memory, it may be.
     pub(super) parameters: Vec<ParameterHolder>,
 }
@@ -150,7 +147,7 @@ impl<'b> Holders<'b> {
             let width = access.width(self.pointer_bytes);
             relevant |= matches!(access.place.root, mir::Root::Slot(slot) if borrowed.has(slot))
                 || (matches!(access.kind, mir::AccessKind::Write)
-                    && !self.place_holders(access.place, width).is_empty());
+                    && self.place_holders(access.place, width).next().is_some());
         });
         if !relevant {
             self.uses(id, |_| relevant = true);
@@ -233,17 +230,15 @@ impl<'b> Holders<'b> {
             } => {
                 let (source, given) = self.store_source(*value);
                 let width = class.bytes(self.pointer_bytes);
-                self.step_write(held, place.as_place_ref(), width, &[source], true, &given);
+                self.step_write(held, place.as_place_ref(), width, source, &given);
             }
             mir::InstructionKind::Copy { to, from, size, .. } => {
                 let (to, from) = (to.as_place_ref(), from.as_place_ref());
-                if from.is_behind_pointer() {
-                    let loans = self.read_loans(held, from, *size);
-                    self.step_write(held, to, *size, &[], false, &loans);
+                if let Some((_, source)) = self.fixed_holders(from, Some(*size)) {
+                    self.step_write(held, to, *size, source, &[]);
                 } else {
-                    let sources = [self.place_holders(from, Some(*size))];
-                    let paired = exactly_named_slot(from).is_some();
-                    self.step_write(held, to, *size, &sources, paired, &[]);
+                    let loans = self.read_loans(held, from, *size);
+                    self.step_write(held, to, *size, 0..0, &loans);
                 }
             }
             mir::InstructionKind::Load { class, place } if let Some(target) = target => {
@@ -268,7 +263,7 @@ impl<'b> Holders<'b> {
             mir::InstructionKind::Call { result, .. } => match (result, target, returned) {
                 (Some((place, size)), _, Some(loans)) => {
                     let place = place.as_place_ref();
-                    self.step_write(held, place, *size, &[], false, &loans);
+                    self.step_write(held, place, *size, 0..0, &loans);
                 }
                 (None, Some(target), Some(loans)) => held.set(target, &loans),
                 _ => {}
@@ -278,27 +273,19 @@ impl<'b> Holders<'b> {
         stores
     }
 
-    /// `held` after `width` bytes are written to `place` from the holders
-    /// `sources`, each holder of the place given those of the source
-    /// holder at its position when `paired` and both have as many, else all
-    /// their loans; and the loans `given` too: a parameter's, or what a call
-    /// returns. Holders may share bytes, so the same bytes read as a part
-    /// and as the whole may have different numbers of them.
+    /// Pair source and target holders in order when their counts agree.
+    /// Holders may share bytes, so otherwise each target gets all source
+    /// loans. Each also gets `given`, including loans from calls or parameters.
     ///
-    /// When the place names its holders exactly (`exactly_named_slot`), as a variable or a field
-    /// does, the write replaces what each held, and ends each loan of a
-    /// place through them: a store to `r` repoints it, so `r.*` no longer
-    /// names what a loan of it borrowed, and what it points into stays
-    /// borrowed by the loans its reference took from `r`. An element only
-    /// the program picks may be any of them, so each adds what the value
-    /// holds, as a result kept in memory does.
+    /// A fixed write replaces old loans and ends borrows through the
+    /// overwritten pointers. A runtime index might leave any one element
+    /// unchanged, so add the new loans without removing the old ones.
     fn step_write(
         &self,
         held: &mut Held,
         place: mir::PlaceRef,
         width: u64,
-        sources: &[Range<usize>],
-        paired: bool,
+        source: Range<usize>,
         given: &[Id<Loan>],
     ) {
         assert!(
@@ -306,23 +293,22 @@ impl<'b> Holders<'b> {
             "a store behind a pointer is added by `stores_behind_pointers`, \
              and a call writes its result to a new place (`lower_into`)"
         );
-        let all = || held.loans_of(sources.iter().cloned().flatten());
-        let targets = match place.root {
-            mir::Root::Result => self.result_holders(),
-            _ => self.place_holders(place, Some(width)),
-        };
-        let Some(slot) = exactly_named_slot(place) else {
-            let loans = all();
-            for holder in holder_ids(targets) {
+        let Some((slot, targets)) = self.fixed_holders(place, Some(width)) else {
+            let loans = held.loans_of(source);
+            let add = |index| {
                 for &loan in loans.iter().chain(given) {
-                    held.add(holder, loan);
+                    held.add(Id::from_index(index), loan);
                 }
+            };
+            if place.root == mir::Root::Result {
+                self.result_holders().for_each(add);
+            } else {
+                self.place_holders(place, Some(width)).for_each(add);
             }
             return;
         };
-        let count: usize = sources.iter().map(ExactSizeIterator::len).sum();
-        let shared = (!paired || count != targets.len()).then(all);
-        let mut paired_sources = (sources.iter().cloned().flatten()).map(Id::from_index);
+        let shared = (source.len() != targets.len()).then(|| held.loans_of(source.clone()));
+        let mut paired_sources = holder_ids(source);
         for holder in holder_ids(targets) {
             let mut loans: Vec<Id<Loan>> = match (&shared, paired_sources.next()) {
                 (Some(loans), _) => loans.clone(),
@@ -336,10 +322,10 @@ impl<'b> Holders<'b> {
         if self.borrows_through[slot.index()].is_empty() {
             return;
         }
-        let written = self.first_level(place.steps, Some(width));
+        let (written, _) = self.first_level(place.steps, Some(width));
         let under_place = |&&borrow: &&Id<mir::Instruction>| {
             let borrowed = self.borrowed(borrow);
-            let pointer = self.first_level(borrowed.place.steps, None);
+            let (pointer, _) = self.first_level(borrowed.place.steps, None);
             written.start <= pointer.start && pointer.end <= written.end
         };
         let ended: Vec<Id<Loan>> = (self.borrows_through[slot.index()].iter())
@@ -429,19 +415,19 @@ impl<'b> Holders<'b> {
     fn stored_through(
         &self,
         held: &Held,
-        pointer: Range<usize>,
+        pointer: impl Iterator<Item = usize>,
         after: &[mir::Step],
         width: Option<u64>,
     ) -> Option<Reached> {
         if after.iter().any(mir::Step::is_through) {
             return None;
         }
-        let loans = held.loans_of(pointer.clone());
         let mut reached = Reached {
-            pointer,
-            variables: Vec::new(),
+            holders: pointer.collect(),
             parameters: Vec::new(),
         };
+        let loans = held.loans_of(reached.holders.iter().copied());
+        let mut local = false;
         let own: Vec<Id<Loan>> = (loans.iter().copied())
             .filter(|&loan| !self.taken_from_held(held, &loans, loan))
             .collect();
@@ -472,23 +458,26 @@ impl<'b> Holders<'b> {
                         return None;
                     }
                 }
-                Lent::Borrow(borrowed) if reborrowed => {
-                    (reached.variables).push(self.place_holders(borrowed.place, borrowed.size));
-                }
                 // Past the arms above: a borrow of a variable's own storage.
                 Lent::Borrow(borrowed) => {
-                    let steps: Vec<mir::Step> = (borrowed.place.steps.iter().chain(after))
-                        .copied()
-                        .collect();
-                    let written = mir::PlaceRef {
-                        root: borrowed.place.root,
-                        steps: &steps,
+                    let mut written = borrowed.place;
+                    let steps: Vec<_>;
+                    if !reborrowed && !after.is_empty() {
+                        steps = written.steps.iter().chain(after).copied().collect();
+                        written.steps = &steps;
+                    }
+                    let size = if reborrowed {
+                        borrowed.size
+                    } else {
+                        width.or(borrowed.size)
                     };
-                    (reached.variables).push(self.place_holders(written, width.or(borrowed.size)));
+                    local = true;
+                    reached.holders.extend(self.place_holders(written, size));
                 }
             }
         }
-        (!reached.variables.is_empty() || !reached.parameters.is_empty()).then_some(reached)
+        // Even an empty array has a known destination, but no element holders.
+        (local || !reached.parameters.is_empty()).then_some(reached)
     }
 
     /// The slot `loan` borrowed, and the borrow, when it is a borrow of a
@@ -565,14 +554,9 @@ impl<'b> Holders<'b> {
     /// `held` after `loans` are stored where `reached` says a write lands.
     fn add_stored(&self, held: &mut Held, reached: &Reached, loans: &[Id<Loan>]) {
         let pointees = (reached.parameters.iter()).map(|&of| self.pointee_holder(of).index());
-        let holders = std::iter::once(&reached.pointer)
-            .chain(&reached.variables)
-            .cloned()
-            .flat_map(holder_ids)
-            .chain(pointees.map(Id::from_index));
-        for holder in holders {
+        for holder in reached.holders.iter().copied().chain(pointees) {
             for &loan in loans {
-                held.add(holder, loan);
+                held.add(Id::from_index(holder), loan);
             }
         }
     }

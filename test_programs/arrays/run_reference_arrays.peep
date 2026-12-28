@@ -139,6 +139,15 @@ fn DistinctElements() {
     println(r.*.*, refs[1].*, x, y);
 }
 
+fn IndexedFields(i: usize) {
+    let mut x = 1;
+    let y = 2;
+    let mut rows = [Pair::{ first = &y, second = &y }, .{ first = &y, second = &y }];
+    rows[i].second = &x;
+    x = 3;
+    println(rows[i].first.*, x);
+}
+
 fn main() {
     Shapes();
     OtherElement();
@@ -149,4 +158,5 @@ fn main() {
     Writable();
     Views();
     DistinctElements();
+    IndexedFields(1);
 }

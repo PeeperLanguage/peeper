@@ -125,4 +125,16 @@ fn SameElementTwice() {
     first.* = 5;
 }
 
+struct Pair { first: &i32, second: &i32 }
+
+fn SelectedField(i: usize) {
+    let mut x = 1;
+    let mut y = 2;
+    let rows = [Pair::{ first = &y, second = &x }, .{ first = &y, second = &y }];
+    let r = rows[i].first;
+    x = 3;
+    y = 4; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(r.*);
+}
+
 fn main() {}

@@ -6,7 +6,6 @@ use mir::InstructionKind;
 
 use crate::loans::Holder;
 use crate::loans::holders::Holders;
-use crate::loans::places::exactly_named_slot;
 
 /// A `&mut` loan reserved until a call (two-phase).
 #[derive(Clone, Copy)]
@@ -54,11 +53,11 @@ impl<'b> Holders<'b> {
                     call,
                     carrier: None,
                 }),
-                (_, InstructionKind::Store { class, place, .. })
-                    if exactly_named_slot(place.as_place_ref()).is_some() =>
-                {
-                    let carrier = self
-                        .place_holders(place.as_place_ref(), Some(class.bytes(self.pointer_bytes)));
+                (_, InstructionKind::Store { class, place, .. }) => {
+                    let (_, carrier) = self.fixed_holders(
+                        place.as_place_ref(),
+                        Some(class.bytes(self.pointer_bytes)),
+                    )?;
                     if carrier.len() != 1 {
                         return None;
                     }

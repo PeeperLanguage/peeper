@@ -14,7 +14,6 @@ use crate::loans::LoanSummary;
 use crate::loans::ParameterHolder;
 use crate::loans::ParameterLoan;
 use crate::loans::holder_ids;
-use crate::loans::places::exactly_named_slot;
 
 /// The loans each holder may hold at one point of a function, as pairs in
 /// order, none for a holder without one. A table of every holder and every
@@ -283,27 +282,56 @@ impl<'b> Holders<'b> {
         }
     }
 
-    /// The holders in `place`, `width` bytes or all there are when `None`:
-    /// those in its slot's bytes; for a place through a pointer, that
-    /// pointer's.
-    pub(super) fn place_holders(&self, place: mir::PlaceRef, width: Option<u64>) -> Range<usize> {
-        match place.root {
-            // Most slots hold no pointer: none of their bytes need finding.
-            mir::Root::Slot(slot) if self.body.slots[slot].holders.is_empty() => {
-                let start = self.holders_of_slot(slot).start;
-                start..start
-            }
+    fn holders_in(&self, slot: Id<mir::Slot>, bytes: Range<u64>) -> Range<usize> {
+        let holders = &self.body.slots[slot].holders;
+        let start = self.holders_of_slot(slot).start;
+        let first = holders.partition_point(|holder| holder.offset < bytes.start);
+        let end = holders.partition_point(|holder| holder.offset < bytes.end);
+        start + first..start + end
+    }
+
+    /// Only a fixed offset identifies exactly which holders a write replaces.
+    pub(super) fn fixed_holders(
+        &self,
+        place: mir::PlaceRef,
+        width: Option<u64>,
+    ) -> Option<(Id<mir::Slot>, Range<usize>)> {
+        let mir::Root::Slot(slot) = place.root else {
+            return None;
+        };
+        let mut start = 0u64;
+        for step in place.steps {
+            start = start.saturating_add(step.constant_offset()?);
+        }
+        let end = width.map_or(u64::MAX, |size| start.saturating_add(size));
+        Some((slot, self.holders_in(slot, start..end)))
+    }
+
+    /// For `rows[i].first` the span can also contain `rows[0].second`.
+    #[inline]
+    pub(super) fn place_holders(
+        &self,
+        place: mir::PlaceRef,
+        width: Option<u64>,
+    ) -> impl Iterator<Item = usize> {
+        let mut indexed = None;
+        let span = match place.root {
+            mir::Root::Slot(slot) if self.body.slots[slot].holders.is_empty() => 0..0,
             mir::Root::Slot(slot) => {
-                let bytes = self.first_level(place.steps, width);
-                let holders = &self.body.slots[slot].holders;
-                let first = holders.partition_point(|holder| holder.offset < bytes.start);
-                let end = holders.partition_point(|holder| holder.offset < bytes.end);
-                let start = self.holders_of_slot(slot).start;
-                start + first..start + end
+                let (bytes, gaps) = self.first_level(place.steps, width);
+                indexed = gaps.then_some(slot);
+                self.holders_in(slot, bytes)
             }
             mir::Root::At(pointer) => self.operand_holders(pointer),
-            mir::Root::Result => 0..0, // the caller's memory, reached by no reference here
-        }
+            mir::Root::Result => 0..0,
+        };
+        span.filter(move |&id| {
+            indexed.is_none_or(|slot| {
+                let index = id - self.holders_of_slot(slot).start;
+                let offset = self.body.slots[slot].holders[index].offset;
+                self.selects_holder(place.steps, width, offset)
+            })
+        })
     }
 
     /// The checked loan summary of a direct call, if available.
@@ -335,20 +363,16 @@ impl<'b> Holders<'b> {
         Some(Id::from_index(holder))
     }
 
-    /// The holders a call's argument passes: a register's, or those of the
-    /// memory a copy passed by its address is in.
+    /// Lowering passes a memory argument by the address of its whole copy.
+    /// A raw address like `@rows[i].n` carries no loans from the row.
     fn argument_holders(&self, argument: mir::Operand) -> Range<usize> {
-        match argument {
-            mir::Operand::Value(id) => match &self.body.instructions[id].kind {
-                mir::InstructionKind::Address { place, size } => {
-                    self.place_holders(place.as_place_ref(), Some(*size))
-                }
-                _ => self.value_holders(id),
-            },
-            mir::Operand::Constant { .. }
-            | mir::Operand::Parameter(_)
-            | mir::Operand::Global(_) => 0..0,
+        if let mir::Operand::Value(id) = argument
+            && let mir::InstructionKind::Address { place, .. } = &self.body.instructions[id].kind
+            && let Some(slot) = place.as_place_ref().whole_slot()
+        {
+            return self.holders_of_slot(slot);
         }
+        self.operand_holders(argument)
     }
 
     /// The holders of the `arguments` a call of the signature `signature`
@@ -393,23 +417,25 @@ impl<'b> Holders<'b> {
     /// of `p.second`, so what `p.first` holds may be changed meanwhile. A
     /// `Moved` follows the read it marks, so it uses nothing more.
     pub(super) fn uses(&self, id: Id<mir::Instruction>, mut used: impl FnMut(Id<Holder>)) {
-        let mut use_range = |range: Range<usize>| holder_ids(range).for_each(&mut used);
-        let through = |place: mir::PlaceRef| {
-            if place.is_behind_pointer() {
-                self.place_holders(place, None)
-            } else {
-                0..0
-            }
-        };
         let kind = &self.body.instructions[id].kind;
-        kind.accesses(|access| match access.kind {
-            mir::AccessKind::Read | mir::AccessKind::Borrow { .. } => {
-                let width = access.width(self.pointer_bytes);
-                use_range(self.place_holders(access.place, width));
-            }
-            mir::AccessKind::Write | mir::AccessKind::Address => use_range(through(access.place)),
-            mir::AccessKind::Move | mir::AccessKind::End => {}
+        kind.accesses(|access| {
+            let width = match access.kind {
+                mir::AccessKind::Read | mir::AccessKind::Borrow { .. } => {
+                    access.width(self.pointer_bytes)
+                }
+                mir::AccessKind::Write | mir::AccessKind::Address => {
+                    if !access.place.is_behind_pointer() {
+                        return;
+                    }
+                    None
+                }
+                mir::AccessKind::Move | mir::AccessKind::End => return,
+            };
+            self.place_holders(access.place, width)
+                .map(Id::from_index)
+                .for_each(&mut used);
         });
+        let mut use_range = |range: Range<usize>| holder_ids(range).for_each(&mut used);
         match kind {
             mir::InstructionKind::Call {
                 callee, arguments, ..
@@ -436,10 +462,9 @@ impl<'b> Holders<'b> {
             }
         });
         match written {
-            Some((place, width)) if exactly_named_slot(place).is_some() => {
-                self.place_holders(place, width)
-            }
-            Some(_) => 0..0,
+            Some((place, width)) => self
+                .fixed_holders(place, width)
+                .map_or(0..0, |(_, holders)| holders),
             None => self.value_holders(id),
         }
     }

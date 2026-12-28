@@ -38,3 +38,28 @@ fn SeparateFields(rows: &mut [][2]Cell, i: usize, j: usize) -> i32 {
     rows[0][0].y = 7;
     return r.*;
 }
+
+fn StoreThroughTail(i: usize) -> i32 {
+    let y = 2;
+    let mut rows = [
+        Two::{ first = &y, second = &y },
+        .{ first = &y, second = &y },
+        .{ first = &y, second = &y },
+    ];
+    {
+        let x = 1;
+        let tail = &mut rows[i..];
+        tail[1].first = &x;
+    }
+    return rows[0].first.* + rows[1].second.*;
+}
+
+struct Row { n: i32, other: &i32 }
+fn Take(p: *i32) {}
+
+fn PassAddress(i: usize) {
+    let mut x = 1;
+    let mut rows = [Row::{ n = 2, other = &x }, .{ n = 3, other = &x }];
+    x = 4;
+    Take(@rows[i].n);
+}

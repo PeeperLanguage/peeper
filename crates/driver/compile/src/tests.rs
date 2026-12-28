@@ -4863,6 +4863,14 @@ fn array_elements_keep_their_own_loans() {
             .collect()
     };
     let accepted = [
+        "struct Row { values: [2]i32, other: &i32 }
+        fn f(i: usize, j: usize) {
+            let mut x = 1;
+            let rows = [Row::{ values = [2, 3], other = &x }, .{ values = [4, 5], other = &x }];
+            let r = &rows[i].values[j];
+            x = 6;
+            println(r.*);
+        }",
         // `pairs[1].second` is the fourth holder, not the second.
         "fn f() {
             let mut a = 1; let b = 2; let c = 3;

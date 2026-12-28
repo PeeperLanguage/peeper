@@ -183,8 +183,8 @@ Which file holds what. `Loans` is defined in `mod.rs`, `Holders` in
 | File | Holds |
 | --- | --- |
 | `mod.rs` | `Holder`, `Loan`, `ParameterHolder`, `ParameterLoan`, `ParameterStore`, `LoanSummary`, `Analysis`, `holder_ids`, `Loans`, `Path`, `report_graph`, `report_run` and the shared `Loans::report` |
-| `places.rs` | `Holders::overlaps` compares borrowed places. `Holders::first_level` locates pointer storage. `exactly_named_slot` identifies writes that replace holders. |
-| `holders.rs` | `Holders`, its numbering (`Holders::new`, `holder_of`, `holders_of_slot` ... `lent`, `borrowed`), `summary`, `argument_holder`, `kept_holders` (which argument loans a call keeps), `uses`, `defines`, `Held`, `Lent`, `Borrowed` |
+| `places.rs` | `overlaps` compares borrowed places. `first_level` locates pointer storage. `selects_holder` excludes unrelated fields between possible elements. |
+| `holders.rs` | `Holders`, its numbering (`Holders::new`, `holder_of`, `holders_of_slot` ... `lent`, `borrowed`), `place_holders` for possible accesses, `fixed_holders` for exact ones, `summary`, `argument_holder`, `kept_holders` (which argument loans a call keeps), `uses`, `defines`, `Held`, `Lent`, `Borrowed` |
 | `two_phase.rs` | `Reservation`, `Holders::reserved_loans` |
 | `passes.rs` | `sorted_union`, `lines_that_matter`, `stores_behind_pointers` (each store an instruction makes behind a pointer, its own or its callee's), `stored_through`, `step_held`, `step_write`, `keep_used`, `step_live`, `Loans::live_at_ends`, `Loans::held_at_starts` |
 | `errors.rs` | `function_value_errors`, `Access`, `accesses`, `broken_loan`, `activation_error`, `return_errors`, `check_stores`, `label_later_use`, `slot_name` |
@@ -233,8 +233,7 @@ classDiagram
         loans: Vec~Id~Loan~~
     }
     class Reached {
-        pointer: Range~usize~
-        variables: Vec~Range~usize~~
+        holders: Vec~usize~
         parameters: Vec~ParameterHolder~
     }
     class LoanSummary {

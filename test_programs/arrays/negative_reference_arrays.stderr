@@ -173,4 +173,17 @@
 125 |     first.* = 5;
     |     ----------- reference used later here
 
-Compilation failed with 18 error(s)
+[T0037]: `y` is changed while a reference to it is still in use
+    --> src/main.peep:136:5
+    |
+132 |     let mut y = 2;
+133 |     let rows = [Pair::{ first = &y, second = &x }, .{ first = &y, second = &y }];
+    |                                 -- reference made here
+...
+135 |     x = 3;
+136 |     y = 4; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    |     ^^^^^ changed here
+137 |     println(r.*);
+    |             --- reference used later here
+
+Compilation failed with 19 error(s)
