@@ -114,25 +114,30 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// Stores the value that the checked place `place` starts from in a
-    /// temporary when it is in no variable (a call's result, a literal) and
-    /// is no constant's: only a place can be read in part, indexed or gone
-    /// through.
+    /// Indexing and dereferencing already prepared their inputs. Fields
+    /// share their base's storage, so `&make().row[0]` still needs to keep
+    /// the result of `make()` when checking the index.
     pub(crate) fn make_place(&mut self, place: Id<Expr>) {
-        let (start, _) = self.place_root(place);
-        if !self.is_kept_constant(start) {
-            self.place_variable(start);
+        let base = self.field_base(place);
+        if self.reads_a_place(base) {
+            return;
+        }
+        // Named aggregates and references live for the whole run.
+        if !matches!(
+            self.body.exprs[base].kind,
+            ExprKind::Constant(constant::Value::Aggregate(_) | constant::Value::Reference(_))
+        ) {
+            self.place_variable(base);
         }
     }
 
-    /// Whether `start`, where a place starts (`place_root`), is a constant
-    /// whose value is kept for the whole run, so it is a place as it is: one
-    /// with parts, or a reference. No literal is either, so it was named.
-    fn is_kept_constant(&self, start: Id<Expr>) -> bool {
-        matches!(
-            self.body.exprs[start].kind,
-            ExprKind::Constant(constant::Value::Aggregate(_) | constant::Value::Reference(_))
-        )
+    fn field_base(&self, mut place: Id<Expr>) -> Id<Expr> {
+        while let ExprKind::Field { value, .. } | ExprKind::Part { value, .. } =
+            self.body.exprs[place].kind
+        {
+            place = value;
+        }
+        place
     }
 
     /// The variable at an already resolved place root, making a temporary if needed.
@@ -175,6 +180,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // pointer decides nothing.
         let mut behind_raw = false;
         loop {
+            root = self.field_base(root);
             let holder = match self.body.exprs[root].kind {
                 ExprKind::Index { array: slice, .. }
                     if matches!(pointer(slice), Type::Slice { .. }) =>
@@ -182,10 +188,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     slice
                 }
                 ExprKind::Dereference(reference) => reference,
-                ExprKind::Field { value, .. }
-                | ExprKind::Part { value, .. }
-                | ExprKind::Index { array: value, .. } => {
-                    root = value;
+                ExprKind::Index { array, .. } => {
+                    root = array;
                     continue;
                 }
                 ExprKind::Variable(variable) if deciding.is_none() => {
