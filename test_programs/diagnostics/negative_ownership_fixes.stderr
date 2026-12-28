@@ -1,0 +1,88 @@
+[T0001]: mismatched types: expected `i32`, found `[2]i32`
+  --> src/main.peep:7:10
+  |
+6 |     let used = first.*;
+7 |     bump(data); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+  |          ^^^^
+  |
+  = fix: add `&mut` and `...` to write to it
+  |
+  |     bump(data); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+  |          ----
+7 |     bump(&mut data...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+  |          ++++ +++++++
+
+[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   --> src/main.peep:15:10
+   |
+14 |     let first = &data[0];
+15 |     bump(data); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |          ^^^^
+   |
+   = help: add `&mut` and `...` to write to it
+   |
+   |     bump(data); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |          ----
+15 |     bump(&mut data...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |          ++++ +++++++
+
+[T0004]: operator `+` cannot be applied to `&mut i32`
+   --> src/main.peep:23:17
+   |
+22 |     let first = &mut r.*;
+23 |     let sum = r + 1; //~ error[T0004]: operator `+` cannot be applied to `&mut i32`
+   |               - ^
+   |
+   = help: add `.*` to use the value it points to
+   |
+23 |     let sum = r.* + 1; //~ error[T0004]: operator `+` cannot be applied to `&mut i32`
+   |                ++
+
+[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   --> src/main.peep:30:10
+   |
+29 | fn indirect(r: &mut [2]i32) {
+30 |     bump(r.*); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |          ^^^
+   |
+   = fix: add `&mut` and `...` to write to it
+   |
+   |     bump(r.*); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |          ---
+30 |     bump(&mut r.*...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |          ++++ ++++++
+
+[T0001]: mismatched types: expected `i32`, found `&i32`
+   --> src/main.peep:36:12
+   |
+35 | fn generic<T>(x: &i32) -> i32 {
+36 |     return x; //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+   |            ^
+   |
+   = help: add `.*` to use the value it points to
+   |
+36 |     return x.*; //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+   |             ++
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:43:21
+   |
+42 |     r.* = value;
+43 |     let bad: bool = 1; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                     ^
+
+[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   --> src/main.peep:55:10
+   |
+54 |     relay(&mut held, &data[0]);
+55 |     bump(data); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |          ^^^^
+   |
+   = help: add `&mut` and `...` to write to it
+   |
+   |     bump(data); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |          ----
+55 |     bump(&mut data...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |          ++++ +++++++
+
+Compilation failed with 7 error(s)

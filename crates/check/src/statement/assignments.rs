@@ -14,6 +14,7 @@ use tree::operators::BinaryOp;
 
 use crate::builder;
 use crate::expression::borrows::PlaceUse;
+use crate::expression::borrows::Storage;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `target = value` or `target op= value`, with `=` or `op=` written at
@@ -33,29 +34,24 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.add_expr(value, None); // for its own errors
             return None;
         };
-        let (start, decider) = self.place_root(target);
-        let variable = match self.body.exprs[start].kind {
-            ExprKind::Variable(variable) => variable,
-            // Behind a reference or pointer that a temporary or a constant holds.
-            _ if decider.is_some() => self.place_variable(start),
-            _ => {
-                let message = self
-                    .fixed_length(target)
-                    .unwrap_or("cannot assign to a temporary value");
-                let span = self.body.exprs.span(target);
-                self.checker
-                    .error(diagnostics::INVALID_ASSIGNMENT, message, span);
-                self.add_expr(value, None);
-                return None;
-            }
+        let Some(storage) = self.existing_storage(target) else {
+            let message = self
+                .fixed_length(target)
+                .unwrap_or("cannot assign to a temporary value");
+            let span = self.body.exprs.span(target);
+            self.checker
+                .error(diagnostics::INVALID_ASSIGNMENT, message, span);
+            self.add_expr(value, None);
+            return None;
         };
         // MIR checks that a variable declared without a value is set only once.
-        let writable = (target == start && !self.body.variables[variable].initialized)
-            || self.check_writable(target, variable, decider, PlaceUse::Assign);
+        let initializing = matches!(self.body.exprs[target].kind,
+            ExprKind::Variable(variable) if !self.body.variables[variable].initialized);
+        let writable = initializing || self.check_writable(target, storage, PlaceUse::Assign);
         let ty = self.body.exprs[target].ty;
         let value = if let Some(op) = op {
             // An immutable binding may hold `&mut`, but a shared borrow blocks writes through it.
-            let writable_path = decider.is_none() || writable;
+            let writable_path = matches!(storage, Storage::Binding(_)) || writable;
             let right = self
                 .check_binary_right(
                     op,
@@ -71,7 +67,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .add(right, self.checker.module().ast.exprs.span(value))
         } else {
             let value = self.add_required(value, ty);
-            if decider.is_none() {
+            if let Storage::Binding(variable) = storage {
                 self.body.keep_temporaries(value, variable);
             }
             value

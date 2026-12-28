@@ -141,6 +141,9 @@ enum NoteKind {
     /// Help whose fixes, if any, are sure: the compiler already read the
     /// code as if fixed, as after a missing `;`.
     Help,
+    /// The replacement fits locally. It stays manual until the edited
+    /// body passes the normal compiler checks.
+    Candidate,
     /// Help whose fixes are one likely meaning of several, as a name that is
     /// close to an unknown one.
     Guess,
@@ -154,7 +157,7 @@ impl Note {
     pub fn fixes(&self) -> &[Fix] {
         match self.kind {
             NoteKind::Note | NoteKind::Example => &[],
-            NoteKind::Help | NoteKind::Guess => &self.shown_edits,
+            NoteKind::Help | NoteKind::Candidate | NoteKind::Guess => &self.shown_edits,
         }
     }
 
@@ -298,6 +301,10 @@ impl Diagnostic {
     /// Adds a help line whose `fixes`, if any, are sure.
     pub fn help(self, text: impl Into<String>, fixes: Vec<Fix>) -> Diagnostic {
         self.with_note(NoteKind::Help, text, fixes)
+    }
+
+    pub fn candidate(self, text: impl Into<String>, fixes: Vec<Fix>) -> Diagnostic {
+        self.with_note(NoteKind::Candidate, text, fixes)
     }
 
     /// Adds a help line whose `fixes` are a guess.

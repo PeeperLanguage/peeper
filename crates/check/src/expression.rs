@@ -794,7 +794,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let Some(fixes) = self.append_fixes(operand, ".*", Precedence::Call) else {
             return diagnostic;
         };
-        diagnostic.help("add `.*` to use the value it points to", fixes)
+        diagnostic.candidate("add `.*` to use the value it points to", fixes)
     }
 
     /// The fixes that write `suffix`, an operator of the precedence

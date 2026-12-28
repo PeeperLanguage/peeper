@@ -23,6 +23,14 @@ pub(crate) enum PlaceUse {
     TakeAddress,
 }
 
+/// An immutable binding can hold a mutable pointer. Only one of them
+/// decides whether a particular place can be written.
+#[derive(Clone, Copy)]
+pub(crate) enum Storage {
+    Binding(Id<Variable>),
+    Through(Id<Expr>),
+}
+
 impl builder::ThirBuilder<'_, '_, '_> {
     /// A `&place` or `&mut place` reference to the checked place `place`.
     /// `&mut` needs a place that can be written.
@@ -60,19 +68,24 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.make_place(place);
             return;
         }
-        let (start, mut decider) = self.place_root(place);
+        let (start, storage) = self.place_root(place);
         // Each `&mut` of a constant gets a copy to change.
         let variable = self.place_variable(start);
-        let types = &self.checker.tables.types;
-        if types.lends_slice_elements(self.body.exprs[place].ty, ty) {
-            if decider.is_some()
-                && !self.check_writable(place, variable, decider, PlaceUse::BorrowMutably)
+        let mut storage = storage.unwrap_or(Storage::Binding(variable));
+        if self
+            .checker
+            .tables
+            .types
+            .lends_slice_elements(self.body.exprs[place].ty, ty)
+        {
+            if matches!(storage, Storage::Through(_))
+                && !self.check_writable(place, storage, PlaceUse::BorrowMutably)
             {
                 return;
             }
-            decider = Some(place);
+            storage = Storage::Through(place);
         }
-        self.check_writable(place, variable, decider, PlaceUse::BorrowMutably);
+        self.check_writable(place, storage, PlaceUse::BorrowMutably);
     }
 
     /// `@place`, written at `span`: the address of the place
@@ -87,21 +100,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let ty = self.checker.tables.types.intern(Type::RawPointer {
             target: Some(target),
         });
-        let (start, decider) = self.place_root(place);
-        let variable = match self.body.exprs[start].kind {
-            ExprKind::Variable(variable) => variable,
-            // Behind a reference or pointer that a temporary or a constant holds.
-            _ if decider.is_some() => self.place_variable(start),
-            // A temporary is gone when its statement ends, and no loan follows
-            // a raw pointer to report a later use (Rust's E0745).
-            _ => {
-                let message = "cannot take address of a temporary value";
-                self.checker
-                    .error(diagnostics::INVALID_OPERATION, message, span);
-                return Expr::INVALID;
-            }
+        let Some(storage) = self.existing_storage(place) else {
+            // No loan follows a raw pointer past the temporary's statement.
+            let message = "cannot take address of a temporary value";
+            self.checker
+                .error(diagnostics::INVALID_OPERATION, message, span);
+            return Expr::INVALID;
         };
-        self.check_writable(place, variable, decider, PlaceUse::TakeAddress);
+        self.check_writable(place, storage, PlaceUse::TakeAddress);
         Expr {
             ty,
             kind: ExprKind::Address { place, span },
@@ -130,7 +136,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 
     /// The variable at an already resolved place root, making a temporary if needed.
-    pub(crate) fn place_variable(&mut self, start: Id<Expr>) -> Id<Variable> {
+    fn place_variable(&mut self, start: Id<Expr>) -> Id<Variable> {
         if let Some(variable) = self.start_variable(start) {
             return variable;
         }
@@ -156,12 +162,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// Where the place `place` starts: a variable, a temporary or a value in
-    /// neither; and the pointer on its path that decides whether it can be
-    /// written: up to the nearest raw pointer, a shared reference or slice if
-    /// any, else the nearest reference, slice or that raw pointer. A slice's
-    /// element is behind the slice, as a reference's target is behind it.
-    pub(crate) fn place_root(&self, place: Id<Expr>) -> (Id<Expr>, Option<Id<Expr>>) {
+    /// The root and the storage reached from it. A temporary has no storage
+    /// of its own for assignment or `@`, but can hold a pointer to storage.
+    /// A shared reference or slice blocks writes up to the nearest raw pointer.
+    pub(crate) fn place_root(&self, place: Id<Expr>) -> (Id<Expr>, Option<Storage>) {
         let pointer =
             |reference: Id<Expr>| &self.checker.tables.types[self.body.exprs[reference].ty];
         let shared = |reference| pointer(reference).borrows() == Some(false);
@@ -184,7 +188,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     root = value;
                     continue;
                 }
-                _ => return (root, deciding),
+                ExprKind::Variable(variable) if deciding.is_none() => {
+                    return (root, Some(Storage::Binding(variable)));
+                }
+                _ => return (root, deciding.map(Storage::Through)),
             };
             if !behind_raw && deciding.is_none_or(|kept| !shared(kept) && shared(holder)) {
                 deciding = Some(holder);
@@ -192,6 +199,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
             behind_raw |= matches!(pointer(holder), Type::RawPointer { .. });
             root = holder;
         }
+    }
+
+    pub(crate) fn existing_storage(&mut self, place: Id<Expr>) -> Option<Storage> {
+        let (start, storage) = self.place_root(place);
+        if let Some(Storage::Through(_)) = storage {
+            self.place_variable(start);
+        }
+        storage
     }
 
     /// Why `expr`, when it reads a field that is no place, an array's or a
@@ -217,16 +232,38 @@ impl builder::ThirBuilder<'_, '_, '_> {
         ty.borrows() == Some(true) || matches!(ty, Type::RawPointer { .. })
     }
 
+    pub(crate) fn can_write(&self, storage: Storage) -> bool {
+        match storage {
+            Storage::Binding(variable) => self.body.variables[variable].mutable,
+            Storage::Through(pointer) => self.writes_through(self.body.exprs[pointer].ty),
+        }
+    }
+
     /// Checks write access and reports what prevents it.
     pub(crate) fn check_writable(
         &mut self,
         place: Id<Expr>,
-        variable: Id<Variable>,
-        decider: Option<Id<Expr>>,
+        storage: Storage,
         action: PlaceUse,
     ) -> bool {
-        let file = &self.checker.module().ast.file;
         let place_span = self.body.exprs.span(place);
+        // An interface reference points at the concrete payload. The
+        // owner's two words may not fit there.
+        let types = &self.checker.tables.types;
+        let replaces_interface = matches!(action, PlaceUse::Assign)
+            && matches!(self.body.exprs[place].kind, ExprKind::Dereference(reference)
+                if matches!(types[self.body.exprs[reference].ty], Type::InterfaceReference { .. }));
+        if self.can_write(storage) {
+            if replaces_interface {
+                self.checker.error(
+                    diagnostics::INVALID_ASSIGNMENT,
+                    "cannot replace the whole value through an interface reference",
+                    place_span,
+                );
+            }
+            return !replaces_interface;
+        }
+        let file = &self.checker.module().ast.file;
         let place_text = file.slice(place_span);
         let owner = self.checker.current_declaration();
         let cannot_write = |written: String| {
@@ -238,72 +275,52 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let message = format!("cannot {verb} {written}");
             Diagnostic::new(diagnostics::INVALID_ASSIGNMENT, message).label(owner, place_span, "")
         };
-        let diagnostic = if let Some(decider) = decider {
-            // An interface reference points at the concrete value. Writing
-            // the owner's two words there could overwrite that value.
-            let types = &self.checker.tables.types;
-            let replaces_interface = match (&action, &self.body.exprs[place].kind) {
-                (PlaceUse::Assign, ExprKind::Dereference(reference)) => matches!(
-                    types[self.body.exprs[*reference].ty],
-                    Type::InterfaceReference { .. }
-                ),
-                _ => false,
-            };
-            let ty = self.body.exprs[decider].ty;
-            if self.writes_through(ty) {
-                if replaces_interface {
-                    self.checker.error(
-                        diagnostics::INVALID_ASSIGNMENT,
-                        "cannot replace the whole value through an interface reference",
-                        place_span,
+        let diagnostic = match storage {
+            Storage::Through(decider) => {
+                let ty = self.body.exprs[decider].ty;
+                let holder = file.slice(self.body.exprs.span(decider));
+                let (kind, writable) = match types[ty] {
+                    Type::Slice { .. } => ("slice", "`&mut []` slice"),
+                    _ => ("reference", "`&mut` reference"),
+                };
+                // Only a slice lends itself again.
+                let written = if decider == place {
+                    format!("the elements of shared slice `{holder}`")
+                } else {
+                    format!("`{place_text}` through shared {kind} `{holder}`")
+                };
+                let help = if replaces_interface {
+                    "assign directly to the variable, field or element that owns the interface"
+                        .to_string()
+                } else {
+                    format!("make `{holder}` a {writable}")
+                };
+                // Only a variable is declared; another holder (a temporary, a
+                // pointer's target) is named in the message, inside the place.
+                let mut error = cannot_write(written);
+                if let ExprKind::Variable(variable) = self.body.exprs[decider].kind {
+                    error = error.label(
+                        owner,
+                        self.body.variables.span(variable),
+                        format!("declared as a shared {kind} here"),
                     );
                 }
-                return !replaces_interface;
+                error.help(help, Vec::new())
             }
-            let holder = file.slice(self.body.exprs.span(decider));
-            let (kind, writable) = match types[ty] {
-                Type::Slice { .. } => ("slice", "`&mut []` slice"),
-                _ => ("reference", "`&mut` reference"),
-            };
-            // Only a slice lends itself again.
-            let written = if decider == place {
-                format!("the elements of shared slice `{holder}`")
-            } else {
-                format!("`{place_text}` through shared {kind} `{holder}`")
-            };
-            let help = if replaces_interface {
-                "assign directly to the variable, field or element that owns the interface"
-                    .to_string()
-            } else {
-                format!("make `{holder}` a {writable}")
-            };
-            // Only a variable is declared; another holder (a temporary, a
-            // pointer's target) is named in the message, inside the place.
-            let mut error = cannot_write(written);
-            if let ExprKind::Variable(variable) = self.body.exprs[decider].kind {
-                error = error.label(
-                    owner,
-                    self.body.variables.span(variable),
-                    format!("declared as a shared {kind} here"),
-                );
-            }
-            error.help(help, Vec::new())
-        } else {
-            if self.body.variables[variable].mutable {
-                return true;
-            }
-            let declared = self.body.variables.span(variable);
-            let holder = file.slice(declared);
-            let written = match self.body.exprs[place].kind {
-                ExprKind::Variable(_) => format!("immutable `{holder}`"),
-                _ => format!("`{place_text}` of immutable `{holder}`"),
-            };
-            let error = cannot_write(written);
-            match self.local_binding(holder) {
-                Some(binding) if binding.local == Local::Variable(variable) => {
-                    error.immutable_binding(owner, declared, holder, binding.read_only_kind)
+            Storage::Binding(variable) => {
+                let declared = self.body.variables.span(variable);
+                let holder = file.slice(declared);
+                let written = match self.body.exprs[place].kind {
+                    ExprKind::Variable(_) => format!("immutable `{holder}`"),
+                    _ => format!("`{place_text}` of immutable `{holder}`"),
+                };
+                let error = cannot_write(written);
+                match self.local_binding(holder) {
+                    Some(binding) if binding.local == Local::Variable(variable) => {
+                        error.immutable_binding(owner, declared, holder, binding.read_only_kind)
+                    }
+                    _ => error,
                 }
-                _ => error,
             }
         };
         self.checker.report(diagnostic);

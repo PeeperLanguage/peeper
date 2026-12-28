@@ -8,7 +8,7 @@
 6 |     take(p); //~ error[T0001]: mismatched types: expected `?i32`, found `&i32`
   |          ^
   |
-  = fix: add `.*` to use the value it points to
+  = help: add `.*` to use the value it points to
   |
 6 |     take(p.*); //~ error[T0001]: mismatched types: expected `?i32`, found `&i32`
   |           ++
@@ -20,7 +20,7 @@
 8 |     let wide: ??i64 = p; //~ error[T0001]: mismatched types: expected `??i64`, found `&i32`
   |                       ^
   |
-  = fix: add `.*` to use the value it points to
+  = help: add `.*` to use the value it points to
   |
 8 |     let wide: ??i64 = p.*; //~ error[T0001]: mismatched types: expected `??i64`, found `&i32`
   |                        ++
@@ -32,7 +32,7 @@
 10 |     let entries: [1]?i32 = [p]; //~ error[T0001]: mismatched types: expected `?i32`, found `&i32`
    |                             ^
    |
-   = fix: add `.*` to use the value it points to
+   = help: add `.*` to use the value it points to
    |
 10 |     let entries: [1]?i32 = [p.*]; //~ error[T0001]: mismatched types: expected `?i32`, found `&i32`
    |                              ++
@@ -65,7 +65,7 @@
 15 |     let shared: &i32 = r; //~ error[T0001]: mismatched types: expected `&i32`, found `&&mut i32`
    |                        ^
    |
-   = fix: add `.*` to use the value it points to
+   = help: add `.*` to use the value it points to
    |
 15 |     let shared: &i32 = r.*; //~ error[T0001]: mismatched types: expected `&i32`, found `&&mut i32`
    |                         ++
@@ -105,7 +105,7 @@
 35 |     let sum = wide + n; //~ error[T0004]: operator `+` cannot be applied to `&i64`
    |               ---- ^
    |
-   = fix: add `.*` to use the value it points to
+   = help: add `.*` to use the value it points to
    |
 35 |     let sum = wide.* + n; //~ error[T0004]: operator `+` cannot be applied to `&i64`
    |                   ++
@@ -131,7 +131,7 @@
 39 |     let min = byte + -128; //~ error[T0004]: operator `+` cannot be applied to `&i8`
    |               ---- ^
    |
-   = fix: add `.*` to use the value it points to
+   = help: add `.*` to use the value it points to
    |
 39 |     let min = byte.* + -128; //~ error[T0004]: operator `+` cannot be applied to `&i8`
    |                   ++
@@ -157,7 +157,7 @@
 43 |     write += 1; //~ error[T0004]: operator `+` cannot be applied to `&mut i32`
    |     ----- ^^
    |
-   = fix: add `.*` to use the value it points to
+   = help: add `.*` to use the value it points to
    |
 43 |     write.* += 1; //~ error[T0004]: operator `+` cannot be applied to `&mut i32`
    |          ++

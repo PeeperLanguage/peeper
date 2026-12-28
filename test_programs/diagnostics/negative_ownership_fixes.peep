@@ -1,0 +1,61 @@
+fn bump(values: ...mut i32) {}
+
+fn free() {
+    let mut data = [1, 2];
+    let first = &data[0];
+    let used = first.*;
+    bump(data); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+    //~ fix: add `&mut` and `...` to write to it
+    //~ fixed: bump(&mut data...);
+}
+
+fn held() {
+    let mut data = [1, 2];
+    let first = &data[0];
+    bump(data); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+    //~ help: add `&mut` and `...` to write to it
+    //~ fixed: bump(&mut data...);
+    let used = first.*;
+}
+
+fn read(r: &mut i32) {
+    let first = &mut r.*;
+    let sum = r + 1; //~ error[T0004]: operator `+` cannot be applied to `&mut i32`
+    //~ help: add `.*` to use the value it points to
+    //~ fixed: let sum = r.* + 1;
+    let used = first.*;
+}
+
+fn indirect(r: &mut [2]i32) {
+    bump(r.*); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+    //~ fix: add `&mut` and `...` to write to it
+    //~ fixed: bump(&mut r.*...);
+}
+
+fn generic<T>(x: &i32) -> i32 {
+    return x; //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+    //~ help: add `.*` to use the value it points to
+    //~ fixed: return x.*;
+}
+
+fn store(r: &mut &i32, value: &i32) {
+    r.* = value;
+    let bad: bool = 1; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+}
+
+fn relay(r: &mut &i32, value: &i32) {
+    store(r, value);
+}
+
+fn incomplete() {
+    let mut data = [1, 2];
+    let other = 0;
+    let mut held = &other;
+    relay(&mut held, &data[0]);
+    bump(data); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+    //~ help: add `&mut` and `...` to write to it
+    //~ fixed: bump(&mut data...);
+    let used = held.*;
+}
+
+fn main() {}

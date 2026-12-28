@@ -52,7 +52,7 @@
 15 |     One: same(Ref) //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
    |               ^^^
    |
-   = fix: add `.*` to use the value it points to
+   = help: add `.*` to use the value it points to
    |
 15 |     One: same(Ref.*) //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
    |                  ++
@@ -79,7 +79,7 @@
 21 |     many(Values); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
    |          ^^^^^^
    |
-   = fix: add `...` to spread its values
+   = help: add `...` to spread its values
    |
 21 |     many(Values...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
    |                +++

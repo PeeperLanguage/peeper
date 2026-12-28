@@ -3813,6 +3813,41 @@ fn a_generic_body_edit_reaches_callers_in_other_modules() {
     assert_store_reaches_both_callers(&[keeps, left, STORE_CALLER], &[stores, left, STORE_CALLER]);
 }
 
+#[test]
+fn a_spread_fix_depends_on_the_current_callees_loans() {
+    let main = (
+        "app:main",
+        "import \"app:utils\";
+        fn bump(values: ...mut i32) {}
+        fn main() {
+            let mut data = [1, 2];
+            let other = 0;
+            let mut held = &other;
+            utils::Store(&mut held, &data[0]);
+            bump(data);
+            let used = held.*;
+        }",
+    );
+    let keeps = ("app:utils", "fn Store<T>(r: &mut &T, v: &T) {}");
+    let stores = ("app:utils", "fn Store<T>(r: &mut &T, v: &T) { r.* = v; }");
+    let mut results = Results::reusable();
+    for (callee, safe) in [(keeps, true), (stores, false), (keeps, true)] {
+        let program = load(&[callee, main]);
+        results = run(&program, x86_64(), results, false, None);
+        let report = reported(&program, &results);
+        let [error] = &report.diagnostics[..] else {
+            panic!("{:?}", report.diagnostics)
+        };
+        assert_eq!(error.code.id, "T0001");
+        let edit = error
+            .notes
+            .iter()
+            .find(|note| !note.fixes().is_empty())
+            .unwrap();
+        assert_eq!(edit.has_sure_fix(), safe, "{error:?}");
+    }
+}
+
 /// A body that starts storing a reference through a parameter changes its
 /// loan summary, so its unchanged callers are checked again.
 #[test]

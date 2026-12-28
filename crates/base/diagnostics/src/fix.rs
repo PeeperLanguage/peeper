@@ -10,6 +10,7 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::Diagnostic;
+use crate::NoteKind;
 
 /// Replaces a place in the source with new text: an empty span inserts,
 /// empty text removes.
@@ -41,45 +42,100 @@ pub fn chosen<'d>(
     root: &Path,
     map: &SourceMap,
 ) -> Vec<(&'d Fix, Option<&'d str>)> {
-    let mut taken: BTreeMap<&str, BTreeMap<u32, u32>> = BTreeMap::new();
     let mut chosen = Vec::new();
+    let mut take = selection(root, map);
     for diagnostic in all {
-        let Some(help) = diagnostic
-            .notes
-            .iter()
-            .find(|note| !note.fixes().is_empty())
-        else {
+        let Some(index) = first_edit(diagnostic) else {
             continue;
         };
-        let fits = help.has_sure_fix()
-            && help.fixes().iter().all(|fix| {
-                let (file, span) = map.locate(&fix.at);
-                if !Path::new(&file.path).starts_with(root) {
-                    return false;
-                }
-                let Some(spans) = taken.get(file.path.as_str()) else {
-                    return true;
-                };
-                // Taken spans are disjoint, so only the neighbors can overlap.
-                let before = spans.range(..span.start).next_back();
-                let after = spans.range(span.start..).next();
-                before.is_none_or(|(_, &end)| end <= span.start)
-                    && after.is_none_or(|(&start, _)| start != span.start && span.end <= start)
-            });
-        if !fits {
-            continue;
+        let help = &diagnostic.notes[index];
+        if help.has_sure_fix() && take(help.fixes()) {
+            let mut text = Some(help.text.as_str());
+            for fix in help.fixes() {
+                chosen.push((fix, text.take()));
+            }
         }
-        let mut text = Some(help.text.as_str());
-        for fix in help.fixes() {
+    }
+    chosen
+}
+
+/// Check compatible candidates together. Only promote the report's copies,
+/// since an edit to a different function can change which borrows are live.
+pub fn verify<F: Fn(&Owner) -> bool>(
+    all: &mut [Diagnostic],
+    root: &Path,
+    map: &SourceMap,
+    check: impl FnOnce(&[&Fix]) -> F,
+) {
+    let mut take = selection(root, map);
+    let mut pending = Vec::new();
+    let mut edits = Vec::new();
+    for diagnostic in all {
+        let Some(index) = first_edit(diagnostic) else {
+            continue;
+        };
+        let help = &mut diagnostic.notes[index];
+        if matches!(help.kind, NoteKind::Candidate) && take(&help.shown_edits) {
+            edits.extend(&help.shown_edits);
+            pending.push((&mut help.kind, &help.shown_edits));
+        }
+    }
+    if pending.is_empty() {
+        return;
+    }
+    let passed = check(&edits);
+    for (kind, fixes) in pending {
+        if fixes.iter().all(|fix| passed(&fix.at.owner)) {
+            *kind = NoteKind::Help;
+        }
+    }
+}
+
+fn first_edit(diagnostic: &Diagnostic) -> Option<usize> {
+    diagnostic
+        .notes
+        .iter()
+        .position(|note| !note.fixes().is_empty())
+}
+
+fn selection<'a>(root: &'a Path, map: &'a SourceMap) -> impl FnMut(&'a [Fix]) -> bool {
+    let mut taken: BTreeMap<&str, BTreeMap<u32, u32>> = BTreeMap::new();
+    move |fixes| {
+        let fits = fixes.iter().all(|fix| {
+            let (file, span) = map.locate(&fix.at);
+            if !Path::new(&file.path).starts_with(root) {
+                return false;
+            }
+            let Some(spans) = taken.get(file.path.as_str()) else {
+                return true;
+            };
+            // Taken spans are disjoint, so only the neighbors can overlap.
+            let before = spans.range(..span.start).next_back();
+            let after = spans.range(span.start..).next();
+            before.is_none_or(|(_, &end)| end <= span.start)
+                && after.is_none_or(|(&start, _)| start != span.start && span.end <= start)
+        });
+        if !fits {
+            return false;
+        }
+        for fix in fixes {
             let (file, span) = map.locate(&fix.at);
             taken
                 .entry(&file.path)
                 .or_default()
                 .insert(span.start, span.end);
-            chosen.push((fix, text.take()));
         }
+        true
     }
-    chosen
+}
+
+/// Apply edits in descending offset order. Even a two-part fix uses original offsets.
+pub fn edited<'a>(text: &str, edits: impl Iterator<Item = (Span, &'a str)>) -> String {
+    let mut text = text.to_owned();
+    for (span, replacement) in edits {
+        text.replace_range(span.range(), replacement);
+    }
+    text
 }
 
 /// Applies the chosen edits from the end of each file so earlier spans
@@ -101,10 +157,12 @@ pub fn write(
     });
     for in_file in fixes.chunk_by(|(a, ..), (b, ..)| a.path == b.path) {
         let file = in_file[0].0;
-        let mut text = file.text.clone();
-        for (_, span, fix, _) in in_file {
-            text.replace_range(span.range(), &fix.new_text);
-        }
+        let text = edited(
+            &file.text,
+            in_file
+                .iter()
+                .map(|&(_, span, fix, _)| (span, fix.new_text.as_str())),
+        );
         replace_file(Path::new(&file.path), &text).map_err(|error| {
             std::io::Error::new(error.kind(), format!("{}: {error}", file.path))
         })?;

@@ -379,10 +379,36 @@ mod tests {
     }
 
     #[test]
+    fn fixes_only_checked_reads() {
+        let file = temp_dir("fix-loans").join("main.peep");
+        let text = "fn safe(r: &mut i32) {
+    let held = &mut r.*;
+    let used = held.*;
+    let n: i32 = r;
+}
+fn conflict(r: &mut i32) {
+    let held = &mut r.*;
+    let n: i32 = r;
+    let used = held.*;
+}
+fn main() {}
+";
+        std::fs::write(&file, text).unwrap();
+        let (code, out) = checked(&file, Path::new(""), true);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            text.replacen("= r;", "= r.*;", 1)
+        );
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains("[T0001]") && !out.contains("[T0037]"), "{out}");
+    }
+
+    #[test]
     fn fixes_only_legal_reads_through_references() {
         let root = temp_dir("fix-reference");
         let file = root.join("app.peep");
         let text = "struct Item { n: i32 }
+fn valid(p: &i32) { let count: ?i64 = p; }
 fn take(p: &i32, item: &Item) {
     let count: ?i64 = p;
     let moved: Item = item;
@@ -393,9 +419,10 @@ fn main() {}
         let (code, out) = checked(&file, Path::new(""), true);
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
-            text.replace("= p;", "= p.*;")
+            text.replacen("= p;", "= p.*;", 1)
         );
         assert_eq!(code, 1, "{out}");
+        assert!(out.contains("help: add `.*`"), "{out}");
         assert!(out.contains("expected `Item`, found `&Item`"), "{out}");
     }
 
@@ -405,6 +432,7 @@ fn main() {}
         let text = "const One = 1;
 const Ref = &One;
 fn same(a: i32, b: i32) -> bool { return a == b; }
+fn valid() where One: same(Ref) {}
 fn f() where Ref: same(Ref) {}
 fn main() {}
 ";
@@ -412,9 +440,10 @@ fn main() {}
         let (code, out) = checked(&file, Path::new(""), true);
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
-            text.replace("same(Ref)", "same(Ref.*)")
+            text.replacen("same(Ref)", "same(Ref.*)", 1)
         );
         assert_eq!(code, 1, "{out}");
+        assert!(out.contains("help: add `.*`"), "{out}");
         assert!(out.contains("expected `i32`, found `&i32`"), "{out}");
     }
 
@@ -423,16 +452,18 @@ fn main() {}
         let root = temp_dir("fix-operators");
         let file = root.join("app.peep");
         let text = "struct Counter { value: &mut i32 }
-fn test(p: &i32, mut shared: &i32, mut write: &mut i32, c: &Counter, byte: &u8) {
+fn valid(p: &i32, mut write: &mut i32, byte: &u8) {
     let sum = p + 1;
+    write += 1;
+    let small = byte + 1;
+    let shift = byte << 7;
+}
+fn wrong(p: &i32, mut shared: &i32, c: &Counter, byte: &u8) {
     let bad = p + true;
     let zero = p / 0;
     shared += 1;
-    write += 1;
     c.value += 1;
-    let small = byte + 1;
     let large = byte + 300;
-    let shift = byte << 7;
     let trap = byte << 8;
     let wrong = byte << false;
 }
@@ -447,6 +478,7 @@ fn main() {}
             .replace("byte << 7", "byte.* << 7");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
         assert_eq!(code, 1, "{out}");
+        assert!(!out.contains("help: add `.*`"), "{out}");
     }
 
     #[test]

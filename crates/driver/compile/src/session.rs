@@ -10,6 +10,7 @@ use std::sync::Arc;
 use arena::Id;
 use check::Checker;
 use check::Checking;
+use check::ConstEvaluator;
 use check::Tables;
 use diagnostics::Diagnostic;
 use eval::interpreter;
@@ -569,6 +570,32 @@ impl<'p> Session<'p> {
             return None;
         }
         Some(self.keep_for_output(module, function, &mut thir))
+    }
+
+    /// A broken callee can hide a store through a parameter. Recovery can
+    /// keep checking its callers, but cannot justify an automatic edit.
+    pub(super) fn edit_passes(&mut self, tables: &mut Tables, definition: DefId) -> bool {
+        let function = DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        };
+        if !has_body(self.modules, tables, function) {
+            return false;
+        }
+        let span = program::entry(self.modules, definition).name.span;
+        Checker::new(self.modules, tables, self).begin_module(definition.module);
+        let mut reached = FxHashSet::default();
+        if !self.prepare(tables, span, function, &mut reached, &mut Vec::new()) {
+            return false;
+        }
+        self.finish_constants(tables);
+        reached.into_iter().all(|body| {
+            self.loans.summary(body).is_some()
+                && !tables.is_provisional(Checking::Body(body))
+                && self.bodies[builder(tables, body).index()]
+                    .get(&body)
+                    .is_some_and(|built| built.mir.is_some())
+        })
     }
 
     /// Prepare a body for execution. Calls behind branches can wait until

@@ -3,7 +3,7 @@
 //! gives the packages and entry file of a project folder or a single file.
 
 pub mod entries;
-mod loading;
+pub mod loading;
 pub mod manifest;
 pub mod names;
 mod order;

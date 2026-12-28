@@ -129,13 +129,6 @@ pub(crate) fn load_module(
 ) -> Loaded {
     let path = path_text(&job.file);
     let same_on_disk = job.same_on_disk(verify_disk);
-    let check_size = |len| {
-        if len > source::MAX_FILE_BYTES {
-            Err(std::io::Error::other("a source file holds at most 4 GiB"))
-        } else {
-            Ok(())
-        }
-    };
     let text = same_on_disk.is_none().then(|| -> std::io::Result<_> {
         if let Some(text) = open_files.get(&job.file).map(AsRef::as_ref) {
             check_size(text.len())?;
@@ -158,20 +151,7 @@ pub(crate) fn load_module(
         {
             keep(module)
         }
-        Some(Ok(Ok(text))) => {
-            let (tree, mut errors) = parser::parse(&Arc::new(SourceFile::new(path, text)));
-            let entries = crate::entries::module_entries(&tree);
-            let previous = (job.previous).map(|module| (&*module.declarations, &*module.ast.file));
-            let declarations = entries::Declarations::new(entries, &tree.file, previous);
-            let (names, name_errors) = names::module_names(&tree, &declarations);
-            errors.extend(name_errors);
-            (
-                Arc::new(tree),
-                Arc::new(declarations),
-                Arc::new(names),
-                errors,
-            )
-        }
+        Some(Ok(Ok(text))) => parse(SourceFile::new(path, text), job.previous),
         Some(Ok(Err(error))) => {
             // The text up to the bad byte is kept as is, so the error points at it.
             let at = error.utf8_error().valid_up_to();
@@ -210,6 +190,63 @@ pub(crate) fn load_module(
     loaded.resolve_imports(packages, open_files, job.standalone, with_prelude);
     loaded
 }
+
+fn check_size(len: usize) -> std::io::Result<()> {
+    if len > source::MAX_FILE_BYTES {
+        Err(std::io::Error::other("a source file holds at most 4 GiB"))
+    } else {
+        Ok(())
+    }
+}
+
+fn parse(
+    file: SourceFile,
+    previous: Option<&Module>,
+) -> (
+    Arc<Tree>,
+    Arc<entries::Declarations>,
+    Arc<entries::Names>,
+    Vec<Diagnostic>,
+) {
+    let (tree, mut errors) = parser::parse(&Arc::new(file));
+    let entries = crate::entries::module_entries(&tree);
+    let previous = previous.map(|module| (&*module.declarations, &*module.ast.file));
+    let declarations = entries::Declarations::new(entries, &tree.file, previous);
+    let (names, name_errors) = names::module_names(&tree, &declarations);
+    errors.extend(name_errors);
+    (
+        Arc::new(tree),
+        Arc::new(declarations),
+        Arc::new(names),
+        errors,
+    )
+}
+
+/// Try expression edits on the open text without reloading dependencies.
+pub fn with_edits(module: &Module, text: String) -> Option<Module> {
+    check_size(text.len()).ok()?;
+    let file = SourceFile::new(&module.ast.file.path, text);
+    let (ast, declarations, names, errors) = parse(file, Some(module));
+    fn imports(tree: &Tree) -> impl Iterator<Item = &str> {
+        tree.imports
+            .iter()
+            .map(|import| tree.file.slice(import.span))
+    }
+    if !ast.complete
+        || errors.iter().any(Diagnostic::is_error)
+        || !imports(&ast).eq(imports(&module.ast))
+    {
+        return None;
+    }
+    Some(Module {
+        ast,
+        declarations,
+        names,
+        stamp: None,
+        ..module.clone()
+    })
+}
+
 impl Loaded {
     /// The module, its imports resolved to the places in `ids`.
     pub(crate) fn into_module(self, ids: &HashMap<String, ModuleId>) -> Module {

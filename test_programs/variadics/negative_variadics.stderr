@@ -86,7 +86,7 @@
 47 |     let by_array = sum(a); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
    |                        ^
    |
-   = fix: add `...` to spread its values
+   = help: add `...` to spread its values
    |
 47 |     let by_array = sum(a...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
    |                         +++
@@ -98,7 +98,7 @@
 48 |     let by_slice = sum(s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
    |                        ^
    |
-   = fix: add `...` to spread its values
+   = help: add `...` to spread its values
    |
 48 |     let by_slice = sum(s...); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
    |                         +++

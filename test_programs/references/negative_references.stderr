@@ -154,7 +154,7 @@
 46 |     let sum = &n + 1; //~ error[T0004]: operator `+` cannot be applied to `&i32`
    |               -- ^
    |
-   = fix: add `.*` to use the value it points to
+   = help: add `.*` to use the value it points to
    |
 46 |     let sum = (&n).* + 1; //~ error[T0004]: operator `+` cannot be applied to `&i32`
    |               +  +++

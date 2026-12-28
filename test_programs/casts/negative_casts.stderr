@@ -40,7 +40,7 @@
 11 |     let f = count as i64; //~ error[T0014]: `&i32` cannot be converted to `i64`
    |             ^^^^^^^^^^^^
    |
-   = fix: add `.*` to use the value it points to
+   = help: add `.*` to use the value it points to
    |
 11 |     let f = count.* as i64; //~ error[T0014]: `&i32` cannot be converted to `i64`
    |                  ++

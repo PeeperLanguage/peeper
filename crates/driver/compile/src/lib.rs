@@ -15,6 +15,8 @@ use check::Checking;
 use check::ModuleChecks;
 use check::Tables;
 use diagnostics::Diagnostic;
+use diagnostics::fix;
+use diagnostics::fix::Fix;
 use eval::interpreter::Failure;
 use eval::interpreter::program::Stream;
 use eval::interpreter::program::Written;
@@ -37,6 +39,7 @@ use reuse::GroupDecision;
 use runtime_abi::abi::PANIC_EXIT_CODE;
 use runtime_abi::messages::panic_text;
 use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
 use session::Session;
 use source::Origin;
 use source::Owner;
@@ -271,11 +274,67 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Report 
     // Different call sites can explain independent errors on the same line.
     checked.sort_by(order);
     checked.dedup_by(|a, b| order(a, b).is_eq());
+    if let Some(types) = &results.types {
+        fix::verify(&mut checked, &program.root, &map, |edits| {
+            let passed = checked_edits(program, types.target, edits);
+            move |owner| matches!(owner, Owner::Declaration(id) if passed.contains(id))
+        });
+    }
     shown.extend(checked);
     Report {
         diagnostics: shown,
         sources: map,
     }
+}
+
+/// A type error can prevent lowering. Only the edited body can tell us if
+/// the proposed reads and writes pass flow. Never reuse this trial in the editor.
+fn checked_edits(
+    program: &model::program::Program,
+    target: &'static Machine,
+    edits: &[&Fix],
+) -> FxHashSet<DefId> {
+    let mut by_module = FxHashMap::<ModuleId, Vec<&Fix>>::default();
+    let mut functions = FxHashSet::default();
+    for &edit in edits {
+        let Owner::Declaration(id) = edit.at.owner else {
+            continue;
+        };
+        // No single body can prove an edit for every copy of a generic.
+        let entry = model::program::entry(&program.modules, id);
+        if !matches!(entry.kind, EntryKind::Function(_)) || !entry.copy_parameters.is_empty() {
+            continue;
+        }
+        functions.insert(id);
+        by_module.entry(id.module).or_default().push(edit);
+    }
+    if functions.is_empty() {
+        return functions;
+    }
+    let mut trial = program.modules.clone();
+    for (id, mut edits) in by_module {
+        let module = &program.modules[id.index()];
+        edits.sort_unstable_by_key(|edit| std::cmp::Reverse(edit.at.span.start));
+        let text = fix::edited(
+            &module.ast.file.text,
+            edits
+                .into_iter()
+                .map(|edit| (edit.at.span, edit.new_text.as_str())),
+        );
+        let Some(edited) = project::loading::with_edits(module, text) else {
+            return FxHashSet::default();
+        };
+        trial[id.index()] = edited;
+    }
+    let mut tables = Tables::new(&trial, Types::new(target), false);
+    let mut session = Session::new(&trial, false, None);
+    for &id in &program.order {
+        let mut checker = Checker::new(&trial, &mut tables, &mut session);
+        checker.begin_module(id);
+        checker.declare_types(id);
+    }
+    functions.retain(|&id| session.edit_passes(&mut tables, id));
+    functions
 }
 
 /// Checks every declaration of `program`, lowers each function to MIR, with

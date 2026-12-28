@@ -324,23 +324,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         match writes {
             Some(mutable) if borrowed || (!mutable && types.is_copy(found)) => {
-                mismatch.help(spread, fixes)
+                mismatch.candidate(spread, fixes)
             }
             None | Some(false) => mismatch.guess(spread, fixes),
             Some(true) => {
-                let (start, decider) = self.place_root(value);
-                let writable = match (decider, &self.body.exprs[start].kind) {
-                    (Some(decider), _) => self.writes_through(self.body.exprs[decider].ty),
-                    (None, &ExprKind::Variable(variable)) => self.body.variables[variable].mutable,
-                    (None, _) => return mismatch.help(spread, fixes),
+                let (_, Some(storage)) = self.place_root(value) else {
+                    return mismatch.candidate(spread, fixes);
                 };
-                if !writable {
+                if !self.can_write(storage) {
                     return mismatch.guess(spread, fixes);
                 }
                 let tree = &self.checker.module().ast;
                 let span = tree.exprs.span(written);
                 let lend = (self.checker).fix(span, format!("&mut {}...", tree.file.slice(span)));
-                mismatch.help("add `&mut` and `...` to write to it", vec![lend])
+                mismatch.candidate("add `&mut` and `...` to write to it", vec![lend])
             }
         }
     }

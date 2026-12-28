@@ -356,6 +356,71 @@ fn fixes_all_sure_problems() {
 }
 
 #[test]
+fn spread_fix_follows_the_last_use_after_undo() {
+    let uri = Url::from_file_path(MAIN_FILE).unwrap();
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
+    let conflict = "fn bump(values: ...mut i32) {}
+fn main() {
+    let mut data = [1, 2];
+    let held = &data[0];
+    bump(data);
+    let used = held.*;
+}
+";
+    let safe = conflict.replace(
+        "bump(data);\n    let used = held.*;",
+        "let used = held.*;\n    bump(data);",
+    );
+    for (version, text, preferred) in [(1, conflict, false), (2, &safe, true), (3, conflict, false)]
+    {
+        let notification = if version == 1 {
+            Notification::new(
+                "textDocument/didOpen".into(),
+                json!({
+                    "textDocument": { "uri": uri, "languageId": "peeper", "version": version, "text": text }
+                }),
+            )
+        } else {
+            let change = json!({
+                "textDocument": { "uri": uri, "version": version },
+                "contentChanges": [{ "text": text }],
+            });
+            server.receive(Notification::new("textDocument/didChange".into(), change).into());
+            Notification::new(
+                "textDocument/didSave".into(),
+                json!({ "textDocument": { "uri": uri } }),
+            )
+        };
+        let diagnostics = published_diagnostics(&mut server, notification);
+        let [problem] = diagnostics.as_slice() else {
+            panic!("{diagnostics:?}")
+        };
+        let request = json!({
+            "textDocument": { "uri": uri }, "range": problem.range,
+            "context": { "diagnostics": diagnostics, "only": ["quickfix", "source.fixAll"] },
+        });
+        let actions = server
+            .answer_code_actions(RequestId::from(version), request)
+            .result
+            .unwrap();
+        assert_eq!(actions[0]["kind"], "quickfix", "{actions}");
+        assert_eq!(actions[0]["isPreferred"], preferred, "{actions}");
+        assert_eq!(
+            actions.as_array().unwrap().len(),
+            if preferred { 2 } else { 1 }
+        );
+        if preferred {
+            assert_eq!(actions[1]["kind"], "source.fixAll");
+        }
+        for action in actions.as_array().unwrap() {
+            let document = &action["edit"]["documentChanges"][0];
+            assert_eq!(document["textDocument"]["version"], version);
+            assert_eq!(document["edits"][0]["newText"], "&mut data...");
+        }
+    }
+}
+
+#[test]
 fn only_current_fixes_survive_a_save() {
     for capabilities in [json!({}), versioned_edits()] {
         let mut server = started(Path::new("no-libraries"), capabilities);

@@ -12,6 +12,7 @@ use tree::operators::BinaryOp;
 
 use crate::Checker;
 use crate::builder;
+use crate::expression::borrows::Storage;
 
 /// A `return` leaves the innermost function. It cannot cross a constant boundary.
 pub(crate) fn check_return(
@@ -104,10 +105,7 @@ fn report_returned_addresses(builder: &mut builder::ThirBuilder<'_, '_, '_>, id:
             ..
         } if body.exprs[left].ty == TypeId::RAWPTR => (Some(left), None),
         thir::ExprKind::Address { place, span } => {
-            let (root, None) = builder.place_root(place) else {
-                return;
-            };
-            let thir::ExprKind::Variable(local) = body.exprs[root].kind else {
+            let (_, Some(Storage::Binding(local))) = builder.place_root(place) else {
                 return;
             };
             let owner = builder.checker.current_declaration();
