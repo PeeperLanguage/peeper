@@ -250,15 +250,18 @@ impl Diagnostic {
         message
     }
 
+    /// The primary place first, then supporting labels in reporting order.
+    pub fn label_sites(&self) -> impl DoubleEndedIterator<Item = &Origin> {
+        self.labels.iter().map(|label| &label.at)
+    }
+
     /// Whether it reports what `other` does: the same code and message at
     /// the same primary place. A function's copies each find again what
     /// its text has wrong whatever its types are.
     pub fn reports_same(&self, other: &Diagnostic) -> bool {
-        let place = |diagnostic: &Diagnostic| {
-            let label = diagnostic.labels.first()?;
-            Some((label.at.owner.clone(), label.at.span))
-        };
-        self.code == other.code && self.message == other.message && place(self) == place(other)
+        self.code == other.code
+            && self.message == other.message
+            && self.label_sites().next() == other.label_sites().next()
     }
 
     /// Whether it is an error, which fails the compile.

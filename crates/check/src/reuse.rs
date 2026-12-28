@@ -761,7 +761,7 @@ fn places_of(diagnostic: &Diagnostic) -> impl Iterator<Item = DefId> + '_ {
         .iter()
         .flat_map(|note| &note.shown_edits)
         .map(|fix| &fix.at);
-    let origins = diagnostic.labels.iter().map(|label| &label.at).chain(fixes);
+    let origins = diagnostic.label_sites().chain(fixes);
     origins.filter_map(|origin| match origin.owner {
         Owner::Declaration(definition) => Some(definition),
         Owner::File(_) => None,

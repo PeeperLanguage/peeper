@@ -91,14 +91,15 @@ impl ModuleChecks {
         // A copy may fail on a different variable in the same initializer.
         // Keep errors from a callee's signature with their individual calls.
         let source_place = |check: Checking, diagnostic: &Diagnostic| {
-            let at = &diagnostic.labels.first()?.at;
             let definition = check.definition();
-            let body = matches!(check, Checking::Body(_));
-            (at.owner == Owner::Declaration(definition)).then_some((definition, body, at.span))
+            let site = diagnostic
+                .label_sites()
+                .find(|site| site.owner == Owner::Declaration(definition))?;
+            Some((definition, site.span))
         };
         let mut originals: FxHashMap<_, Vec<_>> = FxHashMap::default();
         let mut live = Vec::new();
-        let mut copies = Vec::new();
+        let mut copies: FxHashMap<_, Vec<_>> = FxHashMap::default();
         let mut cycles = FxHashSet::default();
         let has_uses = checks.clone().any(|module| !module.generic_uses.is_empty());
         for (check, diagnostic) in checks
@@ -108,7 +109,8 @@ impl ModuleChecks {
             let copy = check.copy();
             if copy.arguments == ConstArguments::NONE {
                 if has_uses && let Some(at) = source_place(check, diagnostic) {
-                    originals.entry(at).or_default().push(diagnostic);
+                    let body = matches!(check, Checking::Body(_));
+                    originals.entry(at).or_default().push((body, diagnostic));
                 }
                 live.push(diagnostic.clone());
             } else {
@@ -119,40 +121,53 @@ impl ModuleChecks {
                         }
                     }
                 }
-                copies.push((check, diagnostic));
+                copies.entry(copy).or_default().push((check, diagnostic));
             }
         }
         if copies.is_empty() {
             return live;
         }
-        let first = first_uses(checks, program, types, &cycles);
-        for (check, diagnostic) in copies {
-            let copy = check.copy();
-            let Some(used) = first.get(&copy) else {
-                continue;
+        visit_sites(checks, program, types, &cycles, |copy, used| {
+            let Some(errors) = copies.get_mut(&copy) else {
+                return;
             };
-            if let Some(at) = source_place(check, diagnostic)
-                && let Some(earlier) = originals.get(&at)
-                && earlier.iter().any(|own| own.reports_same(diagnostic))
-            {
-                continue;
-            }
-            // A concrete field can inherit an open parent's use site.
-            let concrete = (!types.arguments_open(copy.arguments)).then_some(copy);
-            live.push(used.label(diagnostic.clone(), &program.modules, types, concrete));
-        }
+            errors.retain(|&(check, diagnostic)| {
+                let body = matches!(check, Checking::Body(_));
+                if let Some(at) = source_place(check, diagnostic)
+                    && let Some(earlier) = originals.get(&at)
+                    && earlier
+                        .iter()
+                        .any(|&(was_body, own)| body == was_body && own.reports_same(diagnostic))
+                {
+                    return false;
+                }
+                // A generic caller can already have reported a bad signature
+                // here. Keep the error for an independent use of the same copy.
+                if !body
+                    && let Some(earlier) = originals.get(&(used.owner, used.span))
+                    && earlier.iter().any(|&(_, own)| own.reports_same(diagnostic))
+                {
+                    return true;
+                }
+                // A concrete field can inherit an open parent's use site.
+                let concrete = (!types.arguments_open(copy.arguments)).then_some(copy);
+                live.push(used.label(diagnostic.clone(), &program.modules, types, concrete));
+                false
+            });
+        });
         live
     }
 }
 
 /// Only declarations checked in their own right start a chain of uses.
 /// An abandoned copy can still be cached, even in a mutually recursive group.
-fn first_uses<'a>(
+fn visit_sites<'a>(
     checks: impl Iterator<Item = &'a ModuleChecks>,
     program: &Program,
     types: &Types,
     cycles: &FxHashSet<(DeclarationCopy, DefId, Span)>,
-) -> FxHashMap<DeclarationCopy, &'a GenericUse> {
+    mut visit: impl FnMut(DeclarationCopy, &GenericUse),
+) {
     let mut sites: Vec<&GenericUse> = Vec::new();
     let mut parts = FxHashMap::default();
     visit_live(checks, |copy, uses| {
@@ -178,18 +193,16 @@ fn first_uses<'a>(
             used.span.end,
         )
     });
-    let mut first = FxHashMap::default();
     let mut pending = Vec::new();
     for site in sites {
         pending.push(site.copy);
         while let Some(copy) = pending.pop() {
-            first.entry(copy).or_insert(site);
+            visit(copy, site);
             if let Some(uses) = parts.remove(&copy) {
                 pending.extend(uses.iter().map(|used| used.copy));
             }
         }
     }
-    first
 }
 
 /// Visit each live signature and body once. Return the uses left unreachable.

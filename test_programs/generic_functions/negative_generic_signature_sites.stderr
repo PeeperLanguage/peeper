@@ -1,0 +1,31 @@
+[P0011]: a range's values must be integers, found `bool`
+   --> src/main.peep:3:32
+   |
+ 3 | fn Bounds<T, U>(x: T, y: U) -> range[T] { //~ error[P0011]: a range's values must be integers, found `bool`
+   |                                ^^^^^^^^
+...
+10 | fn Wrap<U>(value: U) {
+11 |     Bounds::<bool, U>(true, value); //~ label: in this call to `Bounds`
+   |     ------------------------------ in this call to `Bounds`
+
+[P0011]: a range's values must be integers, found `bool`
+   --> src/main.peep:3:32
+   |
+ 3 | fn Bounds<T, U>(x: T, y: U) -> range[T] { //~ error[P0011]: a range's values must be integers, found `bool`
+   |                                ^^^^^^^^
+...
+11 |     Bounds::<bool, U>(true, value); //~ label: in this call to `Bounds`
+12 |     Bounds::<Flag, U>(false, value); //~ label: in this call to `Bounds`
+   |     ------------------------------- in this call to `Bounds`
+
+[P0011]: a range's values must be integers, found `bool`
+   --> src/main.peep:3:32
+   |
+ 3 | fn Bounds<T, U>(x: T, y: U) -> range[T] { //~ error[P0011]: a range's values must be integers, found `bool`
+   |                                ^^^^^^^^
+...
+17 |     Wrap(2i64);
+18 |     Bounds(true, 3); //~ label: in `Bounds<bool, i32>`, the copy made here
+   |     --------------- in `Bounds<bool, i32>`, the copy made here
+
+Compilation failed with 3 error(s)

@@ -153,12 +153,13 @@ impl<'p> Checker<'_, 'p> {
             diagnostic = diagnostic.label(asker, span, message);
         }
         // `A + A` closes the same cycle twice: only the closing place differs.
-        let labels = &diagnostic.labels;
         let same_path = |earlier: &Diagnostic| {
             earlier.code == diagnostics::CIRCULAR_DEPENDENCY
-                && earlier.labels.len() == labels.len()
-                && (earlier.labels.iter().zip(labels).rev().skip(1))
-                    .all(|(a, b)| a.at.span == b.at.span && a.at.owner == b.at.owner)
+                && earlier
+                    .label_sites()
+                    .rev()
+                    .skip(1)
+                    .eq(diagnostic.label_sites().rev().skip(1))
         };
         // The first frame owns the cycle, even if it was reading a callee.
         let by = cycle[0].result;

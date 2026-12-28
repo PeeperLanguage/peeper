@@ -237,14 +237,21 @@ impl Checker<'_, '_> {
         let by = frame.result;
         let module = self.tables.result_module(by).index();
         if frame.call.is_some() {
+            // Two calls can fail at the same place in the callee's signature.
+            diagnostic = self.label_calls(index, diagnostic);
             if self.tables.module_checks[module]
                 .diagnostics
                 .for_check(by)
-                .any(|earlier| earlier.reports_same(&diagnostic))
+                .any(|earlier| {
+                    earlier.reports_same(&diagnostic)
+                        && earlier
+                            .label_sites()
+                            .skip(1)
+                            .eq(diagnostic.label_sites().skip(1))
+                })
             {
                 return;
             }
-            diagnostic = self.label_calls(index, diagnostic);
         }
         self.tables.module_checks[module]
             .diagnostics

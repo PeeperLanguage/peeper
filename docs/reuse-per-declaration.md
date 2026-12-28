@@ -510,8 +510,10 @@ Built as planned, with these differences:
   through signatures and bodies. A copy can encounter a different runtime
   variable in the same invalid initializer. If the declaration's own check
   reports the same error at that place, its diagnostic stands for all copies.
-  Otherwise the checker labels a shared error at the first live site in
-  source order and omits it when no caller remains. A concrete field
+  Two written calls can fail at the same place in a signature. Each keeps
+  its own call label. A copy reports a shared signature error at the first
+  live use that the caller's own check did not already cover. It adds
+  nothing when no such use remains. A concrete field
   can inherit its open parent's site while keeping its own copy name.
 - **Open types share their inputs with each reader.** For `type N<T> i32`,
   a saved signature containing `[1]N<T>` needs the definition of `N<T>`

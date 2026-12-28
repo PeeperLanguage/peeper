@@ -143,7 +143,7 @@ impl SourceFile {
 }
 
 /// Where a span is: in the text its owner gives.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Origin {
     pub owner: Owner,
     pub span: Span,

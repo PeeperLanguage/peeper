@@ -1,0 +1,19 @@
+type Flag = bool;
+
+fn Bounds<T, U>(x: T, y: U) -> range[T] { //~ error[P0011]: a range's values must be integers, found `bool`
+    //~ error[P0011]: a range's values must be integers, found `bool`
+    //~ error[P0011]: a range's values must be integers, found `bool`
+    panic "unused";
+}
+
+// Each call already fails before U is known. Instantiating Wrap adds no error.
+fn Wrap<U>(value: U) {
+    Bounds::<bool, U>(true, value); //~ label: in this call to `Bounds`
+    Bounds::<Flag, U>(false, value); //~ label: in this call to `Bounds`
+}
+
+fn main() {
+    Wrap(1);
+    Wrap(2i64);
+    Bounds(true, 3); //~ label: in `Bounds<bool, i32>`, the copy made here
+}
