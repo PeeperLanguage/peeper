@@ -1,0 +1,19 @@
+//@ run
+
+type Row = [1]Item;
+struct Item { n: i32 }
+fn At() -> usize { return 0; }
+
+fn Index<T>(a: [1]T) -> i32 {
+    const K = match a[At()] { _ => 7 };
+    return K;
+}
+
+fn main() {
+    let mut a: Row = [Item::{ n = 2 }];
+    let r = &mut a[0];
+    const K = { let [_] = a; match a[0] { _ => 3 } };
+    const L = { const M = match a[0].n { _ => 5 }; M };
+    println(K, L, r.n);
+    println(Index(a));
+}

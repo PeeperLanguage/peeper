@@ -447,11 +447,22 @@ pub enum EntryExit {
 /// What flow must check in the enclosing body after a constant is folded.
 /// Each part is a field number or an evaluated array index. An empty
 /// path names the whole variable. Registers belong to the finished run.
-#[derive(Clone, Debug)]
-pub struct CaptureUse {
-    pub parts: Box<[u64]>,
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum CaptureUse {
+    /// An ignored pattern needs the root available, even with no value read.
+    Locate,
+    Read(Box<[u64]>),
     /// Keep loans live without reading a moved argument again.
-    pub hold: bool,
+    Hold(Box<[u64]>),
+}
+
+impl CaptureUse {
+    pub fn parts(&self) -> &[u64] {
+        match self {
+            Self::Locate => &[],
+            Self::Read(parts) | Self::Hold(parts) => parts,
+        }
+    }
 }
 
 /// A value an instruction reads.

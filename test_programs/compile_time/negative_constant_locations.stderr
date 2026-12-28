@@ -1,0 +1,69 @@
+[T0039]: `a` is used before it is set
+  --> src/main.peep:9:21
+  |
+7 | fn Unset() {
+8 |     let a: [1]Item;
+  |         - declared here without a value
+9 |     const K = match a[0] { _ => 7 }; //~ error[T0039]: `a` is used before it is set
+  |                     ^^^^ `a` is not set yet here
+  |
+  = help: set `a` on every path before this use, or give it a value where it is declared
+
+[T0034]: `a` is used after it was moved
+   --> src/main.peep:14:21
+   |
+12 | fn Moved(a: [1]Item) {
+13 |     let b = a; //~ label: `a` is moved here
+   |             - `a` is moved here
+14 |     const K = match a { _ => 7 }; //~ error[T0034]: `a` is used after it was moved
+   |                     ^ `a` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `a` again before this use, or stop moving it
+
+[T0034]: `a` is used after it was moved
+   --> src/main.peep:19:13
+   |
+17 | fn MovedLater(a: [1]Item) {
+18 |     const K = { match a { _ => 7 }; Skip(a) }; //~ label: `a` is moved here
+   |                                          - `a` is moved here
+19 |     println(a[0].n); //~ error[T0034]: `a` is used after it was moved
+   |             ^^^^^^ `a` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `a` again before this use, or stop moving it
+
+[T0044]: this expression cannot be evaluated at compile time
+   --> src/main.peep:23:15
+   |
+22 | fn Outside(a: [1]Item) {
+23 |     const K = match a[At()] { _ => 7 }; //~ error[T0044]: this expression cannot be evaluated at compile time
+   |               ^^^^^^-------^^^^^^^^^^^
+   |                     |
+   |                     index out of bounds: the length is 1
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:28:15
+   |
+27 | fn Actual<T>(a: [1]T) { //~ label: `a` gets its value only when the program runs
+   |              - `a` gets its value only when the program runs
+28 |     const K = match a[0] { b => b }; //~ error[T0004]: the value of a constant must be known at compile time
+   |               ^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:32:15
+   |
+31 | fn ReadIndex<T>(a: [1]T, n: usize) { //~ label: `n` gets its value only when the program runs
+   |                          - `n` gets its value only when the program runs
+32 |     const K = match a[n] { _ => 7 }; //~ error[T0004]: the value of a constant must be known at compile time
+   |               ^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:36:15
+   |
+35 | fn Through(a: &[]i32) { //~ label: `a` gets its value only when the program runs
+   |            - `a` gets its value only when the program runs
+36 |     const K = match a[0] { _ => 7 }; //~ error[T0004]: the value of a constant must be known at compile time
+   |               ^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 7 error(s)

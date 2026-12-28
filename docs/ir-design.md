@@ -621,6 +621,9 @@ and bounds check once and records the place in `Locate`. Flow checks its
 availability even when the pattern ignores every part. Only the parts a
 pattern tests or binds are read, so a borrow of `rows[0].y` can stay live.
 An ignored pattern still requires an available root and readable pointers.
+In `const K = match a[0] { _ => 7 };` the interpreter checks the index
+without reading the element. It returns `Locate` for the captured array
+so flow can still reject an unset or moved `a` after the match folds to 7.
 Ordinary bindings use the same places as direct access. When a binding takes
 part of a tagged payload, THIR groups the reads before moving the outermost
 tagged value once. Siblings outside that value stay usable.

@@ -256,7 +256,7 @@ pub struct Captures<'a> {
 }
 
 struct CaptureState {
-    read: (u64, Span),
+    first: (u64, Span),
     last_hold: Option<(u64, Span)>,
 }
 
@@ -351,16 +351,13 @@ pub fn run_function(
         .map_err(failed)?;
     // A use of one field must not hide a later move of its parent.
     let mut uses = Vec::with_capacity(run.capture_uses.len());
-    for ((slot, parts), state) in run.capture_uses {
+    for ((slot, usage), state) in run.capture_uses {
         if let Some((step, at)) = state.last_hold {
-            let hold = mir::CaptureUse {
-                parts: parts.clone(),
-                hold: true,
-            };
+            let hold = mir::CaptureUse::Hold(usage.parts().into());
             uses.push((step, (slot, at, hold)));
         }
-        let (step, at) = state.read;
-        uses.push((step, (slot, at, mir::CaptureUse { parts, hold: false })));
+        let (step, at) = state.first;
+        uses.push((step, (slot, at, usage)));
     }
     uses.sort_unstable_by_key(|&(step, _)| step);
     Ok(Some(Evaluation {
@@ -403,7 +400,7 @@ struct Interpreter<'f> {
     host: Host, // what a program printed; a constant's call prints nothing
     memory: Memory,
     captures: Captures<'f>,
-    capture_uses: FxHashMap<(usize, Box<[u64]>), CaptureState>,
+    capture_uses: FxHashMap<(usize, mir::CaptureUse), CaptureState>,
     // The capture behind each pending argument register, until it reaches its private slot.
     argument_sources: Vec<Option<Id<Slot>>>,
     /// Each function called so far: its body and layout, or `None` when
@@ -1270,7 +1267,7 @@ mod tests {
     }
 
     #[test]
-    fn only_executed_entry_capture_access_fails() {
+    fn locating_a_capture_succeeds_until_its_value_is_read() {
         let module = ModuleId::from_index(0);
         let function = DefId { module, index: 0 };
         let callee = DeclarationCopy {
@@ -1339,6 +1336,7 @@ mod tests {
                         result: None,
                     },
                     load.clone(),
+                    InstructionKind::Locate(Place::whole(index)),
                 ],
                 span,
             );
@@ -1355,6 +1353,7 @@ mod tests {
             let list = entry.blocks[block].instructions;
             let condition = entry.lists.get(list, 0);
             let capture = entry.lists.get(list, 1);
+            let locate = entry.lists.get(list, 2);
             let then = entry.blocks.push(
                 Block {
                     instructions: entry.lists.add(&[capture.into()]),
@@ -1371,7 +1370,7 @@ mod tests {
                 },
                 span,
             );
-            entry.blocks[block].instructions = entry.lists.add(&[condition.into()]);
+            entry.blocks[block].instructions = entry.lists.add(&[locate.into(), condition.into()]);
             entry.blocks[block].terminator = Terminator::Branch {
                 condition: Operand::Value(condition),
                 span,
@@ -1387,10 +1386,9 @@ mod tests {
                 None,
             );
             if flag == 0 {
-                assert_eq!(
-                    outcome.unwrap().map(|run| run.value),
-                    Some(constant::Value::Bool(false))
-                );
+                let result = outcome.unwrap().unwrap();
+                assert_eq!(result.value, constant::Value::Bool(false));
+                assert_eq!(result.capture_uses, [(0, span, mir::CaptureUse::Locate)]);
             } else {
                 assert!(
                     matches!(outcome, Err(Failure::RuntimeVariable { index: 0 })),

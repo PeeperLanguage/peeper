@@ -1,0 +1,39 @@
+struct Item { n: i32 }
+
+fn At() -> usize { return 1; }
+
+fn Skip(a: [1]Item) -> i32 { return 7; }
+
+fn Unset() {
+    let a: [1]Item;
+    const K = match a[0] { _ => 7 }; //~ error[T0039]: `a` is used before it is set
+}
+
+fn Moved(a: [1]Item) {
+    let b = a; //~ label: `a` is moved here
+    const K = match a { _ => 7 }; //~ error[T0034]: `a` is used after it was moved
+}
+
+fn MovedLater(a: [1]Item) {
+    const K = { match a { _ => 7 }; Skip(a) }; //~ label: `a` is moved here
+    println(a[0].n); //~ error[T0034]: `a` is used after it was moved
+}
+
+fn Outside(a: [1]Item) {
+    const K = match a[At()] { _ => 7 }; //~ error[T0044]: this expression cannot be evaluated at compile time
+    //~ label: index out of bounds: the length is 1
+}
+
+fn Actual<T>(a: [1]T) { //~ label: `a` gets its value only when the program runs
+    const K = match a[0] { b => b }; //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn ReadIndex<T>(a: [1]T, n: usize) { //~ label: `n` gets its value only when the program runs
+    const K = match a[n] { _ => 7 }; //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn Through(a: &[]i32) { //~ label: `a` gets its value only when the program runs
+    const K = match a[0] { _ => 7 }; //~ error[T0004]: the value of a constant must be known at compile time
+}
+
+fn main() {}

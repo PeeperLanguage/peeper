@@ -30,5 +30,6 @@ fn main() {
     const B = count.Replace(17);
     let counters = [count];
     const C = counters[0].Replace(19);
-    println(A[0], A[1], B, count as usize, C);
+    const D = match counters[0] { _ => 5 };
+    println(A[0], A[1], B, count as usize, C, D);
 }

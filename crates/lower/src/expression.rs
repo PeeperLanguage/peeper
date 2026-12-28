@@ -73,7 +73,7 @@ impl<'t> Lowering<'t> {
                         let mut ty = self.thir.variables[*variable].ty;
                         let mut place = mir::Place::whole(self.slot_of(*variable));
                         place.steps = usage
-                            .parts
+                            .parts()
                             .iter()
                             .map(|&part| {
                                 let (step, next) = layout::part_placed(self.types, ty, part);
@@ -81,10 +81,16 @@ impl<'t> Lowering<'t> {
                                 step
                             })
                             .collect();
-                        if !usage.hold {
-                            self.read_in_place(place, ty, *at);
-                        } else if let Some(size) = self.held_size(ty) {
-                            self.emit(mir::InstructionKind::HoldPlace { place, size }, *at);
+                        match usage {
+                            mir::CaptureUse::Locate => {
+                                self.emit(mir::InstructionKind::Locate(place), *at);
+                            }
+                            mir::CaptureUse::Read(_) => self.read_in_place(place, ty, *at),
+                            mir::CaptureUse::Hold(_) => {
+                                if let Some(size) = self.held_size(ty) {
+                                    self.emit(mir::InstructionKind::HoldPlace { place, size }, *at);
+                                }
+                            }
                         }
                     }
                     Value::Nothing

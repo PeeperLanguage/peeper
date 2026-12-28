@@ -824,28 +824,27 @@ impl Body {
         Some(types.case_constant(self.exprs[value].ty, constant).1 == case)
     }
 
-    /// In `size_of(T) + first(7, xs[i])`, computing the index needs i.
-    /// Only the callee can decide whether it reads xs[i]. A slice or a
-    /// dereference still needs the address stored in its base.
-    fn push_argument_reads(
+    /// Finding `xs[i]` needs i and, for a slice, the pointer in xs.
+    /// Return an owned root for any later pattern test or binding to read.
+    fn place_root(
         &self,
-        mut argument: Id<Expr>,
+        mut place: Id<Expr>,
         types: &Types,
-        pending: &mut Vec<Id<Expr>>,
-    ) {
+        mut read: impl FnMut(Id<Expr>),
+    ) -> Option<Id<Expr>> {
         loop {
-            match self.exprs[argument].kind {
-                ExprKind::Variable(_) => return,
-                ExprKind::Field { value, .. } => argument = value,
+            match self.exprs[place].kind {
+                ExprKind::Variable(_) => return Some(place),
+                ExprKind::Field { value, .. } => place = value,
                 ExprKind::Index { array, index }
                     if matches!(types[self.exprs[array].ty], Type::Array { .. }) =>
                 {
-                    pending.push(index);
-                    argument = array;
+                    read(index);
+                    place = array;
                 }
                 _ => {
-                    pending.push(argument);
-                    return;
+                    read(place);
+                    return None;
                 }
             }
         }
@@ -902,8 +901,15 @@ impl Body {
                         Callee::Function(_) => {}
                     }
                     for argument in inputs {
-                        self.push_argument_reads(argument, types, &mut pending);
+                        self.place_root(argument, types, |input| pending.push(input));
                     }
+                }
+                ExprKind::Prepared(statement) if !all_parts => {
+                    let Stmt::Prepare(value) = self.stmts[statement] else {
+                        unreachable!("a prepared place names its preparation")
+                    };
+                    // The preparation already checked the indexes and pointers.
+                    pending.extend(self.place_root(value, types, |_| {}));
                 }
                 ExprKind::Block(block) => blocks.push((block, in_loop)),
                 ExprKind::If {
@@ -973,6 +979,9 @@ impl Body {
                             {
                                 continue 'blocks;
                             }
+                        }
+                        Stmt::Prepare(value) if !all_parts => {
+                            self.place_root(value, types, |input| pending.push(input));
                         }
                         Stmt::Expression(value)
                         | Stmt::Prepare(value)
@@ -1300,11 +1309,13 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                     if index != 0 {
                         self.out.push_str(", ");
                     }
-                    if usage.hold {
-                        self.out.push_str("hold ");
+                    match usage {
+                        mir::CaptureUse::Locate => self.out.push_str("locate "),
+                        mir::CaptureUse::Read(_) => {}
+                        mir::CaptureUse::Hold(_) => self.out.push_str("hold "),
                     }
                     self.write_variable(*variable);
-                    for part in &usage.parts {
+                    for part in usage.parts() {
                         _ = write!(self.out, ".{part}");
                     }
                 }
