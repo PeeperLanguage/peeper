@@ -127,7 +127,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    fn field_base(&self, mut place: Id<Expr>) -> Id<Expr> {
+    pub(crate) fn field_base(&self, mut place: Id<Expr>) -> Id<Expr> {
         while let ExprKind::Field { value, .. } | ExprKind::Part { value, .. } =
             self.body.exprs[place].kind
         {

@@ -925,7 +925,8 @@ impl Writer<'_, '_, '_> {
                 panics.push('\n');
                 self.panics = panics;
             }
-            mir::InstructionKind::Read { .. }
+            mir::InstructionKind::Locate(_)
+            | mir::InstructionKind::Read { .. }
             | mir::InstructionKind::Moved { .. }
             | mir::InstructionKind::Dead(_)
             | mir::InstructionKind::Hold(_)

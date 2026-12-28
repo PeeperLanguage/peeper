@@ -1,0 +1,48 @@
+//@ run
+
+struct Pair { left: i32, right: i32 }
+struct Refs { left: &i32, right: &i32 }
+
+const Rows: [1](Pair, i32) = [(.{ left = 14, right = 15 }, 0)];
+
+fn Index(n: i32) -> usize {
+    println(n);
+    return 0;
+}
+
+fn FromSlice(a: &mut []Pair) {
+    let r = &mut a[0].right;
+    match a[Index(2)] {
+        .{ left as 0, ... } => {}
+        .{ left, ... } => { println(left); }
+    }
+    r.* = 13;
+}
+
+fn ReadReference(i: usize) {
+    let x = 42;
+    let mut y = 7;
+    let a: [1]Refs = [.{ left = &x, right = &y }];
+    let .{ left, ... } = a[i];
+    y = 8;
+    println(left.*);
+}
+
+fn FromConstant(i: usize) {
+    let (pair, _) = Rows[i];
+    println(pair.left);
+    match Rows[i] { (next, _) => { println(next.right); } }
+}
+
+fn main() {
+    let mut a: [1]Pair = [.{ left = 11, right = 12 }];
+    let r = &mut a[0].right;
+    let .{ left, ... } = a[Index(1)];
+    println(left);
+    r.* = 10;
+    FromSlice(&mut a[..]);
+    println(a[0].right);
+    let .{ ... } = a[Index(3)];
+    ReadReference(0);
+    FromConstant(0);
+}

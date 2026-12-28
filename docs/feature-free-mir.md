@@ -150,6 +150,7 @@ The path checks use these events.
 | Event | Meaning |
 | --- | --- |
 | `Borrow { place, size, mutable, words }` | a loan of `size` bytes from `place` (`None`: all there are, a slice's elements); its value is the address. `words` are the `LoanWords` the message uses (a reference's or a slice's: noun, `&mut` form, "to"/"of"), chosen by lowering from the type |
+| `Locate(place)` | Check that the root is available and any pointers on the path can be read. Selecting a place leaves its contents untouched. LLVM emits no code. |
 | `Read { place, size }` | Flow checks a use of `size` bytes at `place`. The interpreter checks memory accesses, while a deferred read needs only availability. LLVM emits no code. |
 | `Moved { place, size, lent_again }` | the value of `size` bytes just read at `place` is moved out; `lent_again` is the step a message adds to lend it again instead (`.*`, `[..]`), for a `&mut` value |
 | `Dead(slot)` | the slot's storage ends |

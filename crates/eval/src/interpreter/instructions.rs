@@ -175,6 +175,10 @@ impl Interpreter<'_> {
                 }
                 return Ok(None);
             }
+            mir::InstructionKind::Locate(place) => {
+                self.address(place, id)?;
+                return Ok(None);
+            }
             mir::InstructionKind::Read { place, size } if !instruction.deferred_read => {
                 let address = self.address(place, id)?;
                 self.read_bytes(address, *size, id)?;

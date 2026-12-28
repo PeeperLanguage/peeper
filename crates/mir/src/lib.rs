@@ -793,6 +793,9 @@ pub enum InstructionKind {
         mutable: bool,
         words: &'static LoanWords,
     },
+    /// Find the place without reading its value. Its root must be available
+    /// and its pointers readable even if nothing uses the selected parts.
+    Locate(Place),
     /// Reads a value in place when no instruction needs its bytes.
     Read {
         place: Place,
@@ -859,6 +862,8 @@ impl PlaceAccess<'_> {
 /// What an instruction does to a place it touches.
 #[derive(Clone, Copy)]
 pub enum AccessKind {
+    /// The root must be set and unmoved. No bytes of the value are accessed.
+    Locate,
     Read,
     Write,
     Borrow {
@@ -927,6 +932,7 @@ impl InstructionKind {
                 result: Some((place, size)),
                 ..
             } => on(place, bytes(size), AccessKind::Write),
+            InstructionKind::Locate(place) => on(place, bytes(&0), AccessKind::Locate),
             InstructionKind::Read { place, size } => on(place, bytes(size), AccessKind::Read),
             InstructionKind::Moved { place, size, .. } => on(place, bytes(size), AccessKind::Move),
             InstructionKind::Integer { .. }
@@ -980,6 +986,7 @@ impl InstructionKind {
             | InstructionKind::Copy { .. }
             | InstructionKind::Address { .. }
             | InstructionKind::Borrow { .. }
+            | InstructionKind::Locate(_)
             | InstructionKind::Read { .. }
             | InstructionKind::Moved { .. }
             | InstructionKind::HoldPlace { .. }
@@ -991,7 +998,8 @@ impl InstructionKind {
     pub fn runs(&self) -> bool {
         !matches!(
             self,
-            InstructionKind::Read { .. }
+            InstructionKind::Locate(_)
+                | InstructionKind::Read { .. }
                 | InstructionKind::Moved { .. }
                 | InstructionKind::Dead(_)
                 | InstructionKind::Hold(_)
@@ -1139,6 +1147,7 @@ impl Body {
                 InstructionKind::Store { .. }
                 | InstructionKind::Copy { .. }
                 | InstructionKind::Check { .. }
+                | InstructionKind::Locate(_)
                 | InstructionKind::Read { .. }
                 | InstructionKind::Moved { .. }
                 | InstructionKind::Dead(_)
@@ -1384,6 +1393,10 @@ impl Printer<'_> {
                 }
                 self.write_place(place);
                 _ = write!(self.out, " as {}", words.noun);
+            }
+            InstructionKind::Locate(place) => {
+                self.out.push_str("locate ");
+                self.write_place(place);
             }
             InstructionKind::Read { place, size } => {
                 _ = write!(self.out, "read {size} ");

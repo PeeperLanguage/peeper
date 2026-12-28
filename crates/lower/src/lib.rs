@@ -168,6 +168,8 @@ struct Lowering<'t> {
     numbering: Numbering<'t>,
     /// The prefix allocated from THIR variables; later slots are lowering's temporaries.
     variable_slots: usize,
+    /// A prepared place keeps its original root and the already computed indexes.
+    prepared: FxHashMap<usize, mir::Place>,
     loops: Vec<Loop>, // the loops being lowered, innermost last
     /// The slots in scope, in the order declared: those of a block, from
     /// where it starts (`lower_block`), are the last.
@@ -275,6 +277,7 @@ impl<'t> Lowering<'t> {
             loops: Vec::new(),
             declared: Vec::new(),
             kept: Vec::new(),
+            prepared: FxHashMap::default(),
             constants: FxHashMap::default(),
             usize: mir::Class::integer(types.target.pointer_bits),
         }

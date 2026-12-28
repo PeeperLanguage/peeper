@@ -196,6 +196,8 @@ pub enum ExprKind {
     /// on them, folded.
     Constant(constant::Value),
     Variable(Id<Variable>),
+    /// Refers to the place selected by `Stmt::Prepare` without repeating its effects.
+    Prepared(Id<Stmt>),
     /// The enclosing body's reads, moves and loan uses after a constant
     /// is evaluated, in execution order.
     CaptureUses(Box<[(Id<Variable>, Span, mir::CaptureUse)]>),
@@ -382,6 +384,8 @@ pub enum Stmt {
         value: Option<Id<Expr>>,
     },
     Expression(Id<Expr>),
+    /// Find a place once, even if several tests or bindings use it.
+    Prepare(Id<Expr>),
     /// The selected parts were read already. Move the whole place without
     /// reading any ignored parts.
     Move(Id<Expr>),
@@ -557,12 +561,16 @@ impl Body {
 
     /// If a value fails, keep its complete operands in evaluation order.
     /// Branches and returns lower their own contents on the paths they take.
-    pub fn recovery_operands(&self, value: Id<Expr>) -> Option<Vec<Id<Expr>>> {
+    pub fn recovery_operands(
+        &self,
+        value: Id<Expr>,
+        prepared: impl Fn(Id<Stmt>) -> bool,
+    ) -> Option<Vec<Id<Expr>>> {
         if !self.has_errors {
             return None;
         }
         let mut kept = Vec::new();
-        self.collect_operands(value, &mut Vec::new(), &mut kept)
+        self.collect_operands(value, &mut Vec::new(), &mut kept, &prepared)
             .then_some(kept)
     }
 
@@ -571,12 +579,16 @@ impl Body {
         value: Id<Expr>,
         parts: &mut Vec<Id<Expr>>,
         kept: &mut Vec<Id<Expr>>,
+        prepared: &impl Fn(Id<Stmt>) -> bool,
     ) -> bool {
         source::grow_stack(|| {
             let expr = &self.exprs[value];
             let start = parts.len();
             let before = kept.len();
-            let mut failed = expr.is_invalid() || matches!(expr.kind, ExprKind::Undecided);
+            // A failed index leaves no place for later tests and bindings.
+            let mut failed = expr.is_invalid()
+                || matches!(expr.kind, ExprKind::Undecided)
+                || matches!(expr.kind, ExprKind::Prepared(id) if !prepared(id));
             if !matches!(expr.kind, ExprKind::Return(_)) {
                 self.push_parts(&expr.kind, parts);
             }
@@ -586,7 +598,7 @@ impl Body {
                 _ => false,
             };
             for i in start..parts.len() {
-                let broken = self.collect_operands(parts[i], parts, kept);
+                let broken = self.collect_operands(parts[i], parts, kept, prepared);
                 if choice && i == start && (broken || self.exprs[parts[i]].ty != TypeId::BOOL) {
                     // No condition can choose a branch.
                     parts.truncate(start);
@@ -907,7 +919,9 @@ impl Body {
                                 continue 'blocks;
                             }
                         }
-                        Stmt::Expression(value) | Stmt::Move(value) => pending.push(value),
+                        Stmt::Expression(value) | Stmt::Prepare(value) | Stmt::Move(value) => {
+                            pending.push(value);
+                        }
                         Stmt::Loop { condition, body } => {
                             pending.extend(condition);
                             if all_parts
@@ -973,6 +987,7 @@ impl Body {
             ExprKind::Assign { target, value, .. } => pending.extend([value, target]),
             ExprKind::Constant(_)
             | ExprKind::Variable(_)
+            | ExprKind::Prepared(_)
             | ExprKind::CaptureUses(_)
             | ExprKind::Block(_)
             | ExprKind::Break
@@ -1093,6 +1108,10 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 }
             }
             Stmt::Expression(value) => self.write_lines(value, depth),
+            Stmt::Prepare(place) => {
+                _ = write!(self.out, "place p{} = ", statement.index());
+                self.write_expr(place);
+            }
             Stmt::Move(place) => {
                 self.out.push_str("move ");
                 self.write_expr(place);
@@ -1215,6 +1234,9 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 }
             }
             ExprKind::Variable(variable) => self.write_variable(*variable),
+            ExprKind::Prepared(statement) => {
+                _ = write!(self.out, "p{}", statement.index());
+            }
             ExprKind::CaptureUses(uses) => {
                 self.out.push_str("uses(");
                 for (index, (variable, _, usage)) in uses.iter().enumerate() {

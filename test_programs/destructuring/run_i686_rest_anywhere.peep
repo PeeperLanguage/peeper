@@ -13,4 +13,11 @@ fn main() {
     let (..., last) = wide;
     let (small, ..., signed) = wide;
     println("tuple:", last, small, signed);
+
+    let mut rows = [wide, wide];
+    let i: usize = 0;
+    let head = &mut rows[0].0;
+    let (..., tail) = rows[i];
+    head.* = 5;
+    println(head.*, tail);
 }

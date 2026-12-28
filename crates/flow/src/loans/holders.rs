@@ -432,7 +432,7 @@ impl<'b> Holders<'b> {
                 mir::AccessKind::Read | mir::AccessKind::Borrow { .. } => {
                     access.width(self.pointer_bytes)
                 }
-                mir::AccessKind::Write | mir::AccessKind::Address => {
+                mir::AccessKind::Locate | mir::AccessKind::Write | mir::AccessKind::Address => {
                     if !access.place.is_behind_pointer() {
                         return;
                     }

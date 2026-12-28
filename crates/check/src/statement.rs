@@ -726,12 +726,12 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 ast::Stmt::Destructure { pattern, value } => {
                     let value = self.add_expr(value, None);
                     let subject = crate::destructure::subject(self, value, checked);
-                    let place = subject.place(self, span);
                     let binds = crate::destructure::Binds {
                         lends: subject.lends,
                         visible_from: span.end,
                     };
-                    let bindings = crate::destructure::destructure(self, place, pattern, binds)?;
+                    let bindings =
+                        crate::destructure::destructure(self, subject.place, pattern, binds)?;
                     let bindings = crate::destructure::with_whole_moved(self, subject, bindings);
                     let (&last, before) = bindings.split_last()?;
                     checked.extend(before.iter().map(|&binding| NonZeroU32::from(binding)));

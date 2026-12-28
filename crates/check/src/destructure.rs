@@ -336,60 +336,17 @@ pub(crate) fn with_whole_moved(
     });
     if let Some(&moving) = moving {
         let span = builder.body.stmts.span(moving);
-        let whole = subject.place(builder, span);
-        bindings.push(builder.body.add(thir::Stmt::Move(whole), span));
+        bindings.push(builder.body.add(thir::Stmt::Move(subject.place), span));
     }
     bindings
 }
 
-/// The value a pattern takes apart, as `match` and a destructuring `let`
-/// read it: held by a variable, a field of one, or a reference in an
-/// unnamed variable, from which a place of the value is made again for each
-/// use.
+/// The place shared by all tests and bindings of a pattern.
 #[derive(Clone, Copy)]
 pub(crate) struct Subject {
-    /// A read of the variable, or of fields of the variable, that holds it.
-    held: Id<thir::Expr>,
-    /// `Some(mutable)` when `held` is a reference to the value.
-    through: Option<bool>,
-    /// `Some(mutable)` when names are given references into the value: one
-    /// written `&value` or `&mut value`, or held by a reference.
+    pub(crate) place: Id<thir::Expr>,
+    /// `Some(mutable)` for a reference whose parts are lent to the bindings.
     pub(crate) lends: Option<bool>,
-    /// The type of the value: the reference's target when held by one.
-    pub(crate) value_type: semantic_types::TypeId,
-}
-
-impl Subject {
-    /// The value, a place, for the code at `span`.
-    pub(crate) fn place(
-        self,
-        builder: &mut builder::ThirBuilder<'_, '_, '_>,
-        span: Span,
-    ) -> Id<thir::Expr> {
-        // `held` read again, from its variable out through its fields.
-        let mut fields = Vec::new();
-        let mut held = self.held;
-        while let thir::ExprKind::Field { value, index } = builder.body.exprs[held].kind {
-            fields.push((builder.body.exprs[held].ty, index));
-            held = value;
-        }
-        let mut read = builder.body.add(builder.body.exprs[held].clone(), span);
-        for (ty, index) in fields.into_iter().rev() {
-            let field = thir::Expr {
-                ty,
-                kind: thir::ExprKind::Field { value: read, index },
-            };
-            read = builder.body.add(field, span);
-        }
-        if self.through.is_none() {
-            return read;
-        }
-        let value = thir::Expr {
-            ty: self.value_type,
-            kind: thir::ExprKind::Dereference(read),
-        };
-        builder.body.add(value, span)
-    }
 }
 
 /// The value a value of the type `ty` gives to take apart, and
@@ -405,11 +362,8 @@ pub(crate) fn reached(
     }
 }
 
-/// The value `checked` as a pattern reads it, with the statement that sets
-/// its unnamed variable added to `statements` when it needs one: a variable
-/// and fields of one are read where they are, a reference's target through
-/// it; another part of a place (an element, what a reference points to) is
-/// lent, not moved out of the place, so its place is found once.
+/// Evaluate indexes and bounds checks once, even when no binding reads the place.
+/// A reference still lends its parts. Other computed values need a variable.
 pub(crate) fn subject(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     checked: Id<thir::Expr>,
@@ -417,39 +371,33 @@ pub(crate) fn subject(
 ) -> Subject {
     let span = builder.body.exprs.span(checked);
     let ty = builder.body.exprs[checked].ty;
-    let (value_type, written_through) = reached(&builder.checker.tables.types, ty);
-    let mut root = checked;
-    while let thir::ExprKind::Field { value, .. } = builder.body.exprs[root].kind {
-        root = value;
-    }
-    if written_through.is_none()
-        && matches!(builder.body.exprs[root].kind, thir::ExprKind::Variable(_))
-    {
-        return Subject {
-            held: checked,
-            through: None,
-            lends: None,
-            value_type,
-        };
-    }
-    let lent = written_through.is_none() && builder.reads_a_place(checked);
-    let (value, through) = if lent {
-        let reference = builder.checker.reference_type(false, value_type);
-        let borrow = thir::Expr {
-            ty: reference,
-            kind: thir::ExprKind::Borrow(checked),
-        };
-        (builder.body.add(borrow, span), Some(false))
+    let (value_type, lends) = reached(&builder.checker.tables.types, ty);
+    let place = if lends.is_none() && builder.reads_a_place(checked) {
+        let root = builder.field_base(checked);
+        if matches!(builder.body.exprs[root].kind, thir::ExprKind::Variable(_)) {
+            checked
+        } else {
+            let prepare = builder.body.add(thir::Stmt::Prepare(checked), span);
+            statements.push(prepare.into());
+            let place = thir::Expr {
+                ty,
+                kind: thir::ExprKind::Prepared(prepare),
+            };
+            builder.body.add(place, span)
+        }
     } else {
         builder.reborrow_in_place(checked);
-        (checked, written_through)
+        let (set, held) = builder.hold_in_block(checked);
+        statements.push(set.into());
+        if lends.is_some() {
+            let target = thir::Expr {
+                ty: value_type,
+                kind: thir::ExprKind::Dereference(held),
+            };
+            builder.body.add(target, span)
+        } else {
+            held
+        }
     };
-    let (set, held) = builder.hold_in_block(value);
-    statements.push(set.into());
-    Subject {
-        held,
-        through,
-        lends: written_through,
-        value_type,
-    }
+    Subject { place, lends }
 }

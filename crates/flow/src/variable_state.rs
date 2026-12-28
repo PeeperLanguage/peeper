@@ -294,7 +294,10 @@ impl Facts {
         kind.accesses(|access| {
             let writes = match access.kind {
                 AccessKind::Write => true,
-                AccessKind::Read | AccessKind::Borrow { .. } | AccessKind::Address => false,
+                AccessKind::Locate
+                | AccessKind::Read
+                | AccessKind::Borrow { .. }
+                | AccessKind::Address => false,
                 AccessKind::Move => return, // the read before it is the use
                 AccessKind::End => return,
             };
@@ -362,7 +365,10 @@ impl Facts {
                 AccessKind::Write => self.declare(followed, true),
                 AccessKind::Move => self.moved.set(followed),
                 AccessKind::End => self.declare(followed, body.slots[slot].initialized),
-                AccessKind::Read | AccessKind::Borrow { .. } | AccessKind::Address => {}
+                AccessKind::Locate
+                | AccessKind::Read
+                | AccessKind::Borrow { .. }
+                | AccessKind::Address => {}
             }
         });
     }
@@ -435,7 +441,10 @@ fn move_sites(
                 match access.kind {
                     AccessKind::Move => last = Some(Some((instruction, earlier))),
                     AccessKind::Write | AccessKind::End => last = Some(None),
-                    AccessKind::Read | AccessKind::Borrow { .. } | AccessKind::Address => {}
+                    AccessKind::Locate
+                    | AccessKind::Read
+                    | AccessKind::Borrow { .. }
+                    | AccessKind::Address => {}
                 }
             });
             last

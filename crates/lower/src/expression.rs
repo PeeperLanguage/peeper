@@ -25,6 +25,7 @@ use crate::c_abi;
 macro_rules! place_kinds {
     () => {
         thir::ExprKind::Variable(_)
+            | thir::ExprKind::Prepared(_)
             | thir::ExprKind::Temporary { .. }
             | thir::ExprKind::Field { .. }
             | thir::ExprKind::Dereference(_)
@@ -432,6 +433,9 @@ impl<'t> Lowering<'t> {
                         steps.push(Ok(mir::Step::Through { shared }));
                     }
                     outer = array;
+                }
+                &thir::ExprKind::Prepared(statement) => {
+                    break self.prepared[&statement.index()].clone();
                 }
                 &thir::ExprKind::Variable(variable) => {
                     break mir::Place::whole(self.slot_of(variable));
@@ -1431,7 +1435,10 @@ impl<'t> Lowering<'t> {
 
     /// Preserve effects without producing a value for the failed operation.
     pub(super) fn lower_incomplete(&mut self, value: Id<thir::Expr>) -> Option<bool> {
-        let Some(operands) = self.thir.recovery_operands(value) else {
+        let Some(operands) = self
+            .thir
+            .recovery_operands(value, |id| self.prepared.contains_key(&id.index()))
+        else {
             return Some(false);
         };
         source::grow_stack(|| {

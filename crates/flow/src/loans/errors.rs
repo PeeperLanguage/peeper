@@ -89,7 +89,7 @@ pub(super) struct Access<'p> {
     event: &'static str,   // for the message: "changed", "read", ...
     label: &'static str,   // where it is done: "read", "address taken", ...
     reads: bool,           // only reads it, which a shared loan allows
-    own_storage: bool,     // only its own storage: replaced or ended
+    own_storage: bool,     // only its own storage, excluding pointees
     pub(super) ends: bool, // the place's storage ends
     span: Span,
 }
@@ -307,6 +307,17 @@ impl<'b> Loans<'b> {
                 span,
             };
             let found = match access.kind {
+                mir::AccessKind::Locate => {
+                    // Finding `p.*.x` reads the pointer in `p`, leaving a loan of `p.*.y` alone.
+                    let Some(last) = access.place.steps.iter().rposition(mir::Step::is_through)
+                    else {
+                        return;
+                    };
+                    let mut pointer = on("read", true, true);
+                    pointer.place.steps = &access.place.steps[..last];
+                    pointer.width = Some(self.holders.pointer_bytes);
+                    pointer
+                }
                 mir::AccessKind::Read => on("read", true, false),
                 mir::AccessKind::Write => on("changed", false, true),
                 mir::AccessKind::Move => on("moved", false, false),

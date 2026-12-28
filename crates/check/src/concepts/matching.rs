@@ -182,16 +182,14 @@ struct Arm {
 /// tests and blocks, each arm's value the tail of its block:
 ///
 /// ```text
-/// { let subject = <subject>; // unnamed, unless it is a variable
+/// { place subject = <subject>;
 ///   if subject is A { let x = subject.A; value } else if ... else { value } }
 /// ```
 ///
 /// Its value is the arms' (`ThirBuilder::check_way`), checked against
 /// `target`.
 ///
-/// A subject that is a variable is tested in place; one that is a field, an
-/// element or what a reference refers to is lent, `&subject`, so a payload
-/// is read where it is; any other value is moved into the unnamed variable.
+/// The tests and bindings share the place prepared by `destructure::subject`.
 /// `match &x` and `match &mut x` give each name a reference into the
 /// value. The subject may be of any type. Every value must be matched: by a
 /// last `_` or name, or arm by arm, every case of a type with cases or
@@ -279,7 +277,9 @@ fn check_arms(
             checked.push(Arm { test: None, block });
             continue;
         };
-        let place = subject.place(builder, pattern_span);
+        let place = builder
+            .body
+            .add(builder.body.exprs[subject.place].clone(), pattern_span);
         let binds = destructure::Binds {
             lends: subject.lends,
             visible_from,
@@ -307,7 +307,11 @@ fn check_arms(
     let Some(subject) = subject.filter(|_| !pattern_failed) else {
         return checked;
     };
-    let missing = missing_cases(builder.checker, subject.value_type, &reachable);
+    let missing = missing_cases(
+        builder.checker,
+        builder.body.exprs[subject.place].ty,
+        &reachable,
+    );
     if !missing.is_empty() {
         let message = format!("`match` does not handle {}", missing.join(", "));
         builder.checker.report(

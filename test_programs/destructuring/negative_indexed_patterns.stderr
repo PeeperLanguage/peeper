@@ -1,0 +1,65 @@
+[T0037]: `a` is read while a `&mut` reference to it is still in use
+  --> src/main.peep:8:12
+  |
+5 | fn Overlap(mut a: [2]Pair, i: usize) {
+6 |     let r = &mut a[0].right;
+  |             --------------- reference made here
+7 |     let .{ left, ... } = a[i];
+8 |     let .{ right, ... } = a[i]; //~ error[T0037]: `a` is read while a `&mut` reference to it is still in use
+  |            ^^^^^ read here
+9 |     r.* = left + right;
+  |     ------------------ reference used later here
+
+[T0035]: cannot move an element out of its array
+   --> src/main.peep:13:12
+   |
+12 | fn Move(a: [2]Row, b: &[2]Row, i: usize) {
+13 |     let .{ item, ... } = a[i]; //~ error[T0035]: cannot move an element out of its array
+   |            ^^^^ this value's type moves
+   |
+   = help: move the whole array, or read only parts that copy
+
+[T0035]: cannot move out of a reference or pointer
+   --> src/main.peep:14:29
+   |
+13 |     let .{ item, ... } = a[i]; //~ error[T0035]: cannot move an element out of its array
+14 |     match b[i] { .{ item as other, ... } => {} } //~ error[T0035]: cannot move out of a reference or pointer
+   |                             ^^^^^ this value's type moves
+   |
+   = help: borrow it instead, or read only parts that copy
+
+[T0039]: `b` is used before it is set
+   --> src/main.peep:19:20
+   |
+17 | fn Ignore(a: [2]Pair, i: usize) {
+18 |     let b: [2]Pair;
+   |         - declared here without a value
+19 |     let .{ ... } = b[i]; //~ error[T0039]: `b` is used before it is set
+   |                    ^^^^ `b` is not set yet here
+   |
+   = help: set `b` on every path before this use, or give it a value where it is declared
+
+[T0034]: `a` is used after it was moved
+   --> src/main.peep:21:11
+   |
+19 |     let .{ ... } = b[i]; //~ error[T0039]: `b` is used before it is set
+20 |     let moved = a;
+   |                 - `a` is moved here
+21 |     match a[i] { _ => {} } //~ error[T0034]: `a` is used after it was moved
+   |           ^^^^ `a` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `a` again before this use, or stop moving it
+
+[T0037]: `a` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:26:20
+   |
+24 | fn ThroughPointer(mut a: &mut [2]Pair, i: usize) {
+25 |     let r = &mut a;
+   |             ------ reference made here
+26 |     let .{ ... } = a[i]; //~ error[T0037]: `a` is read while a `&mut` reference to it is still in use
+   |                    ^^^^ read here
+27 |     println(r.*[0].left);
+   |             ----------- reference used later here
+
+Compilation failed with 6 error(s)

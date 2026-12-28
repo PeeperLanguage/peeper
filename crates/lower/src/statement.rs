@@ -180,7 +180,9 @@ impl Lowering<'_> {
             if self.thir.has_errors {
                 let value = match self.thir.stmts[statement] {
                     thir::Stmt::Let { value, .. } => value,
-                    thir::Stmt::Expression(value) | thir::Stmt::Move(value) => Some(value),
+                    thir::Stmt::Expression(value)
+                    | thir::Stmt::Prepare(value)
+                    | thir::Stmt::Move(value) => Some(value),
                     thir::Stmt::Loop { condition, .. } => condition,
                     thir::Stmt::ForRange { range, .. } => Some(range),
                 };
@@ -224,9 +226,18 @@ impl Lowering<'_> {
                         },
                     )?;
                 }
+                thir::Stmt::Prepare(value) => {
+                    let place = self.place_of(value)?;
+                    self.emit(mir::InstructionKind::Locate(place.clone()), span);
+                    self.prepared.insert(statement.index(), place);
+                    return Some(()); // the place's temporaries live through its uses
+                }
                 thir::Stmt::Move(value) => {
                     let place = self.place_of(value)?;
-                    self.mark_moved(place, self.thir.exprs[value].ty, span);
+                    let ty = self.thir.exprs[value].ty;
+                    if self.moves_out(&place, ty) {
+                        self.mark_moved(place, ty, span);
+                    }
                 }
                 thir::Stmt::Loop { condition, body } => {
                     // `for {}` starts each pass at its body; `for condition {}`

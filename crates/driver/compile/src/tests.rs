@@ -6290,6 +6290,8 @@ fn a_failed_operand_keeps_independent_stores() {
         format!("({store}, 1 / X).0"),
         format!("Pair::{{ a = {store}, b = 1 / X }}.a"),
         format!("[{store}, 4][(1i32 / X) as usize]"),
+        format!("{{ let (k, _) = [({store}, 4)][(1i32 / X) as usize]; k }}"),
+        format!("match [({store}, 4)][(1i32 / X) as usize] {{ (k, _) => k }}"),
         format!("{{ let unused = {store}..(1 / X); 1 }}"),
         format!("{{ let a: ?i32 = {store}; a }} orelse (1 / X)"),
     ] {

@@ -609,6 +609,11 @@ call still runs. Operations that can fail, such as integer division and
 indexing, keep their checks. A discarded memory access such as `a[i];`
 still checks the addressed range in the interpreter.
 
+For `let .{ x, ... } = rows[i()]`, THIR prepares the place once. The same
+place supplies every test and binding in a `match`. Lowering emits the index
+and bounds check once and records the place in `Locate`. Flow checks its
+availability even when the pattern ignores every part. Only the parts a
+pattern tests or binds are read, so a borrow of `rows[0].y` can stay live.
 When destructuring moves a value, THIR records the whole move separately
 from the selected field reads. Ignored fields stay unread.
 

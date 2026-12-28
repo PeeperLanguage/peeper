@@ -1,0 +1,30 @@
+struct Pair { left: i32, right: i32 }
+struct Item { n: i32 }
+struct Row { item: Item, tag: i32 }
+
+fn Overlap(mut a: [2]Pair, i: usize) {
+    let r = &mut a[0].right;
+    let .{ left, ... } = a[i];
+    let .{ right, ... } = a[i]; //~ error[T0037]: `a` is read while a `&mut` reference to it is still in use
+    r.* = left + right;
+}
+
+fn Move(a: [2]Row, b: &[2]Row, i: usize) {
+    let .{ item, ... } = a[i]; //~ error[T0035]: cannot move an element out of its array
+    match b[i] { .{ item as other, ... } => {} } //~ error[T0035]: cannot move out of a reference or pointer
+}
+
+fn Ignore(a: [2]Pair, i: usize) {
+    let b: [2]Pair;
+    let .{ ... } = b[i]; //~ error[T0039]: `b` is used before it is set
+    let moved = a;
+    match a[i] { _ => {} } //~ error[T0034]: `a` is used after it was moved
+}
+
+fn ThroughPointer(mut a: &mut [2]Pair, i: usize) {
+    let r = &mut a;
+    let .{ ... } = a[i]; //~ error[T0037]: `a` is read while a `&mut` reference to it is still in use
+    println(r.*[0].left);
+}
+
+fn main() {}
