@@ -1,0 +1,118 @@
+[T0037]: `pair` is moved while it is still borrowed
+   --> src/main.peep:9:10
+   |
+ 6 |     let mut pair = (Item::{ n = 1 }, 2);
+ 7 |     let a = &mut pair.0; //~ label: reference made here
+   |             ----------- reference made here
+ 8 |     let b = &pair.1; //~ label: reference made here
+   |             ------- reference made here
+ 9 |     let (taken, number) = pair; //~ error[T0037]: `pair` is moved while it is still borrowed
+   |          ^^^^^ moved here
+10 |     println(a.n + b.*);
+   |             ---   --- reference used later here
+   |             |
+   |             reference used later here
+
+[T0037]: `y` is changed while a reference to it is still in use
+   --> src/main.peep:20:5
+   |
+18 |     let c = &x; //~ label: reference made here
+19 |     let d = &y; //~ label: reference made here
+   |             -- reference made here
+20 |     y = x; //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |     ^^^^^ changed here
+21 |     //~ error[T0037]: `x` is moved while it is still borrowed
+22 |     println(a.n + b.n + c.n + d.n);
+   |                               --- reference used later here
+
+[T0037]: `x` is moved while it is still borrowed
+   --> src/main.peep:20:9
+   |
+15 |     let mut y = Item::{ n = 2 };
+16 |     let a = &x; //~ label: reference made here
+   |             -- reference made here
+17 |     let b = &x; //~ label: reference made here
+   |             -- reference made here
+18 |     let c = &x; //~ label: reference made here
+   |             -- reference made here
+19 |     let d = &y; //~ label: reference made here
+20 |     y = x; //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |         ^ moved here
+21 |     //~ error[T0037]: `x` is moved while it is still borrowed
+22 |     println(a.n + b.n + c.n + d.n);
+   |             ---   ---   --- reference used later here
+   |             |     |
+   |             |     reference used later here
+   |             reference used later here
+
+[T0037]: `pair` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:28:13
+   |
+26 |     let mut pair = (Item::{ n = 1 }, 2);
+27 |     let held = &mut pair.0;
+   |                ----------- reference made here
+28 |     let n = pair.0.n; //~ error[T0037]: `pair` is read while a `&mut` reference to it is still in use
+   |             ^^^^^^^^ read here
+29 |     let (taken, _) = pair;
+30 |     println(held.n);
+   |             ------ reference used later here
+
+[T0037]: `pair` is moved while a `&mut` reference to it is still in use
+   --> src/main.peep:38:10
+   |
+36 |     let mut pair = (Item::{ n = 1 }, &mut other, Item::{ n = 3 });
+37 |     pair.1 = &mut pair.0;
+   |              ----------- reference made here
+38 |     let (taken, link, _) = pair; //~ error[T0037]: `pair` is moved while a `&mut` reference to it is still in use
+   |          ^^^^^  ---- reference used later here
+   |          |
+   |          moved here
+
+[T0037]: `pair` is moved while it is still borrowed
+   --> src/main.peep:53:17
+   |
+51 |     let pair = (Item::{ n = 1 }, 2);
+52 |     let r = if flag { &pair.0.n } else { &pair.1 };
+   |                       ---------          ------- reference made here
+   |                       |
+   |                       reference made here
+53 |     let taken = pair; //~ error[T0037]: `pair` is moved while it is still borrowed
+   |                 ^^^^ moved here
+54 |     println(r.*); //~ label: reference used later here
+   |             --- reference used later here
+
+[T0037]: `item` is moved while it is still borrowed
+   --> src/main.peep:62:17
+   |
+60 |     let item = Item::{ n = 1 };
+61 |     let refs = (&item, &item);
+   |                 -----  ----- reference made here
+   |                 |
+   |                 reference made here
+62 |     let taken = item; //~ error[T0037]: `item` is moved while it is still borrowed
+   |                 ^^^^ moved here
+63 |     Both(refs); //~ label: reference used later here
+   |          ---- reference used later here
+
+[T0035]: cannot move an element out of its array
+   --> src/main.peep:73:16
+   |
+72 |     let loan = &items[0].ptr.*;
+73 |     items[0] = items[i]; //~ error[T0035]: cannot move an element out of its array
+   |                ^^^^^^^^ this value's type moves
+   |
+   = help: move the whole array, or read only parts that copy
+
+[T0037]: `items` is moved while a reference to it is still in use
+   --> src/main.peep:73:16
+   |
+71 |     let mut items = [Link::{ ptr = &mut a }, Link::{ ptr = &mut b }];
+72 |     let loan = &items[0].ptr.*;
+   |                --------------- reference made here
+73 |     items[0] = items[i]; //~ error[T0035]: cannot move an element out of its array
+   |                ^^^^^^^^ moved here
+74 |     //~ error[T0037]: `items` is moved while a reference to it is still in use
+75 |     println(loan.*);
+   |             ------ reference used later here
+
+Compilation failed with 9 error(s)

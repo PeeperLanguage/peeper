@@ -386,9 +386,11 @@ pub enum Stmt {
     Expression(Id<Expr>),
     /// Find a place once, even if several tests or bindings use it.
     Prepare(Id<Expr>),
-    /// The selected parts were read already. Move the whole place without
-    /// reading any ignored parts.
-    Move(Id<Expr>),
+    /// Read only the selected parts, then move the whole place.
+    Move {
+        place: Id<Expr>,
+        bindings: List<Stmt>,
+    },
     /// `for { }`, or `for condition { }`, which ends when the condition is
     /// false before a pass.
     Loop {
@@ -435,6 +437,17 @@ pub struct Block {
 }
 
 impl Body {
+    /// Evaluation and dumps see the bindings before the move that consumes their source.
+    fn statements(&self, list: List<Stmt>) -> impl Iterator<Item = Id<Stmt>> + '_ {
+        self.children.lists.items(list).flat_map(|id| {
+            let bindings = match self.stmts[id] {
+                Stmt::Move { bindings, .. } => bindings,
+                _ => List::EMPTY,
+            };
+            self.children.lists.items(bindings).chain([id])
+        })
+    }
+
     /// Empties it for another function's body, keeping the memory.
     pub fn clear(&mut self) {
         // Named in full, so a new field cannot be missed.
@@ -896,7 +909,7 @@ impl Body {
                 let Block {
                     statements, tail, ..
                 } = self.blocks[block];
-                for statement in self.children.lists.items(statements) {
+                for statement in self.statements(statements) {
                     match self.stmts[statement] {
                         Stmt::Let { variable, value } => {
                             if collect(EvaluationPart::Local(variable)) {
@@ -919,7 +932,9 @@ impl Body {
                                 continue 'blocks;
                             }
                         }
-                        Stmt::Expression(value) | Stmt::Prepare(value) | Stmt::Move(value) => {
+                        Stmt::Expression(value)
+                        | Stmt::Prepare(value)
+                        | Stmt::Move { place: value, .. } => {
                             pending.push(value);
                         }
                         Stmt::Loop { condition, body } => {
@@ -1085,7 +1100,7 @@ struct Printer<'b, F> {
 impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
     /// Each of `statements` on its own line, `depth` levels in.
     fn write_statements(&mut self, statements: List<Stmt>, depth: usize) {
-        for statement in self.body.children.lists.items(statements) {
+        for statement in self.body.statements(statements) {
             for _ in 0..depth {
                 self.out.push_str("    ");
             }
@@ -1112,7 +1127,7 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 _ = write!(self.out, "place p{} = ", statement.index());
                 self.write_expr(place);
             }
-            Stmt::Move(place) => {
+            Stmt::Move { place, .. } => {
                 self.out.push_str("move ");
                 self.write_expr(place);
             }
@@ -1202,7 +1217,7 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
             statements, tail, ..
         } = self.body.blocks[block];
         self.out.push('{');
-        for statement in self.body.children.lists.items(statements) {
+        for statement in self.body.statements(statements) {
             self.out.push(' ');
             self.write_statement(statement, 0);
             self.out.push(';');

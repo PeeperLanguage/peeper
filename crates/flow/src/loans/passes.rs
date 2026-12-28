@@ -108,10 +108,7 @@ pub(super) struct Reached {
 
 impl<'b> Holders<'b> {
     /// Keep instructions that can give, use or break a loan, in block order.
-    pub(super) fn lines_that_matter(
-        &self,
-        moved_by: &mut Vec<Option<Id<mir::Instruction>>>,
-    ) -> Vec<Box<[Id<mir::Instruction>]>> {
+    pub(super) fn lines_that_matter(&self) -> Vec<Box<[Id<mir::Instruction>]>> {
         let body = self.body;
         let mut borrowed = Bits::new(body.slots.len());
         for &id in &self.borrows {
@@ -123,15 +120,11 @@ impl<'b> Holders<'b> {
         let mut blocks = Vec::with_capacity(body.blocks.len());
         for block in body.blocks.ids() {
             let lines = body.blocks[block].instructions;
-            let mut kept = Vec::new();
-            for (position, id) in body.lists.items(lines).enumerate() {
-                if !self.affects_loans(id, &borrowed) {
-                    continue;
-                }
-                kept.push(id);
-                self.pair_move_reads(lines, position, id, moved_by);
-            }
-            blocks.push(kept.into_boxed_slice());
+            let kept = body
+                .lists
+                .items(lines)
+                .filter(|&id| self.affects_loans(id, &borrowed));
+            blocks.push(kept.collect());
         }
         blocks
     }
@@ -153,38 +146,6 @@ impl<'b> Holders<'b> {
             self.uses(id, |_| relevant = true);
         }
         relevant
-    }
-
-    /// Use the original block. Filtering can bring unrelated reads next to a move.
-    /// Several loads can read one value, but a copy or read stands alone.
-    fn pair_move_reads(
-        &self,
-        lines: arena::List<mir::Instruction>,
-        position: usize,
-        id: Id<mir::Instruction>,
-        moved_by: &mut Vec<Option<Id<mir::Instruction>>>,
-    ) {
-        let body = self.body;
-        let mir::InstructionKind::Moved { place, .. } = &body.instructions[id].kind else {
-            return;
-        };
-        for previous in (0..position).rev() {
-            let read = body.lists.get(lines, previous);
-            let from = match (position - previous, &body.instructions[read].kind) {
-                (_, mir::InstructionKind::Load { place, .. }) => place,
-                (1, mir::InstructionKind::Copy { from, .. }) => from,
-                (1, mir::InstructionKind::Read { place, .. }) => place,
-                _ => break,
-            };
-            if from.root != place.root {
-                break;
-            }
-            moved_by.resize(body.instructions.len(), None);
-            moved_by[read.index()] = Some(id);
-            if from == place {
-                break;
-            }
-        }
     }
 
     /// `held`, the loans of each holder, after the instruction `id`. What

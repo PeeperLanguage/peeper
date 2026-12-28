@@ -336,7 +336,12 @@ pub(crate) fn with_whole_moved(
     });
     if let Some(&moving) = moving {
         let span = builder.body.stmts.span(moving);
-        bindings.push(builder.body.add(thir::Stmt::Move(subject.place), span));
+        let take = thir::Stmt::Move {
+            place: subject.place,
+            bindings: builder.body.children.lists.add_ids(&bindings),
+        };
+        bindings.clear();
+        bindings.push(builder.body.add(take, span));
     }
     bindings
 }

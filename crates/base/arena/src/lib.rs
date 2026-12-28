@@ -124,17 +124,28 @@ impl Lists {
     /// Stores the items as a list; `items` hold raw ids of `T` (see
     /// `From<Id<T>> for NonZeroU32`).
     pub fn add<T>(&mut self, items: &[NonZeroU32]) -> List<T> {
-        if items.is_empty() {
+        let list = self.next_list(items.len());
+        self.items.extend_from_slice(items);
+        list
+    }
+
+    /// Stores typed ids without making a temporary list of raw ids.
+    pub fn add_ids<T>(&mut self, ids: &[Id<T>]) -> List<T> {
+        let list = self.next_list(ids.len());
+        self.items.extend(ids.iter().map(|id| id.raw));
+        list
+    }
+
+    fn next_list<T>(&self, len: usize) -> List<T> {
+        if len == 0 {
             return List::EMPTY;
         }
         // A list holds parts of one source file, which spans count in 32
         // bits (`source::MAX_FILE_BYTES`); a checked cast here is measurable.
-        debug_assert!(self.items.len() + items.len() <= u32::MAX as usize);
-        let start = self.items.len() as u32;
-        self.items.extend_from_slice(items);
+        debug_assert!(self.items.len() + len <= u32::MAX as usize);
         List {
-            start,
-            len: items.len() as u32,
+            start: self.items.len() as u32,
+            len: len as u32,
             category: PhantomData,
         }
     }
@@ -258,8 +269,11 @@ mod tests {
         assert_eq!(arena.ids().collect::<Vec<_>>(), [a, b]);
         let mut lists = Lists::default();
         let list: List<char> = lists.add(&[a.into(), b.into()]);
+        let reversed = lists.add_ids(&[b, a]);
         assert_eq!(lists.items(list).collect::<Vec<_>>(), [a, b]);
+        assert_eq!(lists.items(reversed).collect::<Vec<_>>(), [b, a]);
         assert!(lists.add::<char>(&[]).is_empty());
+        assert!(lists.add_ids::<char>(&[]).is_empty());
         assert_eq!(size_of::<Option<Id<char>>>(), 4);
     }
 }

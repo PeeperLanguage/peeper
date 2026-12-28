@@ -427,9 +427,9 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     ) -> Id<Block> {
         let block = self.body.add_empty_block(Some(self.block), span);
         let enclosing = std::mem::replace(&mut self.block, block);
-        let statements: Vec<NonZeroU32> = build(self).into_iter().map(Id::into).collect();
+        let statements = build(self);
         self.block = enclosing;
-        self.body.blocks[block].statements = self.body.children.lists.add(&statements);
+        self.body.blocks[block].statements = self.body.children.lists.add_ids(&statements);
         block
     }
 

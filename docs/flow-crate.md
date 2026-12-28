@@ -187,7 +187,7 @@ Which file holds what. `Loans` is defined in `mod.rs`, `Holders` in
 | `holders.rs` | `Holders`, its numbering (`Holders::new`, `holder_of`, `holders_of_slot` ... `lent`, `borrowed`), `place_holders` for possible accesses, `fixed_holders` for exact ones, `summary`, `argument_holder`, `kept_holders` (which argument loans a call keeps), `uses`, `defines`, `Held`, `Lent`, `Borrowed` |
 | `two_phase.rs` | `Reservation`, `Holders::reserved_loans` |
 | `passes.rs` | `sorted_union`, `lines_that_matter`, `stores_behind_pointers` (each store an instruction makes behind a pointer, its own or its callee's), `stored_through`, `step_held`, `step_write`, `keep_used`, `step_live`, `Loans::live_at_ends`, `Loans::held_at_starts` |
-| `errors.rs` | `function_value_errors`, `Access`, `accesses`, `broken_loan`, `activation_error`, `return_errors`, `check_stores`, `label_later_use`, `slot_name` |
+| `errors.rs` | `function_value_errors`, `Access`, `accesses`, `broken_loans`, `loan_error`, `activation_error`, `return_errors`, `check_stores`, `label_later_use`, `slot_name` |
 
 ```mermaid
 classDiagram
@@ -203,7 +203,6 @@ classDiagram
         holders: Holders
         reserved: Vec~Option~Reservation~~
         lines: Vec~Box~[Id~Instruction~]~~
-        moved_by: Vec~Option~Id~Instruction~~~
     }
     class Held {
         pairs: Vec~(Id~Holder~, Id~Loan~)~
@@ -258,6 +257,13 @@ classDiagram
 
 ## 5. `loans/`: how one check runs
 
+Lowering marks the first instruction of each transfer in `Moved.first`.
+For `let (item, n) = pair`, a test before the bindings stays independent.
+The reads keep their own order because a loan can expire between parts.
+For `y = x`, check the source before the write can replace a borrowed
+pointer. Check the destination separately. At `Moved`, include any loans
+still live on the whole value and report the conflicting origins together.
+
 ```mermaid
 flowchart TD
     RLE["Analysis::check_function"] -->|ready| NOW["Analysis::check_now"]
@@ -271,7 +277,7 @@ flowchart TD
     RB -->|no Borrow, no result holding a loan, no store behind a pointer| STOP[No loan walk]
     RB --> H["Holders::new: numbers holders and loans"]
     H --> RES["reserved_loans()<br/>which &mut loans wait for a call (two-phase)"]
-    H --> LTM["lines_that_matter<br/>Pair each move with the reads in its original block"]
+    H --> LTM["lines_that_matter<br/>Keep instructions that affect loans"]
     RES & LTM --> L["Loans"]
     L -->|function or proof over all paths| GRAPH["report_graph"]
     GRAPH --> LIVE["live_at_ends then held_at_starts"]
@@ -282,7 +288,7 @@ flowchart TD
     REP --> P4["Walk each path in order"]
 
     P4 --> ACT["activation_error: a reserved &mut taking hold at its call"]
-    P4 --> ACC["accesses and moved_by → broken_loan (T0037)"]
+    P4 --> ACC["accesses → broken_loans → loan_error (T0037)"]
     SH --> CS["check_stores (T0036, T0007, T0043) and the summary's stores"]
     P4 --> SH["step_held, then keep_used"]
     ACC & ACT --> LLU["label_later_use: where the broken loan's holder is next used"]

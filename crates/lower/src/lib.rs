@@ -553,11 +553,12 @@ impl<'t> Lowering<'t> {
             size,
             holds_loans: self.types.holds_loans(ty).is_some(),
         };
+        let first = self.mir.instructions.len();
         let copy = self.emit(kind, span);
         if let Some(read) = moved_at
             && !stays
         {
-            self.mark_moved(from, ty, read);
+            self.mark_moved(first, from, ty, read);
         }
         copy
     }
@@ -596,9 +597,10 @@ impl<'t> Lowering<'t> {
                 Value::Memory(place)
             };
         };
+        let first = self.mir.instructions.len();
         let value = self.load(class, place.clone(), span);
         if moves {
-            self.mark_moved(place, ty, span);
+            self.mark_moved(first, place, ty, span);
         }
         Value::Register(value)
     }
@@ -625,7 +627,13 @@ impl<'t> Lowering<'t> {
 
     /// `Moved` for the value of the type `ty`, which moves, just read at
     /// `place` at `span`.
-    fn mark_moved(&mut self, place: mir::Place, ty: semantic_types::TypeId, span: Span) {
+    fn mark_moved(
+        &mut self,
+        first: usize,
+        place: mir::Place,
+        ty: semantic_types::TypeId,
+        span: Span,
+    ) {
         // As the checker lends one again (`ThirBuilder::reborrow`).
         let lent_again = (self.types[ty].borrows() == Some(true)).then(|| {
             if self.types[ty].is_slice_shaped() {
@@ -636,6 +644,7 @@ impl<'t> Lowering<'t> {
         });
         let (size, _) = layout::layout(self.types, ty);
         let kind = mir::InstructionKind::Moved {
+            first: Id::from_index(first),
             place,
             size,
             lent_again,

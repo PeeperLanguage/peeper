@@ -525,7 +525,7 @@ impl Place {
 
 /// A place, borrowed: a stored `Place`, or all of a slot, which a `Dead`
 /// names without one.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct PlaceRef<'p> {
     pub root: Root,
     pub steps: &'p [Step],
@@ -801,10 +801,12 @@ pub enum InstructionKind {
         place: Place,
         size: u64,
     },
-    /// The value of `size` bytes at the place, just read, is moved out.
+    /// Move the place after reading it into one or more destinations.
+    /// `first` starts this transfer, excluding earlier reads such as tests.
     /// `lent_again` is the step a message adds to the place to lend it
     /// again instead (`&mut x.*`, `&mut x[..]`), for a value that can be.
     Moved {
+        first: Id<Instruction>,
         place: Place,
         size: u64,
         lent_again: Option<&'static str>,
@@ -1406,6 +1408,7 @@ impl Printer<'_> {
                 place,
                 size,
                 lent_again,
+                ..
             } => {
                 _ = write!(self.out, "moved {size} ");
                 self.write_place(place);

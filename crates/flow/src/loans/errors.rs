@@ -18,6 +18,7 @@ use crate::loans::ParameterLoan;
 use crate::loans::ParameterStore;
 use crate::loans::Path;
 use crate::loans::holder_ids;
+use crate::loans::holders::Borrowed;
 use crate::loans::holders::Held;
 use crate::loans::holders::HolderOf;
 use crate::loans::holders::Lent;
@@ -83,14 +84,14 @@ pub(super) fn function_value_errors<'b>(
 
 /// What an instruction does to a place, as the loan rules see it.
 pub(super) struct Access<'p> {
-    place: mir::PlaceRef<'p>,
-    width: Option<u64>,    // how many bytes from the place; `None`: all there are
-    subject: &'static str, // what is done to: "" (the place) or "address of "
-    event: &'static str,   // for the message: "changed", "read", ...
-    label: &'static str,   // where it is done: "read", "address taken", ...
-    reads: bool,           // only reads it, which a shared loan allows
-    own_storage: bool,     // only its own storage, excluding pointees
-    pub(super) ends: bool, // the place's storage ends
+    pub(super) kind: mir::AccessKind,
+    pub(super) place: mir::PlaceRef<'p>,
+    width: Option<u64>,     // how many bytes from the place; `None`: all there are
+    subject: &'static str,  // what is done to: "" (the place) or "address of "
+    event: &'static str,    // for the message: "changed", "read", ...
+    label: &'static str,    // where it is done: "read", "address taken", ...
+    pub(super) reads: bool, // only reads it, which a shared loan allows
+    own_storage: bool,      // only its own storage, excluding pointees
     span: Span,
 }
 
@@ -98,7 +99,7 @@ impl<'b> Loans<'b> {
     /// `error` with a label where `holder`, whose loan it breaks, is next used
     /// along the nearest path that does not set it again. A reference
     /// used only by the call has no later use to show.
-    pub(super) fn label_later_use(
+    fn label_later_use(
         &self,
         error: Diagnostic,
         holder: Id<Holder>,
@@ -148,8 +149,16 @@ impl<'b> Loans<'b> {
             },
             HolderOf::Result | HolderOf::Pointee => &mir::REFERENCE_WORDS,
         };
-        let noun = words.noun;
-        error.label(owner, later, format!("{noun} used later here"))
+        // One use can read several references or a choice between them.
+        let message = format!("{} used later here", words.noun);
+        if error
+            .labels
+            .iter()
+            .any(|label| label.at.span == later && label.message == message)
+        {
+            return error;
+        }
+        error.label(owner, later, message)
     }
 
     /// Adds to `errors` those of the `return` at `span`, whose value, named
@@ -296,6 +305,7 @@ impl<'b> Loans<'b> {
         let mut next = accesses.iter_mut();
         kind.accesses(|access| {
             let on = |event, reads, own_storage| Access {
+                kind: access.kind,
                 place: access.place,
                 width: access.width(self.holders.pointer_bytes),
                 subject: "",
@@ -303,7 +313,6 @@ impl<'b> Loans<'b> {
                 label: event,
                 reads,
                 own_storage,
-                ends: false,
                 span,
             };
             let found = match access.kind {
@@ -321,10 +330,7 @@ impl<'b> Loans<'b> {
                 mir::AccessKind::Read => on("read", true, false),
                 mir::AccessKind::Write => on("changed", false, true),
                 mir::AccessKind::Move => on("moved", false, false),
-                mir::AccessKind::End => Access {
-                    ends: true,
-                    ..on("gone", false, true)
-                },
+                mir::AccessKind::End => on("gone", false, true),
                 mir::AccessKind::Borrow { mutable: false } => on("borrowed", true, false),
                 mir::AccessKind::Borrow { mutable: true } => {
                     let borrow = self.holders.borrowed(id);
@@ -347,73 +353,96 @@ impl<'b> Loans<'b> {
         accesses
     }
 
-    /// The first loan not yet `reported` that `access` breaks, held in
-    /// `held` by a holder `live` after it that is not `skip`ped: that
-    /// holder, and the error without where the holder is used later.
-    pub(super) fn broken_loan(
+    /// A loan may have several live holders. Report its origin only once.
+    pub(super) fn broken_loans(
         &self,
         access: &Access,
         held: &Held,
         live: &Bits<Holder>,
         skip: &dyn Fn(Id<Holder>, Id<Loan>) -> bool,
         reported: &mut Bits<Loan>,
-    ) -> Option<(Id<Holder>, Diagnostic)> {
-        let owner = self.holders.body.declaration;
-        let mir::Root::Slot(slot) = access.place.root else {
-            return None; // memory no loan names
-        };
-        let pairs = (held.pairs.iter()).filter(|&&(holder, loan)| {
-            live.has(holder) && !skip(holder, loan) && !reported.has(loan)
-        });
-        for &(holder, loan) in pairs {
-            let Lent::Borrow(borrow) = self.holders.lent(loan) else {
-                continue; // a parameter's: what the caller lent conflicts with nothing here
+    ) -> impl Iterator<Item = (Id<Holder>, Borrowed<'b>)> {
+        held.pairs.iter().filter_map(move |&(holder, loan)| {
+            let mir::Root::Slot(slot) = access.place.root else {
+                return None; // memory no loan names
             };
-            if borrow.place.root != access.place.root {
-                continue;
+            if !live.has(holder) || skip(holder, loan) || reported.has(loan) {
+                return None;
             }
+            let Lent::Borrow(borrow) = self.holders.lent(loan) else {
+                return None; // what the caller lent conflicts with nothing here
+            };
             // A reserved loan acts as a shared one until its call.
             let exclusive = borrow.mutable && self.reserved[loan.index()].is_none();
-            if access.reads && !exclusive {
-                continue;
+            if borrow.place.root != access.place.root || access.reads && !exclusive {
+                return None;
             }
             // Even a slice with no elements must not outlive its storage.
-            let breaks = if access.ends {
+            let breaks = if matches!(access.kind, mir::AccessKind::End) {
                 borrow.own_slot() == Some(slot)
             } else {
                 self.holders
                     .overlaps(access.place.steps, access.width, access.own_storage, borrow)
             };
             if !breaks {
-                continue;
+                return None;
             }
             reported.set(loan);
-            let name = crate::slot_name(self.holders.body, slot);
-            let (noun, to) = (borrow.words.noun, borrow.words.to);
-            let kind = if borrow.mutable {
-                format!("a {} {noun}", borrow.words.writable)
+            Some((holder, borrow))
+        })
+    }
+
+    pub(super) fn loan_error(
+        &self,
+        access: &Access,
+        conflicts: &[(Id<Holder>, Borrowed<'b>, Path<'_>)],
+    ) -> Diagnostic {
+        let body = self.holders.body;
+        let owner = body.declaration;
+        let mir::Root::Slot(slot) = access.place.root else {
+            unreachable!("only slots can have conflicting loans")
+        };
+        let name = crate::slot_name(body, slot);
+        let (subject, event) = (access.subject, access.event);
+        let first = conflicts[0].1;
+        let (noun, to) = (first.words.noun, first.words.to);
+        let message = if conflicts.len() == 1 {
+            let kind = if first.mutable {
+                format!("a {} {noun}", first.words.writable)
             } else {
                 format!("a {noun}")
             };
-            let (subject, event) = (access.subject, access.event);
-            let message =
-                format!("{subject}{name} is {event} while {kind} {to} it is still in use");
-            let mut error = Diagnostic::new(diagnostics::BORROW_CONFLICT, message)
-                .label(owner, access.span, format!("{} here", access.label))
-                .label(
-                    owner,
-                    self.holders.body.instructions.span(borrow.instruction),
-                    format!("{noun} made here"),
-                );
-            // How long a temporary lasts is not written in the code.
-            if self.holders.body.slots[slot].name.is_none() {
-                let help = "a temporary lasts until its statement ends, \
-                            or as long as the variable a `let` or `=` gives it to";
-                error = error.help(help, Vec::new());
+            format!("{subject}{name} is {event} while {kind} {to} it is still in use")
+        } else {
+            format!("{name} is {event} while it is still borrowed")
+        };
+        let mut error = Diagnostic::new(diagnostics::BORROW_CONFLICT, message).label(
+            owner,
+            access.span,
+            format!("{} here", access.label),
+        );
+        let mut previous_search = None;
+        for &(holder, borrow, after) in conflicts {
+            let noun = borrow.words.noun;
+            error = error.label(
+                owner,
+                body.instructions.span(borrow.instruction),
+                format!("{noun} made here"),
+            );
+            // Loans arrive in holder order at each point on this one path.
+            let search = (holder, after.ids.len());
+            if previous_search != Some(search) {
+                error = self.label_later_use(error, holder, after);
+                previous_search = Some(search);
             }
-            return Some((holder, error));
         }
-        None
+        // How long a temporary lasts is not written in the code.
+        if body.slots[slot].name.is_none() {
+            let help = "a temporary lasts until its statement ends, \
+                        or as long as the variable a `let` or `=` gives it to";
+            error = error.help(help, Vec::new());
+        }
+        error
     }
 
     /// At a call, the first loan broken when the `waiting` loans, those
@@ -427,21 +456,26 @@ impl<'b> Loans<'b> {
         held: &Held,
         live: &Bits<Holder>,
         reported: &mut Bits<Loan>,
-    ) -> Option<(Id<Holder>, Diagnostic)> {
-        for &(reservation, borrow) in waiting {
-            let borrowed = self.holders.borrowed(borrow);
-            let [Some(mut access), None] = self.accesses(borrowed.instruction) else {
+        after: Path<'_>,
+    ) -> Option<Diagnostic> {
+        for &(reservation, instruction) in waiting {
+            let borrowed = self.holders.borrowed(instruction);
+            let [Some(mut access), None] = self.accesses(instruction) else {
                 unreachable!("a borrow accesses its place")
             };
             access.reads = false; // it takes hold now
-            let own = self.holders.value_holder(borrowed.instruction);
+            let own = self.holders.value_holder(instruction);
             let skip = |holder, _| holder == own || Some(holder) == reservation.carrier;
-            if let Some((holder, error)) = self.broken_loan(&access, held, live, &skip, reported) {
+            if let Some((holder, borrow)) = self
+                .broken_loans(&access, held, live, &skip, reported)
+                .next()
+            {
+                let error = self.loan_error(&access, &[(holder, borrow, after)]);
                 let note = format!(
                     "a {} argument takes hold when the call starts",
                     borrowed.words.writable
                 );
-                return Some((holder, error.note(note)));
+                return Some(error.note(note));
             }
         }
         None

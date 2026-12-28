@@ -414,8 +414,6 @@ pub(super) struct Loans<'b> {
     /// By block, the lines that can give, use or break a loan, in order:
     /// what every walk walks (`lines_that_matter`).
     lines: Vec<Box<[Id<mir::Instruction>]>>,
-    /// The move each read belongs to, empty when no borrowed value moves.
-    moved_by: Vec<Option<Id<mir::Instruction>>>,
 }
 
 /// One block of a function, or one execution of a constant. A failed
@@ -459,15 +457,13 @@ impl<'b> Loans<'b> {
             return None;
         }
         let holders = Holders::new(body, pointer_bytes, summary_of, borrows);
-        let mut moved_by = Vec::new();
         Some(Loans {
             reserved: if has_mutable_borrow {
                 holders.reserved_loans()
             } else {
                 Vec::new()
             },
-            lines: holders.lines_that_matter(&mut moved_by),
-            moved_by,
+            lines: holders.lines_that_matter(),
             holders,
         })
     }
@@ -595,6 +591,8 @@ impl<'b> Loans<'b> {
             .filter_map(|(reservation, &borrow)| Some(((*reservation)?, borrow)))
             .collect();
         reservations.sort_by_key(|&(reservation, _)| reservation.call);
+        let mut transfers = Vec::new();
+        let mut conflicts = Vec::new();
         for ((path, start), end) in paths.zip(starts).zip(ends) {
             let Some(mut held) = start else {
                 continue; // not reached
@@ -608,10 +606,26 @@ impl<'b> Loans<'b> {
             let mut flips = Vec::new(); // (position, holder), the last first
             let walked = ids.iter().enumerate();
             for (position, &id) in walked.clone().rev() {
+                // A constant can stop partway through a transfer. Only pair completed moves.
+                if let mir::InstructionKind::Moved { first, place, .. } =
+                    &body.instructions[id].kind
+                {
+                    transfers.push((*first, place));
+                }
                 self.holders
                     .step_live(&mut live, id, |holder| flips.push((position, holder)));
             }
+            let mut moving = None;
             for (position, &id) in walked {
+                if let Some(&(first, place)) = transfers.last()
+                    && id == first
+                {
+                    moving = Some(place.as_place_ref());
+                }
+                let after = Path {
+                    ids: &ids[position + 1..],
+                    end: path.end,
+                };
                 // `live` is before `id` here, when a call's reserved arguments
                 // take hold. A call's only access is the write of a result in
                 // memory, to a new place no loan reaches (`lower_into`), so an
@@ -619,42 +633,50 @@ impl<'b> Loans<'b> {
                 let first = reservations.partition_point(|(waiting, _)| waiting.call < id);
                 let end = reservations.partition_point(|(waiting, _)| waiting.call <= id);
                 let waiting = &reservations[first..end];
-                let error = self.activation_error(waiting, &held, &live, &mut reported);
+                if let Some(error) =
+                    self.activation_error(waiting, &held, &live, &mut reported, after)
+                {
+                    errors.push((body.instructions.span(id).start, error));
+                }
                 while let Some(&(at, holder)) = flips.last()
                     && at == position
                 {
                     live.toggle(holder);
                     flips.pop();
                 }
-                let error = error.or_else(|| {
-                    let defined = self.holders.defines(id);
-                    let mut accesses = self.accesses(id);
-                    if let Some(&Some(moved)) = self.moved_by.get(id.index()) {
-                        let [access, None] = self.accesses(moved) else {
-                            unreachable!("a move accesses one place")
-                        };
-                        accesses[0] = access;
+                let defined = self.holders.defines(id);
+                for mut access in self.accesses(id).into_iter().flatten() {
+                    // A copy can overwrite a pointer that carries a conflicting loan.
+                    // Take the source before that write. Parts only move together at the end.
+                    let source = moving.is_some() && matches!(access.kind, mir::AccessKind::Read);
+                    if source && moving == Some(access.place) {
+                        access.reads = false;
                     }
-                    (accesses.into_iter().flatten()).find_map(|access| {
-                        // A place ending under a returned reference is the
-                        // `return`'s one mistake, already reported.
-                        let skip = |holder: Id<Holder>, loan| {
-                            defined.contains(&holder.index())
-                                || (access.ends && reported_returns.has(loan))
-                        };
-                        self.broken_loan(&access, &held, &live, &skip, &mut reported)
-                    })
-                });
-                if let Some((holder, error)) = error {
-                    let error = self.label_later_use(
-                        error,
-                        holder,
-                        Path {
-                            ids: &ids[position + 1..],
-                            end: path.end,
-                        },
-                    );
-                    errors.push((body.instructions.span(id).start, error));
+                    // A place ending under a returned reference is the return's one mistake.
+                    let skip = |holder: Id<Holder>, loan| {
+                        defined.contains(&holder.index())
+                            || (matches!(access.kind, mir::AccessKind::End)
+                                && reported_returns.has(loan))
+                    };
+                    let mut broken = self.broken_loans(&access, &held, &live, &skip, &mut reported);
+                    if source || matches!(access.kind, mir::AccessKind::Move) {
+                        // A loan can end between two parts. Keep its actual last use.
+                        conflicts.extend(broken.map(|(holder, borrow)| (holder, borrow, after)));
+                        if source {
+                            continue;
+                        }
+                        if !conflicts.is_empty() {
+                            let error = self.loan_error(&access, &conflicts);
+                            errors.push((body.instructions.span(id).start, error));
+                            conflicts.clear();
+                        }
+                        transfers.pop();
+                        moving = None;
+                    } else if let Some((holder, borrow)) = broken.next() {
+                        let error = self.loan_error(&access, &[(holder, borrow, after)]);
+                        errors.push((body.instructions.span(id).start, error));
+                        break;
+                    }
                 }
                 let indirect = self.holders.step_held(&mut held, id);
                 self.check_stores(&indirect, id, &mut errors, &mut stores);
@@ -682,7 +704,7 @@ impl<'b> Loans<'b> {
         let mut result = Vec::new(); // the parameter loans returned
         // Every `return` first, so a local whose reference is returned is
         // reported as that, not also as gone at its end, whatever the order
-        // of the blocks (`broken_loan`).
+        // of the blocks (`broken_loans`).
         if let Some(returned_words) = body.returned {
             for (path, start) in paths.zip(starts) {
                 let (Some(held), Some((returned, span))) = (

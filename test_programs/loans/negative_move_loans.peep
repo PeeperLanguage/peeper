@@ -1,0 +1,76 @@
+//@ library
+
+struct Item { n: i32 }
+
+fn TakeParts() {
+    let mut pair = (Item::{ n = 1 }, 2);
+    let a = &mut pair.0; //~ label: reference made here
+    let b = &pair.1; //~ label: reference made here
+    let (taken, number) = pair; //~ error[T0037]: `pair` is moved while it is still borrowed
+    println(a.n + b.*);
+}
+
+fn Assign() {
+    let x = Item::{ n = 1 };
+    let mut y = Item::{ n = 2 };
+    let a = &x; //~ label: reference made here
+    let b = &x; //~ label: reference made here
+    let c = &x; //~ label: reference made here
+    let d = &y; //~ label: reference made here
+    y = x; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    //~ error[T0037]: `x` is moved while it is still borrowed
+    println(a.n + b.n + c.n + d.n);
+}
+
+fn EarlierRead() {
+    let mut pair = (Item::{ n = 1 }, 2);
+    let held = &mut pair.0;
+    let n = pair.0.n; //~ error[T0037]: `pair` is read while a `&mut` reference to it is still in use
+    let (taken, _) = pair;
+    println(held.n);
+}
+
+// Reading the second field ends its loan, after the first field was taken.
+fn TakeBeforeLastUse() {
+    let mut other = Item::{ n = 0 };
+    let mut pair = (Item::{ n = 1 }, &mut other, Item::{ n = 3 });
+    pair.1 = &mut pair.0;
+    let (taken, link, _) = pair; //~ error[T0037]: `pair` is moved while a `&mut` reference to it is still in use
+    println(taken.n);
+}
+
+fn IgnoreBorrowedPart() {
+    let mut other = Item::{ n = 0 };
+    let mut pair = (Item::{ n = 1 }, &mut other, Item::{ n = 3 });
+    pair.1 = &mut pair.2;
+    let (taken, link, _) = pair;
+    println(taken.n);
+}
+
+fn Branches(flag: bool) {
+    let pair = (Item::{ n = 1 }, 2);
+    let r = if flag { &pair.0.n } else { &pair.1 };
+    let taken = pair; //~ error[T0037]: `pair` is moved while it is still borrowed
+    println(r.*); //~ label: reference used later here
+}
+
+fn Both(refs: (&Item, &Item)) {}
+
+fn OneUse() {
+    let item = Item::{ n = 1 };
+    let refs = (&item, &item);
+    let taken = item; //~ error[T0037]: `item` is moved while it is still borrowed
+    Both(refs); //~ label: reference used later here
+}
+
+struct Link { ptr: &mut i32 }
+
+fn OverwritePointer(i: usize) {
+    let mut a = 1;
+    let mut b = 2;
+    let mut items = [Link::{ ptr = &mut a }, Link::{ ptr = &mut b }];
+    let loan = &items[0].ptr.*;
+    items[0] = items[i]; //~ error[T0035]: cannot move an element out of its array
+    //~ error[T0037]: `items` is moved while a reference to it is still in use
+    println(loan.*);
+}

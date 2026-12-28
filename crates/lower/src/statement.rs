@@ -88,9 +88,10 @@ impl Lowering<'_> {
         let ty = self.thir.exprs[value].ty;
         let (size, _) = layout::layout(self.types, ty);
         let read = mir::InstructionKind::Read { place, size };
+        let first = self.mir.instructions.len();
         self.emit(read, self.thir.exprs.span(value));
         if let Some((place, span)) = moved {
-            self.mark_moved(place, ty, span);
+            self.mark_moved(first, place, ty, span);
         }
         Some(())
     }
@@ -182,7 +183,7 @@ impl Lowering<'_> {
                     thir::Stmt::Let { value, .. } => value,
                     thir::Stmt::Expression(value)
                     | thir::Stmt::Prepare(value)
-                    | thir::Stmt::Move(value) => Some(value),
+                    | thir::Stmt::Move { place: value, .. } => Some(value),
                     thir::Stmt::Loop { condition, .. } => condition,
                     thir::Stmt::ForRange { range, .. } => Some(range),
                 };
@@ -232,12 +233,17 @@ impl Lowering<'_> {
                     self.prepared.insert(statement.index(), place);
                     return Some(()); // the place's temporaries live through its uses
                 }
-                thir::Stmt::Move(value) => {
-                    let place = self.place_of(value)?;
-                    let ty = self.thir.exprs[value].ty;
-                    if self.moves_out(&place, ty) {
-                        self.mark_moved(place, ty, span);
+                thir::Stmt::Move { place, bindings } => {
+                    let first = self.mir.instructions.len();
+                    for binding in self.thir.children.lists.items(bindings) {
+                        self.lower_statement(binding)?;
                     }
+                    let ty = self.thir.exprs[place].ty;
+                    let source = self.place_of(place)?;
+                    if self.moves_out(&source, ty) {
+                        self.mark_moved(first, source, ty, span);
+                    }
+                    return Some(());
                 }
                 thir::Stmt::Loop { condition, body } => {
                     // `for {}` starts each pass at its body; `for condition {}`

@@ -1051,10 +1051,11 @@ impl<'t> Lowering<'t> {
             place: place.clone(),
             size: layout::layout(self.types, ty).0,
         };
+        let first = self.mir.instructions.len();
         let source = self.emit(read, at);
         self.defer_read(source);
         if self.moves_out(&place, ty) {
-            self.mark_moved(place, ty, at);
+            self.mark_moved(first, place, ty, at);
         }
     }
 
@@ -1120,11 +1121,12 @@ impl<'t> Lowering<'t> {
                     Value::Moving(place, read) => (place, Some(read)),
                     value => (value.memory(), None),
                 };
+                let first = self.mir.instructions.len();
                 let address = self.load(mir::Class::Pointer, view.clone(), span);
                 let table_place = self.second_word(view.clone());
                 let table = self.load(mir::Class::Pointer, table_place, span);
                 if let Some(read) = moved_at {
-                    self.mark_moved(view, self.thir.exprs[receiver].ty, read);
+                    self.mark_moved(first, view, self.thir.exprs[receiver].ty, read);
                 }
                 let method_place = mir::Place {
                     root: mir::Root::At(table),

@@ -5006,9 +5006,9 @@ fn a_whole_match_binding_reports_the_same_conflicts_as_let() {
              }}"
         ))
     };
-    let direct = conflicts("let taken = item;");
-    assert!(direct.iter().any(|message| message.contains("is moved")));
-    assert_eq!(conflicts("match item { taken => {} }"), direct);
+    let expected = ["`item` is moved while it is still borrowed"];
+    assert_eq!(conflicts("let taken = item;"), expected);
+    assert_eq!(conflicts("match item { taken => {} }"), expected);
 }
 
 /// A move in code that never runs moves nothing: it is not named, and the

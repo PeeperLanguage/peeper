@@ -54,8 +54,10 @@ fn main() {
     let .{ y, ... } = p;
     println(x, height, y, p.x);
 
-    // Fields that move: the whole value moves, once.
-    let owner = Owner::{ name = .{ first = 7, last = 8 }, age = 30 };
+    // The borrow ends before taking the name and copying the age together.
+    let mut owner = Owner::{ name = .{ first = 7, last = 8 }, age = 29 };
+    let birthday = &mut owner.age;
+    birthday.* = birthday.* + 1;
     let .{ name, age } = owner;
     let .{ first, last } = name;
     println(first, last, age);
