@@ -3191,6 +3191,31 @@ fn a_callee_edit_can_make_a_constant_need_a_runtime_argument() {
 }
 
 #[test]
+fn an_edited_index_changes_which_element_a_constant_reads() {
+    let main = (
+        "app:main",
+        "import \"app:lib\";
+        fn Skip(x: i32) -> i32 { return 7; }
+        fn Run() -> i32 {
+            let mut a = [1, 2];
+            let r = &mut a[0];
+            const K = Skip(a[lib::Index()]);
+            return r.* + K;
+        }
+        fn main() { Run(); }",
+    );
+    let other = ("app:lib", "fn Index() -> usize { return 1; }");
+    let same = ("app:lib", "fn Index() -> usize { return 0; }");
+    let errors = messages_kept_as_fresh(&[&[other, main], &[same, main], &[other, main]]);
+    assert!(errors[0].is_empty(), "{errors:?}");
+    assert_eq!(
+        errors[1],
+        ["`a` is read while a `&mut` reference to it is still in use"]
+    );
+    assert!(errors[2].is_empty(), "{errors:?}");
+}
+
+#[test]
 fn a_constant_checks_only_the_path_selected_by_an_edited_callee() {
     let main = (
         "app:main",

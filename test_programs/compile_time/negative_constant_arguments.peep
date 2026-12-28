@@ -157,3 +157,30 @@ fn ReadAfterWrite() {
         if On() { r.* } else { x } //~ label: reference used later here
     };
 }
+
+fn HeldField() {
+    let x = Item::{ n = 1 };
+    let y = Item::{ n = 2 };
+    let refs = (&x, &y);
+    const A = Both(refs.0, Ignore(y));
+    const B = Both(refs.0, Ignore(x)); //~ error[T0037]: `x` is moved while a reference to it is still in use
+}
+
+fn ReadThenMove(p: Item) {
+    const K = Pick(false, p.n) + Ignore(p); //~ label: `p` is moved here
+    println(p.n); //~ error[T0034]: `p` is used after it was moved
+}
+
+fn BorrowedElement(mut pair: [2]i32) {
+    let r = &mut pair[1];
+    const K = Pick(false, pair[0]) + Pick(false, pair[1]); //~ error[T0037]: `pair` is read while a `&mut` reference to it is still in use
+    println(r.*);
+}
+
+fn End() -> usize { return 2; }
+
+fn SelectedInputs(a: [2]i32, b: [2]i32) { //~ label: `b` gets its value only when the program runs
+    const Read = Pick(false, a[0]) + Pick(true, b[1]); //~ error[T0004]: the value of a constant must be known at compile time
+    const Outside = Pick(false, a[0]) + Pick(false, b[End()]); //~ error[T0044]: this expression cannot be evaluated at compile time
+    //~ label: index out of bounds: the length is 2
+}

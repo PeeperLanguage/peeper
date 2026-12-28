@@ -87,6 +87,24 @@ fn CheckPaths() {
     println(Outside.a, Inside.a, Once, SkippedRead);
 }
 
+struct Box { n: i32, row: [2]i32 }
+fn At() -> usize { return 1; }
+fn ForwardField(b: Box) -> i32 {
+    let row = &b.row[..];
+    return Pick(false, b.n) + Pick(false, row[At()]);
+}
+
+fn CheckFields() {
+    let mut b = Box::{ n = 3, row = [4, 5] };
+    let r = &mut b.row[0];
+    const K = { const A = Pick(false, b.n); A };
+    const Second = Pick(false, b.row[At()]);
+    println(K, Second, r.*);
+    const Replaced = Replace(b.row);
+    const Forwarded = ForwardField(b);
+    println(Replaced, Forwarded);
+}
+
 fn main() {
     let unset: i32;
     const Skipped = if false { Pick(false, unset) } else { 9 };
@@ -94,4 +112,5 @@ fn main() {
     Run(false, [1, 2]);
     CheckCopies(Padded::{ a = 4, b = 5 }, 6);
     CheckPaths();
+    CheckFields();
 }

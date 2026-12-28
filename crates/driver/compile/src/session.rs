@@ -786,9 +786,14 @@ impl check::ConstEvaluator for Session<'_> {
             }
             Some(mir)
         };
-        let mark_bytes = |index: usize, bytes: &mut [bool]| {
-            let ty = body.variables[captures[index]].ty;
-            layout::mark_value_bytes(&shared.borrow().types, ty, bytes);
+        let mark_bytes = |index: usize, parts: &[u64], bytes: &mut [bool]| {
+            let types = &shared.borrow().types;
+            let ty = parts
+                .iter()
+                .fold(body.variables[captures[index]].ty, |ty, &part| {
+                    layout::part_placed(types, ty, part).1
+                });
+            layout::mark_value_bytes(types, ty, bytes);
         };
         let runtime_variables = interpreter::Captures::new(captures.len(), &mark_bytes);
         let mut found = Vec::new();

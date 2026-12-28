@@ -418,6 +418,15 @@ impl<'b> Holders<'b> {
     /// `Moved` follows the read it marks, so it uses nothing more.
     pub(super) fn uses(&self, id: Id<mir::Instruction>, mut used: impl FnMut(Id<Holder>)) {
         let kind = &self.body.instructions[id].kind;
+        let mut use_place = |place, width| {
+            self.place_holders(place, width)
+                .map(Id::from_index)
+                .for_each(&mut used);
+        };
+        if let mir::InstructionKind::HoldPlace { place, size } = kind {
+            use_place(place.as_place_ref(), Some(*size));
+            return;
+        }
         kind.accesses(|access| {
             let width = match access.kind {
                 mir::AccessKind::Read | mir::AccessKind::Borrow { .. } => {
@@ -431,24 +440,21 @@ impl<'b> Holders<'b> {
                 }
                 mir::AccessKind::Move | mir::AccessKind::End => return,
             };
-            self.place_holders(access.place, width)
-                .map(Id::from_index)
-                .for_each(&mut used);
+            use_place(access.place, width);
         });
         let mut use_range = |range: Range<usize>| holder_ids(range).for_each(&mut used);
-        match kind {
-            mir::InstructionKind::Call {
-                callee, arguments, ..
-            } => {
-                if let mir::Callee::Pointer(pointer) = callee {
-                    use_range(self.operand_holders(*pointer));
-                }
-                for &argument in arguments {
-                    use_range(self.argument_holders(argument));
-                }
+        if let mir::InstructionKind::Call {
+            callee, arguments, ..
+        } = kind
+        {
+            if let mir::Callee::Pointer(pointer) = callee {
+                use_range(self.operand_holders(*pointer));
             }
-            mir::InstructionKind::HoldSlot(slot) => use_range(self.holders_of_slot(*slot)),
-            _ => kind.operands(|operand| use_range(self.operand_holders(operand))),
+            for &argument in arguments {
+                use_range(self.argument_holders(argument));
+            }
+        } else {
+            kind.operands(|operand| use_range(self.operand_holders(operand)));
         }
     }
 

@@ -93,8 +93,9 @@ impl Interpreter<'_> {
             }
             mir::InstructionKind::Load { class, place } => {
                 let read = if instruction.deferred_read
-                    && let Some(slot) = self.record_capture_read(place, id)
+                    && let Some((slot, parts)) = self.capture_place(place)
                 {
+                    self.record_capture(slot, parts, id);
                     Err(ReadError::Runtime(slot))
                 } else {
                     let address = self.address(place, id)?;
@@ -130,8 +131,9 @@ impl Interpreter<'_> {
                 let address = self.address(place, id)?;
                 if let Some(slot) = self.take_argument_source(*value) {
                     let size = class.bytes(self.target.pointer_bytes());
+                    let used = class.value_bytes(self.target.pointer_bytes()) as usize;
                     self.memory
-                        .pass_capture(address, size, slot, &self.captures);
+                        .pass_capture(address, size, slot, |bytes| bytes[..used].fill(true));
                     return Ok(None);
                 }
                 let value = self.operand(*value);
@@ -142,9 +144,12 @@ impl Interpreter<'_> {
                 let to = self.address(to, id)?;
                 self.count_bytes(*size, id)?;
                 if instruction.deferred_read
-                    && let Some(slot) = self.record_capture_read(from, id)
+                    && let Some((slot, parts)) = self.capture_place(from)
                 {
-                    self.memory.pass_capture(to, *size, slot, &self.captures);
+                    self.memory.pass_capture(to, *size, slot, |bytes| {
+                        (self.captures.mark_bytes)(slot.index(), &parts, bytes);
+                    });
+                    self.record_capture(slot, parts, id);
                     return Ok(None);
                 }
                 let from = self.address(from, id)?;
@@ -170,18 +175,15 @@ impl Interpreter<'_> {
                 }
                 return Ok(None);
             }
-            mir::InstructionKind::Read { place, size } => {
-                if instruction.deferred_read {
-                    self.record_capture_read(place, id);
-                    return Ok(None);
-                }
+            mir::InstructionKind::Read { place, size } if !instruction.deferred_read => {
                 let address = self.address(place, id)?;
                 self.read_bytes(address, *size, id)?;
                 return Ok(None);
             }
-            mir::InstructionKind::HoldSlot(slot) => {
-                if self.is_capture(*slot) {
-                    self.hold_capture(*slot, id);
+            mir::InstructionKind::Read { place, .. }
+            | mir::InstructionKind::HoldPlace { place, .. } => {
+                if let Some((slot, parts)) = self.capture_place(place) {
+                    self.record_capture(slot, parts, id);
                 }
                 return Ok(None);
             }
@@ -200,45 +202,42 @@ impl Interpreter<'_> {
         Ok(Some(value))
     }
 
-    /// Only the entry frame can read an enclosing variable directly.
-    fn record_capture_read(
-        &mut self,
-        place: &mir::Place,
-        id: Id<mir::Instruction>,
-    ) -> Option<Id<mir::Slot>> {
-        if self.captures.slots.is_empty() {
+    /// Resolve indexes here. Their registers disappear when this call returns.
+    fn capture_place(&self, place: &mir::Place) -> Option<(Id<mir::Slot>, Box<[u64]>)> {
+        let mir::Root::Slot(slot) = place.root else {
             return None;
-        }
-        let slot = place
-            .as_place_ref()
-            .whole_slot()
-            .expect("only a whole variable can defer a read");
+        };
         if !self.is_capture(slot) {
             return None;
         }
-        let index = slot.index();
-        let state = &mut self.captures.slots[index];
-        // Flow checks moves within the run. The first read checks the
-        // incoming value and transfers ownership in the enclosing body.
-        if !state.read {
-            state.read = true;
-            self.capture_uses
-                .insert(self.steps, (index, self.span_of(id), mir::CaptureUse::Read));
-        } else if !self.frame().called.body.slots[slot].holders.is_empty() {
-            self.hold_capture(slot, id);
-        }
-        Some(slot)
+        let parts = place
+            .steps
+            .iter()
+            .map(|step| match *step {
+                mir::Step::Field { index, .. } => Some(index),
+                mir::Step::Index { index, .. } => Some(self.operand(index) as u64),
+                mir::Step::Offset(_) | mir::Step::Through { .. } | mir::Step::From { .. } => None,
+            })
+            .collect::<Option<_>>()?;
+        Some((slot, parts))
     }
 
-    // No operation in the constant can replace a capture's loans. Only
-    // their last use matters, in order with the other arguments' moves.
-    fn hold_capture(&mut self, slot: Id<mir::Slot>, id: Id<mir::Instruction>) {
-        let index = slot.index();
-        if let Some(earlier) = self.captures.slots[index].last_hold.replace(self.steps) {
-            self.capture_uses.remove(&earlier);
-        }
+    // Flow checks moves within the run. Outside it, only the first read
+    // and the last use of the same loans matter.
+    fn record_capture(&mut self, slot: Id<mir::Slot>, parts: Box<[u64]>, id: Id<mir::Instruction>) {
+        let at = (self.steps, self.span_of(id));
+        let holds = !self.frame().called.body.slots[slot].holders.is_empty();
         self.capture_uses
-            .insert(self.steps, (index, self.span_of(id), mir::CaptureUse::Hold));
+            .entry((slot.index(), parts))
+            .and_modify(|state| {
+                if holds {
+                    state.last_hold = Some(at);
+                }
+            })
+            .or_insert(super::CaptureState {
+                read: at,
+                last_hold: None,
+            });
     }
 
     /// What `operand`, of `class`, holds.

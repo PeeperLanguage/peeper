@@ -175,11 +175,11 @@ impl Memory {
         address: u64,
         size: u64,
         slot: Id<Slot>,
-        captures: &super::Captures,
+        mark_bytes: impl FnOnce(&mut [bool]),
     ) {
         debug_assert!(self.is_constant() && self.usable(address, size));
         let mut missing = vec![false; size as usize].into_boxed_slice();
-        (captures.mark_bytes)(slot.index(), &mut missing);
+        mark_bytes(&mut missing);
         self.runtime_bytes.insert(address, (slot, missing));
     }
 
@@ -236,7 +236,7 @@ impl Memory {
     }
 
     /// Copies `length` bytes from `from` to `to`, which may overlap, as a
-    /// value of a place assigned to itself does. Only passing a whole
+    /// value of a place assigned to itself does. Only passing an
     /// argument can defer reading its remaining runtime bytes.
     pub(super) fn copy(
         &mut self,

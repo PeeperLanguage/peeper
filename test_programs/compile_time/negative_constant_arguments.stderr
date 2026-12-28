@@ -243,4 +243,56 @@
 157 |         if On() { r.* } else { x } //~ label: reference used later here
     |                   --- reference used later here
 
-Compilation failed with 23 error(s)
+[T0037]: `x` is moved while a reference to it is still in use
+    --> src/main.peep:166:35
+    |
+163 |     let y = Item::{ n = 2 };
+164 |     let refs = (&x, &y);
+    |                 -- reference made here
+165 |     const A = Both(refs.0, Ignore(y));
+166 |     const B = Both(refs.0, Ignore(x)); //~ error[T0037]: `x` is moved while a reference to it is still in use
+    |               ~~~~~~~~~~~~~~~~~~~~^~~ reference used later here
+    |                                   |
+    |                                   moved here
+
+[T0034]: `p` is used after it was moved
+    --> src/main.peep:171:13
+    |
+169 | fn ReadThenMove(p: Item) {
+170 |     const K = Pick(false, p.n) + Ignore(p); //~ label: `p` is moved here
+    |                                         - `p` is moved here
+171 |     println(p.n); //~ error[T0034]: `p` is used after it was moved
+    |             ^^^ `p` is used here
+    |
+    = note: a value moves when used by value, unless its type copies
+    = help: set `p` again before this use, or stop moving it
+
+[T0037]: `pair` is read while a `&mut` reference to it is still in use
+    --> src/main.peep:176:50
+    |
+174 | fn BorrowedElement(mut pair: [2]i32) {
+175 |     let r = &mut pair[1];
+    |             ------------ reference made here
+176 |     const K = Pick(false, pair[0]) + Pick(false, pair[1]); //~ error[T0037]: `pair` is read while a `&mut` reference to it is still in use
+    |                                                  ^^^^^^^ read here
+177 |     println(r.*);
+    |             --- reference used later here
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:183:18
+    |
+182 | fn SelectedInputs(a: [2]i32, b: [2]i32) { //~ label: `b` gets its value only when the program runs
+    |                              - `b` gets its value only when the program runs
+183 |     const Read = Pick(false, a[0]) + Pick(true, b[1]); //~ error[T0004]: the value of a constant must be known at compile time
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0044]: this expression cannot be evaluated at compile time
+    --> src/main.peep:184:21
+    |
+183 |     const Read = Pick(false, a[0]) + Pick(true, b[1]); //~ error[T0004]: the value of a constant must be known at compile time
+184 |     const Outside = Pick(false, a[0]) + Pick(false, b[End()]); //~ error[T0044]: this expression cannot be evaluated at compile time
+    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^--------^
+    |                                                     |
+    |                                                     index out of bounds: the length is 2
+
+Compilation failed with 28 error(s)

@@ -68,13 +68,22 @@ impl<'t> Lowering<'t> {
                 }
                 thir::ExprKind::Constant(value) => self.constant(value, ty, span),
                 thir::ExprKind::CaptureUses(uses) => {
-                    for &(variable, at, usage) in uses {
-                        match usage {
-                            mir::CaptureUse::Read => self.read_variable_in_place(variable, at),
-                            mir::CaptureUse::Hold => {
-                                let slot = self.slot_of(variable);
-                                self.emit(mir::InstructionKind::HoldSlot(slot), at);
-                            }
+                    for (variable, at, usage) in uses {
+                        let mut ty = self.thir.variables[*variable].ty;
+                        let mut place = mir::Place::whole(self.slot_of(*variable));
+                        place.steps = usage
+                            .parts
+                            .iter()
+                            .map(|&part| {
+                                let (step, next) = layout::part_placed(self.types, ty, part);
+                                ty = next;
+                                step
+                            })
+                            .collect();
+                        if !usage.hold {
+                            self.read_in_place(place, ty, *at);
+                        } else if let Some(size) = self.held_size(ty) {
+                            self.emit(mir::InstructionKind::HoldPlace { place, size }, *at);
                         }
                     }
                     Value::Nothing
@@ -1028,19 +1037,26 @@ impl<'t> Lowering<'t> {
     }
 
     /// A folded call or discarded calculation leaves only the variable use.
-    pub(super) fn read_variable_in_place(&mut self, variable: Id<thir::Variable>, at: Span) {
-        let slot = self.slot_of(variable);
-        let ty = self.thir.variables[variable].ty;
-        let place = mir::Place::whole(slot);
+    pub(super) fn read_in_place(
+        &mut self,
+        place: mir::Place,
+        ty: semantic_types::TypeId,
+        at: Span,
+    ) {
         let read = mir::InstructionKind::Read {
             place: place.clone(),
-            size: self.mir.slots[slot].size,
+            size: layout::layout(self.types, ty).0,
         };
         let source = self.emit(read, at);
         self.defer_read(source);
         if self.moves_out(&place, ty) {
             self.mark_moved(place, ty, at);
         }
+    }
+
+    // A sibling can carry loans even when this part carries none.
+    fn held_size(&self, ty: semantic_types::TypeId) -> Option<u64> {
+        (self.types.holders_in(ty) != 0).then(|| layout::layout(self.types, ty).0)
     }
 
     fn defer_read(&mut self, source: mir::Operand) {
@@ -1144,14 +1160,17 @@ impl<'t> Lowering<'t> {
                     Some((self.temporary(argument_type, span), size))
                 }
             };
-            if let thir::ExprKind::Variable(variable) = expr.kind {
-                let slot = self.slot_of(variable);
-                // A folded call must keep loans live through the later arguments.
-                if self.is_capture(slot) && !self.mir.slots[slot].holders.is_empty() {
-                    held.push(slot);
-                }
+            if names_place(&expr.kind) {
                 let at = self.thir.exprs.span(argument);
-                let value = self.read(mir::Place::whole(slot), argument_type, at);
+                let place = self.place_of(argument)?;
+                if let mir::Root::Slot(slot) = place.root
+                    && self.is_capture(slot)
+                    && !place.as_place_ref().is_behind_pointer()
+                    && let Some(size) = self.held_size(argument_type)
+                {
+                    held.push((place.clone(), size));
+                }
+                let value = self.read(place, argument_type, at);
                 let source = if let Some((to, _)) = copy {
                     self.put(mir::Place::whole(to), value, argument_type, at)
                 } else {
@@ -1170,8 +1189,8 @@ impl<'t> Lowering<'t> {
                 passed.push(self.emit(mir::InstructionKind::Address { place, size }, span));
             }
         }
-        for slot in held {
-            self.emit(mir::InstructionKind::HoldSlot(slot), span);
+        for (place, size) in held {
+            self.emit(mir::InstructionKind::HoldPlace { place, size }, span);
         }
         let c_function = c_symbol.is_some();
         let c = c_symbol.map(|symbol| {

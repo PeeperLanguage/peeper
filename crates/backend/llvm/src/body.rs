@@ -929,7 +929,7 @@ impl Writer<'_, '_, '_> {
             | mir::InstructionKind::Moved { .. }
             | mir::InstructionKind::Dead(_)
             | mir::InstructionKind::Hold(_)
-            | mir::InstructionKind::HoldSlot(_) => {
+            | mir::InstructionKind::HoldPlace { .. } => {
                 unreachable!("returned above")
             }
         }

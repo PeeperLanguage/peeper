@@ -16,7 +16,6 @@ mod memory;
 pub mod program;
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -247,34 +246,29 @@ const FUNCTIONS_START: u64 = 1 << 31;
 /// How far apart two functions' addresses are.
 const FUNCTION_STRIDE: u64 = 16;
 
+type MarkBytes<'a> = &'a dyn Fn(usize, &[u64], &mut [bool]);
+
 /// Runtime variables at the start of a constant's frame. The layout
 /// owner identifies value bytes only when a private copy is needed.
 pub struct Captures<'a> {
-    slots: Vec<CaptureState>,
-    mark_bytes: &'a dyn Fn(usize, &mut [bool]),
+    count: usize,
+    mark_bytes: MarkBytes<'a>,
 }
 
-#[derive(Clone, Default)]
 struct CaptureState {
-    read: bool,
-    last_hold: Option<u64>,
+    read: (u64, Span),
+    last_hold: Option<(u64, Span)>,
 }
 
 impl<'a> Captures<'a> {
-    pub fn new(count: usize, mark_bytes: &'a dyn Fn(usize, &mut [bool])) -> Self {
-        Self {
-            slots: vec![CaptureState::default(); count],
-            mark_bytes,
-        }
+    pub fn new(count: usize, mark_bytes: MarkBytes<'a>) -> Self {
+        Self { count, mark_bytes }
     }
 }
 
 impl Default for Captures<'_> {
     fn default() -> Self {
-        Self {
-            slots: Vec::new(),
-            mark_bytes: &|_, _| unreachable!("no captures"),
-        }
+        Self::new(0, &|_, _, _| unreachable!("no captures"))
     }
 }
 
@@ -355,9 +349,23 @@ pub fn run_function(
     let constant = run
         .constant_of(result, location, &mut remaining)
         .map_err(failed)?;
+    // A use of one field must not hide a later move of its parent.
+    let mut uses = Vec::with_capacity(run.capture_uses.len());
+    for ((slot, parts), state) in run.capture_uses {
+        if let Some((step, at)) = state.last_hold {
+            let hold = mir::CaptureUse {
+                parts: parts.clone(),
+                hold: true,
+            };
+            uses.push((step, (slot, at, hold)));
+        }
+        let (step, at) = state.read;
+        uses.push((step, (slot, at, mir::CaptureUse { parts, hold: false })));
+    }
+    uses.sort_unstable_by_key(|&(step, _)| step);
     Ok(Some(Evaluation {
         value: constant,
-        capture_uses: run.capture_uses.into_values().collect(),
+        capture_uses: uses.into_iter().map(|(_, usage)| usage).collect(),
     }))
 }
 
@@ -395,7 +403,7 @@ struct Interpreter<'f> {
     host: Host, // what a program printed; a constant's call prints nothing
     memory: Memory,
     captures: Captures<'f>,
-    capture_uses: BTreeMap<u64, (usize, Span, mir::CaptureUse)>,
+    capture_uses: FxHashMap<(usize, Box<[u64]>), CaptureState>,
     // The capture behind each pending argument register, until it reaches its private slot.
     argument_sources: Vec<Option<Id<Slot>>>,
     /// Each function called so far: its body and layout, or `None` when
@@ -425,7 +433,7 @@ impl<'f> Interpreter<'f> {
             steps: 0,
             memory,
             captures: Captures::default(),
-            capture_uses: BTreeMap::new(),
+            capture_uses: FxHashMap::default(),
             argument_sources: Vec::new(),
             host: Host::default(),
             called: FxHashMap::default(),
@@ -624,7 +632,7 @@ impl<'f> Interpreter<'f> {
         body: &Arc<Body>,
         mut check: Option<mir::EntryCheck<'_>>,
     ) -> Result<(Option<u128>, Span), Halt> {
-        let called = self.lay_out(Arc::clone(body), self.captures.slots.len());
+        let called = self.lay_out(Arc::clone(body), self.captures.count);
         self.push_frame(called, None, memory::STACK_START, 0)
             .map_err(|message| Halt::Failed(Failure::at_entry(body, message)))?;
         'frames: loop {
@@ -841,7 +849,7 @@ impl<'f> Interpreter<'f> {
     }
 
     fn is_capture(&self, slot: Id<Slot>) -> bool {
-        slot.index() < self.captures.slots.len() && self.frames.len() == 1
+        slot.index() < self.captures.count && self.frames.len() == 1
     }
 
     /// Where `slot` of the running call is. In a constant's run it gets a
@@ -1373,7 +1381,7 @@ mod tests {
             let outcome = run_function(
                 &Arc::new(entry),
                 &ConstantShape::Bool,
-                Captures::new(1, &|_, bytes| bytes.fill(true)),
+                Captures::new(1, &|_, _, bytes| bytes.fill(true)),
                 target,
                 &mut |copy| (copy == callee).then(|| Arc::clone(&guard_body)),
                 None,

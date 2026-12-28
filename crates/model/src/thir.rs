@@ -1217,14 +1217,17 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
             ExprKind::Variable(variable) => self.write_variable(*variable),
             ExprKind::CaptureUses(uses) => {
                 self.out.push_str("uses(");
-                for (index, &(variable, _, usage)) in uses.iter().enumerate() {
+                for (index, (variable, _, usage)) in uses.iter().enumerate() {
                     if index != 0 {
                         self.out.push_str(", ");
                     }
-                    if matches!(usage, mir::CaptureUse::Hold) {
+                    if usage.hold {
                         self.out.push_str("hold ");
                     }
-                    self.write_variable(variable);
+                    self.write_variable(*variable);
+                    for part in &usage.parts {
+                        _ = write!(self.out, ".{part}");
+                    }
                 }
                 self.out.push(')');
             }

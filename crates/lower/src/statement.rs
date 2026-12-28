@@ -214,7 +214,8 @@ impl Lowering<'_> {
                         self.types,
                         &mut |effect| match effect {
                             thir::StatementEffect::Read(variable, at) => {
-                                self.read_variable_in_place(variable, at);
+                                let place = mir::Place::whole(self.slot_of(variable));
+                                self.read_in_place(place, self.thir.variables[variable].ty, at);
                                 Some(())
                             }
                             thir::StatementEffect::Evaluate(part) => {

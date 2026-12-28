@@ -424,7 +424,7 @@ pub struct Block {
 pub struct Instruction {
     pub kind: InstructionKind,
     /// Check availability now. Only a callee inspecting the value needs
-    /// the bytes of a whole variable passed this way.
+    /// the bytes at the selected place.
     pub deferred_read: bool,
     pub debug_scope: Id<DebugScope>, // the block of the source it is written in
 }
@@ -445,10 +445,13 @@ pub enum EntryExit {
 }
 
 /// What flow must check in the enclosing body after a constant is folded.
-#[derive(Clone, Copy, Debug)]
-pub enum CaptureUse {
-    Read,
-    Hold,
+/// Each part is a field number or an evaluated array index. An empty
+/// path names the whole variable. Registers belong to the finished run.
+#[derive(Clone, Debug)]
+pub struct CaptureUse {
+    pub parts: Box<[u64]>,
+    /// Keep loans live without reading a moved argument again.
+    pub hold: bool,
 }
 
 /// A value an instruction reads.
@@ -809,9 +812,12 @@ pub enum InstructionKind {
     /// whose length was checked before a call stays lent until its element
     /// or part is taken, so the call cannot change it.
     Hold(Operand),
-    /// Keep the loans passed from this slot live until here. Unlike a
-    /// second read, this also works after the argument has moved.
-    HoldSlot(Id<Slot>),
+    /// Keep just the loans passed from this place live through later
+    /// arguments. A second read would fail if the argument moved.
+    HoldPlace {
+        place: Place,
+        size: u64,
+    },
 }
 
 /// Who a `Call` calls.
@@ -930,7 +936,7 @@ impl InstructionKind {
             | InstructionKind::Call { .. }
             | InstructionKind::Check { .. }
             | InstructionKind::Hold(_)
-            | InstructionKind::HoldSlot(_) => {}
+            | InstructionKind::HoldPlace { .. } => {}
             InstructionKind::Dead(slot) => each(PlaceAccess {
                 place: PlaceRef {
                     root: Root::Slot(*slot),
@@ -976,7 +982,7 @@ impl InstructionKind {
             | InstructionKind::Borrow { .. }
             | InstructionKind::Read { .. }
             | InstructionKind::Moved { .. }
-            | InstructionKind::HoldSlot(_)
+            | InstructionKind::HoldPlace { .. }
             | InstructionKind::Dead(_) => {}
         }
     }
@@ -989,7 +995,7 @@ impl InstructionKind {
                 | InstructionKind::Moved { .. }
                 | InstructionKind::Dead(_)
                 | InstructionKind::Hold(_)
-                | InstructionKind::HoldSlot(_)
+                | InstructionKind::HoldPlace { .. }
         )
     }
 }
@@ -1137,7 +1143,7 @@ impl Body {
                 | InstructionKind::Moved { .. }
                 | InstructionKind::Dead(_)
                 | InstructionKind::Hold(_)
-                | InstructionKind::HoldSlot(_) => None,
+                | InstructionKind::HoldPlace { .. } => None,
             },
             Operand::Constant { class, .. } => Some(class),
             Operand::Parameter(index) => {
@@ -1402,9 +1408,9 @@ impl Printer<'_> {
                 self.out.push_str("hold ");
                 self.write_operand(value);
             }
-            InstructionKind::HoldSlot(slot) => {
+            InstructionKind::HoldPlace { place, .. } => {
                 self.out.push_str("hold ");
-                self.write_slot(*slot);
+                self.write_place(place);
             }
         }
     }

@@ -28,5 +28,7 @@ fn main() {
     const A = Forward(pair, x);
     let count = Counter::(x);
     const B = count.Replace(17);
-    println(A[0], A[1], B, count as usize);
+    let counters = [count];
+    const C = counters[0].Replace(19);
+    println(A[0], A[1], B, count as usize, C);
 }

@@ -173,9 +173,12 @@ functions, on top of `bigint` for integer arithmetic. Two paths reuse them:
   runtime code (`docs/feature-free-mir.md`), entered without runtime arguments.
   An expression entry takes only its reachable temporaries and enclosing
   variables. A use that needs an enclosing variable's bytes fails. A
-  whole variable can reach an ignored parameter or an unused arithmetic
-  operand without supplying those bytes. The interpreter records the uses
-  that ran so flow can check them at the constant's position.
+  variable, field or array element can reach an ignored parameter without
+  supplying those bytes. Selecting it still requires the addresses,
+  indexes and bounds checks along the way.
+  Unused arithmetic can also pass over a whole variable's bytes. The
+  interpreter records the selected parts in execution order so flow can
+  check their uses at the constant's position.
   A closed result can still have open operands. For example, `x == x`
   returns `bool` even when `x` has type `T`. Lowering needs a known
   layout for each slot, a decided operation for each expression and

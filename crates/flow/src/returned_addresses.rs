@@ -261,7 +261,7 @@ impl Facts {
             | InstructionKind::Read { .. }
             | InstructionKind::Moved { .. }
             | InstructionKind::Hold(_)
-            | InstructionKind::HoldSlot(_) => return,
+            | InstructionKind::HoldPlace { .. } => return,
         };
         if given.is_empty() {
             self.values.remove(&id);
