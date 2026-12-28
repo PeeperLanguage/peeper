@@ -1,0 +1,544 @@
+[T0006]: `widths` takes 2 arguments, but 1 was given
+  --> src/main.peep:9:12
+  |
+1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+  |           ----- missing argument
+...
+8 |     widths(1 + (if ok { 1 } else { 2 }), 1 + (if ok { n } else { 1 }));
+9 |     widths(1 + (if ok { n } else { 1 })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: provide the missing argument
+  |
+9 |     widths(/* u8 */, 1 + (if ok { n } else { 1 })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+  |            ++ ++ +++
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:11:12
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ----- missing argument
+...
+10 |     //~ fixed: widths(/* u8 */, 1 + (if ok { n } else { 1 }));
+11 |     widths(1 + (match ok { true => 1, false => n })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+11 |     widths(/* u8 */, 1 + (match ok { true => 1, false => n })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |            ++ ++ +++
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:13:5
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+12 |     //~ fixed: widths(/* u8 */, 1 + (match ok { true => 1, false => n }));
+13 |     widths(1 + (if ok { 1 } else { 2 })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:14:5
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+13 |     widths(1 + (if ok { 1 } else { 2 })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+14 |     widths(1 / (2 - 2)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:14:16
+   |
+13 |     widths(1 + (if ok { 1 } else { 2 })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+14 |     widths(1 / (2 - 2)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                ^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:16:5
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+15 |     //~ error[T0004]: division by zero
+16 |     widths(1 + (if ok { n } else { true })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:17:5
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+16 |     widths(1 + (if ok { n } else { true })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+17 |     widths(-(if ok { n } else {})); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: operator `-` cannot be applied to `void`
+   --> src/main.peep:17:12
+   |
+16 |     widths(1 + (if ok { n } else { true })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+17 |     widths(-(if ok { n } else {})); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |            ^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `wide` takes 2 arguments, but 1 was given
+   --> src/main.peep:21:5
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+   |         ---------------------------- an argument may be missing here
+...
+20 |     wide(0..1:5000000000, 0..1:5000000000);
+21 |     wide(0..1:5000000000); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:22:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+21 |     wide(0..1:5000000000); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
+22 |     mixed(0..1:5000000000); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:23:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+22 |     mixed(0..1:5000000000); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+23 |     mixed(0..1u8:256); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^
+
+[L0003]: literal `256` does not fit `u8`
+   --> src/main.peep:23:18
+   |
+22 |     mixed(0..1:5000000000); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+23 |     mixed(0..1u8:256); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |                  ^^^
+
+[T0006]: `narrow` takes 2 arguments, but 1 was given
+   --> src/main.peep:25:5
+   |
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+ 4 | fn narrow(a: range[u8], b: range[i16]) {}
+   |           --------------------------- an argument may be missing here
+...
+24 |     //~ error[L0003]: literal `256` does not fit `u8`
+25 |     narrow(0..1:65535); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^
+
+[T0006]: `narrow` takes 2 arguments, but 1 was given
+   --> src/main.peep:26:5
+   |
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+ 4 | fn narrow(a: range[u8], b: range[i16]) {}
+   |           --------------------------- an argument may be missing here
+...
+25 |     narrow(0..1:65535); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+26 |     narrow(0..1:65536); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^
+
+[L0003]: literal `65536` does not fit any matching parameter type
+   --> src/main.peep:26:17
+   |
+25 |     narrow(0..1:65535); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+26 |     narrow(0..1:65536); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+   |                 ^^^^^
+
+[T0006]: `narrow` takes 2 arguments, but 1 was given
+   --> src/main.peep:28:5
+   |
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+ 4 | fn narrow(a: range[u8], b: range[i16]) {}
+   |           --------------------------- an argument may be missing here
+...
+27 |     //~ error[L0003]: literal `65536` does not fit any matching parameter type
+28 |     narrow(0..1:5000000000); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+[L0003]: literal `5000000000` does not fit any matching parameter type
+   --> src/main.peep:28:17
+   |
+27 |     //~ error[L0003]: literal `65536` does not fit any matching parameter type
+28 |     narrow(0..1:5000000000); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+   |                 ^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:30:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+29 |     //~ error[L0003]: literal `5000000000` does not fit any matching parameter type
+30 |     mixed(0..1:0); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^
+
+[T0004]: a range's step must not be zero
+   --> src/main.peep:30:16
+   |
+29 |     //~ error[L0003]: literal `5000000000` does not fit any matching parameter type
+30 |     mixed(0..1:0); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |                ^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:32:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+31 |     //~ error[T0004]: a range's step must not be zero
+32 |     mixed(0..1:(1 - 1)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^
+
+[T0004]: a range's step must not be zero
+   --> src/main.peep:32:16
+   |
+31 |     //~ error[T0004]: a range's step must not be zero
+32 |     mixed(0..1:(1 - 1)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |                ^^^^^^^
+
+[T0006]: `huge` takes 2 arguments, but 1 was given
+   --> src/main.peep:34:5
+   |
+ 4 | fn narrow(a: range[u8], b: range[i16]) {}
+ 5 | fn huge(a: range[u8], b: range[i129]) {}
+   |         ---------------------------- an argument may be missing here
+...
+33 |     //~ error[T0004]: a range's step must not be zero
+34 |     huge(0..1:((1 + 1) - 2)); //~ error[T0006]: `huge` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: a range's step must not be zero
+   --> src/main.peep:34:15
+   |
+33 |     //~ error[T0004]: a range's step must not be zero
+34 |     huge(0..1:((1 + 1) - 2)); //~ error[T0006]: `huge` takes 2 arguments, but 1 was given
+   |               ^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:36:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+35 |     //~ error[T0004]: a range's step must not be zero
+36 |     mixed(0..1:(1 - 1i32)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts `i32` as the right operand of `-`
+   --> src/main.peep:36:21
+   |
+35 |     //~ error[T0004]: a range's step must not be zero
+36 |     mixed(0..1:(1 - 1i32)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |                     ^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:38:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+37 |     //~ error[T0001]: no matching type accepts `i32` as the right operand of `-`
+38 |     mixed(0..1:(1 + n)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts `i32` as the right operand of `+`
+   --> src/main.peep:38:21
+   |
+37 |     //~ error[T0001]: no matching type accepts `i32` as the right operand of `-`
+38 |     mixed(0..1:(1 + n)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |                     ^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:40:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+39 |     //~ error[T0001]: no matching type accepts `i32` as the right operand of `+`
+40 |     mixed(0..1:(1 + 1u64)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:41:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+40 |     mixed(0..1:(1 + 1u64)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+41 |     mixed(0..1:(16 * 16)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:43:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+42 |     mixed(0..1, 0..1:(16 * 16));
+43 |     mixed(0..1:((2 << 7) & 1)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: a range's step must not be zero
+   --> src/main.peep:43:16
+   |
+42 |     mixed(0..1, 0..1:(16 * 16));
+43 |     mixed(0..1:((2 << 7) & 1)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |                ^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:45:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+44 |     //~ error[T0004]: a range's step must not be zero
+45 |     mixed(0..1:(1 + ~0)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: a range's step must not be zero
+   --> src/main.peep:45:16
+   |
+44 |     //~ error[T0004]: a range's step must not be zero
+45 |     mixed(0..1:(1 + ~0)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |                ^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:47:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+46 |     //~ error[T0004]: a range's step must not be zero
+47 |     mixed(0..1:(1 / (~1 - ~1))); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:47:21
+   |
+46 |     //~ error[T0004]: a range's step must not be zero
+47 |     mixed(0..1:(1 / (~1 - ~1))); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |                     ^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:49:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+48 |     //~ error[T0004]: division by zero
+49 |     mixed(0..1:((if ok { 1 } else { 2 }) % (64 & 1))); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:49:44
+   |
+48 |     //~ error[T0004]: division by zero
+49 |     mixed(0..1:((if ok { 1 } else { 2 }) % (64 & 1))); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |                                            ^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:51:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+50 |     //~ error[T0004]: division by zero
+51 |     mixed(0..1:(((if ok { 1 } else { 2 }) ^ 7) % (1 - 1))); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:51:50
+   |
+50 |     //~ error[T0004]: division by zero
+51 |     mixed(0..1:(((if ok { 1 } else { 2 }) ^ 7) % (1 - 1))); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |                                                  ^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:53:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+52 |     //~ error[T0004]: division by zero
+53 |     mixed(0..1:((if ok { 1 } else { 2 }) >> 4294967295)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[L0003]: literal `4294967295` does not fit `i32`
+   --> src/main.peep:53:45
+   |
+52 |     //~ error[T0004]: division by zero
+53 |     mixed(0..1:((if ok { 1 } else { 2 }) >> 4294967295)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |                                             ^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:55:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+54 |     //~ error[L0003]: literal `4294967295` does not fit `i32`
+55 |     mixed(0..(if ok { 1 } else { 2 }):5000000000); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:56:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+55 |     mixed(0..(if ok { 1 } else { 2 }):5000000000); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+56 |     mixed((if ok { 1 } else { 2 })..3:5000000000); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:57:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+56 |     mixed((if ok { 1 } else { 2 })..3:5000000000); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+57 |     mixed(0..(match ok { true => 1, false => 2 }):5000000000); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:59:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+58 |     mixed(0..1, 0..(if ok { 1 } else { 2 }):5000000000);
+59 |     mixed(0..missing:1); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^
+
+[T0002]: unknown name `missing`
+   --> src/main.peep:59:14
+   |
+58 |     mixed(0..1, 0..(if ok { 1 } else { 2 }):5000000000);
+59 |     mixed(0..missing:1); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |              ^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:62:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+62 |     mixed(0..1:1i32); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^
+
+[T0001]: no matching range accepts a step of type `i32`
+   --> src/main.peep:62:16
+   |
+62 |     mixed(0..1:1i32); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |                ^^^^
+
+[T0006]: `narrow` takes 2 arguments, but 1 was given
+   --> src/main.peep:64:5
+   |
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+ 4 | fn narrow(a: range[u8], b: range[i16]) {}
+   |           --------------------------- an argument may be missing here
+...
+63 |     //~ error[T0001]: no matching range accepts a step of type `i32`
+64 |     narrow(0..1:1u64); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching range accepts a step of type `u64`
+   --> src/main.peep:64:17
+   |
+63 |     //~ error[T0001]: no matching range accepts a step of type `i32`
+64 |     narrow(0..1:1u64); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+   |                 ^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:66:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+65 |     //~ error[T0001]: no matching range accepts a step of type `u64`
+66 |     mixed(0..1:1u64); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:67:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+66 |     mixed(0..1:1u64); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+67 |     mixed(0..1:(1 << 63)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+   --> src/main.peep:68:5
+   |
+ 2 | fn wide(a: range[u64], b: range[i64]) {}
+ 3 | fn mixed(a: range[u8], b: range[i64]) {}
+   |          --------------------------- an argument may be missing here
+...
+67 |     mixed(0..1:(1 << 63)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+68 |     mixed(0..1:(1 << 64)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: shift count is out of range for all matching types
+   --> src/main.peep:68:22
+   |
+67 |     mixed(0..1:(1 << 63)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+68 |     mixed(0..1:(1 << 64)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+   |                      ^^
+
+[T0006]: `generic` takes 2 arguments, but 1 was given
+   --> src/main.peep:75:5
+   |
+72 | fn generic<T>(a: range[T], b: range[i64]) {}
+   |               -------------------------- an argument may be missing here
+...
+74 | fn open<U>(ok: bool) {
+75 |     generic::<U>(0..1:5000000000); //~ error[T0006]: `generic` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `generic` takes 2 arguments, but 1 was given
+   --> src/main.peep:76:5
+   |
+72 | fn generic<T>(a: range[T], b: range[i64]) {}
+   |               -------------------------- an argument may be missing here
+...
+75 |     generic::<U>(0..1:5000000000); //~ error[T0006]: `generic` takes 2 arguments, but 1 was given
+76 |     generic::<U>(0..(if ok { 1 } else { 2 }):5000000000); //~ error[T0006]: `generic` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[L0003]: literal `256` does not fit `u8`
+   --> src/main.peep:78:24
+   |
+77 |     generic::<U>(0..1:5000000000, 0..1);
+78 |     generic::<u8>(0..1:256, 0..1); //~ error[L0003]: literal `256` does not fit `u8`
+   |                        ^^^
+
+Compilation failed with 57 error(s)

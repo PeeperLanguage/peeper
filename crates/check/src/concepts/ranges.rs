@@ -4,6 +4,8 @@
 //! file.
 
 use crate::builder;
+use crate::expression::expected::CandidateTypes;
+use crate::expression::expected::Expected;
 use crate::expression::unsuffixed_literal;
 use arena::Id;
 use bigint::Limbs;
@@ -20,10 +22,13 @@ use tree::ast;
 fn check_range_step(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     step: Option<Id<ast::Expr>>,
-    step_type: semantic_types::TypeId,
+    step_type: Expected<'_>,
     range_span: Span,
 ) -> Id<thir::Expr> {
     let Some(step) = step else {
+        let step_type = step_type
+            .target()
+            .unwrap_or(semantic_types::TypeId::INVALID);
         let one = match builder.checker.tables.types[step_type] {
             semantic_types::Type::Integer(unsigned) => thir::Expr {
                 ty: step_type,
@@ -37,13 +42,27 @@ fn check_range_step(
         return builder.body.add(one, range_span);
     };
     let step = match step_type {
-        semantic_types::TypeId::INVALID => builder.add_expr(step, None),
-        semantic_types::TypeId::UNDECIDED => {
-            let checked = builder.add_expr(step, Some(step_type));
-            builder.require_integer(checked, "a range's step");
+        Expected::Exact(semantic_types::TypeId::INVALID) => builder.add_expr(step, None),
+        Expected::Exact(ty) if ty != semantic_types::TypeId::UNDECIDED => {
+            builder.add_required(step, ty)
+        }
+        _ => {
+            let value = builder.check_expr(step, step_type);
+            let value = builder.common_integer(&value, step_type).unwrap_or(value);
+            let span = builder.checker.module().ast.exprs.span(step);
+            let checked = builder.body.add(value, span);
+            if builder.require_integer(checked, "a range's step").is_some()
+                && builder.rejects_integer(step, &builder.body.exprs[checked], step_type)
+            {
+                let name = builder.checker.type_text(builder.body.exprs[checked].ty);
+                let message = format!("no matching range accepts a step of type `{name}`");
+                builder
+                    .checker
+                    .error(diagnostics::TYPE_MISMATCH, message, span);
+                return checked;
+            }
             checked
         }
-        ty => builder.add_required(step, ty),
     };
     if let thir::ExprKind::Constant(constant::Value::Integer(limbs)) =
         &builder.body.exprs[step].kind
@@ -67,7 +86,7 @@ pub(crate) fn check_range(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     written: ast::WrittenRange,
     span: Span,
-    expected: Option<semantic_types::TypeId>,
+    expected: Expected<'_>,
 ) -> thir::Expr {
     let ast::WrittenRange {
         inclusive,
@@ -81,19 +100,50 @@ pub(crate) fn check_range(
             .not_supported(span, "ranges without both ends");
         return thir::Expr::INVALID;
     };
-    let hint = expected.and_then(|ty| match builder.checker.tables.types[ty] {
+    let types = &builder.checker.tables.types;
+    let element_of = |ty| match types[ty] {
         semantic_types::Type::Range { element, .. } => Some(element),
-        _ => builder.unknown_part(expected),
-    });
+        _ => None,
+    };
+    // The ends and the step take their widths from the same range. A default
+    // i32 end in an incomplete expression cannot establish a u32 step.
+    let mut widths = CandidateTypes::default();
+    let elements = expected
+        .literal_candidates(types)
+        .and_then(|choices| choices.map(element_of).collect::<Option<Vec<_>>>());
+    let hint = match elements {
+        Some(elements) => {
+            widths.types = elements;
+            Expected::Candidates(&widths)
+        }
+        None if matches!(expected, Expected::Unknown) => Expected::Unknown,
+        None => expected
+            .target()
+            .and_then(element_of)
+            .or_else(|| builder.unknown_part(expected.target()))
+            .into(),
+    };
     let (start, end, element) = builder.check_range_ends(start, end, hint);
     let ty = builder.checker.range_type(element, span);
     let types = &builder.checker.tables.types;
+    // A branch can leave the end type unresolved. The enclosing range
+    // still constrains the step, even if an end has an error of its own.
     let step_type = match types[ty] {
-        semantic_types::Type::Range { element } if types[element].is_decided_per_copy() => {
-            semantic_types::TypeId::UNDECIDED
+        semantic_types::Type::Range { element } if !types[element].is_decided_per_copy() => {
+            Expected::Exact(types.range_step(element))
         }
-        semantic_types::Type::Range { element } => types.range_step(element),
-        _ => semantic_types::TypeId::INVALID,
+        _ if step.is_some() && !widths.types.is_empty() => {
+            for element in &mut widths.types {
+                *element = types.range_step(*element);
+            }
+            match widths.types.as_slice() {
+                [first, rest @ ..] if rest.iter().all(|ty| ty == first) => Expected::Exact(*first),
+                _ => Expected::Candidates(&widths),
+            }
+        }
+        semantic_types::Type::Range { .. } => Expected::Exact(semantic_types::TypeId::UNDECIDED),
+        _ if matches!(expected, Expected::Unknown) => Expected::Unknown,
+        _ => Expected::Exact(semantic_types::TypeId::INVALID),
     };
     let step = check_range_step(builder, step, step_type, span);
     if ty == semantic_types::TypeId::INVALID {
@@ -113,11 +163,11 @@ pub(crate) fn check_range(
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// A written range and a pair of slice bounds infer their types the same way.
-    pub(crate) fn check_range_ends(
+    pub(crate) fn check_range_ends<'t>(
         &mut self,
         start: Id<ast::Expr>,
         end: Id<ast::Expr>,
-        hint: Option<semantic_types::TypeId>,
+        hint: impl Into<Expected<'t>>,
     ) -> (Id<thir::Expr>, Id<thir::Expr>, semantic_types::TypeId) {
         let tree = &self.checker.module().ast;
         let (written, second) = if unsuffixed_literal(tree, start).is_some() {
@@ -125,6 +175,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         } else {
             (start, end)
         };
+        let hint = hint.into();
         let first = self.add_expr(written, hint);
         let mut ty = self.body.exprs[first].ty;
         // Only a type a range holds is given to the other end: matching it
@@ -139,10 +190,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ty = self.body.exprs[other].ty;
             }
             other
-        } else if hint == Some(semantic_types::TypeId::INVALID) {
+        } else if self.provisional_width(written, &self.body.exprs[first], hint) {
             let checked = self.check_expr(second, hint);
             let (checked, shared) = self.check_peer(written, ty, second, checked);
-            ty = shared;
+            ty = semantic_types::TypeId::UNDECIDED;
             let value = self.require(checked, second, shared);
             self.body.add(value, tree.exprs.span(second))
         } else {

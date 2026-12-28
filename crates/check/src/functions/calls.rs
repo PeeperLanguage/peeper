@@ -24,6 +24,7 @@ use crate::Checker;
 use crate::builder;
 use crate::declaration::ArgumentRole;
 use crate::expression::entries::EntryTarget;
+use crate::expression::expected::CandidateTypes;
 use crate::expression::expected::Expected;
 use crate::expression::expected::PartialType;
 use crate::expression::expected::Target;
@@ -355,7 +356,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut uses = folded_uses.into_iter().peekable();
         // Several arguments may fit the same long run of parameters.
         // Retain the alternatives only while checking one argument.
-        let mut choices = Vec::new();
+        let mut choices = CandidateTypes::default();
         for (place, &argument) in fixed.iter().enumerate() {
             let (kind, hint, position) = if let Some((call, given, in_order)) = &mut recovered {
                 let arg = given.next().expect("one placement per fixed argument");

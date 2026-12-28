@@ -1,12 +1,17 @@
 //! The type supplied by context, and what can be known before it is supplied.
 
+use std::cell::RefCell;
+
 use arena::Id;
+use mir::constant;
 use model::Callee;
 use model::entries::ParameterKind;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
+use model::semantic_types::Types;
 use model::thir;
 use model::thir::Expr;
+use rustc_hash::FxHashMap;
 use tree::ast;
 use tree::operators::BinaryOp;
 use tree::operators::UnaryOp;
@@ -25,17 +30,64 @@ pub(crate) enum Expected<'a> {
     Infer,
     Exact(TypeId),
     /// At least two viable types, all known. Never pick one to infer a type.
-    Candidates(&'a [TypeId]),
+    Candidates(&'a CandidateTypes),
     Unknown,
 }
 
-impl Expected<'_> {
+/// Scratch space for one incomplete argument. A nested divisor may have a
+/// different value at each width. Recomputing it at every division is quadratic.
+#[derive(Default)]
+pub(crate) struct CandidateTypes {
+    pub(crate) types: Vec<TypeId>,
+    divisors: RefCell<FxHashMap<(usize, TypeId), Option<constant::Value>>>,
+}
+
+impl CandidateTypes {
+    pub(crate) fn reset(&mut self) -> &mut Vec<TypeId> {
+        self.divisors.get_mut().clear();
+        self.types.clear();
+        &mut self.types
+    }
+
+    pub(super) fn divisor(
+        &self,
+        expr: Id<Expr>,
+        ty: TypeId,
+        compute: impl FnOnce() -> Option<constant::Value>,
+    ) -> Option<constant::Value> {
+        let key = (expr.index(), ty);
+        if let Some(value) = self.divisors.borrow().get(&key) {
+            return value.clone();
+        }
+        // An inner division may need this same table while computing the value.
+        let value = compute();
+        self.divisors.borrow_mut().insert(key, value.clone());
+        value
+    }
+}
+
+impl<'a> Expected<'a> {
     pub(crate) fn target(self) -> Option<TypeId> {
         match self {
             Self::Infer => None,
             Self::Exact(ty) => Some(ty),
             Self::Candidates(_) | Self::Unknown => Some(TypeId::INVALID),
         }
+    }
+
+    pub(crate) fn literal_candidates(
+        self,
+        types: &'a Types,
+    ) -> Option<impl Iterator<Item = TypeId> + 'a> {
+        let Self::Candidates(choices) = self else {
+            return None;
+        };
+        Some(
+            choices
+                .types
+                .iter()
+                .map(|&ty| literals::literal_target(types, ty)),
+        )
     }
 }
 
@@ -249,6 +301,49 @@ impl builder::ThirBuilder<'_, '_, '_> {
         result
     }
 
+    /// With no width yet, let the ordinary branch checker keep the types
+    /// established by the operand itself. That is a lower bound for placement,
+    /// never a width at which it is safe to evaluate the operation.
+    pub(super) fn check_numeric_operand(
+        &mut self,
+        written: Id<ast::Expr>,
+        hint: Expected<'_>,
+    ) -> Expr {
+        if !matches!(hint, Expected::Unknown) {
+            return self.check_expr(written, hint);
+        }
+        let mut steps = Vec::new();
+        let mut saved_names = self.names.len();
+        let (_, Some(value)) =
+            self.check_partial(written, None, false, &mut steps, &mut saved_names)
+        else {
+            return self.check_expr(written, hint);
+        };
+        if steps.is_empty() {
+            return self.value_or_exit(written, value);
+        }
+        let (value, minimum) = self.finish_branches(value, steps, hint);
+        if value.ty.gives_no_value() {
+            return self.value_or_exit(written, value);
+        }
+        let result = self
+            .body
+            .add(value, self.checker.module().ast.exprs.span(written));
+        self.failed_expr(minimum.unwrap_or(TypeId::INVALID), &[result.into()])
+    }
+
+    /// A suffix or a typed operand can settle a width even in an incomplete expression.
+    pub(crate) fn provisional_width(
+        &self,
+        written: Id<ast::Expr>,
+        checked: &Expr,
+        hint: Expected<'_>,
+    ) -> bool {
+        self.unknown_part(hint.target()).is_some()
+            && (checked.is_invalid()
+                || operators::leading_number(&self.checker.module().ast, written).is_some())
+    }
+
     /// A provisional number can take the other operand's type. Never fold
     /// using a width that the eventual target might change.
     pub(crate) fn check_peer(
@@ -263,6 +358,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return (checked, ty);
         }
         let types = &self.checker.tables.types;
+        // A conversion to a provisional width would hide a computed zero divisor.
+        if ty == TypeId::UNDECIDED && types[found].can_be_integer()
+            || found == TypeId::UNDECIDED && types[ty].can_be_integer()
+        {
+            return (checked, found);
+        }
         let tree = &self.checker.module().ast;
         let takes = |written, current, target| {
             matches!(current, TypeId::I32 | TypeId::F64)

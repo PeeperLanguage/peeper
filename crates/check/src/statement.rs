@@ -477,16 +477,18 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     }
 
     /// Use each checked result once. Only values waiting for a type need their names back.
+    /// Report a numeric lower bound separately from the type used for evaluation.
     pub(crate) fn finish_branches(
         &mut self,
         mut value: Expr,
         steps: Vec<DeferredStep>,
         hint: Expected<'_>,
-    ) -> Expr {
+    ) -> (Expr, Option<TypeId>) {
         let ty = hint.target().unwrap_or(TypeId::INVALID);
+        let mut minimum: Option<PartialType> = None;
         let mut valid = !value.is_invalid();
         for step in steps {
-            let (written, result, block, pending) = match step {
+            let (written, result, block, pending, input) = match step {
                 DeferredStep::Enter(names) => {
                     for declared in names {
                         let span = self.body.declared_at(declared.local);
@@ -513,8 +515,8 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     result,
                     block,
                     pending_in_unsafe,
-                    ..
-                } => (written, result, block, pending_in_unsafe),
+                    input,
+                } => (written, result, block, pending_in_unsafe, input),
             };
             let outer = std::mem::replace(&mut self.block, block);
             let mut checked = if let Some(in_unsafe) = pending {
@@ -527,6 +529,17 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             };
             if ty != TypeId::INVALID {
                 checked = self.require(checked, written, ty);
+            } else if matches!(hint, Expected::Unknown) {
+                // In `1 + (if ok { n } else { 1 })`, an i32 n rules out u8.
+                // The unsuffixed 1 establishes no width of its own.
+                match (minimum, input) {
+                    (None, _) => minimum = Some(input),
+                    (Some(prior), PartialType::Typed(ty)) if prior.fits(self.checker, ty) => {
+                        minimum = Some(input);
+                    }
+                    (Some(PartialType::Typed(ty)), _) => valid &= input.fits(self.checker, ty),
+                    (Some(prior), _) => valid &= prior == input,
+                }
             }
             self.block = outer;
             valid &= !checked.is_invalid();
@@ -535,7 +548,13 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         if !value.ty.gives_no_value() {
             value.ty = if valid { ty } else { TypeId::INVALID };
         }
-        value
+        let width = match minimum {
+            Some(PartialType::Typed(ty)) if valid && self.checker.tables.types[ty].is_number() => {
+                Some(ty)
+            }
+            _ => None,
+        };
+        (value, width)
     }
 
     fn pop_names(&mut self, start: usize) {

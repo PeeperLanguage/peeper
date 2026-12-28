@@ -1,0 +1,81 @@
+fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+fn wide(a: range[u64], b: range[i64]) {}
+fn mixed(a: range[u8], b: range[i64]) {}
+fn narrow(a: range[u8], b: range[i16]) {}
+fn huge(a: range[u8], b: range[i129]) {}
+
+fn choices(n: i32, ok: bool) {
+    widths(1 + (if ok { 1 } else { 2 }), 1 + (if ok { n } else { 1 }));
+    widths(1 + (if ok { n } else { 1 })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ fixed: widths(/* u8 */, 1 + (if ok { n } else { 1 }));
+    widths(1 + (match ok { true => 1, false => n })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ fixed: widths(/* u8 */, 1 + (match ok { true => 1, false => n }));
+    widths(1 + (if ok { 1 } else { 2 })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    widths(1 / (2 - 2)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    widths(1 + (if ok { n } else { true })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    widths(-(if ok { n } else {})); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: operator `-` cannot be applied to `void`
+
+    wide(0..1:5000000000, 0..1:5000000000);
+    wide(0..1:5000000000); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
+    mixed(0..1:5000000000); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    mixed(0..1u8:256); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[L0003]: literal `256` does not fit `u8`
+    narrow(0..1:65535); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+    narrow(0..1:65536); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+    //~ error[L0003]: literal `65536` does not fit any matching parameter type
+    narrow(0..1:5000000000); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+    //~ error[L0003]: literal `5000000000` does not fit any matching parameter type
+    mixed(0..1:0); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[T0004]: a range's step must not be zero
+    mixed(0..1:(1 - 1)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[T0004]: a range's step must not be zero
+    huge(0..1:((1 + 1) - 2)); //~ error[T0006]: `huge` takes 2 arguments, but 1 was given
+    //~ error[T0004]: a range's step must not be zero
+    mixed(0..1:(1 - 1i32)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching type accepts `i32` as the right operand of `-`
+    mixed(0..1:(1 + n)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching type accepts `i32` as the right operand of `+`
+    mixed(0..1:(1 + 1u64)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    mixed(0..1:(16 * 16)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    mixed(0..1, 0..1:(16 * 16));
+    mixed(0..1:((2 << 7) & 1)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[T0004]: a range's step must not be zero
+    mixed(0..1:(1 + ~0)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[T0004]: a range's step must not be zero
+    mixed(0..1:(1 / (~1 - ~1))); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    mixed(0..1:((if ok { 1 } else { 2 }) % (64 & 1))); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    mixed(0..1:(((if ok { 1 } else { 2 }) ^ 7) % (1 - 1))); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    mixed(0..1:((if ok { 1 } else { 2 }) >> 4294967295)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[L0003]: literal `4294967295` does not fit `i32`
+    mixed(0..(if ok { 1 } else { 2 }):5000000000); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    mixed((if ok { 1 } else { 2 })..3:5000000000); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    mixed(0..(match ok { true => 1, false => 2 }):5000000000); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    mixed(0..1, 0..(if ok { 1 } else { 2 }):5000000000);
+    mixed(0..missing:1); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[T0002]: unknown name `missing`
+
+    mixed(0..1:1i32); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching range accepts a step of type `i32`
+    narrow(0..1:1u64); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching range accepts a step of type `u64`
+    mixed(0..1:1u64); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    mixed(0..1:(1 << 63)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    mixed(0..1:(1 << 64)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[T0004]: shift count is out of range for all matching types
+}
+
+fn generic<T>(a: range[T], b: range[i64]) {}
+
+fn open<U>(ok: bool) {
+    generic::<U>(0..1:5000000000); //~ error[T0006]: `generic` takes 2 arguments, but 1 was given
+    generic::<U>(0..(if ok { 1 } else { 2 }):5000000000); //~ error[T0006]: `generic` takes 2 arguments, but 1 was given
+    generic::<U>(0..1:5000000000, 0..1);
+    generic::<u8>(0..1:256, 0..1); //~ error[L0003]: literal `256` does not fit `u8`
+}
+
+fn main() {}

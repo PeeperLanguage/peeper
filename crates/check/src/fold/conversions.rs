@@ -1,12 +1,32 @@
-//! What `as` gives on constant values.
+//! Converting constant values.
 
 use std::borrow::Cow;
 
+use bigint::Limbs;
 use mir::constant;
 use model::semantic_types::Type;
 
 use eval::operations;
 use eval::operations::RegisterValue;
+
+/// Try a possible integer width without changing the value. One extra bit
+/// distinguishes signed -1 from unsigned 255 despite identical low bits.
+pub(crate) fn exact_integer(
+    value: &constant::Value,
+    from: &Type,
+    to: &Type,
+) -> Option<constant::Value> {
+    let (constant::Value::Integer(value), Type::Integer(from), Type::Integer(to)) =
+        (value, from, to)
+    else {
+        return None;
+    };
+    let bits = from.bits.max(to.bits) + 1;
+    let exact = bigint::extend(from.bits, from.signed, value, bits);
+    let narrowed = Limbs::new(to.bits, exact.as_slice());
+    (bigint::extend(to.bits, to.signed, &narrowed, bits) == exact)
+        .then_some(constant::Value::Integer(narrowed))
+}
 
 /// `value` of the type `from` as a value of the type `to`, which it converts
 /// to by `cast` (`Types::conversion`), as LLVM converts it: a wider integer

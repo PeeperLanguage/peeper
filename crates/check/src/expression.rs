@@ -58,10 +58,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 
     /// `expression` (`check_expr`), added to the body.
-    pub(crate) fn add_expr(
+    pub(crate) fn add_expr<'t>(
         &mut self,
         expression: Id<ast::Expr>,
-        expected: Option<TypeId>,
+        expected: impl Into<Expected<'t>>,
     ) -> Id<Expr> {
         let checked = self.check_expr(expression, expected);
         self.body
@@ -477,7 +477,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     crate::concepts::printing::check_print(self, newline, values, span)
                 }
                 ast::Expr::Range(written) => {
-                    let expected = literal_type().ok_or_else(|| {
+                    let expected = literal_hint().ok_or_else(|| {
                         PartialType::Typed(self.checker.range_type(TypeId::UNDECIDED, span))
                     })?;
                     crate::concepts::ranges::check_range(self, written, span, expected)

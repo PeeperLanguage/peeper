@@ -15,6 +15,7 @@ use tree::ast;
 use crate::Checker;
 use crate::builder;
 use crate::constants::DeferredCall;
+use crate::expression::expected::CandidateTypes;
 use crate::expression::expected::DeferredStep;
 use crate::expression::expected::Expected;
 use crate::expression::expected::PartialType;
@@ -105,7 +106,7 @@ impl ShortCall<'_> {
         &self,
         checker: &Checker<'_, '_>,
         arg: Option<&Placement>,
-        choices: &'t mut Vec<TypeId>,
+        candidates: &'t mut CandidateTypes,
     ) -> (ParameterKind, Expected<'t>, Option<usize>) {
         let Some(arg) = arg else {
             return (ParameterKind::Value, Expected::Unknown, None);
@@ -124,7 +125,7 @@ impl ShortCall<'_> {
         let types = &checker.tables.types;
         let mut broken = first == TypeId::INVALID;
         let mut all_known = !types.is_open(first);
-        choices.clear();
+        let choices = candidates.reset();
         let others = (arg.first + 1..=arg.last).filter(|&at| self.possible(checker, arg, at));
         for at in others {
             let (other, Some(ty)) = self.parameters[at] else {
@@ -148,7 +149,7 @@ impl ShortCall<'_> {
             _ if broken => Expected::Exact(TypeId::INVALID),
             (false, _) => Expected::Unknown,
             (true, []) => Expected::Exact(first),
-            (true, candidates) => Expected::Candidates(candidates),
+            (true, _) => Expected::Candidates(candidates),
         };
         (kind, hint, position)
     }
@@ -243,7 +244,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 return thir::Expr::UNDECIDED;
             };
             if value.ty.gives_no_value() && !arg.branches.is_empty() {
-                value = builder.finish_branches(
+                (value, _) = builder.finish_branches(
                     value,
                     std::mem::take(&mut arg.branches),
                     Expected::Unknown,
@@ -475,7 +476,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 arg,
                 in_order,
                 &mut early[place],
-                &mut Vec::new(),
+                &mut CandidateTypes::default(),
             );
         }
         (given, in_order, resolved)
@@ -489,7 +490,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         mut arg: Placement,
         in_order: bool,
         early: &mut Option<thir::Expr>,
-        choices: &'t mut Vec<TypeId>,
+        choices: &'t mut CandidateTypes,
     ) -> (ParameterKind, Expected<'t>, Option<usize>) {
         let written = call.arguments[place];
         if matches!(arg.input, PartialType::Unresolved(_))
@@ -523,7 +524,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     builder.argument_value(written, value)
                 } else {
                     let value = early.take().expect("choice with checked branches");
-                    builder.finish_branches(value, arg.branches, hint)
+                    builder.finish_branches(value, arg.branches, hint).0
                 }
             };
             *early = Some(if constant {
