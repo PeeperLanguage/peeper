@@ -91,12 +91,12 @@ fn held() -> Holder {
 
 fn field_moved_out() {
     let h = Holder::{ shape = Square::{ side = 1 } };
-    println(h.shape.retire()); //~ error[T0035]: cannot move a field out of its struct or tuple
+    println(h.shape.retire(), h.shape.area()); //~ error[T0034]: `h` is used after part of it was moved
 }
 
-fn element_moved_out() {
-    let all: [2]Shape = [Square::{ side = 1 }, Square::{ side = 2 }];
-    let first = all[0]; //~ error[T0035]: cannot move an element out of its array
+fn element_moved_out(all: [2]Shape) {
+    let first = all[0];
+    println(first.area(), all[1].area(), all[0].area()); //~ error[T0034]: `all` is used after part of it was moved
 }
 
 fn set_through(h: &mut Holder) {

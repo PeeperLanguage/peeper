@@ -231,11 +231,11 @@ pub enum ExprKind {
     /// counts a range's.
     ArrayLiteral(List<Expr>),
     /// The field at `index`, in declaration order, of a struct value; the
-    /// part at `index` of a tuple; of a `&str`, its bytes' address (0) or
-    /// its length (1).
+    /// part at `index` of a tuple or array pattern; of a `&str`, its
+    /// bytes' address (0) or its length (1).
     Field {
         value: Id<Expr>,
-        index: u32,
+        index: u64,
     },
     /// A value of the enum type `ty` whose case is the one at `case`, in
     /// declaration order, with `payload` when the case has one.
@@ -249,11 +249,8 @@ pub enum ExprKind {
         value: Id<Expr>,
         case: u32,
     },
-    /// The part at `place` of `value`, a place, read by a pattern: a
-    /// struct's field, a tuple's part, an array's element, or the payload of the enum case
-    /// at `place` when the checker has found `value` to be of that case. Itself a place, read
-    /// without moving it: what holds the pattern moves the whole value once
-    /// the pattern's names are set, as no value is left with a part moved.
+    /// The payload of a known case, or a part within it. Read in place
+    /// because consuming a payload moves the enclosing tagged value.
     Part {
         value: Id<Expr>,
         place: u64,
@@ -386,7 +383,7 @@ pub enum Stmt {
     Expression(Id<Expr>),
     /// Find a place once, even if several tests or bindings use it.
     Prepare(Id<Expr>),
-    /// Read only the selected parts, then move the whole place.
+    /// Read the selected payload parts, then move the tagged value.
     Move {
         place: Id<Expr>,
         bindings: List<Stmt>,
@@ -540,7 +537,7 @@ impl Body {
         ) -> Option<&'a constant::Value> {
             let (base, index) = match kind {
                 ExprKind::Constant(value) => return Some(value),
-                ExprKind::Field { value, index } => (*value, *index as usize),
+                ExprKind::Field { value, index } => (*value, usize::try_from(*index).ok()?),
                 ExprKind::Index { array, index } => {
                     let Expr { ty, kind } = &body.exprs[*index];
                     let (

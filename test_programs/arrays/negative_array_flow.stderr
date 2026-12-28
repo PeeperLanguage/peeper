@@ -13,8 +13,8 @@
    --> src/main.peep:21:17
    |
 20 |     let names: [1]Name = [Name::{ text = c"a" }];
-21 |     let taken = names[0]; //~ error[T0035]: cannot move an element out of its array
-   |                 ^^^^^^^^ this value's type moves
+21 |     let taken = names[at]; //~ error[T0035]: cannot move an element out of its array
+   |                 ^^^^^^^^^ this value's type moves
    |
    = help: move the whole array, or read only parts that copy
 

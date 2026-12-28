@@ -1,0 +1,40 @@
+//@ run
+
+struct Item { n: i32 }
+struct Pair { left: Item, right: Item }
+
+fn Replace(first: bool, i: usize) {
+    let mut rows = [
+        Pair::{ left = .{ n = 1 }, right = .{ n = 2 } },
+        .{ left = .{ n = 3 }, right = .{ n = 4 } },
+    ];
+    let held = &rows[0].right;
+    let taken = if first {
+        let [.{ left, ... }, _] = rows;
+        left
+    } else {
+        match rows[0] { .{ left, ... } => left }
+    };
+    println(taken.n, held.n, rows[i].right.n);
+    rows[0].left = rows[1].left;
+    rows[1] = Pair::{ left = .{ n = 9 }, right = .{ n = 8 } };
+    let all = rows;
+    println(all[0].left.n, all[0].right.n, all[1].left.n, all[1].right.n);
+    let row = all[0];
+    let .{ ... } = all[0];
+    match all[0] { _ => {} }
+    println(row.left.n, all[1].right.n);
+}
+
+fn Flag() -> bool { return true; }
+
+fn main() {
+    Replace(true, 0);
+    Replace(false, 1);
+    const K = {
+        let pair = Pair::{ left = .{ n = 5 }, right = .{ n = 6 } };
+        if Flag() { let left = pair.left; } else { let right = pair.right; }
+        pair.right.n
+    };
+    println(K);
+}

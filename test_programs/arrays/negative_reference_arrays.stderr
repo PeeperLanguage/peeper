@@ -84,17 +84,17 @@
    --> src/main.peep:79:13
    |
 78 |     let muts: [1]&mut i32 = [&mut x];
-79 |     let m = muts[0]; //~ error[T0035]: cannot move an element out of its array
+79 |     let m = muts[i]; //~ error[T0035]: cannot move an element out of its array
    |             ^^^^^^^ this value's type moves
    |
    = help: lend it again with `&mut`
    |
-79 |     let m = &mut muts[0].*; //~ error[T0035]: cannot move an element out of its array
+79 |     let m = &mut muts[i].*; //~ error[T0035]: cannot move an element out of its array
    |             ++++        ++
    |
    = help: or with `&`, to only read
    |
-79 |     let m = &muts[0].*; //~ error[T0035]: cannot move an element out of its array
+79 |     let m = &muts[i].*; //~ error[T0035]: cannot move an element out of its array
    |             +       ++
 
 [T0036]: returns a reference into `a`, which is gone once the function returns

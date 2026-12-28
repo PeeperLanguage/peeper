@@ -386,8 +386,10 @@ impl Analysis {
                         continue;
                     }
                     summary = LoanSummary {
-                        result: passes::sorted_union(&summary.result, &earlier.result).into(),
-                        stores: passes::sorted_union(&summary.stores, &earlier.stores).into(),
+                        result: crate::sorted_union(&summary.result, &earlier.result, Ord::cmp)
+                            .into(),
+                        stores: crate::sorted_union(&summary.stores, &earlier.stores, Ord::cmp)
+                            .into(),
                     };
                     changed |= *earlier != summary;
                 }

@@ -105,23 +105,29 @@
 89 |     return Holder::{ shape = Square::{ side = 1 } }; //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-[T0035]: cannot move a field out of its struct or tuple
-   --> src/main.peep:94:13
+[T0034]: `h` is used after part of it was moved
+   --> src/main.peep:94:31
    |
 93 |     let h = Holder::{ shape = Square::{ side = 1 } };
-94 |     println(h.shape.retire()); //~ error[T0035]: cannot move a field out of its struct or tuple
-   |             ^^^^^^^ this value's type moves
+94 |     println(h.shape.retire(), h.shape.area()); //~ error[T0034]: `h` is used after part of it was moved
+   |             -------           ^^^^^^^ `h` is used here
+   |             |
+   |             part of `h` is moved here
    |
-   = help: move the whole struct or tuple, or read only parts that copy
+   = note: a value moves when used by value, unless its type copies
+   = help: set `h` again before this use, or stop moving it
 
-[T0035]: cannot move an element out of its array
-   --> src/main.peep:99:17
+[T0034]: `all` is used after part of it was moved
+   --> src/main.peep:99:42
    |
-98 |     let all: [2]Shape = [Square::{ side = 1 }, Square::{ side = 2 }];
-99 |     let first = all[0]; //~ error[T0035]: cannot move an element out of its array
-   |                 ^^^^^^ this value's type moves
+97 | fn element_moved_out(all: [2]Shape) {
+98 |     let first = all[0];
+   |                 ------ part of `all` is moved here
+99 |     println(first.area(), all[1].area(), all[0].area()); //~ error[T0034]: `all` is used after part of it was moved
+   |                                          ^^^^^^ `all` is used here
    |
-   = help: move the whole array, or read only parts that copy
+   = note: a value moves when used by value, unless its type copies
+   = help: set `all` again before this use, or stop moving it
 
 [T0036]: stores a reference to a temporary value in what `h` points to, which outlives it
     --> src/main.peep:103:5

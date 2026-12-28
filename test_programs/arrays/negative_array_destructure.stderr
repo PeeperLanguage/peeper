@@ -102,26 +102,29 @@
 30 |     let [w] = &numbers[..]; //~ error[T0001]: `[ ]` takes apart an array, found `&[]i32`
    |         ^^^
 
-[T0034]: `points` is used after it was moved
-   --> src/main.peep:36:13
+[T0034]: `points` is used after part of it was moved
+   --> src/main.peep:35:26
    |
-34 |     let points = [Point::{ x = 1, y = 2 }, .{ x = 3, y = 4 }];
-35 |     let [first, ...] = points;
-   |          ----- `points` is moved here
-36 |     println(points[1].x); //~ error[T0034]: `points` is used after it was moved
-   |             ^^^^^^^^^^^ `points` is used here
+33 | fn Moves(points: [2]Point) {
+34 |     let [first, ...] = points;
+   |          ----- part of `points` is moved here
+35 |     println(points[1].x, points[0].x); //~ error[T0034]: `points` is used after part of it was moved
+   |                          ^^^^^^^^^^^ `points` is used here
    |
    = note: a value moves when used by value, unless its type copies
    = help: set `points` again before this use, or stop moving it
 
-[T0035]: cannot move a field out of its struct or tuple
+[T0034]: `holder` is used after part of it was moved
    --> src/main.peep:40:10
    |
-39 | fn OutOfAPlace(holder: Holder) {
-40 |     let [first, ...] = holder.points; //~ error[T0035]: cannot move a field out of its struct or tuple
-   |          ^^^^^ this value's type moves
+38 | fn OutOfAPlace(holder: Holder) {
+39 |     let [first, ...] = holder.points;
+   |          ----- part of `holder` is moved here
+40 |     let [again, ...] = holder.points; //~ error[T0034]: `holder` is used after part of it was moved
+   |          ^^^^^ `holder` is used here
    |
-   = help: move the whole struct or tuple, or read only parts that copy
+   = note: a value moves when used by value, unless its type copies
+   = help: set `holder` again before this use, or stop moving it
 
 [T0007]: cannot assign to `first.x` through shared reference `first`
    --> src/main.peep:45:5

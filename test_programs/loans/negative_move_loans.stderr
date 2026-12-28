@@ -1,17 +1,14 @@
-[T0037]: `pair` is moved while it is still borrowed
+[T0037]: `pair` is moved while a `&mut` reference to it is still in use
    --> src/main.peep:9:10
    |
  6 |     let mut pair = (Item::{ n = 1 }, 2);
  7 |     let a = &mut pair.0; //~ label: reference made here
    |             ----------- reference made here
- 8 |     let b = &pair.1; //~ label: reference made here
-   |             ------- reference made here
- 9 |     let (taken, number) = pair; //~ error[T0037]: `pair` is moved while it is still borrowed
+ 8 |     let b = &pair.1;
+ 9 |     let (taken, number) = pair; //~ error[T0037]: `pair` is moved while a `&mut` reference to it is still in use
    |          ^^^^^ moved here
 10 |     println(a.n + b.*);
-   |             ---   --- reference used later here
-   |             |
-   |             reference used later here
+   |             --- reference used later here
 
 [T0037]: `y` is changed while a reference to it is still in use
    --> src/main.peep:20:5

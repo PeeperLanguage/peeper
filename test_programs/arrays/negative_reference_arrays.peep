@@ -73,10 +73,10 @@ fn SliceThroughSlice(values: &mut []&[]i32) {
     values[0] = &a[0..1]; //~ error[T0036]: stores a slice of `a` in what `values` points to, which outlives it
 }
 
-fn MoveOut() {
+fn MoveOut(i: usize) {
     let mut x = 1;
     let muts: [1]&mut i32 = [&mut x];
-    let m = muts[0]; //~ error[T0035]: cannot move an element out of its array
+    let m = muts[i]; //~ error[T0035]: cannot move an element out of its array
     println(m.*);
 }
 

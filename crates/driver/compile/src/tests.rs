@@ -5011,6 +5011,35 @@ fn a_whole_match_binding_reports_the_same_conflicts_as_let() {
     assert_eq!(conflicts("match item { taken => {} }"), expected);
 }
 
+#[test]
+fn a_dynamic_read_can_reach_a_moved_field_but_not_its_sibling() {
+    for take in [
+        "let left = rows[0].left;",
+        "let [.{ left, ... }, _] = rows;",
+        "let .{ left, ... } = rows[0];",
+        "match rows[0] { .{ left, ... } => {} }",
+    ] {
+        let source = format!(
+            "struct Item {{ n: i32 }}
+             struct Pair {{ left: Item, right: Item }}
+             fn read(rows: [2]Pair, i: usize) {{
+                 {take}
+                 let good = rows[i].right.n;
+                 let bad = rows[i].left.n;
+             }}"
+        );
+        assert_eq!(
+            diagnostics(&[("app:main", &source)]),
+            expected(&[(
+                "T0034",
+                "`rows` is used after part of it was moved",
+                "rows[i].left.n"
+            )]),
+            "{take}"
+        );
+    }
+}
+
 /// A move in code that never runs moves nothing: it is not named, and the
 /// use before it in the loop was not moved by an earlier pass.
 #[test]

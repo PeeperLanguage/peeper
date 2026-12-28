@@ -93,7 +93,7 @@ impl<'t> Lowering<'t> {
                     let place = self.place_of(expression)?;
                     self.read(place, ty, span)
                 }
-                // Patterns read in place. The whole moves once all bindings are set.
+                // Payload reads precede the move of their tagged owner.
                 thir::ExprKind::Part { .. } => {
                     let part = self.place_of(expression)?;
                     match self.class(ty) {
@@ -405,16 +405,11 @@ impl<'t> Lowering<'t> {
         let mut outer = expression;
         let root = loop {
             match &self.thir.exprs[outer].kind {
-                &thir::ExprKind::Field { value, index } => {
-                    let (step, _) = layout::part_placed(
-                        self.types,
-                        self.thir.exprs[value].ty,
-                        u64::from(index),
-                    );
-                    steps.push(Ok(step));
-                    outer = value;
+                &thir::ExprKind::Field {
+                    value,
+                    index: place,
                 }
-                &thir::ExprKind::Part { value, place } => {
+                | &thir::ExprKind::Part { value, place } => {
                     let (step, _) =
                         layout::part_placed(self.types, self.thir.exprs[value].ty, place);
                     steps.push(Ok(step));

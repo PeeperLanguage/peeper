@@ -1,10 +1,8 @@
 //! Structs: checking `struct { name: Type, ... }` declarations,
 //! `Type::{ name = value, ... }` literals, `.{ name, ... }` patterns, and
 //! reading a field, as in `point.x`. The checker gives a `Type::Struct`, an
-//! `ExprKind::RecordLiteral`, an `ExprKind::Field` and, for a pattern, an
-//! `ExprKind::Part` for each field, so the phases after it know nothing of
-//! this file. Which values have fields, the dispatch decides
-//! (`expression/places.rs`).
+//! `ExprKind::RecordLiteral` and one projection per field. The dispatch
+//! in `expression/places.rs` decides which values have fields.
 
 use crate::builder;
 use arena::Id;
@@ -224,7 +222,7 @@ pub(crate) fn struct_parts(
                 value,
                 index as u64,
                 field_type,
-                field.span,
+                tree.patterns.span(target),
             ))
         });
         shape.complete &= part.is_some();
@@ -348,7 +346,7 @@ pub(crate) fn check_field(
         ty: field_type,
         kind: thir::ExprKind::Field {
             value: place,
-            index: index as u32,
+            index: index as u64,
         },
     }
 }

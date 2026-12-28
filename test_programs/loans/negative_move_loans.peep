@@ -5,8 +5,8 @@ struct Item { n: i32 }
 fn TakeParts() {
     let mut pair = (Item::{ n = 1 }, 2);
     let a = &mut pair.0; //~ label: reference made here
-    let b = &pair.1; //~ label: reference made here
-    let (taken, number) = pair; //~ error[T0037]: `pair` is moved while it is still borrowed
+    let b = &pair.1;
+    let (taken, number) = pair; //~ error[T0037]: `pair` is moved while a `&mut` reference to it is still in use
     println(a.n + b.*);
 }
 

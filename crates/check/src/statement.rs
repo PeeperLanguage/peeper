@@ -730,9 +730,9 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                         lends: subject.lends,
                         visible_from: span.end,
                     };
-                    let bindings =
+                    let mut bindings =
                         crate::destructure::destructure(self, subject.place, pattern, binds)?;
-                    let bindings = crate::destructure::with_whole_moved(self, subject, bindings);
+                    subject.locate_if_ignored(self.body, &mut bindings);
                     let (&last, before) = bindings.split_last()?;
                     checked.extend(before.iter().map(|&binding| NonZeroU32::from(binding)));
                     return Some(last);

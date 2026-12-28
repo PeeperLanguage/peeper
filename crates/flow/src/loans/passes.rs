@@ -20,15 +20,7 @@ use crate::loans::holders::HolderOf;
 use crate::loans::holders::Holders;
 use crate::loans::holders::Lent;
 use crate::predecessors;
-
-/// What is in `a` or `b`, both in order, in order and once each.
-pub(super) fn sorted_union<T: Copy + Ord>(a: &[T], b: &[T]) -> Vec<T> {
-    let mut union = a.to_vec();
-    union.extend_from_slice(b);
-    union.sort_unstable();
-    union.dedup();
-    union
-}
+use crate::sorted_union;
 
 /// The steps of `place` after the first pointer it goes through: its
 /// root's, for a place at a pointer or in the caller's memory (`Result`);
@@ -640,7 +632,7 @@ impl<'b> Loans<'b> {
                 }
                 *live = walked.ids().collect();
             },
-            |a, b| sorted_union(a, b),
+            |a, b| sorted_union(a, b, Ord::cmp),
         );
         (ends.into_iter())
             .map(|end| end.expect("each block starts the backward pass"))
@@ -678,7 +670,7 @@ impl<'b> Loans<'b> {
                 self.holders.keep_used(held, is_live);
             },
             |a: &Held, b: &Held| Held {
-                pairs: sorted_union(&a.pairs, &b.pairs),
+                pairs: sorted_union(&a.pairs, &b.pairs, Ord::cmp),
             },
         )
     }

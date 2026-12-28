@@ -1,9 +1,8 @@
 //! Tuples: the checker's file for `(A, B)`, the tuple literal `(a, b)`, a
 //! part `t.0` and the pattern `(a, 1, ...)`, as the parser reads them. The
 //! checker gives a `Type::Tuple`, laid out as a struct's record, so the
-//! phases after it read a literal as an `ExprKind::RecordLiteral`, a part as
-//! an `ExprKind::Field` and a pattern's part as an `ExprKind::Part`, and
-//! know nothing of this file.
+//! phases after it read a literal as an `ExprKind::RecordLiteral` and
+//! project its parts like a struct's fields.
 
 use crate::Checker;
 use crate::builder;
@@ -118,7 +117,7 @@ pub(crate) fn check_tuple_part(
         ty: part_type,
         kind: thir::ExprKind::Field {
             value: place,
-            index: index as u32,
+            index: index as u64,
         },
     }
 }

@@ -48,10 +48,11 @@ fn Patterns() {
 
 fn Moves() {
     let moving = (Point::{ x = 1, y = 2 }, 3);
-    let point = moving.0; //~ error[T0035]: cannot move a field out of its struct or tuple
+    let point = moving.0;
+    let (again, _) = moving; //~ error[T0034]: `moving` is used after part of it was moved
     let pair = (Point::{ x = 1, y = 2 }, 3);
     let (p, n) = pair;
-    let again = pair.1; //~ error[T0034]: `pair` is used after it was moved
+    println(pair.1, pair.0.x); //~ error[T0034]: `pair` is used after part of it was moved
     let copies = (1, true);
     let copied = copies;
     let still = copies.0;

@@ -25,16 +25,15 @@ fn Fields() {
     let .{ a } = 5; //~ error[T0001]: `i32` is not a struct
 }
 
-fn Moves() {
-    let owner = Owner::{ name = .{ first = 1, last = 2 }, age = 3 };
+fn Moves(owner: Owner) {
     let .{ name, ... } = owner;
-    println(owner.age); //~ error[T0034]: `owner` is used after it was moved
+    println(owner.age, owner.name.first); //~ error[T0034]: `owner` is used after part of it was moved
 }
 
 fn OutOfAPlace(wrapper: Wrapper) {
-    let .{ name, ... } = wrapper.owner; //~ error[T0035]: cannot move a field out of its struct or tuple
-    //~ help: move the whole struct or tuple, or read only parts that copy
+    let .{ name, ... } = wrapper.owner;
     let .{ age, ... } = wrapper.owner;
+    let whole = wrapper.owner; //~ error[T0034]: `wrapper` is used after part of it was moved
 }
 
 fn OutOfAReference(owner: &Owner) {
@@ -53,9 +52,10 @@ fn MatchAField(drawing: Drawing) {
         Shape::Dot => {}
     }
     match drawing.shape {
-        Shape::Box::(point) => {} //~ error[T0035]: cannot move a field out of its struct or tuple
+        Shape::Box::(point) => {}
         Shape::Dot => {}
     }
+    println(drawing.shape is Shape::Dot); //~ error[T0034]: `drawing` is used after part of it was moved
 }
 
 fn Loans() {
@@ -99,4 +99,11 @@ fn RepeatedNames(p: Point) {
 
 fn main() {
     Generic::<i32>(1);
+}
+
+fn Ignored(wrapper: Wrapper) {
+    let unset: Owner;
+    let .{ ... } = unset; //~ error[T0039]: `unset` is used before it is set
+    let whole = wrapper;
+    match wrapper.owner { _ => {} } //~ error[T0034]: `wrapper` is used after it was moved
 }

@@ -90,4 +90,16 @@
 69 |     return a[1].*;
    |            ------ reference used later here
 
-Compilation failed with 8 error(s)
+[T0037]: `items` is moved while a reference to it is still in use
+   --> src/main.peep:75:17
+   |
+72 | fn MoveElement(items: [2]Item) {
+73 |     let r = &items[0];
+   |             --------- reference made here
+74 |     let second = items[1];
+75 |     let first = items[0]; //~ error[T0037]: `items` is moved while a reference to it is still in use
+   |                 ^^^^^^^^ moved here
+76 |     Read(r);
+   |          - reference used later here
+
+Compilation failed with 9 error(s)

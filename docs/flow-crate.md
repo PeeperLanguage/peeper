@@ -127,15 +127,16 @@ classDiagram
         always: Bits~Tracked~
         maybe: Bits~Tracked~
         moved: Bits~Tracked~
+        parts: Vec~Id~Instruction~~
         new(count) Facts
         declare(followed, set: bool)
-        step(body, kind: &InstructionKind, tracked)
-        join(other) Facts
+        step(body, id, tracked)
+        join(other, body) Facts
     }
     Facts --> Bits : 3 sets
     Facts ..> AccessKind : step matches Write / Move / End
     Facts ..> PlaceRef : access.place.whole_slot()
-    note for Facts "always: set on every path (joined with and)\nmaybe: set on some path (or)\nmoved: moved on some path, not set since (or)"
+    note for Facts "always: set on every path\nmaybe: set on some path\nmoved: whole slot missing on some path\nparts: outstanding moves from either path"
 ```
 
 ```mermaid
@@ -143,17 +144,22 @@ flowchart TD
     REP["report_variable_state_errors"] --> TS["tracked_slots<br/>Find unset or moved variables and their initial state"]
     CONST["variable_state::constant"] --> TS
     TS -->|no later use to check| STOP[Skip tracking]
-    TS -->|partial move on a reachable path| PM["partial_move · T0035"]
+    TS -->|move through a pointer or runtime index| PM["partial_move · T0035"]
     TS -->|function or proof over all paths| DF["Forward dataflow with Facts::step and Facts::join"]
     TS -->|constant requiring checks| RUN["Visit each executed use, including repeats"]
     DF --> WALK["Facts::check"]
     RUN --> WALK
     WALK -->|immutable variable already set| SA["second_assignment · T0007"]
-    WALK -->|use after move| MS["Find earlier moves on incoming paths<br/>or the last move in this run"]
+    WALK -->|use after move| MS["Find whole moves and missing parts<br/>that affect this use"]
     MS --> MU["moved_use · T0034"]
     WALK -->|use, maybe unset| UU["unset_use · T0039"]
     WALK --> STEP["Facts::step, then the next line"]
 ```
+
+`places::overlap` answers the same question for moves and loans. Could the
+two accesses touch the same part? A write repairs a move only when it
+definitely covers that part. Flow stores only the IDs of outstanding part
+moves, so an array's declared length does not determine the size of this list.
 
 ## 4. `loans/`: the types
 
@@ -186,7 +192,7 @@ Which file holds what. `Loans` is defined in `mod.rs`, `Holders` in
 | `places.rs` | `overlaps` compares borrowed places. `first_level` locates pointer storage. `selects_holder` excludes unrelated fields between possible elements. |
 | `holders.rs` | `Holders`, its numbering (`Holders::new`, `holder_of`, `holders_of_slot` ... `lent`, `borrowed`), `place_holders` for possible accesses, `fixed_holders` for exact ones, `summary`, `argument_holder`, `kept_holders` (which argument loans a call keeps), `uses`, `defines`, `Held`, `Lent`, `Borrowed` |
 | `two_phase.rs` | `Reservation`, `Holders::reserved_loans` |
-| `passes.rs` | `sorted_union`, `lines_that_matter`, `stores_behind_pointers` (each store an instruction makes behind a pointer, its own or its callee's), `stored_through`, `step_held`, `step_write`, `keep_used`, `step_live`, `Loans::live_at_ends`, `Loans::held_at_starts` |
+| `passes.rs` | `lines_that_matter`, `stores_behind_pointers` (each store an instruction makes behind a pointer, its own or its callee's), `stored_through`, `step_held`, `step_write`, `keep_used`, `step_live`, `Loans::live_at_ends`, `Loans::held_at_starts` |
 | `errors.rs` | `function_value_errors`, `Access`, `accesses`, `broken_loans`, `loan_error`, `activation_error`, `return_errors`, `check_stores`, `label_later_use`, `slot_name` |
 
 ```mermaid
@@ -262,7 +268,7 @@ For `let (item, n) = pair`, a test before the bindings stays independent.
 The reads keep their own order because a loan can expire between parts.
 For `y = x`, check the source before the write can replace a borrowed
 pointer. Check the destination separately. At `Moved`, include any loans
-still live on the whole value and report the conflicting origins together.
+still live on the moved place and report the conflicting origins together.
 
 ```mermaid
 flowchart TD

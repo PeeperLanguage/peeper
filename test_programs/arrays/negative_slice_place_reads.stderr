@@ -22,18 +22,18 @@
 [T0035]: cannot move an element out of its array
    --> src/main.peep:19:13
    |
-18 | fn moved(arr: [1]&mut []i32) {
-19 |     let m = arr[0]; //~ error[T0035]: cannot move an element out of its array
+18 | fn moved(arr: [1]&mut []i32, i: usize) {
+19 |     let m = arr[i]; //~ error[T0035]: cannot move an element out of its array
    |             ^^^^^^ this value's type moves
    |
    = help: lend it again with `&mut`
    |
-19 |     let m = &mut arr[0][..]; //~ error[T0035]: cannot move an element out of its array
+19 |     let m = &mut arr[i][..]; //~ error[T0035]: cannot move an element out of its array
    |             ++++       ++++
    |
    = help: or with `&`, to only read
    |
-19 |     let m = &arr[0][..]; //~ error[T0035]: cannot move an element out of its array
+19 |     let m = &arr[i][..]; //~ error[T0035]: cannot move an element out of its array
    |             +      ++++
 
 [T0037]: `v` is read while a `&mut []` slice of it is still in use

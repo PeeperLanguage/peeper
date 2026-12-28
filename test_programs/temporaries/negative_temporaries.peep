@@ -1,5 +1,5 @@
 // What a temporary cannot do: outlive its statement, except kept as long as
-// the variable a `let` or an assignment sets, or give up an element that moves. Writing into one
+// the variable a `let` or an assignment sets. Writing into one
 // is lost and its address would outlive it, so both are errors. Through a
 // shared reference or slice that one holds, nothing is written, as through
 // one in a variable. A constant is not lent as writable: nothing would change
@@ -33,8 +33,8 @@ fn returned(a: &i32) -> &[3]i32 in a {
     return &make(); //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
 }
 
-fn moved() {
-    let p = points()[0]; //~ error[T0035]: cannot move an element out of its array
+fn moved(i: usize) {
+    let pair = (points()[0], points()[i]); //~ error[T0035]: cannot move an element out of its array
 }
 
 fn bump(n: &mut i32) {

@@ -15,8 +15,8 @@ fn used_while_lent(arr: [1]&mut []i32) {
     }
 }
 
-fn moved(arr: [1]&mut []i32) {
-    let m = arr[0]; //~ error[T0035]: cannot move an element out of its array
+fn moved(arr: [1]&mut []i32, i: usize) {
+    let m = arr[i]; //~ error[T0035]: cannot move an element out of its array
 }
 
 fn written() {

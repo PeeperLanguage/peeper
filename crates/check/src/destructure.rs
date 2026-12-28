@@ -1,7 +1,7 @@
 //! Destructuring: taking a value apart into names, which cannot fail. A
 //! shape, `( )`, `[ ]` or `.{ }`, names parts of the value, each read where
-//! it is (`ExprKind::Part`); a name is given the part, `_` skips it, and a
-//! `...` stands for the parts left out. A `let` takes a value apart this
+//! it is. A name is given the part, `_` skips it, and `...` stands for
+//! the parts left out. A `let` takes a value apart this
 //! way (`destructure`); a `match` takes it apart the same way and adds its
 //! own tests (`pattern.rs`). Each concept answers for its own shape:
 //! tuples, arrays and structs.
@@ -157,8 +157,8 @@ pub(crate) fn shape_parts(
     }
 }
 
-/// The part at `place`, of the type `ty`, of `value`, a place, for the
-/// pattern written at `span`: read where it is, not moved out of it.
+/// A shape projects ordinary places. Inside a payload, all projections
+/// stay part of the same tagged value until its names are set.
 pub(crate) fn read_part(
     body: &mut thir::Body,
     value: Id<thir::Expr>,
@@ -166,11 +166,14 @@ pub(crate) fn read_part(
     ty: semantic_types::TypeId,
     span: Span,
 ) -> Id<thir::Expr> {
-    let part = thir::Expr {
-        ty,
-        kind: thir::ExprKind::Part { value, place },
+    let kind = match body.exprs[value].kind {
+        thir::ExprKind::Part { .. } => thir::ExprKind::Part { value, place },
+        _ => thir::ExprKind::Field {
+            value,
+            index: place,
+        },
     };
-    body.add(part, span)
+    body.add(thir::Expr { ty, kind }, span)
 }
 
 /// Check the count before reading any parts. A `...` places the suffix
@@ -313,45 +316,30 @@ pub(crate) fn declare_unknown_names(
     }
 }
 
-/// A whole binding moves like any other `let`. A part is read in place,
-/// so taking a noncopyable part must move the whole after all bindings.
-pub(crate) fn with_whole_moved(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    subject: Subject,
-    mut bindings: Vec<Id<thir::Stmt>>,
-) -> Vec<Id<thir::Stmt>> {
-    if subject.lends.is_some() {
-        return bindings; // each name is a reference
-    }
-    let moving = bindings.iter().find(|&&binding| {
-        let thir::Stmt::Let {
-            value: Some(value), ..
-        } = builder.body.stmts[binding]
-        else {
-            unreachable!("a pattern binding is a `let` with an initializer")
-        };
-        let source = &builder.body.exprs[value];
-        matches!(source.kind, thir::ExprKind::Part { .. })
-            && !builder.checker.tables.types.is_copy(source.ty)
-    });
-    if let Some(&moving) = moving {
-        let span = builder.body.stmts.span(moving);
-        let take = thir::Stmt::Move {
-            place: subject.place,
-            bindings: builder.body.children.lists.add_ids(&bindings),
-        };
-        bindings.clear();
-        bindings.push(builder.body.add(take, span));
-    }
-    bindings
-}
-
 /// The place shared by all tests and bindings of a pattern.
 #[derive(Clone, Copy)]
 pub(crate) struct Subject {
     pub(crate) place: Id<thir::Expr>,
     /// `Some(mutable)` for a reference whose parts are lent to the bindings.
     pub(crate) lends: Option<bool>,
+}
+
+impl Subject {
+    /// Without a test or binding, a simple place still needs an available root.
+    pub(crate) fn locate_if_ignored(
+        self,
+        body: &mut thir::Body,
+        bindings: &mut Vec<Id<thir::Stmt>>,
+    ) {
+        if bindings.is_empty()
+            && matches!(
+                body.exprs[self.place].kind,
+                thir::ExprKind::Variable(_) | thir::ExprKind::Field { .. }
+            )
+        {
+            bindings.push(body.add(thir::Stmt::Prepare(self.place), body.exprs.span(self.place)));
+        }
+    }
 }
 
 /// The value a value of the type `ty` gives to take apart, and

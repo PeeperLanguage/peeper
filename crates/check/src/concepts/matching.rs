@@ -290,14 +290,15 @@ fn check_arms(
         let (test, bindings) = match pattern {
             Some(pattern::CheckedPattern {
                 test,
-                bindings,
+                mut bindings,
                 matches,
             }) => {
                 record_coverage(builder.checker, &mut reachable, pattern_span, matches);
-                (
-                    test,
-                    destructure::with_whole_moved(builder, subject, bindings),
-                )
+                // The last arm needs no test, even when it is the only one.
+                if arms.len() == 1 {
+                    subject.locate_if_ignored(builder.body, &mut bindings);
+                }
+                (test, bindings)
             }
             None => (None, Vec::new()),
         };

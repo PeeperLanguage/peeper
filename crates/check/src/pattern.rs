@@ -319,19 +319,52 @@ pub(crate) fn check_case(
         });
     };
     let inner_span = builder.checker.module().ast.patterns.span(inner);
-    let payload = destructure::read_part(
-        builder.body,
-        value,
-        u64::from(place),
-        payload_type,
-        inner_span,
-    );
-    let inner = check_pattern(builder, payload, inner, binds)?;
+    let payload = thir::Expr {
+        ty: payload_type,
+        kind: thir::ExprKind::Part {
+            value,
+            place: u64::from(place),
+        },
+    };
+    let payload = builder.body.add(payload, inner_span);
+    let mut inner = check_pattern(builder, payload, inner, binds)?;
+    if binds.lends.is_none()
+        && !matches!(builder.body.exprs[value].kind, thir::ExprKind::Part { .. })
+    {
+        move_case(builder, value, &mut inner.bindings);
+    }
     Some(CheckedPattern {
         test: both_tests(builder, Some(test), inner.test, span),
         bindings: inner.bindings,
         matches: matched(inner.matches),
     })
+}
+
+/// A payload moves its outermost tagged owner once, after all its reads.
+fn move_case(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    place: Id<thir::Expr>,
+    bindings: &mut Vec<Id<thir::Stmt>>,
+) {
+    let moving = bindings.iter().find(|&&binding| {
+        let thir::Stmt::Let {
+            value: Some(value), ..
+        } = builder.body.stmts[binding]
+        else {
+            unreachable!("a payload binding is a `let` with an initializer")
+        };
+        let ty = builder.body.exprs[value].ty;
+        !builder.checker.tables.types.is_copy(ty)
+    });
+    if let Some(&moving) = moving {
+        let span = builder.body.stmts.span(moving);
+        let take = thir::Stmt::Move {
+            place,
+            bindings: builder.body.children.lists.add_ids(bindings),
+        };
+        bindings.clear();
+        bindings.push(builder.body.add(take, span));
+    }
 }
 
 /// Adds to `checked`, a shape's, what `item` gives, matched against
@@ -347,8 +380,10 @@ fn check_part(
     checked: &mut CheckedPattern,
 ) -> bool {
     let span = builder.checker.module().ast.patterns.span(item);
-    let thir::ExprKind::Part { place, .. } = builder.body.exprs[part].kind else {
-        unreachable!("a shape's part is read where it is (`read_part`)")
+    let place = match builder.body.exprs[part].kind {
+        thir::ExprKind::Field { index, .. } => index,
+        thir::ExprKind::Part { place, .. } => place,
+        _ => unreachable!("a shape gives a field or part of a payload"),
     };
     let Some(part) = check_pattern(builder, part, item, binds) else {
         return false;

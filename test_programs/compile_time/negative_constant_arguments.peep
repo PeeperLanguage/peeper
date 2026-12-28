@@ -184,3 +184,8 @@ fn SelectedInputs(a: [2]i32, b: [2]i32) { //~ label: `b` gets its value only whe
     const Outside = Pick(false, a[0]) + Pick(false, b[End()]); //~ error[T0044]: this expression cannot be evaluated at compile time
     //~ label: index out of bounds: the length is 2
 }
+
+fn CapturedPart(items: [2]Item) {
+    const K = Ignore(items[0]); //~ label: part of `items` is moved here
+    println(K, items[1].n, items[0].n); //~ error[T0034]: `items` is used after part of it was moved
+}

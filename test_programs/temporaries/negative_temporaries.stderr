@@ -6,11 +6,11 @@
    |     ^^^^^^^^^^^^^^
 
 [T0035]: cannot move an element out of its array
-   --> src/main.peep:37:13
+   --> src/main.peep:37:30
    |
-36 | fn moved() {
-37 |     let p = points()[0]; //~ error[T0035]: cannot move an element out of its array
-   |             ^^^^^^^^^^^ this value's type moves
+36 | fn moved(i: usize) {
+37 |     let pair = (points()[0], points()[i]); //~ error[T0035]: cannot move an element out of its array
+   |                              ^^^^^^^^^^^ this value's type moves
    |
    = help: move the whole array, or read only parts that copy
 

@@ -1,19 +1,131 @@
-[T0035]: cannot move a field out of its struct or tuple
-  --> src/main.peep:9:17
-  |
-8 |     let line = Line::{ start = Point::{ x = 1, y = 2 }, end = Point::{ x = 3, y = 4 } };
-9 |     let start = line.start; //~ error[T0035]: cannot move a field out of its struct or tuple
-  |                 ^^^^^^^^^^ this value's type moves
-  |
-  = help: move the whole struct or tuple, or read only parts that copy
-
-[T0035]: cannot move a field out of its struct or tuple
-   --> src/main.peep:13:15
+[T0034]: `line` is used after it was moved
+   --> src/main.peep:11:17
    |
-12 |     let shape = Shape::{ outline = line };
-13 |     let end = shape.outline.end; //~ error[T0035]: cannot move a field out of its struct or tuple
-   |               ^^^^^^^^^^^^^^^^^ this value's type moves
+ 6 |     if flag {
+ 7 |         let whole = line; //~ label: `line` is moved here
+   |                     ---- `line` is moved here
+ 8 |     } else {
+ 9 |         let start = line.start; //~ label: part of `line` is moved here
+   |                     ---------- part of `line` is moved here
+10 |     }
+11 |     let again = line; //~ error[T0034]: `line` is used after it was moved
+   |                 ^^^^ `line` is used here
    |
-   = help: move the whole struct or tuple, or read only parts that copy
+   = note: a value moves when used by value, unless its type copies
+   = help: set `line` again before this use, or stop moving it
 
-Compilation failed with 2 error(s)
+[T0034]: `line` is used after part of it was moved
+   --> src/main.peep:21:17
+   |
+17 |     } else {
+18 |         let end = line.end; //~ label: part of `line` is moved here
+   |                   -------- part of `line` is moved here
+...
+20 |     line.start = Point::{ x = 0, y = 0 };
+21 |     let whole = line; //~ error[T0034]: `line` is used after part of it was moved
+   |                 ^^^^ `line` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `line` again before this use, or stop moving it
+
+[T0034]: cannot set a field of `shape` after part of it was moved
+   --> src/main.peep:26:5
+   |
+24 | fn Parent(mut shape: Shape) {
+25 |     let line = shape.outline;
+   |                ------------- part of `shape` is moved here
+26 |     shape.outline.end = line.end; //~ error[T0034]: cannot set a field of `shape` after part of it was moved
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `shape` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `shape` again before this use, or stop moving it
+
+[T0034]: `line` is used after part of it was moved
+   --> src/main.peep:31:5
+   |
+29 | fn ReadBeforeWrite(mut line: Line) {
+30 |     let start = line.start;
+   |                 ---------- part of `line` is moved here
+31 |     line.start = line.start; //~ error[T0034]: `line` is used after part of it was moved
+   |     ^^^^^^^^^^^^^^^^^^^^^^^ `line` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `line` again before this use, or stop moving it
+
+[T0034]: `lines` is used after part of it was moved
+   --> src/main.peep:38:13
+   |
+34 | fn Dynamic(mut lines: [2]Line, i: usize) {
+35 |     let start = lines[0].start;
+   |                 -------------- part of `lines` is moved here
+...
+37 |     println(lines[i].end.x);
+38 |     println(lines[0].start.x); //~ error[T0034]: `lines` is used after part of it was moved
+   |             ^^^^^^^^^^^^^^^^ `lines` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `lines` again before this use, or stop moving it
+
+[T0034]: `line` is used after part of it was moved
+   --> src/main.peep:43:19
+   |
+42 |     for 0..n {
+43 |         let end = line.end; //~ error[T0034]: `line` is used after part of it was moved
+   |                   ^^^^^^^^ `line` is used here
+   |                            part of `line` is moved here
+   |
+   = note: it was moved in an earlier pass of the loop
+   = note: a value moves when used by value, unless its type copies
+   = help: set `line` again before this use, or stop moving it
+
+[T0034]: `line` is used after part of it was moved
+   --> src/main.peep:58:21
+   |
+55 |             line = all;
+56 |             let start = line.start; //~ label: part of `line` is moved here
+   |                         ---------- part of `line` is moved here
+57 |         }
+58 |         let whole = line; //~ error[T0034]: `line` is used after part of it was moved
+   |                     ^^^^ `line` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `line` again before this use, or stop moving it
+
+[T0034]: `grid` is used after part of it was moved
+   --> src/main.peep:67:13
+   |
+63 | fn ManyMissing(mut grid: [2][10]Point, i: usize) {
+64 |     let [a, b, c, d, e, f, g, h, ninth, _] = grid[1];
+   |          -  -  -  -  -  -  -  - part of `grid` is moved here
+   |          |  |  |  |  |  |  |
+   |          |  |  |  |  |  |  part of `grid` is moved here
+   |          |  |  |  |  |  part of `grid` is moved here
+   |          |  |  |  |  part of `grid` is moved here
+   |          |  |  |  part of `grid` is moved here
+   |          |  |  part of `grid` is moved here
+   |          |  part of `grid` is moved here
+   |          part of `grid` is moved here
+...
+66 |     println(grid[0][i].x, grid[1][8].x, grid[1][9].x);
+67 |     println(grid[1][i].x); //~ error[T0034]: `grid` is used after part of it was moved
+   |             ^^^^^^^^^^^^ `grid` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `grid` again before this use, or stop moving it
+
+[T0034]: `line` is used after part of it was moved
+   --> src/main.peep:78:17
+   |
+73 |             line = Line::{ start = .{ x = 1, y = 2 }, end = .{ x = 3, y = 4 } };
+74 |             let end = line.end;
+   |                       -------- part of `line` is moved here
+...
+77 |         }
+78 |         println(line.end.x); //~ error[T0034]: `line` is used after part of it was moved
+   |                 ^^^^^^^^^^ `line` is used here
+   |
+   = note: it was moved in an earlier pass of the loop
+   = note: a value moves when used by value, unless its type copies
+   = help: set `line` again before this use, or stop moving it
+
+Compilation failed with 9 error(s)

@@ -295,4 +295,16 @@
     |                                                     |
     |                                                     index out of bounds: the length is 2
 
-Compilation failed with 28 error(s)
+[T0034]: `items` is used after part of it was moved
+    --> src/main.peep:190:28
+    |
+188 | fn CapturedPart(items: [2]Item) {
+189 |     const K = Ignore(items[0]); //~ label: part of `items` is moved here
+    |                      -------- part of `items` is moved here
+190 |     println(K, items[1].n, items[0].n); //~ error[T0034]: `items` is used after part of it was moved
+    |                            ^^^^^^^^^^ `items` is used here
+    |
+    = note: a value moves when used by value, unless its type copies
+    = help: set `items` again before this use, or stop moving it
+
+Compilation failed with 29 error(s)

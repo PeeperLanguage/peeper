@@ -235,39 +235,33 @@
 207 |     let v = &r.value.*; //~ error[T0035]: cannot move out of a reference or pointer
     |             +       ++
 
-[T0035]: cannot move a field out of its struct or tuple
-    --> src/main.peep:216:13
+[T0034]: `c` is used after part of it was moved
+    --> src/main.peep:219:13
     |
 215 |     let c = Counter::{ value = &mut n };
-216 |     let r = c.value; //~ error[T0035]: cannot move a field out of its struct or tuple
-    |             ^^^^^^^ this value's type moves
+216 |     let r = c.value;
+    |             ------- part of `c` is moved here
+...
+218 |     r.* = 2;
+219 |     println(c.value.*); //~ error[T0034]: `c` is used after part of it was moved
+    |             ^^^^^^^^^ `c` is used here
     |
-    = help: lend it again with `&mut`
-    |
-216 |     let r = &mut c.value.*; //~ error[T0035]: cannot move a field out of its struct or tuple
-    |             ++++        ++
-    |
-    = help: or with `&`, to only read
-    |
-216 |     let r = &c.value.*; //~ error[T0035]: cannot move a field out of its struct or tuple
-    |             +       ++
+    = note: a value moves when used by value, unless its type copies
+    = help: set `c` again before this use, or stop moving it
 
-[T0035]: cannot move a field out of its struct or tuple
-    --> src/main.peep:225:13
+[T0034]: `g` is used after part of it was moved
+    --> src/main.peep:228:13
     |
 224 |     let g = Grid::{ cells = &mut cells };
-225 |     let c = g.cells; //~ error[T0035]: cannot move a field out of its struct or tuple
-    |             ^^^^^^^ this value's type moves
+225 |     let c = g.cells;
+    |             ------- part of `g` is moved here
+...
+227 |     c[0] = 2;
+228 |     println(g.cells[0]); //~ error[T0034]: `g` is used after part of it was moved
+    |             ^^^^^^^^^^ `g` is used here
     |
-    = help: lend it again with `&mut`
-    |
-225 |     let c = &mut g.cells[..]; //~ error[T0035]: cannot move a field out of its struct or tuple
-    |             ++++        ++++
-    |
-    = help: or with `&`, to only read
-    |
-225 |     let c = &g.cells[..]; //~ error[T0035]: cannot move a field out of its struct or tuple
-    |             +       ++++
+    = note: a value moves when used by value, unless its type copies
+    = help: set `g` again before this use, or stop moving it
 
 [T0035]: cannot move out of a reference or pointer
     --> src/main.peep:238:16

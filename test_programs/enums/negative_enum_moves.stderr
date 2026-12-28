@@ -36,4 +36,18 @@
    = note: a value moves when used by value, unless its type copies
    = help: set `c` again before this use, or stop moving it
 
-Compilation failed with 3 error(s)
+[T0034]: `book` is used after part of it was moved
+   --> src/main.peep:50:9
+   |
+42 |     match book {
+43 |         .{ page as Page::Full::(.{ shape as Shape::Box::(size), ... }), ... } => {
+   |                                                          ---- part of `book` is moved here
+...
+49 |     match book.page {
+50 |         Page::Full::{ margin, ... } => { //~ error[T0034]: `book` is used after part of it was moved
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `book` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `book` again before this use, or stop moving it
+
+Compilation failed with 4 error(s)

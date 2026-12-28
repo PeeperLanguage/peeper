@@ -131,23 +131,26 @@
    |
    = help: handle the missing values or add a final `_` arm
 
-[T0035]: cannot move a field out of its struct or tuple
-   --> src/main.peep:51:17
+[T0034]: `moving` is used after part of it was moved
+   --> src/main.peep:52:10
    |
 50 |     let moving = (Point::{ x = 1, y = 2 }, 3);
-51 |     let point = moving.0; //~ error[T0035]: cannot move a field out of its struct or tuple
-   |                 ^^^^^^^^ this value's type moves
+51 |     let point = moving.0;
+   |                 -------- part of `moving` is moved here
+52 |     let (again, _) = moving; //~ error[T0034]: `moving` is used after part of it was moved
+   |          ^^^^^ `moving` is used here
    |
-   = help: move the whole struct or tuple, or read only parts that copy
+   = note: a value moves when used by value, unless its type copies
+   = help: set `moving` again before this use, or stop moving it
 
-[T0034]: `pair` is used after it was moved
-   --> src/main.peep:54:17
+[T0034]: `pair` is used after part of it was moved
+   --> src/main.peep:55:21
    |
-52 |     let pair = (Point::{ x = 1, y = 2 }, 3);
-53 |     let (p, n) = pair;
-   |          - `pair` is moved here
-54 |     let again = pair.1; //~ error[T0034]: `pair` is used after it was moved
-   |                 ^^^^^^ `pair` is used here
+53 |     let pair = (Point::{ x = 1, y = 2 }, 3);
+54 |     let (p, n) = pair;
+   |          - part of `pair` is moved here
+55 |     println(pair.1, pair.0.x); //~ error[T0034]: `pair` is used after part of it was moved
+   |                     ^^^^^^^^ `pair` is used here
    |
    = note: a value moves when used by value, unless its type copies
    = help: set `pair` again before this use, or stop moving it

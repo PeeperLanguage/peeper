@@ -39,46 +39,55 @@
 25 |     let .{ a } = 5; //~ error[T0001]: `i32` is not a struct
    |         ^^^^^^
 
-[T0034]: `owner` is used after it was moved
-   --> src/main.peep:31:13
+[T0034]: `owner` is used after part of it was moved
+   --> src/main.peep:30:24
    |
-29 |     let owner = Owner::{ name = .{ first = 1, last = 2 }, age = 3 };
-30 |     let .{ name, ... } = owner;
-   |            ---- `owner` is moved here
-31 |     println(owner.age); //~ error[T0034]: `owner` is used after it was moved
-   |             ^^^^^^^^^ `owner` is used here
+28 | fn Moves(owner: Owner) {
+29 |     let .{ name, ... } = owner;
+   |            ---- part of `owner` is moved here
+30 |     println(owner.age, owner.name.first); //~ error[T0034]: `owner` is used after part of it was moved
+   |                        ^^^^^^^^^^^^^^^^ `owner` is used here
    |
    = note: a value moves when used by value, unless its type copies
    = help: set `owner` again before this use, or stop moving it
 
-[T0035]: cannot move a field out of its struct or tuple
-   --> src/main.peep:35:12
+[T0034]: `wrapper` is used after part of it was moved
+   --> src/main.peep:36:17
    |
-34 | fn OutOfAPlace(wrapper: Wrapper) {
-35 |     let .{ name, ... } = wrapper.owner; //~ error[T0035]: cannot move a field out of its struct or tuple
-   |            ^^^^ this value's type moves
+33 | fn OutOfAPlace(wrapper: Wrapper) {
+34 |     let .{ name, ... } = wrapper.owner;
+   |            ---- part of `wrapper` is moved here
+35 |     let .{ age, ... } = wrapper.owner;
+36 |     let whole = wrapper.owner; //~ error[T0034]: `wrapper` is used after part of it was moved
+   |                 ^^^^^^^^^^^^^ `wrapper` is used here
    |
-   = help: move the whole struct or tuple, or read only parts that copy
+   = note: a value moves when used by value, unless its type copies
+   = help: set `wrapper` again before this use, or stop moving it
 
 [T0007]: cannot assign to `x.*` through shared reference `x`
-   --> src/main.peep:45:5
+   --> src/main.peep:44:5
    |
-43 |     let copied = Point::{ x = 1, y = 2 };
-44 |     let .{ x, ... } = &copied;
+42 |     let copied = Point::{ x = 1, y = 2 };
+43 |     let .{ x, ... } = &copied;
    |            - declared as a shared reference here
-45 |     x.* = 3; //~ error[T0007]: cannot assign to `x.*` through shared reference `x`
+44 |     x.* = 3; //~ error[T0007]: cannot assign to `x.*` through shared reference `x`
    |     ^^^
    |
    = help: make `x` a `&mut` reference
 
-[T0035]: cannot move a field out of its struct or tuple
-   --> src/main.peep:56:22
+[T0034]: `drawing` is used after part of it was moved
+   --> src/main.peep:58:13
    |
-55 |     match drawing.shape {
-56 |         Shape::Box::(point) => {} //~ error[T0035]: cannot move a field out of its struct or tuple
-   |                      ^^^^^ this value's type moves
+54 |     match drawing.shape {
+55 |         Shape::Box::(point) => {}
+   |                      ----- part of `drawing` is moved here
+...
+57 |     }
+58 |     println(drawing.shape is Shape::Dot); //~ error[T0034]: `drawing` is used after part of it was moved
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drawing` is used here
    |
-   = help: move the whole struct or tuple, or read only parts that copy
+   = note: a value moves when used by value, unless its type copies
+   = help: set `drawing` again before this use, or stop moving it
 
 [T0037]: `v` is changed while a reference to it is still in use
    --> src/main.peep:65:5
@@ -178,4 +187,27 @@
 95 |             let second: bool = x; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
    |                                ^
 
-Compilation failed with 20 error(s)
+[T0039]: `unset` is used before it is set
+    --> src/main.peep:106:20
+    |
+104 | fn Ignored(wrapper: Wrapper) {
+105 |     let unset: Owner;
+    |         ----- declared here without a value
+106 |     let .{ ... } = unset; //~ error[T0039]: `unset` is used before it is set
+    |                    ^^^^^ `unset` is not set yet here
+    |
+    = help: set `unset` on every path before this use, or give it a value where it is declared
+
+[T0034]: `wrapper` is used after it was moved
+    --> src/main.peep:108:11
+    |
+106 |     let .{ ... } = unset; //~ error[T0039]: `unset` is used before it is set
+107 |     let whole = wrapper;
+    |                 ------- `wrapper` is moved here
+108 |     match wrapper.owner { _ => {} } //~ error[T0034]: `wrapper` is used after it was moved
+    |           ^^^^^^^^^^^^^ `wrapper` is used here
+    |
+    = note: a value moves when used by value, unless its type copies
+    = help: set `wrapper` again before this use, or stop moving it
+
+Compilation failed with 22 error(s)

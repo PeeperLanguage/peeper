@@ -585,13 +585,19 @@ code names its last instruction ("this path ends without returning"). When the
 end block itself has code, only the end is named, since one `return`
 there fixes every path. A body with checking errors skips this check.
 
-The variable state check
-(`flow::variable_state::report_variable_state_errors`) is forward dataflow
-with three bits per variable at each block's start: set on every path to it
-("and" at joins), set on some path ("or"), and moved on some path and not set
-since ("or"). A `store` or `copy` to a whole slot sets the first two and
-clears the third; a `moved` of one clears the first and sets the third; its
-`dead` forgets it, so a loop's next pass may set it again.
+The variable state check (`flow::variable_state::report_variable_state_errors`)
+tracks three facts per slot at block entry. Has every incoming path initialized
+it? Has any path initialized it? Has any path moved the whole value without
+replacing it? A whole write sets both initialization bits and clears all moves.
+`Dead` restores the declaration's initial state for the next loop iteration.
+
+For a move of an owned part, flow keeps the instruction ID. Its place already
+identifies each field and known array index, even when the element has no bytes.
+At a join, keep moves still outstanding on either path. After taking
+`a[0].left`, code may read `a[0].right`. Using all of `a` requires replacing
+`a[0].left`, `a[0]` or `a` on every path where it was taken. Writing
+`a[i].left` cannot prove a repair. Writing inside a missing parent requires
+restoring that parent first.
 
 Lowering decides what copies (`Type::is_copy`: numbers, `bool`, `&cstr`,
 `&T`): a read of a place whose type does not copy is followed by a `moved`
@@ -614,8 +620,10 @@ place supplies every test and binding in a `match`. Lowering emits the index
 and bounds check once and records the place in `Locate`. Flow checks its
 availability even when the pattern ignores every part. Only the parts a
 pattern tests or binds are read, so a borrow of `rows[0].y` can stay live.
-When destructuring moves a value, THIR records the whole move separately
-from the selected field reads. Ignored fields stay unread.
+An ignored pattern still requires an available root and readable pointers.
+Ordinary bindings use the same places as direct access. When a binding takes
+part of a tagged payload, THIR groups the reads before moving the outermost
+tagged value once. Siblings outside that value stay usable.
 
 A place (`mir::Place`) is a root and the steps from it, as in Rust's MIR:
 `r.*.y` can be `r.0[*, .1 +4]`, through the reference in `r`, then its
@@ -774,12 +782,10 @@ Packing a slice copies its elements, so they must support copying. A
 `&mut []` variable is lent as a `&[]` and stays usable. A lone variadic
 slice spread can lend the slice directly without constructing an array.
 
-A use (`load`, `copy`, `borrow`, `address`, or a read or write of a place) not set on
-every path is T0034 ("`x` is used after it was moved", with each place it was
-moved) when the moved bit is on, else T0039 ("`x` is used before it is set").
-A write through a reference only reads its variable. A `moved` of a field, or
-through a reference, is always T0035 ("cannot move a field out of its struct", or "cannot move out of
-a reference or pointer"). A `store` to
+A use that may touch a missing value is T0034. The error labels the
+unrepaired moves that affect that use. An uninitialized variable gives
+T0039. A write through a reference only reads its variable. Moving through
+a reference, pointer or runtime index is T0035. A `store` to
 a variable without `mut` that may already be set is T0007 ("cannot assign
 twice to immutable `x`"). So `let x: T;` may be set once later even without
 `mut`: check rejects other assignments to a variable without `mut` only when

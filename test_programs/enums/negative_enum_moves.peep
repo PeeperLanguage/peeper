@@ -33,3 +33,23 @@ fn main() {
     Use(c);
     println(c is Shape::Empty); //~ error[T0034]: `c` is used after it was moved
 }
+
+struct Drawing { shape: Shape, margin: i32 }
+enum Page { Blank, Full: Drawing }
+struct Book { page: Page, cover: Size }
+
+fn Nested(book: Book) {
+    match book {
+        .{ page as Page::Full::(.{ shape as Shape::Box::(size), ... }), ... } => {
+            println(size.width);
+        }
+        _ => {}
+    }
+    println(book.cover.height);
+    match book.page {
+        Page::Full::{ margin, ... } => { //~ error[T0034]: `book` is used after part of it was moved
+            println(margin);
+        }
+        _ => {}
+    }
+}

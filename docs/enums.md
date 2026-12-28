@@ -136,9 +136,9 @@ arm without a deeper pattern, or by arms whose deeper patterns together
 cover its payload.
 
 **Names are locals.** `Case::(name)` moves or copies the payload into a new
-local, as `let` would. When a name takes a value that does not copy, the
-whole subject moves, once its names are set: after the arm, the subject is
-moved, as after passing it to a call.
+local, as `let` would. A binding that takes a noncopyable payload moves the
+outermost enum or optional containing that payload, once all its names are
+set. If that enum is one field of a struct, other fields stay usable.
 `match &shape` and `match &mut shape` match through a reference: each name is
 then a `&` or `&mut` reference into the payload, and the subject stays where
 it is, under the usual loan rules.

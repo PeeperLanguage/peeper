@@ -3,7 +3,7 @@ fn Take:
     copy 8 both.1, items.0
     moved 8 items.0
     copy 4 first.2, both.1[0 * 4 of 2]
-    moved 8 both.1
+    moved 4 both.1[0 * 4 of 2]
     dead first.2
     dead both.1
     dead items.0

@@ -1,14 +1,81 @@
-// A field whose type moves cannot be moved out of its struct, even a field
-// of a field; reading a field that copies is fine.
 struct Point { x: i32, y: i32 }
 struct Line { start: Point, end: Point }
 struct Shape { outline: Line }
 
+fn WholeOrPart(line: Line, flag: bool) {
+    if flag {
+        let whole = line; //~ label: `line` is moved here
+    } else {
+        let start = line.start; //~ label: part of `line` is moved here
+    }
+    let again = line; //~ error[T0034]: `line` is used after it was moved
+}
+
+fn Unrepaired(mut line: Line, flag: bool) {
+    if flag {
+        let .{ start, ... } = line;
+    } else {
+        let end = line.end; //~ label: part of `line` is moved here
+    }
+    line.start = Point::{ x = 0, y = 0 };
+    let whole = line; //~ error[T0034]: `line` is used after part of it was moved
+}
+
+fn Parent(mut shape: Shape) {
+    let line = shape.outline;
+    shape.outline.end = line.end; //~ error[T0034]: cannot set a field of `shape` after part of it was moved
+}
+
+fn ReadBeforeWrite(mut line: Line) {
+    let start = line.start;
+    line.start = line.start; //~ error[T0034]: `line` is used after part of it was moved
+}
+
+fn Dynamic(mut lines: [2]Line, i: usize) {
+    let start = lines[0].start;
+    lines[i].start = start;
+    println(lines[i].end.x);
+    println(lines[0].start.x); //~ error[T0034]: `lines` is used after part of it was moved
+}
+
+fn Loop(line: Line, n: i32) {
+    for 0..n {
+        let end = line.end; //~ error[T0034]: `line` is used after part of it was moved
+        //~ note: it was moved in an earlier pass of the loop
+    }
+}
+
+fn Flag() -> bool { return true; }
+
 fn main() {
-    let line = Line::{ start = Point::{ x = 1, y = 2 }, end = Point::{ x = 3, y = 4 } };
-    let start = line.start; //~ error[T0035]: cannot move a field out of its struct or tuple
-    //~ help: move the whole struct or tuple, or read only parts that copy
-    let x = line.end.x;
-    let shape = Shape::{ outline = line };
-    let end = shape.outline.end; //~ error[T0035]: cannot move a field out of its struct or tuple
+    const K = {
+        let mut line = Line::{ start = .{ x = 1, y = 2 }, end = .{ x = 3, y = 4 } };
+        let all = line;
+        if Flag() {
+            line = all;
+            let start = line.start; //~ label: part of `line` is moved here
+        }
+        let whole = line; //~ error[T0034]: `line` is used after part of it was moved
+        0
+    };
+}
+
+fn ManyMissing(mut grid: [2][10]Point, i: usize) {
+    let [a, b, c, d, e, f, g, h, ninth, _] = grid[1];
+    grid[1][8] = ninth;
+    println(grid[0][i].x, grid[1][8].x, grid[1][9].x);
+    println(grid[1][i].x); //~ error[T0034]: `grid` is used after part of it was moved
+}
+
+fn RepairOrContinue(mut line: Line, n: i32, skip: bool) {
+    for i in 0..n {
+        if i == 0 {
+            line = Line::{ start = .{ x = 1, y = 2 }, end = .{ x = 3, y = 4 } };
+            let end = line.end;
+            if skip { continue; }
+            line.end = end;
+        }
+        println(line.end.x); //~ error[T0034]: `line` is used after part of it was moved
+        //~ note: it was moved in an earlier pass of the loop
+    }
 }

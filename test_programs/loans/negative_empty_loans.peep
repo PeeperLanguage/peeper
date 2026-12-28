@@ -68,3 +68,10 @@ fn Store(i: usize) -> i32 {
     } //~ error[T0037]: `x` is gone while a reference to it is still in use
     return a[1].*;
 }
+
+fn MoveElement(items: [2]Item) {
+    let r = &items[0];
+    let second = items[1];
+    let first = items[0]; //~ error[T0037]: `items` is moved while a reference to it is still in use
+    Read(r);
+}

@@ -199,7 +199,7 @@ fn UsedAfterMove() {
     println(p.first.*, q.first.*); //~ error[T0034]: `p` is used after it was moved
 }
 
-// T0035: a `&mut` field is lent again, never moved out.
+// A reference cannot give up its `&mut` field.
 fn MovedOutThroughReference() {
     let mut n = 1;
     let c = Counter::{ value = &mut n };
@@ -213,19 +213,19 @@ fn MovedOutThroughReference() {
 fn MovedOut() {
     let mut n = 1;
     let c = Counter::{ value = &mut n };
-    let r = c.value; //~ error[T0035]: cannot move a field out of its struct or tuple
-    //~ help: lend it again with `&mut`
-    //~ help: or with `&`, to only read
+    let r = c.value;
+    //~ label: part of `c` is moved here
     r.* = 2;
+    println(c.value.*); //~ error[T0034]: `c` is used after part of it was moved
 }
 
 fn SliceMovedOut() {
     let mut cells: [1]i32 = [1];
     let g = Grid::{ cells = &mut cells };
-    let c = g.cells; //~ error[T0035]: cannot move a field out of its struct or tuple
-    //~ help: lend it again with `&mut`
-    //~ help: or with `&`, to only read
+    let c = g.cells;
+    //~ label: part of `g` is moved here
     c[0] = 2;
+    println(g.cells[0]); //~ error[T0034]: `g` is used after part of it was moved
 }
 
 // Two errors: the move, and what the second field points at is still lent,

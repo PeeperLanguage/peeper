@@ -55,6 +55,7 @@ use diagnostics::Diagnostic;
 
 pub mod loans;
 pub mod missing_return;
+mod places;
 pub mod returned_addresses;
 pub mod unreachable;
 pub mod variable_state;
@@ -180,11 +181,16 @@ fn dataflow<B, F: Clone + PartialEq, E: IntoIterator<Item = Id<B>>>(
         pending.push(block);
     }
     while let Some(block) = pending.pop() {
+        // Only successors need the outgoing facts. Diagnostics use the entry facts.
+        let mut successors = edges(block).into_iter().peekable();
+        if successors.peek().is_none() {
+            continue;
+        }
         let Some(mut facts) = entered[block.index()].clone() else {
             unreachable!("only entered blocks are pending")
         };
         run(block, &mut facts);
-        for next in edges(block) {
+        for next in successors {
             let joined = match &entered[next.index()] {
                 None => facts.clone(),
                 Some(facts_there) => join(facts_there, &facts),
@@ -196,6 +202,24 @@ fn dataflow<B, F: Clone + PartialEq, E: IntoIterator<Item = Id<B>>>(
         }
     }
     entered
+}
+
+/// Join two sorted sets using the same order that selected their members.
+fn sorted_union<T: Copy + PartialEq>(
+    a: &[T],
+    b: &[T],
+    compare: impl Fn(&T, &T) -> std::cmp::Ordering,
+) -> Vec<T> {
+    if a.is_empty() {
+        return b.to_vec();
+    }
+    let mut union = a.to_vec();
+    if !b.is_empty() && a != b {
+        union.extend_from_slice(b);
+        union.sort_unstable_by(compare);
+        union.dedup();
+    }
+    union
 }
 
 /// The blocks that go straight to each block, by index: only those that

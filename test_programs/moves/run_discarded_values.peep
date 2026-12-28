@@ -16,7 +16,7 @@ fn main() {
     pair;
     println(view[0], pair[1]);
 
-    // Taking one field moves the tuple, but never reads its ignored reference.
+    // Taking one field never reads the ignored reference.
     let mut n = 1;
     let both = (Item::{ n = 4 }, &n);
     n = 2;
@@ -34,4 +34,8 @@ fn main() {
     n = 3;
     old;
     println(x, n);
+
+    let items = [Item::{ n = 5 }, .{ n = 6 }];
+    const First = Ignore(items[0]);
+    println(First, items[1].n);
 }
