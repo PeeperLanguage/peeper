@@ -1,0 +1,93 @@
+[T0037]: `item` is moved while a reference to it is still in use
+   --> src/main.peep:10:17
+   |
+ 8 | fn Move(item: Item) {
+ 9 |     let r = &item;
+   |             ----- reference made here
+10 |     let taken = item; //~ error[T0037]: `item` is moved while a reference to it is still in use
+   |                 ^^^^ moved here
+11 |     Read(r);
+   |          - reference used later here
+
+[T0037]: `pair` is changed while a reference to it is still in use
+   --> src/main.peep:17:5
+   |
+14 | fn Field(mut pair: Pair, x: Item, y: Item) {
+15 |     let r = &pair.right;
+   |             ----------- reference made here
+16 |     pair.left = x;
+17 |     pair.right = y; //~ error[T0037]: `pair` is changed while a reference to it is still in use
+   |     ^^^^^^^^^^^^^^ changed here
+18 |     Read(r);
+   |          - reference used later here
+
+[T0037]: `items` is changed while a reference to it is still in use
+   --> src/main.peep:24:5
+   |
+21 | fn Element(items: &mut [2]Item, x: Item, y: Item) {
+22 |     let r = &items[0];
+   |             --------- reference made here
+23 |     items[1] = x;
+24 |     items[0] = y; //~ error[T0037]: `items` is changed while a reference to it is still in use
+   |     ^^^^^^^^^^^^ changed here
+25 |     Read(r);
+   |          - reference used later here
+
+[T0037]: `items` is changed while a slice of it is still in use
+   --> src/main.peep:31:5
+   |
+28 | fn Tail(mut items: [3]Item, x: Item, y: Item) {
+29 |     let tail = &items[1..];
+   |                ----------- slice made here
+30 |     items[0] = x;
+31 |     items[2] = y; //~ error[T0037]: `items` is changed while a slice of it is still in use
+   |     ^^^^^^^^^^^^ changed here
+32 |     View(tail);
+   |          ---- slice used later here
+
+[T0037]: `items` is changed while a reference to it is still in use
+   --> src/main.peep:38:5
+   |
+35 | fn Nested(mut items: [2]Pair, i: usize, x: Item, y: Item) {
+36 |     let r = &items[i].left;
+   |             -------------- reference made here
+37 |     items[0].right = x;
+38 |     items[0].left = y; //~ error[T0037]: `items` is changed while a reference to it is still in use
+   |     ^^^^^^^^^^^^^^^^^ changed here
+39 |     Read(r);
+   |          - reference used later here
+
+[T0037]: `h` is borrowed while a `&mut` reference to it is still in use
+   --> src/main.peep:47:16
+   |
+45 | fn Through(mut h: Holder) {
+46 |     let held = &mut h;
+   |                ------ reference made here
+47 |     let tail = &h.items[2..]; //~ error[T0037]: `h` is borrowed while a `&mut` reference to it is still in use
+   |                ^^^^^^^^^^^^^ borrowed here
+48 |     Use(held);
+   |         ---- reference used later here
+
+[T0037]: `local` is gone while a slice of it is still in use
+   --> src/main.peep:57:5
+   |
+55 |         let local = items;
+56 |         tail = &local[2..];
+   |                ----------- slice made here
+57 |     } //~ error[T0037]: `local` is gone while a slice of it is still in use
+   |     ^ gone here
+58 |     View(tail);
+   |          ---- slice used later here
+
+[T0037]: `x` is gone while a reference to it is still in use
+   --> src/main.peep:68:5
+   |
+66 |         let r = &mut a[i..];
+67 |         r[0] = &x;
+   |                -- reference made here
+68 |     } //~ error[T0037]: `x` is gone while a reference to it is still in use
+   |     ^ gone here
+69 |     return a[1].*;
+   |            ------ reference used later here
+
+Compilation failed with 8 error(s)

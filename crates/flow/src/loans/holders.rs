@@ -104,8 +104,8 @@ pub(super) struct Holders<'b> {
     /// points to start; last, how many there are. Read only here: the
     /// other files ask the lookups below.
     holder_starts: Vec<usize>,
-    /// By slot, the borrows of places through a pointer in it (`&mut r.*`),
-    /// whose loans a write to that pointer ends.
+    /// By slot, borrows through a pointer at a fixed offset in it.
+    /// Writing that pointer ends these loans.
     pub(super) borrows_through: Vec<Vec<Id<mir::Instruction>>>,
     /// Slots with a `Dead` anywhere in the body. A constant's outer
     /// temporaries survive until its result has been read.
@@ -167,7 +167,11 @@ impl<'b> Holders<'b> {
         for &borrow in &borrows {
             if let mir::InstructionKind::Borrow { place, .. } = &body.instructions[borrow].kind
                 && let mir::Root::Slot(slot) = place.root
-                && place.steps.iter().any(mir::Step::is_through)
+                && place
+                    .steps
+                    .iter()
+                    .find(|step| step.constant_offset().is_none())
+                    .is_some_and(mir::Step::is_through)
             {
                 borrows_through[slot.index()].push(borrow);
             }
@@ -290,7 +294,7 @@ impl<'b> Holders<'b> {
                 start..start
             }
             mir::Root::Slot(slot) => {
-                let bytes = self.first_level(place.steps, width).span();
+                let bytes = self.first_level(place.steps, width);
                 let holders = &self.body.slots[slot].holders;
                 let first = holders.partition_point(|holder| holder.offset < bytes.start);
                 let end = holders.partition_point(|holder| holder.offset < bytes.end);

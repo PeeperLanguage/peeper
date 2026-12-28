@@ -248,4 +248,26 @@
 187 |     return e; //~ error[T0036]: returns a reference into `y`, which is gone once the function returns
     |            ^
 
-Compilation failed with 25 error(s)
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+    --> src/main.peep:196:5
+    |
+191 | fn through_array_view() -> *i32 {
+192 |     let mut x = 1; //~ label: declared here
+    |             - declared here
+...
+195 |     let view: &[]*i32 = &r.*;
+196 |     return view[0]; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+    |     ^^^^^^^^^^^^^^
+
+[T0036]: returns a pointer to `x`, which is gone once the function returns
+    --> src/main.peep:204:5
+    |
+199 | fn through_singleton_view(i: usize, p: *i32) -> *i32 {
+200 |     let mut x = 1; //~ label: declared here
+    |             - declared here
+...
+203 |     view[0] = @x;
+204 |     return a[0]; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+    |     ^^^^^^^^^^^
+
+Compilation failed with 27 error(s)

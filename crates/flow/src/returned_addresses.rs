@@ -177,14 +177,18 @@ impl Facts {
         let given = match &body.instructions[id].kind {
             // Further in than what a pointer points to, the offset is
             // unknown: `s = &s[1..]` in a loop would make a new one on every
-            // pass. So exact offsets come only from a slot's own parts.
+            // pass. A step like `&s[0..]` keeps the same address.
             InstructionKind::Address { place, .. } | InstructionKind::Borrow { place, .. } => {
                 let targets = self.targets(place);
-                let further = match place.steps.iter().rposition(Step::is_through) {
-                    Some(last) => last + 1 < place.steps.len(),
-                    None => matches!(place.root, Root::At(_)) && !place.steps.is_empty(),
+                let after_pointer = match place.steps.iter().rposition(Step::is_through) {
+                    Some(last) => &place.steps[last + 1..],
+                    None if matches!(place.root, Root::At(_)) => &place.steps[..],
+                    None => &[],
                 };
-                let targets = if further {
+                let targets = if after_pointer
+                    .iter()
+                    .any(|step| step.constant_offset() != Some(0))
+                {
                     targets.into_iter().map(|(slot, _)| (slot, None)).collect()
                 } else {
                     targets
@@ -276,20 +280,21 @@ impl Facts {
             Root::Result => return BTreeSet::new(),
         };
         for step in &place.steps {
-            let shift = match *step {
-                Step::Through { .. } => {
-                    targets = self.read(&targets).targets();
+            if step.is_through() {
+                targets = self.read(&targets).targets();
+                continue;
+            }
+            let shift = match step.constant_offset() {
+                Some(0) => continue,
+                // Only element zero can be accessed through a one-element array.
+                None if matches!(
+                    step,
+                    Step::Index { count: Some(1), .. } | Step::From { limit: 1, .. }
+                ) =>
+                {
                     continue;
                 }
-                Step::Offset(offset) => Some(offset),
-                Step::Index {
-                    index: Operand::Constant { bits, .. },
-                    size,
-                    ..
-                } => bits[0].checked_mul(size),
-                // The only index that passes the bounds check.
-                Step::Index { count: Some(1), .. } => Some(0),
-                Step::Index { .. } => None,
+                shift => shift,
             };
             targets = (targets.into_iter())
                 .map(|(slot, offset)| {

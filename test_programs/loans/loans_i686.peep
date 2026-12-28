@@ -30,3 +30,11 @@ fn BeforeSliceStart() -> i32 {
     tail[0] = 4;
     return values[0];
 }
+
+struct Cell { x: i32, y: i32 }
+
+fn SeparateFields(rows: &mut [][2]Cell, i: usize, j: usize) -> i32 {
+    let r = &rows[i][j].x;
+    rows[0][0].y = 7;
+    return r.*;
+}

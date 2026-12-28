@@ -8,6 +8,7 @@ use crate::semantic_types::Type;
 use crate::semantic_types::TypeId;
 use crate::semantic_types::Types;
 use mir::Class;
+use mir::Step;
 
 /// How a value of a type is laid out: the few shapes every kind of value
 /// takes, worked out once per compile (`Types::representation`). The walks
@@ -314,27 +315,36 @@ pub fn mark_value_bytes(types: &Types, ty: TypeId, bytes: &mut [bool]) {
 
 /// Part `index` of a value of the type `ty`: a record's field, an array's
 /// element, one of two words, or the payload of an enum's case `index`;
-/// where it is from the value's start, in bytes, and its type. The second of
+/// the step from the value to that part, and its type. The second of
 /// two words is a `usize` length or a table's address.
-pub fn part_placed(types: &Types, ty: TypeId, index: u64) -> (u64, TypeId) {
+pub fn part_placed(types: &Types, ty: TypeId, index: u64) -> (Step, TypeId) {
     let part =
         || (types.part(&types[ty], index as usize).flatten()).expect("a part read has a type");
     match types.representation(ty) {
-        Some(Representation::Record { offsets, .. }) => (offsets[index as usize], part()),
-        Some(&Representation::Variants { payload_offset, .. }) => (payload_offset, part()),
+        Some(Representation::Record { offsets, .. }) => {
+            let offset = offsets[index as usize];
+            (Step::Field { index, offset }, part())
+        }
+        Some(&Representation::Variants { payload_offset, .. }) => {
+            (Step::Offset(payload_offset), part())
+        }
         Some(&Representation::TwoWords { second }) => {
             let second = match second {
                 SecondWord::Length => types.usize,
                 SecondWord::Table => TypeId::RAWPTR,
             };
             let pointer_bytes = types.target.pointer_bytes();
-            [(0, TypeId::RAWPTR), (pointer_bytes, second)][index as usize]
+            [
+                (Step::Offset(0), TypeId::RAWPTR),
+                (Step::Offset(pointer_bytes), second),
+            ][index as usize]
         }
         // Its base is the innermost element; a part is one level down.
         Some(Representation::Repeat { .. }) => {
-            let (element, _) = types[ty].elements().expect("a repeat is an array");
-            let (stride, _) = layout(types, element);
-            (stride * index, element)
+            let (element, count) = types[ty].elements().expect("a repeat is an array");
+            let (size, _) = layout(types, element);
+            let index = mir::Operand::integer(Class::integer(types.target.pointer_bits), index);
+            (Step::Index { index, size, count }, element)
         }
         Some(Representation::Register(_) | Representation::Nothing) | None => {
             unreachable!("only a record, an array, two words and an enum have parts")

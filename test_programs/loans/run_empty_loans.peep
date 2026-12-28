@@ -1,0 +1,46 @@
+//@ run
+
+struct Item {}
+struct Pair { left: Item, right: Item }
+
+fn Read(item: &Item) {}
+fn Length(items: &[]Item) -> usize { return items.len; }
+
+struct Rows { items: [3]&i32, other: &i32 }
+
+fn Store(i: usize, j: usize) -> i32 {
+    let y = 2;
+    let mut a = Rows::{ items = [&y, &y, &y], other = &y };
+    {
+        let x = 1;
+        let first = &mut a.items[i..];
+        first[1] = &x;
+        let second = &mut a.items[1..];
+        second[j] = &x;
+    }
+    return a.items[0].* + a.other.*;
+}
+
+fn main() {
+    let mut pair = Pair::{ left = .{}, right = .{} };
+    let r = &pair.left;
+    pair.right = .{};
+    Read(r);
+    pair.left = .{};
+
+    let mut items = [Item::{}, Item::{}];
+    let first = &items[0];
+    items[1] = .{};
+    Read(first);
+    let rest = &items[1..];
+    items[0] = .{};
+    Read(&rest[0]);
+    println(rest.len);
+
+    let mut empty: [0]Item = [];
+    let implicit: &[]Item = &empty;
+    let explicit = &empty[..];
+    empty = [];
+    println(Length(implicit) + Length(explicit));
+    println(Store(0, 0));
+}

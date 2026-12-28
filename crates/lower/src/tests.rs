@@ -318,9 +318,9 @@ fn main() -> i64 { let p = Point::{ x = 1, y = 2 }; return p.y; }",
     assert_eq!(
         text,
         "  bb0:
-    store i32 p.0[+0], 1
-    store i64 p.0[+8], 2
-    %2 = load i64 p.0[+8]
+    store i32 p.0[.0 +0], 1
+    store i64 p.0[.1 +8], 2
+    %2 = load i64 p.0[.1 +8]
     dead p.0
     return %2
   bb1:
@@ -369,7 +369,7 @@ fn a_struct_parameter_is_the_callers_copy() {
 fn main(p: Point) -> i64 { return p.y; }",
     );
     assert!(
-        text.starts_with("  bb0:\n    %0 = load i64 p.0[+8]\n"),
+        text.starts_with("  bb0:\n    %0 = load i64 p.0[.1 +8]\n"),
         "{text}"
     );
     assert!(!text.contains("copy"), "{text}");
@@ -395,7 +395,7 @@ fn main() -> i32 { let p = make(); return p.x; }
 fn make() -> Point { return Point::{ x = 1, y = 2 }; }",
     );
     assert!(
-        text.contains("    call make() into 16 p.0\n    %1 = load i32 p.0[+0]\n"),
+        text.contains("    call make() into 16 p.0\n    %1 = load i32 p.0[.0 +0]\n"),
         "{text}"
     );
 }
@@ -457,7 +457,7 @@ fn a_slice_is_two_words_and_its_elements_are_behind_the_first() {
     let text =
         lowered("fn main() -> i32 { let a: [3]i32 = [1, 2, 3]; let s = &a[1..]; return s[0]; }");
     assert!(
-        text.contains("borrow 8 a.0[1 * 4 of 3] as slice\n"),
+        text.contains("borrow 8 a.0[1.. * 4 of 3] as slice\n"),
         "{text}"
     );
     assert!(text.contains("load i64 s.1[+8]\n"), "{text}");

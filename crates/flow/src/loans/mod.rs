@@ -16,10 +16,9 @@
 //! holder that holds it is used again later, so a borrow lasts until the
 //! last use of the reference, not to its block's end.
 //!
-//! A place is byte ranges, one per level: in its slot, then in what each
-//! pointer it goes through points to. The holders of a place are those whose
-//! offset is in its first range. An index only the program knows may be any
-//! element, so its range is the same part of each element (`Bytes`).
+//! Loans compare the steps from a slot, so even fields that share an
+//! address stay distinct. Holders are found by their byte offsets in the
+//! slot, up to the first pointer the place goes through.
 //!
 //! Two dataflow passes, then two walks, each over only the instructions
 //! that can give, use or break a loan:

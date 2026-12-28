@@ -1,9 +1,9 @@
 fn shift:
   bb0:
     store ptr point.0, arg0
-    %1 = load i32 point.0[*, +4]
+    %1 = load i32 point.0[*, .1 +4]
     %2 = add i32 %1, 1
-    store i32 point.0[*, +0], %2
+    store i32 point.0[*, .0 +0], %2
     dead point.0
     fall off at `}`
 fn set:
@@ -14,8 +14,8 @@ fn set:
     fall off at `}`
 fn main:
   bb0:
-    store i32 p.0[+0], 1
-    store i32 p.0[+4], 2
+    store i32 p.0[.0 +0], 1
+    store i32 p.0[.1 +4], 2
     %2 = borrow mut 8 p.0 as reference
     store ptr r.1, %2
     %4 = borrow mut 8 r.1[*] as reference
@@ -25,7 +25,7 @@ fn main:
     store i32 n.2, 0
     %9 = borrow mut 4 n.2 as reference
     call set(%9)
-    %11 = borrow 4 p.0[+4] as reference
+    %11 = borrow 4 p.0[.1 +4] as reference
     store ptr shared.3, %11
     %13 = load i32 shared.3[*]
     %14 = load i32 n.2

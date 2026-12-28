@@ -283,11 +283,13 @@ impl Interpreter<'_> {
         let wrap = operations::mask(self.target.pointer_bits) as u64;
         for &step in &place.steps {
             address = match step {
-                mir::Step::Offset(bytes) => address.wrapping_add(bytes) & wrap,
+                mir::Step::Offset(bytes) | mir::Step::Field { offset: bytes, .. } => {
+                    address.wrapping_add(bytes) & wrap
+                }
                 mir::Step::Through { .. } => {
                     word(self.read_bytes(address, self.target.pointer_bytes(), id)?) as u64
                 }
-                mir::Step::Index { index, size, .. } => {
+                mir::Step::Index { index, size, .. } | mir::Step::From { index, size, .. } => {
                     let offset = (self.operand(index) as u64).wrapping_mul(size);
                     address.wrapping_add(offset) & wrap
                 }

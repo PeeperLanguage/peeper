@@ -507,9 +507,9 @@ the checker's types.
   (`Slot::holders`): an `alloca` in LLVM, and a `dbg.declare` for a named
   one, so a debugger finds it by name. Values reach a slot only through
   `store` or a `copy` of bytes, and leave it only through `load`.
-- **Places.** A place is a root, a slot or a pointer value, then steps
-  (`Step`): `+8`, bytes further in; `*`, through the pointer there; or an
-  element, `[%3 * 4 of 6]`, its index checked to be inside first.
+- **Places.** A place starts at a slot or a pointer value. Steps select a
+  field (`.1 +8`), a byte offset (`+8`), the value behind a pointer (`*`),
+  one element (`%3 * 4 of 6`) or a suffix (`%3.. * 4 of 6`).
 - **Instructions.** A block is a list of instructions, each one operation
   whose id is the value it gives (`%3 = add i32 %1, %2`): `load`, `store`,
   `copy`, integer and float operations and comparisons, `convert`, `call`
@@ -610,9 +610,10 @@ When destructuring moves a value, THIR records the whole move separately
 from the selected field reads. Ignored fields stay unread.
 
 A place (`mir::Place`) is a root and the steps from it, as in Rust's MIR:
-`r.*.y` is `r.0[*, +4]`, through the reference in `r`, then 4 bytes in. The
+`r.*.y` can be `r.0[*, .1 +4]`, through the reference in `r`, then its
+second field 4 bytes in. The
 checker makes the implicit step of `r.x` an explicit `Dereference` in THIR,
-and lowering turns each into a `*` step and each field into its offset, so
+and lowering turns each into a `*` step and each field into its number and offset, so
 neither the checks nor the LLVM writer works it out from types. A reference
 or raw pointer may be in a field, and `pp.*.*` takes two steps, so a `*` may
 be any step. Each element's index is
@@ -798,7 +799,7 @@ callers read only the signature. A `borrow` of a place holds the loans of the
 holders in or on the way to it: `&mut r.*` holds `r`'s, so what `r` refers to
 stays borrowed while the new reference is in use, and `&p` holds `p`'s, so what
 is read through the reference still counts them. A place names its holders
-exactly when every step is an offset or a constant index: a write there, as
+exactly when every step has a fixed byte offset: a write there, as
 to a whole variable, replaces their loans (owner, 2026-11-08), and ends each
 loan of a place through it, which now names what the new reference points
 to. An index known only when the program runs may be any element: a read
@@ -838,11 +839,12 @@ field is lent again where a `&mut` variable is, as a call argument or loop
 iterable, and never moved out (T0035): `&mut h.value.*`, or `h.value` there.
 A shared loan forbids
 changing, moving, ending and `&mut` borrowing its place; a `&mut` loan
-forbids every access; places conflict when their byte ranges meet at
-each level both reach, so other fields stay free, and so do other elements
-at indexes known while compiling; an index known only when the program runs
-meets the same part of every element, and a slice reaches from its start
-to the array's end. Lowering writes a `dead` at a block's `}`, and at a
+forbids every access. The loan check compares fields and element ranges
+at each level both places reach. A borrowed field stays protected even
+when it takes zero bytes and shares an address with its sibling.
+A runtime index can select the same part of any element. A slice reaches
+from its start to the array's end. A slice starting at the end protects
+no elements but still needs live storage. Lowering writes a `dead` at a block's `}`, and at a
 `break`, `continue` or `return` that leaves the block, for each variable of
 that block, and one where each temporary ends; it writes no code
 (`InstructionKind::runs`) and is how a reference that outlives its variable

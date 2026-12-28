@@ -361,21 +361,19 @@ impl<'b> Loans<'b> {
             if borrow.place.root != access.place.root {
                 continue;
             }
-            // Level by level while both go on; an access to its own
-            // storage does not reach a loan that goes on through it.
-            let mut accessed = self.holders.levels(access.place.steps, access.width);
-            let mut borrowed = self.holders.levels(borrow.place.steps, borrow.size);
-            let breaks = loop {
-                match (accessed.next(), borrowed.next()) {
-                    (Some(accessed), Some(borrowed)) if !accessed.meets(borrowed) => break false,
-                    (Some(_), Some(_)) => {}
-                    (None, Some(_)) => break !access.own_storage,
-                    (_, None) => break true,
-                }
-            };
             // A reserved loan acts as a shared one until its call.
             let exclusive = borrow.mutable && self.reserved[loan.index()].is_none();
-            if !breaks || (access.reads && !exclusive) {
+            if access.reads && !exclusive {
+                continue;
+            }
+            // Even a slice with no elements must not outlive its storage.
+            let breaks = if access.ends {
+                borrow.own_slot() == Some(slot)
+            } else {
+                self.holders
+                    .overlaps(access.place.steps, access.width, access.own_storage, borrow)
+            };
+            if !breaks {
                 continue;
             }
             reported.set(loan);

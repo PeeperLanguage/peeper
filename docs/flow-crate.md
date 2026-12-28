@@ -183,7 +183,7 @@ Which file holds what. `Loans` is defined in `mod.rs`, `Holders` in
 | File | Holds |
 | --- | --- |
 | `mod.rs` | `Holder`, `Loan`, `ParameterHolder`, `ParameterLoan`, `ParameterStore`, `LoanSummary`, `Analysis`, `holder_ids`, `Loans`, `Path`, `report_graph`, `report_run` and the shared `Loans::report` |
-| `places.rs` | `Bytes`, `Holders::levels`, `Holders::first_level`, `known_until_through`, `exactly_named_slot`, the `Bytes` tests |
+| `places.rs` | `Holders::overlaps` compares borrowed places. `Holders::first_level` locates pointer storage. `exactly_named_slot` identifies writes that replace holders. |
 | `holders.rs` | `Holders`, its numbering (`Holders::new`, `holder_of`, `holders_of_slot` ... `lent`, `borrowed`), `summary`, `argument_holder`, `kept_holders` (which argument loans a call keeps), `uses`, `defines`, `Held`, `Lent`, `Borrowed` |
 | `two_phase.rs` | `Reservation`, `Holders::reserved_loans` |
 | `passes.rs` | `sorted_union`, `lines_that_matter`, `stores_behind_pointers` (each store an instruction makes behind a pointer, its own or its callee's), `stored_through`, `step_held`, `step_write`, `keep_used`, `step_live`, `Loans::live_at_ends`, `Loans::held_at_starts` |

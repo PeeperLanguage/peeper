@@ -976,7 +976,8 @@ impl<'t> Lowering<'t> {
                 let name = model::program::type_text(self.modules, self.types, ty);
                 let fields: Vec<(String, u64, semantic_types::TypeId)> = (0..parts.len())
                     .map(|index| {
-                        let (offset, part) = layout::part_placed(self.types, ty, index as u64);
+                        let (step, part) = layout::part_placed(self.types, ty, index as u64);
+                        let offset = step.constant_offset().expect("fixed field");
                         (index.to_string(), offset, part)
                     })
                     .collect();
@@ -1028,7 +1029,10 @@ impl<'t> Lowering<'t> {
         let members = (words.into_iter().enumerate())
             .map(|(index, (word, debug_type))| mir::DebugMember {
                 name: word.into(),
-                offset: layout::part_placed(self.types, ty, index as u64).0,
+                offset: layout::part_placed(self.types, ty, index as u64)
+                    .0
+                    .constant_offset()
+                    .expect("fixed word"),
                 ty: debug_type,
             })
             .collect();
@@ -1082,8 +1086,8 @@ impl<'t> Lowering<'t> {
         ty: semantic_types::TypeId,
         index: usize,
     ) -> (mir::Place, semantic_types::TypeId) {
-        let (offset, field) = layout::part_placed(self.types, ty, index as u64);
-        (place.then(mir::Step::Offset(offset)), field)
+        let (step, field) = layout::part_placed(self.types, ty, index as u64);
+        (place.then(step), field)
     }
 
     /// The second word of a two-word value at `place`: a slice's length,

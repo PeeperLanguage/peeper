@@ -120,7 +120,8 @@ impl<'t> Lowering<'t> {
             }
             constant::Value::Aggregate(parts) => {
                 for (index, part) in parts.iter().enumerate() {
-                    let (offset, ty) = layout::part_placed(self.types, ty, index as u64);
+                    let (step, ty) = layout::part_placed(self.types, ty, index as u64);
+                    let offset = step.constant_offset().expect("fixed part");
                     self.write_constant(data, at + offset, part, ty);
                 }
             }

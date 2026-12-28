@@ -550,8 +550,8 @@ impl PlaceRef<'_> {
             Root::Slot(_) | Root::Result => None,
         };
         let indexes = self.steps.iter().filter_map(|step| match *step {
-            Step::Index { index, .. } => Some(index),
-            Step::Offset(_) | Step::Through { .. } => None,
+            Step::Index { index, .. } | Step::From { index, .. } => Some(index),
+            Step::Field { .. } | Step::Offset(_) | Step::Through { .. } => None,
         });
         root.into_iter().chain(indexes)
     }
@@ -573,6 +573,8 @@ pub enum Root {
 pub enum Step {
     /// This many bytes further in.
     Offset(u64),
+    /// Two fields can start at the same offset when one takes no space.
+    Field { index: u64, offset: u64 },
     /// What the pointer here points to. `shared`: the pointer is a shared
     /// reference, slice or interface reference, so what it points to cannot
     /// change and what it holds can be copied out; the loan check lets a
@@ -588,9 +590,28 @@ pub enum Step {
         size: u64,
         count: Option<u64>,
     },
+    /// The same address as `Index`, borrowing from there to the end.
+    /// `limit` is the exclusive upper bound, unbounded for a runtime length.
+    From {
+        index: Operand,
+        size: u64,
+        limit: u64,
+    },
 }
 
 impl Step {
+    /// Byte displacement when this step needs no register or memory read.
+    pub fn constant_offset(&self) -> Option<u64> {
+        match *self {
+            Step::Offset(offset) | Step::Field { offset, .. } => Some(offset),
+            Step::Index { index, size, .. } | Step::From { index, size, .. } => match index {
+                Operand::Constant { bits, .. } => bits[0].checked_mul(size),
+                _ => None,
+            },
+            Step::Through { .. } => None,
+        }
+    }
+
     pub fn is_through(&self) -> bool {
         matches!(self, Step::Through { .. })
     }
@@ -1464,7 +1485,15 @@ impl Printer<'_> {
             }
             match *step {
                 Step::Offset(bytes) => _ = write!(self.out, "+{bytes}"),
+                Step::Field { index, offset } => _ = write!(self.out, ".{index} +{offset}"),
                 Step::Through { .. } => self.out.push('*'),
+                Step::From { index, size, limit } => {
+                    self.write_operand(&index);
+                    _ = write!(self.out, ".. * {size}");
+                    if limit != u64::MAX {
+                        _ = write!(self.out, " of {limit}");
+                    }
+                }
                 Step::Index { index, size, count } => {
                     self.write_operand(&index);
                     _ = write!(self.out, " * {size}");

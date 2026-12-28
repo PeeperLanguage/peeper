@@ -99,21 +99,22 @@ once and the check reads it.
 `Place { root, steps }`: a root, then steps. Root is a slot or the memory
 at an address an operand gives. Steps are:
 
-- `Offset(bytes)`: a field, a word of a slice, an element at a known index;
+- `Offset(bytes)` for raw storage such as the length word after a pointer
+- `Field { index, offset }` for a field number and its byte offset
 - `Through`: what the pointer here points to (a reference, a raw pointer,
   a slice's elements);
 - `Index { index: Operand, size, count }`: the element `index` of `size`
   bytes, which lowering has already checked to be inside, of `count`
   elements from here (`None` for a slice's elements, which only the
-  program counts). Main's `Projection::Index` (`mir.rs:97`) is this with
-  the element size written down. v4 had no dynamic index (arrays were
-  paused).
+  program counts).
+- `From { index, size, limit }` for a loan covering the elements from
+  `index` up to the exclusive limit. A runtime length has no known upper
+  bound below `u64::MAX`.
 
-The path checks see a place in a slot as a byte range: `Offset`s and
-constant indexes add up, an index only the program knows covers its
-`count` elements, and `Through` leaves the slot. Two accesses conflict
-when their ranges meet, and a place's holders are those inside its
-range. Each access says how many bytes it touches: a class's width,
+The loan check compares field numbers and element ranges at each level
+both places reach. Even if two fields share an address, they remain
+distinct. A place's holders are found by byte offset in its slot up to
+the first `Through`. Each access says how many bytes it touches: a class's width,
 `size` for `Copy`, `Read`, `Borrow`, `Moved` and `Address`, a slot's size
 for `Dead`. A slice of an array covers from its start to the array's
 end, so a write before the start is allowed while the slice is in use.

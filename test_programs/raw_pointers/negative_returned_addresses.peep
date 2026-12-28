@@ -188,4 +188,20 @@ fn either_payload(b: bool, q: &i32) -> Either in (q) {
     //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
 }
 
+fn through_array_view() -> *i32 {
+    let mut x = 1; //~ label: declared here
+    let a = [@x];
+    let r = &a;
+    let view: &[]*i32 = &r.*;
+    return view[0]; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
+fn through_singleton_view(i: usize, p: *i32) -> *i32 {
+    let mut x = 1; //~ label: declared here
+    let mut a = [p];
+    let view = &mut a[i..];
+    view[0] = @x;
+    return a[0]; //~ error[T0036]: returns a pointer to `x`, which is gone once the function returns
+}
+
 fn main() {}

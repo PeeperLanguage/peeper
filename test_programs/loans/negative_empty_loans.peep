@@ -1,0 +1,70 @@
+//@ library
+
+struct Item {}
+struct Pair { left: Item, right: Item }
+fn Read(item: &Item) {}
+fn View(items: &[]Item) {}
+
+fn Move(item: Item) {
+    let r = &item;
+    let taken = item; //~ error[T0037]: `item` is moved while a reference to it is still in use
+    Read(r);
+}
+
+fn Field(mut pair: Pair, x: Item, y: Item) {
+    let r = &pair.right;
+    pair.left = x;
+    pair.right = y; //~ error[T0037]: `pair` is changed while a reference to it is still in use
+    Read(r);
+}
+
+fn Element(items: &mut [2]Item, x: Item, y: Item) {
+    let r = &items[0];
+    items[1] = x;
+    items[0] = y; //~ error[T0037]: `items` is changed while a reference to it is still in use
+    Read(r);
+}
+
+fn Tail(mut items: [3]Item, x: Item, y: Item) {
+    let tail = &items[1..];
+    items[0] = x;
+    items[2] = y; //~ error[T0037]: `items` is changed while a slice of it is still in use
+    View(tail);
+}
+
+fn Nested(mut items: [2]Pair, i: usize, x: Item, y: Item) {
+    let r = &items[i].left;
+    items[0].right = x;
+    items[0].left = y; //~ error[T0037]: `items` is changed while a reference to it is still in use
+    Read(r);
+}
+
+struct Holder { items: &mut [2]Item }
+fn Use(h: &mut Holder) {}
+
+fn Through(mut h: Holder) {
+    let held = &mut h;
+    let tail = &h.items[2..]; //~ error[T0037]: `h` is borrowed while a `&mut` reference to it is still in use
+    Use(held);
+    View(tail);
+}
+
+fn End(items: [2]Item) {
+    let tail: &[]Item;
+    {
+        let local = items;
+        tail = &local[2..];
+    } //~ error[T0037]: `local` is gone while a slice of it is still in use
+    View(tail);
+}
+
+fn Store(i: usize) -> i32 {
+    let y = 2;
+    let mut a = [&y, &y];
+    {
+        let x = 1;
+        let r = &mut a[i..];
+        r[0] = &x;
+    } //~ error[T0037]: `x` is gone while a reference to it is still in use
+    return a[1].*;
+}

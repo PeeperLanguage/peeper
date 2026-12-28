@@ -83,8 +83,13 @@ impl<'t> Lowering<'t> {
                     let place = self.place_of(expression)?;
                     self.read(place, ty, span)
                 }
-                thir::ExprKind::Part { value, place } => {
-                    self.lower_part(*value, *place, ty, span)?
+                // Patterns read in place. The whole moves once all bindings are set.
+                thir::ExprKind::Part { .. } => {
+                    let part = self.place_of(expression)?;
+                    match self.class(ty) {
+                        Some(class) => Value::Register(self.load(class, part, span)),
+                        None => Value::Memory(part),
+                    }
                 }
                 thir::ExprKind::IsCase { value, case } => {
                     let (tag, _) = layout::enum_placed(self.types, self.thir.exprs[*value].ty);
@@ -205,24 +210,6 @@ impl<'t> Lowering<'t> {
                     Value::Nothing
                 }
             })
-        })
-    }
-
-    /// The part at `place` of `value`, of the type `ty`, read where it is
-    /// and moving nothing: what holds the pattern that reads it moves the
-    /// whole value once its names are set (`destructure::with_whole_moved`).
-    fn lower_part(
-        &mut self,
-        value: Id<thir::Expr>,
-        place: u64,
-        ty: semantic_types::TypeId,
-        span: Span,
-    ) -> Option<Value> {
-        let (offset, _) = layout::part_placed(self.types, self.thir.exprs[value].ty, place);
-        let part = self.place_of(value)?.then(mir::Step::Offset(offset));
-        Some(match self.class(ty) {
-            Some(class) => Value::Register(self.load(class, part, span)),
-            None => Value::Memory(part),
         })
     }
 
@@ -409,18 +396,18 @@ impl<'t> Lowering<'t> {
         let root = loop {
             match &self.thir.exprs[outer].kind {
                 &thir::ExprKind::Field { value, index } => {
-                    let (offset, _) = layout::part_placed(
+                    let (step, _) = layout::part_placed(
                         self.types,
                         self.thir.exprs[value].ty,
                         u64::from(index),
                     );
-                    steps.push(Ok(mir::Step::Offset(offset)));
+                    steps.push(Ok(step));
                     outer = value;
                 }
                 &thir::ExprKind::Part { value, place } => {
-                    let (offset, _) =
+                    let (step, _) =
                         layout::part_placed(self.types, self.thir.exprs[value].ty, place);
-                    steps.push(Ok(mir::Step::Offset(offset)));
+                    steps.push(Ok(step));
                     outer = value;
                 }
                 &thir::ExprKind::Dereference(reference) => {
@@ -1268,20 +1255,20 @@ impl<'t> Lowering<'t> {
         match (&self.types[borrowed_type], &self.types[ty]) {
             // A slice of an array's elements, or a slice's elements lent again.
             (_, semantic_types::Type::Slice { .. }) => {
-                let (elements, size, length) = if let semantic_types::Type::Array {
-                    length, ..
-                } = &self.types[borrowed_type]
-                {
-                    let (size, _) = layout::layout(self.types, borrowed_type);
-                    let length = mir::Operand::integer(self.usize, length.laid_out_length());
-                    (place, Some(size), length)
+                let (element, count) = self.types[borrowed_type]
+                    .elements()
+                    .expect("an array or a slice");
+                let (elements, length) = if let Some(count) = count {
+                    (place, mir::Operand::integer(self.usize, count))
                 } else {
                     let length = self.second_word(place.clone());
                     let length = self.load(self.usize, length, span);
                     let shared = self.is_shared(borrowed);
-                    (place.then(mir::Step::Through { shared }), None, length)
+                    (place.then(mir::Step::Through { shared }), length)
                 };
-                let address = self.borrow(elements, size, mutable, &mir::SLICE_WORDS, span);
+                let (size, _) = layout::layout(self.types, element);
+                let start = mir::Operand::integer(self.usize, 0);
+                let address = self.borrow_elements(elements, start, size, count, mutable, span);
                 self.slice_words(address, length, to, span);
             }
             // An interface's value lent again as an interface reference, under a

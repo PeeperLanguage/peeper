@@ -3,7 +3,7 @@ fn Last:
     store ptr a.0, arg0
     %1 = load ptr a.0
     store ptr .1, %1
-    %3 = borrow 1 .1[*, +4294967296] as reference
+    %3 = borrow 1 .1[*, 4294967296 * 1 of 4294967297] as reference
     store ptr end.2, %3
     %5 = load i8 end.2[*]
     dead end.2
@@ -20,9 +20,9 @@ fn LastMatched:
     store ptr a.0, arg0
     %1 = load ptr a.0
     store ptr .1, %1
-    %3 = borrow 1 .1[*, +0] as reference
+    %3 = borrow 1 .1[*, 0 * 1 of 4294967297] as reference
     store ptr first.2, %3
-    %5 = borrow 1 .1[*, +4294967296] as reference
+    %5 = borrow 1 .1[*, 4294967296 * 1 of 4294967297] as reference
     store ptr end.3, %5
     %7 = load i8 end.3[*]
     %8 = load i8 first.2[*]

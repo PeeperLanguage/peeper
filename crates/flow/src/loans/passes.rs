@@ -20,7 +20,6 @@ use crate::loans::holders::HolderOf;
 use crate::loans::holders::Holders;
 use crate::loans::holders::Lent;
 use crate::loans::places::exactly_named_slot;
-use crate::loans::places::known_until_through;
 use crate::predecessors;
 
 /// What is in `a` or `b`, both in order, in order and once each.
@@ -333,16 +332,15 @@ impl<'b> Holders<'b> {
             loans.extend_from_slice(given);
             held.set(holder, &loans);
         }
-        // Each loan of a place through a pointer in the bytes written,
-        // reached by bytes known while compiling.
+        // Replacing a pointer ends loans reached through that pointer.
+        if self.borrows_through[slot.index()].is_empty() {
+            return;
+        }
         let written = self.first_level(place.steps, Some(width));
         let under_place = |&&borrow: &&Id<mir::Instruction>| {
             let borrowed = self.borrowed(borrow);
-            let pointer = self.first_level(borrowed.place.steps, None).span();
-            let written = written.span();
-            known_until_through(borrowed.place.steps)
-                && written.start <= pointer.start
-                && pointer.end <= written.end
+            let pointer = self.first_level(borrowed.place.steps, None);
+            written.start <= pointer.start && pointer.end <= written.end
         };
         let ended: Vec<Id<Loan>> = (self.borrows_through[slot.index()].iter())
             .filter(under_place)

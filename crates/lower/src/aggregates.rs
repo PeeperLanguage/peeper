@@ -858,17 +858,29 @@ impl Lowering<'_> {
         for loan in lent {
             self.emit(mir::InstructionKind::Hold(loan), span);
         }
-        // The loan runs from the start to the array's end, so a write
-        // before the start may happen while the slice is in use.
-        let elements = place.then(mir::Step::Index {
-            index: start_operand,
-            size,
-            count: known_length,
-        });
-        let covered = known_length.map(|length| (length - known_start.unwrap_or(0)) * size);
-        let address = self.borrow(elements, covered, mutable, &mir::SLICE_WORDS, span);
+        let address = self.borrow_elements(place, start_operand, size, known_length, mutable, span);
         self.slice_words(address, count, to, span);
         Some(())
+    }
+
+    /// A slice lends from its start to the array's end, including when
+    /// the whole array is passed as a slice without written bounds.
+    pub(super) fn borrow_elements(
+        &mut self,
+        place: mir::Place,
+        index: mir::Operand,
+        size: u64,
+        count: Option<u64>,
+        mutable: bool,
+        span: Span,
+    ) -> mir::Operand {
+        let step = mir::Step::From {
+            index,
+            size,
+            limit: count.unwrap_or(u64::MAX),
+        };
+        let covered = count.map(|n| n * size - step.constant_offset().unwrap_or(0));
+        self.borrow(place.then(step), covered, mutable, &mir::SLICE_WORDS, span)
     }
 
     /// The end `end` of a slice of `length` elements, an integer, as a

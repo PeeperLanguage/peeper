@@ -4821,6 +4821,32 @@ fn main() {}",
     );
 }
 
+#[test]
+fn changing_field_size_preserves_borrow_conflicts() {
+    let snippet = "struct Item {}
+        struct Pair { left: Item, right: Item }
+        fn Read(r: &Item) {}
+        fn Work(mut p: Pair, other: Item) {
+            let r = &p.left;
+            p.left = other;
+            Read(r);
+        }
+        fn main() {}";
+    let filled = snippet.replace("Item {}", "Item { n: i32 }");
+    let sibling = snippet.replace("p.left =", "p.right =");
+    let errors = messages_kept_as_fresh(&[
+        &[("app:main", &filled)],
+        &[("app:main", snippet)],
+        &[("app:main", &sibling)],
+        &[("app:main", snippet)],
+    ]);
+    assert_eq!(
+        errors.iter().map(Vec::len).collect::<Vec<_>>(),
+        [1, 1, 0, 1]
+    );
+    assert_eq!(errors[0], errors[1]);
+}
+
 /// Each element of an array keeps its own loans: a constant index reads,
 /// replaces and borrows only its element, nested and inside structs, and ends
 /// what was borrowed through it; an index known only when the program runs

@@ -606,7 +606,7 @@ impl Writer<'_, '_, '_> {
                 format!("{name}.{}", position + 1)
             };
             match step {
-                mir::Step::Offset(bytes) => {
+                mir::Step::Offset(bytes) | mir::Step::Field { offset: bytes, .. } => {
                     _ = writeln!(
                         out,
                         "  {to} = getelementptr inbounds i8, ptr {at}, i64 {bytes}{location}"
@@ -616,7 +616,7 @@ impl Writer<'_, '_, '_> {
                     _ = writeln!(out, "  {to} = load ptr, ptr {at}{location}");
                 }
                 // Lowering checked the index is inside.
-                mir::Step::Index { index, size, .. } => {
+                mir::Step::Index { index, size, .. } | mir::Step::From { index, size, .. } => {
                     _ = writeln!(
                         out,
                         "  {to} = getelementptr inbounds [{size} x i8], ptr {at}, {}{location}",
@@ -1281,15 +1281,11 @@ fn slot_name(body: &mir::Body, slot: Id<mir::Slot>) -> String {
 /// `step` with a constant index as the offset it is, as `write_place`
 /// writes it; `None` when it moves nowhere.
 fn folded(step: mir::Step) -> Option<mir::Step> {
-    let step = match step {
-        mir::Step::Index {
-            index: mir::Operand::Constant { bits, .. },
-            size,
-            ..
-        } => mir::Step::Offset(bits[0] * size),
-        step => step,
-    };
-    (step != mir::Step::Offset(0)).then_some(step)
+    match step.constant_offset() {
+        Some(0) => None,
+        Some(bytes) => Some(mir::Step::Offset(bytes)),
+        None => Some(step),
+    }
 }
 
 /// Writes `value`, an integer of `from` bits, as one of `to` bits named

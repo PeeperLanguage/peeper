@@ -8,7 +8,7 @@ fn middle:
     %5 = ult i64 3, %2
     check %5, "slice starts after it ends"
     %7 = sub i64 3, %2
-    %8 = borrow 16 values.0[%2 * 4 of 4] as slice
+    %8 = borrow 16 values.0[%2.. * 4 of 4] as slice
     store ptr view.2, %8
     store i64 view.2[+8], %7
     %11 = load i64 view.2[+8]
@@ -33,7 +33,7 @@ fn tail:
     %1 = ult i64 %0, 1
     check %1, "slice out of bounds"
     %3 = sub i64 %0, 1
-    %4 = borrow view.0[*, 1 * 4] as slice
+    %4 = borrow view.0[*, 1.. * 4] as slice
     store ptr rest.1, %4
     store i64 rest.1[+8], %3
     %7 = load i64 rest.1[+8]

@@ -113,8 +113,7 @@ impl Lowering<'_> {
             semantic_types::Type::Tuple { parts } => {
                 let mut equal = mir::Operand::integer(flag, 1);
                 for index in 0..parts.len() {
-                    let (offset, part) = layout::part_placed(self.types, ty, index as u64);
-                    let step = mir::Step::Offset(offset);
+                    let (step, part) = layout::part_placed(self.types, ty, index as u64);
                     let (left, right) = (left.clone().then(step), right.clone().then(step));
                     let part_equal = self.equal_at(part, left, right, span);
                     equal = self.integer(mir::IntegerOp::And, flag, equal, part_equal, span);
