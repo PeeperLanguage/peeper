@@ -156,6 +156,11 @@ conversion ask for the same kind of check (`FunctionUse`).
   This includes a closed call needed at compile time and a method needed
   to prove an interface bound.
 
+An interface use first matches every required method signature. A missing
+or incompatible method stops the conversion or bound before any method's
+`where` is checked. Once the signatures match, a concrete use requests the
+methods in interface order and stops at the first failed constraint.
+
 `Checker::check_body` gets the current signature for the requested copy.
 A rejected constant can invalidate a `where` check. The first reader
 then rechecks the signature without scheduling a second body. Preparing

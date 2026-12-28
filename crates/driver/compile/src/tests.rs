@@ -2240,20 +2240,25 @@ fn editing_a_missing_argument_changes_when_interface_methods_are_needed() {
     let full = short.replace("need(read", "need(true, read");
     let mixed = short.replace("flag: bool", "flag: i32");
     let twice = short.replace("read(x)", "(read(x) + read(x))");
-    let missing = short
-        .replace("::b(", "::other(")
-        .replace("need(read(x) as i32)", "let a = [(0..read(x))...]");
+    let missing = short.replace("::b(", "::other(");
+    let missing_full = full.replace("::b(", "::other(");
+    let range = missing.replace("need(read(x) as i32)", "let a = [(0..read(x))...]");
     let required = [("app:main", short)];
     let complete = [("app:main", full.as_str())];
     let ambiguous = [("app:main", mixed.as_str())];
     let separate = [("app:main", twice.as_str())];
     let incomplete = [("app:main", missing.as_str())];
+    let incomplete_full = [("app:main", missing_full.as_str())];
+    let forced = [("app:main", range.as_str())];
     let edits = messages_kept_as_fresh(&[
         &required,
         &complete,
         &ambiguous,
         &separate,
+        &forced,
         &incomplete,
+        &incomplete_full,
+        &complete,
         &required,
     ]);
     let count = "`need` takes 2 arguments, but 1 was given";
@@ -2262,11 +2267,12 @@ fn editing_a_missing_argument_changes_when_interface_methods_are_needed() {
     assert_eq!(edits[1], [constraint]);
     assert_eq!(edits[2], [count]);
     assert_eq!(edits[3], [count, constraint, constraint]);
-    assert_eq!(
-        edits[4],
-        ["`B<bool>` does not implement `I`: it has no method `b`"]
-    );
-    assert_eq!(edits[5], edits[0]);
+    let missing_method = "`B<bool>` does not implement `I`: it has no method `b`";
+    assert_eq!(edits[4], [missing_method]);
+    assert_eq!(edits[5], [count, missing_method]);
+    assert_eq!(edits[6], edits[4]);
+    assert_eq!(edits[7], edits[1]);
+    assert_eq!(edits[8], edits[0]);
 }
 
 #[test]
@@ -2629,6 +2635,36 @@ fn a_conversion_copy_is_labeled_at_its_concrete_use() {
     let (fresh, _) = checked_modules(&program, Results::reusable());
     let [error] = described(&program, &fresh).try_into().expect("one error");
     assert!(error.contains("| `x` at"), "{error}");
+}
+
+#[test]
+fn a_matched_method_tracks_imports_and_concrete_parameter_types() {
+    let first = ("app:first", "type Answer = i32;");
+    let second = ("app:second", "type Answer = bool;");
+    let text = "import \"app:first\" as pick;
+        import \"app:second\" as spare;
+        struct Box<T> { n: i32, value: T }
+        struct Arg<T> { x: T }
+        iface I { fn get(&self, a: Arg<i32>, b: i32) -> &i32, }
+        fn Box<T>::get(&self, a: Arg<T>, b: pick::Answer) -> &i32 { return &self.n; }
+        fn use_it(x: &Box<i32>) { let i: &I = x; }
+        fn main() {}";
+    let borrowed = text.replace("x: T", "x: &T");
+    let rebound = text
+        .replace("as pick", "as other")
+        .replace("as spare", "as pick");
+    let original = [first, second, ("app:main", text)];
+    let edits = messages_kept_as_fresh(&[
+        &original,
+        &[first, second, ("app:main", &borrowed)],
+        &original,
+        &[first, second, ("app:main", &rebound)],
+        &original,
+    ]);
+    assert_eq!(
+        edits.iter().map(Vec::len).collect::<Vec<_>>(),
+        [0, 0, 0, 1, 0]
+    );
 }
 
 /// A `where` false for a method copy is reported once, at the conversion

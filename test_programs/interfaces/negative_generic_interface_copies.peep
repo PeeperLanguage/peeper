@@ -60,3 +60,29 @@ fn pending<U>() {
     let four = [(0..show_ref(&good))...];
     let three: [3]i32 = four; //~ error[T0001]: mismatched types: expected `[3]i32`, found `[4]i32`
 }
+
+// No method body is needed until the whole interface matches.
+iface Pair {
+    fn show(&self) -> i32,
+    fn second(&self) -> i32,
+}
+
+fn read_pair(value: &Pair) -> i32 { return value.show(); }
+
+fn incomplete<U>() {
+    const bad: Box<bool> = .{ value = true };
+    need(read_pair(&bad) as i32); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
+    //~ error[T0001]: `Box<bool>` does not implement `Pair`: it has no method `second`
+    need(true, read_pair(&bad) as i32); //~ error[T0001]: `Box<bool>` does not implement `Pair`: it has no method `second`
+}
+
+fn concrete(bad: Box<bool>) {
+    let pair: Pair = bad; //~ error[T0001]: `Box<bool>` does not implement `Pair`: it has no method `second`
+}
+
+type Flag = Box<bool>;
+
+fn bound()
+where
+    Flag: Pair //~ error[T0001]: `Flag (aka Box<bool>)` does not implement `Pair`: it has no method `second`
+{}

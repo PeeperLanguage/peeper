@@ -331,10 +331,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
             definition,
             arguments: written.unwrap_or(shared),
         };
-        let mut usage = self.evaluation.function_use(self.checker);
-        let ty =
-            self.checker
-                .function_type_given(copy, pattern, span, &mut usage, called.arguments);
+        let usage = self.evaluation.function_use(self.checker);
+        let ty = self
+            .checker
+            .function_type_given(copy, pattern, span, usage, called.arguments);
         let named = written.map(|_| {
             self.checker
                 .tables

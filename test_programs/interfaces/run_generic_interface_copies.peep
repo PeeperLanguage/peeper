@@ -10,6 +10,8 @@ fn Box<T>::show(&self) -> i32
 where
     T: is_int
 {
+    // The signature is complete even while this method's body is being checked.
+    let view: &Shown = self;
     return self.value as i32;
 }
 

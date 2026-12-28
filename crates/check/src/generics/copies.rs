@@ -100,7 +100,7 @@ impl Checker<'_, '_> {
         copy: DeclarationCopy,
         own: semantic_types::TypeId,
         used_at: Span,
-        usage: &mut FunctionUse<'_>,
+        mut usage: FunctionUse<'_>,
         written: ConstArguments,
     ) -> semantic_types::TypeId {
         if copy.arguments == ConstArguments::NONE || own == semantic_types::TypeId::INVALID {
@@ -114,16 +114,16 @@ impl Checker<'_, '_> {
             }
             return self.in_call_signature(copy, used_at, SignatureCheck::Project(own));
         }
-        match usage {
-            FunctionUse::Concrete => return self.copy_type(copy, own, used_at, written),
-            FunctionUse::SignatureOnly => {}
-            FunctionUse::Pending { calls, start } => calls.push(DeferredCall {
-                copy,
-                pattern: own,
-                span: used_at,
-                written,
-                requires_previous: calls.len() > *start,
-            }),
+        if let Some(ty) = self.request_function(copy, used_at, &mut usage, written) {
+            return ty;
+        }
+        // A method can convert `self` to its own interface from inside its body.
+        // Its signature is already known even though the body is still active.
+        if let Some(ty) = self.tables.checked_copy_type(copy)
+            && !self.tables.types.signature_failed(ty)
+        {
+            self.read_copy_type(copy, ty);
+            return ty;
         }
         if let Some(&ty) = self.tables.deferred_signatures.get(&copy) {
             // What its types reach, which working it out read, for this
@@ -131,8 +131,7 @@ impl Checker<'_, '_> {
             self.read_types(Some(ty));
             return ty;
         }
-        // A copy made already is not this use's: its `where` and its
-        // labels belong to the calls that make it, whatever the order.
+        // A failed copy cannot tell us whether its signature alone matches.
         if let Some(start) = self
             .tables
             .stack
@@ -152,6 +151,27 @@ impl Checker<'_, '_> {
             self.tables.deferred_signatures.insert(copy, ty);
         }
         ty
+    }
+
+    /// A closed function use. Only a concrete request supplies a checked copy now.
+    pub(crate) fn request_function(
+        &mut self,
+        copy: DeclarationCopy,
+        used_at: Span,
+        usage: &mut FunctionUse<'_>,
+        written: ConstArguments,
+    ) -> Option<semantic_types::TypeId> {
+        match usage {
+            FunctionUse::Concrete => return Some(self.copy_type(copy, used_at, written)),
+            FunctionUse::SignatureOnly => {}
+            FunctionUse::Pending { calls, start } => calls.push(DeferredCall {
+                copy,
+                span: used_at,
+                written,
+                requires_previous: calls.len() > *start,
+            }),
+        }
+        None
     }
 
     /// Only dependent slots need another check. The call can still be open
@@ -205,18 +225,14 @@ impl Checker<'_, '_> {
         signature
     }
 
-    /// A source use of a declaration with its own type `own`. Only a
+    /// A source use of a closed copy with a valid declaration. Only a
     /// complete signature queues a body. A copy limit reports at `used_at`.
     pub(crate) fn copy_type(
         &mut self,
         copy: DeclarationCopy,
-        own: semantic_types::TypeId,
         used_at: Span,
         written: ConstArguments,
     ) -> semantic_types::TypeId {
-        if copy.arguments == ConstArguments::NONE || own == semantic_types::TypeId::INVALID {
-            return own;
-        }
         if self.tables.copies.contains_key(&copy) {
             let ty = self.copy_result(copy, used_at);
             if self.tables.blocked_by_limit(copy)
@@ -330,9 +346,7 @@ impl Checker<'_, '_> {
                     checker.read_types(Some(ty));
                 }
                 match model::program::entry(checker.modules, copy.definition).kind {
-                    entries::EntryKind::Function(_) => {
-                        checker.check_function(copy.definition).call_type()
-                    }
+                    entries::EntryKind::Function(_) => checker.check_function_copy(copy),
                     _ => checker.check_type_declaration(copy.definition),
                 }
             })
@@ -340,6 +354,31 @@ impl Checker<'_, '_> {
         // Keep a failed copy too so its first live use can show the error.
         (self.tables.module_checks[kept_in.index()].copies).insert(copy, ty);
         ty
+    }
+
+    /// A caller may have matched the signature already. The copy still owns its `where`.
+    fn check_function_copy(&mut self, copy: DeclarationCopy) -> semantic_types::TypeId {
+        let Some(&ty) = self.tables.deferred_signatures.get(&copy) else {
+            return self.check_function(copy.definition).call_type();
+        };
+        // Rebinding an import can change the declaration even if the old types still exist.
+        let original = DeclarationCopy {
+            arguments: ConstArguments::NONE,
+            ..copy
+        };
+        self.read_copy_type(original, ty);
+        let signature = self.function_declaration(copy.definition).signature;
+        if signature.constraints.is_empty() {
+            return ty;
+        }
+        let semantic_types::Type::Function { parameters, .. } = &self.tables.types[ty] else {
+            unreachable!("only complete function signatures are deferred")
+        };
+        if self.constraints_hold(signature, &parameters.clone()) {
+            ty
+        } else {
+            semantic_types::TypeId::INVALID
+        }
     }
 
     /// The first of `RECURSIVE_COPY_LIMIT` copies of `definition` on this

@@ -35,7 +35,7 @@ impl Checker<'_, '_> {
         ty: semantic_types::TypeId,
         interface: semantic_types::TypeId,
         span: Span,
-        usage: &mut FunctionUse<'_>,
+        mut usage: FunctionUse<'_>,
     ) -> Option<Conformance> {
         let modules = self.modules;
         let Some(owner) = self.functions_of(ty) else {
@@ -78,7 +78,7 @@ impl Checker<'_, '_> {
                     )
                 }
                 Some(function) => {
-                    let (copy, actual) = self.function_copy(function, ty, span, usage)?;
+                    let (copy, actual) = self.function_copy(function, ty, span)?;
                     let types = &self.tables.types;
                     // A copy can add inferred loan origins, but cannot erase
                     // a known one such as `in other` when only `in self` is allowed.
@@ -115,7 +115,20 @@ impl Checker<'_, '_> {
             self.error(diagnostics::TYPE_MISMATCH, message, span);
             return None;
         }
-        Some(found.map_or(Conformance::SignatureOnly, Conformance::Methods))
+        let Some(methods) = found else {
+            return Some(Conformance::SignatureOnly);
+        };
+        // A missing method makes the whole conversion impossible. Only request
+        // copies (and their `where` checks) once every signature matches.
+        for &copy in &methods {
+            if copy.arguments != ConstArguments::NONE
+                && let Some(ty) = self.request_function(copy, span, &mut usage, copy.arguments)
+                && self.tables.types.signature_failed(ty)
+            {
+                return None;
+            }
+        }
+        Some(Conformance::Methods(methods))
     }
 
     /// Explain mismatches using the signatures themselves, not their text.
@@ -174,7 +187,6 @@ impl Checker<'_, '_> {
         function: DefId,
         ty: semantic_types::TypeId,
         span: Span,
-        usage: &mut FunctionUse<'_>,
     ) -> Option<(DeclarationCopy, semantic_types::TypeId)> {
         let owner_parameters = model::program::entry(self.modules, function)
             .function()
@@ -190,7 +202,7 @@ impl Checker<'_, '_> {
             arguments,
         };
         let own = self.declared_type(function, span);
-        let ty = self.function_type_given(copy, own, span, usage, arguments);
+        let ty = self.function_type_given(copy, own, span, FunctionUse::SignatureOnly, arguments);
         (!self.tables.types.signature_failed(ty)).then_some((copy, ty))
     }
 

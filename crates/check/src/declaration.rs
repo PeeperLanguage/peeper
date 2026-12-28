@@ -270,18 +270,22 @@ impl Checker<'_, '_> {
             definition,
             arguments: ty.arguments(),
         };
-        if copy.arguments == ConstArguments::NONE
-            && let Some(current) = self.tables.module_checks[definition.module.index()]
+        if copy.arguments == ConstArguments::NONE {
+            if let Some(current) = self.tables.module_checks[definition.module.index()]
                 .declaration_type(definition.index)
-        {
-            self.read_copy_type(copy, current);
-            return current;
+            {
+                self.read_copy_type(copy, current);
+                return current;
+            }
+            return self.declared_type(definition, span);
         }
         if matches!(ty, Type::Named { .. }) && self.tables.types.is_open(resolved) {
             return self.open_type(resolved, copy, span);
         }
-        let own = self.declared_type(definition, span);
-        self.copy_type(copy, own, span, copy.arguments)
+        if self.declared_type(definition, span) == TypeId::INVALID {
+            return TypeId::INVALID;
+        }
+        self.copy_type(copy, span, copy.arguments)
     }
 
     /// A pointer can name an interface before its methods have been checked.

@@ -186,7 +186,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 // `None` after reporting what the type lacks.
                 return self
                     .checker
-                    .interface_conformance(ty, interface, span, &mut FunctionUse::Concrete)
+                    .interface_conformance(ty, interface, span, FunctionUse::Concrete)
                     .map(|_| true);
             }
             let message = format!("`{bound_text}` is an interface, which takes no arguments");

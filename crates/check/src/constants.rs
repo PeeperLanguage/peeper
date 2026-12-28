@@ -28,7 +28,6 @@ pub(crate) enum FunctionUse<'a> {
 /// Preserve the written arguments for diagnostics even when copies are shared.
 pub(crate) struct DeferredCall {
     pub(crate) copy: DeclarationCopy,
-    pub(crate) pattern: semantic_types::TypeId,
     pub(crate) span: Span,
     pub(crate) written: ConstArguments,
     /// Skip the rest of a failed use, but check the next independent one.
@@ -94,21 +93,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         checked
     }
 
-    /// If a later signature fails, none of this group's bodies will run.
-    pub(crate) fn check_function_group<R>(
-        &mut self,
-        check: impl FnOnce(&mut Checker<'_, '_>, &mut FunctionUse<'_>) -> Option<R>,
-    ) -> Option<R> {
-        let mut usage = self.evaluation.function_use(self.checker);
-        let checked = check(self.checker, &mut usage);
-        if checked.is_none()
-            && let FunctionUse::Pending { calls, start } = usage
-        {
-            calls.truncate(start);
-        }
-        checked
-    }
-
     /// In a generic declaration, collect only the calls inside this operand.
     /// A nested constant checks its own calls immediately.
     pub(crate) fn check_before_demand<R>(
@@ -171,10 +155,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 if failed && call.requires_previous {
                     continue;
                 }
-                let signature =
-                    builder
-                        .checker
-                        .copy_type(call.copy, call.pattern, call.span, call.written);
+                let signature = builder
+                    .checker
+                    .copy_type(call.copy, call.span, call.written);
                 failed = builder.checker.tables.types.signature_failed(signature);
                 if failed {
                     value = thir::Expr::INVALID;

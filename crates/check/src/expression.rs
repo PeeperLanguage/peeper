@@ -269,9 +269,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
             ) => (target, interface, from_mutable && !mutable),
             _ => unreachable!("a reference converts to an interface reference"),
         };
-        let methods = match self.check_function_group(|checker, usage| {
-            checker.interface_conformance(target, interface, span, usage)
-        }) {
+        let usage = self.evaluation.function_use(self.checker);
+        let methods = match self
+            .checker
+            .interface_conformance(target, interface, span, usage)
+        {
             None => return Expr::INVALID,
             Some(Conformance::SignatureOnly) => {
                 return Expr {
