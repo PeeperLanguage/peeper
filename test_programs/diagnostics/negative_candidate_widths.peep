@@ -78,4 +78,40 @@ fn open<U>(ok: bool) {
     generic::<u8>(0..1:256, 0..1); //~ error[L0003]: literal `256` does not fit `u8`
 }
 
+fn early(ok: bool) {
+    widths(1 / 0u8); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    widths(1 / (1i32 - 1i32)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    widths(((if ok { 1 } else { 2 }) ^ 7) % (64 & 1)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    widths((if ok { 1 } else { 2 }) >> 4294967295); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[L0003]: literal `4294967295` does not fit `i32`
+    widths((if ok { 1 } else { 2 }) >> 64); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: shift count is out of range for all matching types
+    widths((if ok { 1 } else { 2 }) >> 63); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    widths((if ok { 1 } else { 2 }) / (16 * 16)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    widths(0, (if ok { 1 } else { 2 }) / (16 * 16));
+    widths((if ok { 1u8 } else { 2 }) / 0); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    widths((if ok { 1 } else { 2 }) % (1 - 1u8)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    widths((if ok { 1 } else { 2 }) >> true); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: a shift count must be an integer, found `bool`
+}
+
+fn bytes(a: u8, b: u8) {}
+
+fn same_width(ok: bool) {
+    bytes((if ok { 1u8 } else { 2 }) / (1 + (0u8 - 1u8))); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    bytes((if ok { 1 } else { 2 }) / (1 - 1i32)); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching type accepts `i32` as the right operand of `-`
+    bytes(1 + 1i32); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `bytes` takes `i32`
+    bytes(if ok { 1 + 1i32 } else { 1 / 0u8 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `u8`, found `i32`
+    //~ error[T0004]: division by zero
+}
+
 fn main() {}

@@ -1,6 +1,8 @@
 //! Match arguments in source order. A parameter is missing only if no
 //! possible placement uses it. Calls with the right count skip this work.
 
+use std::cell::RefCell;
+
 use arena::Id;
 use diagnostics::Diagnostic;
 use ids::DefId;
@@ -11,6 +13,7 @@ use model::semantic_types::TypeId;
 use model::thir;
 use source::Span;
 use tree::ast;
+use tree::operators::BinaryOp;
 
 use crate::Checker;
 use crate::builder;
@@ -34,6 +37,7 @@ pub(super) struct ShortCall<'a> {
 pub(super) struct Placement {
     input: PartialType,
     branches: Vec<DeferredStep>,
+    operators: RefCell<Vec<(BinaryOp, Id<thir::Expr>)>>,
     calls: Vec<DeferredCall>,
     /// No parameter in the ordered window fits. Only the final signature
     /// can tell us whether the argument fits elsewhere.
@@ -233,6 +237,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let mut saved_names = builder.names.len();
             let (input, value) = builder.check_partial(
                 written,
+                Expected::Pending(&arg.operators),
                 mixed,
                 accepts_type,
                 &mut arg.branches,
@@ -452,6 +457,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         given.resize_with(call.arguments.len(), || Placement {
             input: PartialType::Typed(TypeId::UNDECIDED),
             branches: Vec::new(),
+            operators: RefCell::default(),
             calls: Vec::new(),
             misfit: false,
             first: required,
@@ -533,6 +539,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 finish(self)
             });
         }
+        self.check_pending_operators(arg.operators.into_inner(), hint, arg.misfit);
         if !arg.calls.is_empty() {
             if constant {
                 let value = early.take().expect("checked argument with deferred calls");

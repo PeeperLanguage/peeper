@@ -529,7 +529,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             };
             if ty != TypeId::INVALID {
                 checked = self.require(checked, written, ty);
-            } else if matches!(hint, Expected::Unknown) {
+            } else if matches!(hint, Expected::Pending(_) | Expected::Unknown) {
                 // In `1 + (if ok { n } else { 1 })`, an i32 n rules out u8.
                 // The unsuffixed 1 establishes no width of its own.
                 match (minimum, input) {

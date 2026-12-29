@@ -2202,6 +2202,20 @@ fn editing_a_nested_constant_argument_keeps_both_call_errors() {
 }
 
 #[test]
+fn editing_a_missing_argument_keeps_only_certain_traps() {
+    let short = "fn need(const a: u8, const b: i64) {}
+        fn main() { need(1 / (1u8 - 1u8)); }";
+    let valid = short.replace("1u8 - 1u8", "0u8 - 1u8");
+    let broken = [("app:main", short)];
+    let fixed = [("app:main", valid.as_str())];
+    let edits = messages_kept_as_fresh(&[&broken, &fixed, &broken]);
+    let count = "`need` takes 2 arguments, but 1 was given";
+    assert_eq!(edits[0], [count, "division by zero"]);
+    assert_eq!(edits[1], [count]);
+    assert_eq!(edits[2], edits[0]);
+}
+
+#[test]
 fn editing_a_missing_argument_keeps_the_selected_match_arm() {
     let open = "fn need(const a: i32, const b: i64) {}
         fn g(n: i32) { need(match true { true => 7, false => n }); }";

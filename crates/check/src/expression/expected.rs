@@ -11,6 +11,7 @@ use model::semantic_types::TypeId;
 use model::semantic_types::Types;
 use model::thir;
 use model::thir::Expr;
+use model::thir::ExprKind;
 use rustc_hash::FxHashMap;
 use tree::ast;
 use tree::operators::BinaryOp;
@@ -21,6 +22,7 @@ use super::operators;
 use crate::Checker;
 use crate::builder;
 use crate::concepts::structs;
+use crate::fold::conversions::exact_integer;
 
 /// What the surrounding code tells us about a value's type. In `let n: u8 = 7`
 /// the literal must fit `u8`. In `let n = 7` we can infer its type. If a missing
@@ -31,6 +33,8 @@ pub(crate) enum Expected<'a> {
     Exact(TypeId),
     /// At least two viable types, all known. Never pick one to infer a type.
     Candidates(&'a CandidateTypes),
+    /// The width will arrive after placement. Keep only operations that need it.
+    Pending(&'a RefCell<Vec<(BinaryOp, Id<Expr>)>>),
     Unknown,
 }
 
@@ -71,7 +75,7 @@ impl<'a> Expected<'a> {
         match self {
             Self::Infer => None,
             Self::Exact(ty) => Some(ty),
-            Self::Candidates(_) | Self::Unknown => Some(TypeId::INVALID),
+            Self::Candidates(_) | Self::Pending(_) | Self::Unknown => Some(TypeId::INVALID),
         }
     }
 
@@ -105,6 +109,7 @@ pub(crate) enum Target<'a> {
     Known(Expected<'a>),
     Resolved(Callee, TypeId, Option<TypeId>),
     Unplaced {
+        width: Expected<'a>,
         mixed: Option<&'a [(ParameterKind, Option<TypeId>)]>,
         accepts_type: bool,
         /// A type established without relying on the caller's control flow.
@@ -237,6 +242,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn check_partial(
         &mut self,
         written: Id<ast::Expr>,
+        width: Expected<'_>,
         mixed: Option<&[(ParameterKind, Option<TypeId>)]>,
         accepts_type: bool,
         steps: &mut Vec<DeferredStep>,
@@ -244,6 +250,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> (PartialType, Option<Expr>) {
         let mut independent_type = None;
         let context = Target::Unplaced {
+            width,
             mixed,
             accepts_type,
             independent_type: &mut independent_type,
@@ -266,18 +273,21 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// Record leaf values in a flat list, even in a long chain of else-if blocks.
     pub(crate) fn add_way(&mut self, written: Id<ast::Expr>, target: &mut Target<'_>) -> Id<Expr> {
         let span = self.checker.module().ast.exprs.span(written);
-        let (steps, saved_names) = match target {
+        let (width, steps, saved_names) = match target {
             Target::Known(hint) => {
                 let value = self.check_way(written, hint);
                 return self.body.add(value, span);
             }
             Target::Unplaced {
-                steps, saved_names, ..
-            } => (steps, saved_names),
+                width,
+                steps,
+                saved_names,
+                ..
+            } => (*width, steps, saved_names),
             Target::Resolved(..) => unreachable!("only calls resume with a resolved callee"),
         };
         let start = steps.len();
-        let (input, value) = self.check_partial(written, None, false, steps, saved_names);
+        let (input, value) = self.check_partial(written, width, None, false, steps, saved_names);
         let pending_in_unsafe = value.is_none().then_some(self.in_unsafe);
         let result = self.body.add(value.unwrap_or(Expr::UNDECIDED), span);
         if self.body.exprs[result].ty.gives_no_value() {
@@ -309,13 +319,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         written: Id<ast::Expr>,
         hint: Expected<'_>,
     ) -> Expr {
-        if !matches!(hint, Expected::Unknown) {
+        if !matches!(hint, Expected::Pending(_) | Expected::Unknown) {
             return self.check_expr(written, hint);
         }
         let mut steps = Vec::new();
         let mut saved_names = self.names.len();
         let (_, Some(value)) =
-            self.check_partial(written, None, false, &mut steps, &mut saved_names)
+            self.check_partial(written, hint, None, false, &mut steps, &mut saved_names)
         else {
             return self.check_expr(written, hint);
         };
@@ -371,6 +381,17 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     .is_some_and(|number| number.fits(self.checker, target))
         };
         if takes(other, found, ty) {
+            if let ExprKind::Constant(value) = &checked.kind
+                && let Some(value) = exact_integer(value, &types[found], &types[ty])
+            {
+                return (
+                    Expr {
+                        ty,
+                        kind: ExprKind::Constant(value),
+                    },
+                    ty,
+                );
+            }
             let value = self.body.add(checked, tree.exprs.span(other));
             return (self.failed_expr(ty, &[value.into()]), ty);
         }

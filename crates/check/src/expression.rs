@@ -388,10 +388,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // A long chain of operators, calls or parentheses is a deep recursion.
         let checked = source::grow_stack(|| {
             let mut context = context.into();
-            let (hint, accepts_type) = match &context {
-                Target::Known(hint) => (Some(*hint), false),
-                Target::Resolved(..) => (Some(Expected::Unknown), false),
-                Target::Unplaced { accepts_type, .. } => (None, *accepts_type),
+            let (hint, accepts_type, width) = match &context {
+                Target::Known(hint) => (Some(*hint), false, *hint),
+                Target::Resolved(..) => (Some(Expected::Unknown), false, Expected::Unknown),
+                Target::Unplaced {
+                    accepts_type,
+                    width,
+                    ..
+                } => (None, *accepts_type, *width),
             };
             let tree = &self.checker.module().ast;
             let span = tree.exprs.span(expression);
@@ -408,9 +412,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let literal_type = || literal_hint().map(Expected::target);
             let number_target = || match literal_hint() {
                 Some(hint) => Ok(hint),
-                None => {
-                    operators::leading_number(tree, expression).map_or(Ok(Expected::Unknown), Err)
-                }
+                None => operators::leading_number(tree, expression).map_or(Ok(width), Err),
             };
             Ok(match tree.exprs[expression] {
                 ast::Expr::ArrayLiteral(entries) => {
@@ -580,12 +582,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 } => {
                     // In `1 + x` the type of x can already rule out a parameter.
                     // A shift count cannot tell us the width of its left operand.
+                    let placing = hint.is_none();
                     let hint = match hint {
                         None if !op.shifts()
                             && unsuffixed_literal(tree, left).is_some()
                             && operators::leading_number(tree, right).is_none() =>
                         {
-                            Expected::Unknown
+                            width
                         }
                         _ => number_target()?,
                     };
@@ -598,7 +601,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                                 PartialType::Binary(op)
                             })
                         },
-                        |builder| builder.check_binary(op, op_span, left, right, hint),
+                        |builder| builder.check_binary(op, op_span, left, right, hint, placing),
                     )?
                 }
                 ast::Expr::Invalid => Expr::INVALID, // the parser reported it

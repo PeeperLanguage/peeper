@@ -541,4 +541,245 @@
 78 |     generic::<u8>(0..1:256, 0..1); //~ error[L0003]: literal `256` does not fit `u8`
    |                        ^^^
 
-Compilation failed with 57 error(s)
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:82:5
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+81 | fn early(ok: bool) {
+82 |     widths(1 / 0u8); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:82:16
+   |
+81 | fn early(ok: bool) {
+82 |     widths(1 / 0u8); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                ^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:84:12
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ----- missing argument
+...
+83 |     //~ error[T0004]: division by zero
+84 |     widths(1 / (1i32 - 1i32)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |            ^^^^^^^^^^^^^^^^^
+   |
+   = help: provide the missing argument
+   |
+84 |     widths(/* u8 */, 1 / (1i32 - 1i32)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |            ++ ++ +++
+
+[T0004]: division by zero
+   --> src/main.peep:84:16
+   |
+83 |     //~ error[T0004]: division by zero
+84 |     widths(1 / (1i32 - 1i32)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                ^^^^^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:86:5
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+85 |     //~ error[T0004]: division by zero
+86 |     widths(((if ok { 1 } else { 2 }) ^ 7) % (64 & 1)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:86:45
+   |
+85 |     //~ error[T0004]: division by zero
+86 |     widths(((if ok { 1 } else { 2 }) ^ 7) % (64 & 1)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                                             ^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:88:5
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+87 |     //~ error[T0004]: division by zero
+88 |     widths((if ok { 1 } else { 2 }) >> 4294967295); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[L0003]: literal `4294967295` does not fit `i32`
+   --> src/main.peep:88:40
+   |
+87 |     //~ error[T0004]: division by zero
+88 |     widths((if ok { 1 } else { 2 }) >> 4294967295); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                                        ^^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:90:5
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+89 |     //~ error[L0003]: literal `4294967295` does not fit `i32`
+90 |     widths((if ok { 1 } else { 2 }) >> 64); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: shift count is out of range for all matching types
+   --> src/main.peep:90:40
+   |
+89 |     //~ error[L0003]: literal `4294967295` does not fit `i32`
+90 |     widths((if ok { 1 } else { 2 }) >> 64); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                                        ^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:92:5
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+91 |     //~ error[T0004]: shift count is out of range for all matching types
+92 |     widths((if ok { 1 } else { 2 }) >> 63); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:93:5
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+92 |     widths((if ok { 1 } else { 2 }) >> 63); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+93 |     widths((if ok { 1 } else { 2 }) / (16 * 16)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:95:5
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+94 |     widths(0, (if ok { 1 } else { 2 }) / (16 * 16));
+95 |     widths((if ok { 1u8 } else { 2 }) / 0); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:95:41
+   |
+94 |     widths(0, (if ok { 1 } else { 2 }) / (16 * 16));
+95 |     widths((if ok { 1u8 } else { 2 }) / 0); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                                         ^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:97:5
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+96 |     //~ error[T0004]: division by zero
+97 |     widths((if ok { 1 } else { 2 }) % (1 - 1u8)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:97:39
+   |
+96 |     //~ error[T0004]: division by zero
+97 |     widths((if ok { 1 } else { 2 }) % (1 - 1u8)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                                       ^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:99:5
+   |
+ 1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+98 |     //~ error[T0004]: division by zero
+99 |     widths((if ok { 1 } else { 2 }) >> true); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: a shift count must be an integer, found `bool`
+   --> src/main.peep:99:40
+   |
+98 |     //~ error[T0004]: division by zero
+99 |     widths((if ok { 1 } else { 2 }) >> true); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                                        ^^^^
+
+[T0006]: `bytes` takes 2 arguments, but 1 was given
+    --> src/main.peep:106:5
+    |
+103 | fn bytes(a: u8, b: u8) {}
+    |          ------------ an argument may be missing here
+...
+105 | fn same_width(ok: bool) {
+106 |     bytes((if ok { 1u8 } else { 2 }) / (1 + (0u8 - 1u8))); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+    --> src/main.peep:106:40
+    |
+105 | fn same_width(ok: bool) {
+106 |     bytes((if ok { 1u8 } else { 2 }) / (1 + (0u8 - 1u8))); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |                                        ^^^^^^^^^^^^^^^^^
+
+[T0006]: `bytes` takes 2 arguments, but 1 was given
+    --> src/main.peep:108:5
+    |
+103 | fn bytes(a: u8, b: u8) {}
+    |          ------------ an argument may be missing here
+...
+107 |     //~ error[T0004]: division by zero
+108 |     bytes((if ok { 1 } else { 2 }) / (1 - 1i32)); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts `i32` as the right operand of `-`
+    --> src/main.peep:108:43
+    |
+107 |     //~ error[T0004]: division by zero
+108 |     bytes((if ok { 1 } else { 2 }) / (1 - 1i32)); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |                                           ^^^^
+
+[T0006]: `bytes` takes 2 arguments, but 1 was given
+    --> src/main.peep:110:5
+    |
+103 | fn bytes(a: u8, b: u8) {}
+    |          ------------ an argument may be missing here
+...
+109 |     //~ error[T0001]: no matching type accepts `i32` as the right operand of `-`
+110 |     bytes(1 + 1i32); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `bytes` takes `i32`
+    --> src/main.peep:110:11
+    |
+109 |     //~ error[T0001]: no matching type accepts `i32` as the right operand of `-`
+110 |     bytes(1 + 1i32); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |           ^^^^^^^^
+
+[T0006]: `bytes` takes 2 arguments, but 1 was given
+    --> src/main.peep:112:5
+    |
+103 | fn bytes(a: u8, b: u8) {}
+    |          ------------ an argument may be missing here
+...
+111 |     //~ error[T0001]: no parameter of `bytes` takes `i32`
+112 |     bytes(if ok { 1 + 1i32 } else { 1 / 0u8 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `u8`, found `i32`
+    --> src/main.peep:112:19
+    |
+111 |     //~ error[T0001]: no parameter of `bytes` takes `i32`
+112 |     bytes(if ok { 1 + 1i32 } else { 1 / 0u8 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |                   ^^^^^^^^
+    |
+    = help: add `as u8` to convert, which can change the value
+    |
+112 |     bytes(if ok { (1 + 1i32) as u8 } else { 1 / 0u8 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |                   +        + ++ ++
+
+[T0004]: division by zero
+    --> src/main.peep:112:41
+    |
+111 |     //~ error[T0001]: no parameter of `bytes` takes `i32`
+112 |     bytes(if ok { 1 + 1i32 } else { 1 / 0u8 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |                                         ^^^
+
+Compilation failed with 84 error(s)
