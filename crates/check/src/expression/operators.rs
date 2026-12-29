@@ -20,7 +20,6 @@ use tree::ast;
 use tree::operators::BinaryOp;
 use tree::operators::UnaryOp;
 
-use crate::Checker;
 use crate::builder;
 use crate::expression::expected::CandidateTypes;
 use crate::expression::expected::Expected;
@@ -526,7 +525,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let (checked, right_type) = if let Some(hint) = open {
                 let checked = if matches!(hint, Expected::Pending(_))
                     && types[left].can_be_integer()
-                    && leading_number(self.checker, right_operand).is_some()
+                    && self.leading_number(right_operand).is_some()
                 {
                     self.check_expr(right_operand, hint)
                 } else {
@@ -896,14 +895,14 @@ fn right_target(types: &Types, op: BinaryOp, left: TypeId) -> TypeId {
 impl<'a> Target<'a> {
     pub(super) fn number_target(
         &self,
-        checker: &Checker<'_, '_>,
+        builder: &builder::ThirBuilder<'_, '_, '_>,
         written: Id<ast::Expr>,
     ) -> Result<Expected<'a>, PartialType> {
         if let Self::Unplaced { width, .. } = self {
-            return leading_number(checker, written).map_or(Ok(*width), Err);
+            return builder.leading_number(written).map_or(Ok(*width), Err);
         }
         Ok(self
-            .literal_hint(&checker.tables.types)
+            .literal_hint(&builder.checker.tables.types)
             .expect("known target"))
     }
 
@@ -911,7 +910,7 @@ impl<'a> Target<'a> {
     /// A shift count cannot tell us the width of its left operand.
     pub(super) fn binary_target(
         &self,
-        checker: &Checker<'_, '_>,
+        builder: &builder::ThirBuilder<'_, '_, '_>,
         written: Id<ast::Expr>,
         op: BinaryOp,
         left: Id<ast::Expr>,
@@ -922,52 +921,49 @@ impl<'a> Target<'a> {
             if op.compares() {
                 return Ok((PartialType::Typed(TypeId::BOOL), *width));
             }
-            let tree = &checker.module().ast;
+            let tree = &builder.checker.module().ast;
             if !op.shifts()
                 && let Some(literal) = unsuffixed_literal(tree, value_source(tree, left))
-                && leading_number(checker, right).is_none()
+                && builder.leading_number(right).is_none()
             {
                 let number = PartialType::number(literal);
                 // In a floating context, `1 + x` and `1.0 + x` both give
                 // x that width. An integer peer can still widen `1 + x`.
-                if let Some(ty) = width.fixed_number(checker, number)
-                    && matches!(checker.tables.types[ty], Type::Float(_))
+                if let Some(ty) = width.fixed_number(builder.checker, number)
+                    && matches!(builder.checker.tables.types[ty], Type::Float(_))
                 {
                     return Err(number);
                 }
                 return Ok((if literal.is_float() { number } else { input }, *width));
             }
         }
-        Ok((input, self.number_target(checker, written)?))
+        Ok((input, self.number_target(builder, written)?))
     }
 }
 
-/// Follow only the operand that supplies an arithmetic expression's type.
-/// A comparison gives bool and a shift count has its own type.
-pub(super) fn leading_number(
-    checker: &Checker<'_, '_>,
-    mut id: Id<ast::Expr>,
-) -> Option<PartialType> {
-    let tree = &checker.module().ast;
-    // In `(1 + 2) << 3` the literal can take a float, but the shift cannot.
-    let mut allows_float = true;
-    loop {
-        id = value_source(tree, id);
+impl builder::ThirBuilder<'_, '_, '_> {
+    /// Only the first operand supplies a width. A comparison gives bool
+    /// and a shift count has its own type.
+    pub(super) fn leading_number(&self, written: Id<ast::Expr>) -> Option<PartialType> {
+        let tree = &self.checker.module().ast;
+        let id = value_source(tree, written);
         let (input, child) = match tree.exprs[id] {
             ast::Expr::Unary { op, value } if op != UnaryOp::LogicalNot => {
                 (PartialType::Unary(op), value)
             }
             ast::Expr::Binary { op, left, .. } if !op.compares() => (PartialType::Binary(op), left),
-            _ => {
-                let mut number = PartialType::number(unsuffixed_literal(tree, id)?);
-                if let PartialType::Number { float, .. } = &mut number {
-                    *float &= allows_float;
-                }
-                return Some(number);
-            }
+            _ => return unsuffixed_literal(tree, id).map(PartialType::number),
         };
-        allows_float = allows_float && input.fits(checker, TypeId::F64);
-        id = child;
+        if let Some(number) = self.leading_numbers.borrow().get(&id.index()) {
+            return *number;
+        }
+        let mut number = source::grow_stack(|| self.leading_number(child));
+        // In `(1 + 2) << 3` the literal can take a float, but the shift cannot.
+        if let Some(PartialType::Number { float, .. }) = &mut number {
+            *float &= input.fits(self.checker, TypeId::F64);
+        }
+        self.leading_numbers.borrow_mut().insert(id.index(), number);
+        number
     }
 }
 

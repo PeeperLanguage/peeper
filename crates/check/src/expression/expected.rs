@@ -502,7 +502,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         hint: Expected<'_>,
     ) -> bool {
         self.unknown_part(hint.target()).is_some()
-            && (checked.is_invalid() || operators::leading_number(self.checker, written).is_some())
+            && (checked.is_invalid() || self.leading_number(written).is_some())
     }
 
     /// A provisional number can take the other operand's type. Never fold
@@ -528,7 +528,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let tree = &self.checker.module().ast;
         let takes = |written, current, target| {
             matches!(current, TypeId::I32 | TypeId::F64)
-                && operators::leading_number(self.checker, written)
+                && self
+                    .leading_number(written)
                     .is_some_and(|number| number.fits(self.checker, target))
         };
         if takes(other, found, ty) {

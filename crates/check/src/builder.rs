@@ -1,6 +1,8 @@
 //! The builder that checks one piece of code into THIR, which the
 //! statement and expression checks are methods of.
 
+use std::cell::RefCell;
+
 use arena::Id;
 use model::semantic_types::TypeId;
 use model::thir::Block;
@@ -13,6 +15,7 @@ use tree::ast::Ident;
 
 use crate::Checker;
 use crate::constants::DeferredCall;
+use crate::expression::expected::PartialType;
 
 /// Only a declaration that accepts `mut` can offer it as a fix.
 pub(crate) enum Binding {
@@ -77,6 +80,8 @@ pub(crate) struct ThirBuilder<'a, 'c, 'p> {
     /// Whether the code being checked is in an `unsafe` statement.
     pub(crate) in_unsafe: bool,
     pub(crate) evaluation: Evaluation,
+    /// Reuse the literal constraints of `1 + 2` in `1 + 2 + 3` even when the expected type changes.
+    pub(crate) leading_numbers: RefCell<FxHashMap<usize, Option<PartialType>>>,
 }
 
 impl<'a, 'c, 'p> ThirBuilder<'a, 'c, 'p> {
@@ -98,6 +103,7 @@ impl<'a, 'c, 'p> ThirBuilder<'a, 'c, 'p> {
             leave_targets: vec![outermost],
             in_unsafe: false,
             evaluation: Evaluation::Runtime,
+            leading_numbers: RefCell::default(),
         }
     }
 

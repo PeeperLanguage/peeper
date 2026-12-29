@@ -543,11 +543,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     self.check_symbol_value(symbol, span)
                 }
                 ast::Expr::Number => {
-                    self.check_number(span, None, context.number_target(self.checker, expression)?)
+                    self.check_number(span, None, context.number_target(self, expression)?)
                 }
                 ast::Expr::Parentheses(inner) => return self.check_with_target(inner, context),
                 ast::Expr::Unary { op, value } => {
-                    let expected = context.number_target(self.checker, expression)?;
+                    let expected = context.number_target(self, expression)?;
                     self.check_operator(
                         context,
                         PartialType::Unary(op),
@@ -564,7 +564,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 } => {
                     let placing = matches!(context, Target::Unplaced { .. });
                     let (result, hint) =
-                        context.binary_target(self.checker, expression, op, left, right)?;
+                        context.binary_target(self, expression, op, left, right)?;
                     self.check_operator(context, result, hint, span, |builder, expected| {
                         builder.check_binary(op, op_span, left, right, expected, placing)
                     })?
