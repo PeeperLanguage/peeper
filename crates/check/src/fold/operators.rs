@@ -15,6 +15,7 @@
 use std::borrow::Borrow;
 use std::borrow::Cow;
 
+use arena::Arena;
 use bigint::Limbs;
 use mir::Class;
 use mir::IntegerOp;
@@ -22,11 +23,64 @@ use mir::constant;
 use model::arithmetic;
 use model::semantic_types::Integer;
 use model::semantic_types::Type;
+use model::semantic_types::TypeId;
+use model::semantic_types::Types;
+use model::thir::Expr;
+use model::thir::ExprKind;
+use rustc_hash::FxHashMap;
 use tree::operators::BinaryOp;
 use tree::operators::UnaryOp;
 
 use eval::operations;
 use eval::operations::RegisterValue;
+
+use super::conversions::exact_integer;
+
+/// Intermediate results may differ by width even when the answer agrees, as in
+/// `(2 << 7) & 1` at u8 and u64. Only fold checked operations with an unsettled width.
+pub(crate) fn integer_at(
+    types: &Types,
+    exprs: &Arena<Expr>,
+    expr: &Expr,
+    ty: TypeId,
+    divisors: &mut FxHashMap<(usize, TypeId), Option<constant::Value>>,
+) -> Option<constant::Value> {
+    let target = &types[ty];
+    if let ExprKind::Constant(value) = &expr.kind {
+        return exact_integer(value, &types[expr.ty], target);
+    }
+    if expr.ty != TypeId::UNDECIDED {
+        return None;
+    }
+    source::grow_stack(|| match expr.kind {
+        ExprKind::Convert(value) if types.conversion(exprs[value].ty, ty).1.is_implicit() => {
+            integer_at(types, exprs, &exprs[value], ty, divisors)
+        }
+        ExprKind::Unary { op, value } => {
+            let operand = integer_at(types, exprs, &exprs[value], ty, divisors)?;
+            Some(unary(op, target, &operand))
+        }
+        ExprKind::Binary { op, left, right } => {
+            let left = integer_at(types, exprs, &exprs[left], ty, divisors)?;
+            let rhs = &exprs[right];
+            let right_type = if op.shifts() { rhs.ty } else { ty };
+            let right = if op.can_trap() && !op.shifts() && rhs.ty == TypeId::UNDECIDED {
+                let key = (right.index(), ty);
+                if let Some(value) = divisors.get(&key) {
+                    value.clone()?
+                } else {
+                    let value = integer_at(types, exprs, rhs, ty, divisors);
+                    divisors.insert(key, value.clone());
+                    value?
+                }
+            } else {
+                integer_at(types, exprs, rhs, right_type, divisors)?
+            };
+            binary(op, target, &left, &types[right_type], &right).ok()
+        }
+        _ => None,
+    })
+}
 
 /// `left op right`. Both operands have one type, except that a shift count
 /// has its own integer type (`value << count`). Check only gives an operator

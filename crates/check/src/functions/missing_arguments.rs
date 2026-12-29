@@ -65,12 +65,26 @@ fn common_role(left: ParameterKind, right: ParameterKind) -> ParameterKind {
     }
 }
 
-fn constant_only(slots: &[(ParameterKind, Option<TypeId>)], fits: impl Fn(TypeId) -> bool) -> bool {
-    slots
-        .iter()
-        .filter_map(|&(kind, ty)| ty.is_some_and(&fits).then_some(kind))
-        .reduce(common_role)
-        == Some(ParameterKind::Constant)
+impl Checker<'_, '_> {
+    /// In a call mixing const and runtime parameters, only the slots that fit count.
+    /// An open parameter or deferred call can still change the answer.
+    pub(crate) fn argument_requires_constant(
+        &self,
+        input: PartialType,
+        slots: &[(ParameterKind, Option<TypeId>)],
+    ) -> Result<bool, PartialType> {
+        let role = slots
+            .iter()
+            .filter_map(|&(kind, ty)| ty.is_some_and(|ty| input.fits(self, ty)).then_some(kind))
+            .reduce(common_role);
+        if role == Some(ParameterKind::Constant) {
+            Ok(true)
+        } else if matches!(input, PartialType::Call(..)) || has_open_parameter(self, slots) {
+            Err(input)
+        } else {
+            Ok(false)
+        }
+    }
 }
 
 impl Placement {
@@ -162,55 +176,6 @@ impl ShortCall<'_> {
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
-    /// A known result can settle the scope before any operand is checked.
-    #[inline(always)]
-    pub(crate) fn check_operands(
-        &mut self,
-        target: Target<'_>,
-        result: impl FnOnce(&Checker<'_, '_>) -> Option<PartialType>,
-        check: impl FnOnce(&mut Self) -> thir::Expr,
-    ) -> Result<thir::Expr, PartialType> {
-        let Target::Unplaced {
-            mixed,
-            independent_type,
-            ..
-        } = target
-        else {
-            return Ok(check(self));
-        };
-        let Some(input) = result(self.checker) else {
-            return Ok(check(self));
-        };
-        // An unsettled width still rules out a boolean slot for arithmetic.
-        // After an operand error, trust only an established result type.
-        let check = |builder: &mut Self| {
-            let value = if input.depends_on_operands() {
-                match builder.check_for_evaluation(check) {
-                    Ok(value) if value.ty == TypeId::INVALID => {
-                        *independent_type = Some(input);
-                        return value;
-                    }
-                    Ok(value) | Err(value) => value,
-                }
-            } else {
-                check(builder)
-            };
-            *independent_type = Some(PartialType::Typed(value.ty));
-            value
-        };
-        if let Some(slots) = mixed {
-            if constant_only(slots, |ty| input.fits(self.checker, ty)) {
-                return Ok(self.check_in_constant(check));
-            }
-            // Binding a type or placing a later argument can rule out
-            // the last runtime slot. Wait before allowing jumps out.
-            if matches!(input, PartialType::Call(..)) || has_open_parameter(self.checker, slots) {
-                return Err(input);
-            }
-        }
-        Ok(check(self))
-    }
-
     /// Learn the type once. A deferred argument has no checked children yet,
     /// so it can still take the scope of the parameter selected later.
     fn check_unplaced(

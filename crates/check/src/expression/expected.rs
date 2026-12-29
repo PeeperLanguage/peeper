@@ -51,7 +51,7 @@ pub(crate) struct PendingOperators<'a> {
 #[derive(Default)]
 pub(crate) struct CandidateTypes {
     pub(crate) types: Vec<TypeId>,
-    divisors: RefCell<FxHashMap<(usize, TypeId), Option<constant::Value>>>,
+    pub(super) divisors: RefCell<FxHashMap<(usize, TypeId), Option<constant::Value>>>,
 }
 
 impl CandidateTypes {
@@ -70,22 +70,6 @@ impl CandidateTypes {
         self.types.sort_unstable();
         self.types.dedup();
         Expected::Candidates(self)
-    }
-
-    pub(super) fn divisor(
-        &self,
-        expr: Id<Expr>,
-        ty: TypeId,
-        compute: impl FnOnce() -> Option<constant::Value>,
-    ) -> Option<constant::Value> {
-        let key = (expr.index(), ty);
-        if let Some(value) = self.divisors.borrow().get(&key) {
-            return value.clone();
-        }
-        // An inner division may need this same table while computing the value.
-        let value = compute();
-        self.divisors.borrow_mut().insert(key, value.clone());
-        value
     }
 }
 
@@ -290,7 +274,7 @@ impl PartialType {
 
     /// In `1 + n`, the number or operator constrains the result before
     /// checking the operands can settle its type.
-    pub(crate) fn depends_on_operands(self) -> bool {
+    fn depends_on_operands(self) -> bool {
         match self {
             Self::Number { .. } | Self::Unary(_) | Self::Binary(_) => true,
             Self::TypeArgument(_)
@@ -363,6 +347,50 @@ pub(crate) enum DeferredStep {
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
+    /// A known result can settle the scope before any operand is checked.
+    #[inline(always)]
+    pub(crate) fn check_operands(
+        &mut self,
+        target: Target<'_>,
+        result: impl FnOnce(&Checker<'_, '_>) -> Option<PartialType>,
+        check: impl FnOnce(&mut Self) -> Expr,
+    ) -> Result<Expr, PartialType> {
+        let Target::Unplaced {
+            mixed,
+            independent_type,
+            ..
+        } = target
+        else {
+            return Ok(check(self));
+        };
+        let Some(input) = result(self.checker) else {
+            return Ok(check(self));
+        };
+        // An unsettled width still rules out a boolean slot for arithmetic.
+        // After an operand error, trust only an established result type.
+        let check = |builder: &mut Self| {
+            let value = if input.depends_on_operands() {
+                match builder.check_for_evaluation(check) {
+                    Ok(value) if matches!(value.ty, TypeId::INVALID | TypeId::UNDECIDED) => {
+                        *independent_type = Some(input);
+                        return value;
+                    }
+                    Ok(value) | Err(value) => value,
+                }
+            } else {
+                check(builder)
+            };
+            *independent_type = Some(PartialType::Typed(value.ty));
+            value
+        };
+        if let Some(slots) = mixed
+            && self.checker.argument_requires_constant(input, slots)?
+        {
+            return Ok(self.check_in_constant(check));
+        }
+        Ok(check(self))
+    }
+
     /// An argument and each of its branches can establish a type before
     /// the surrounding call tells us how to check the value.
     pub(crate) fn check_partial(
@@ -445,17 +473,18 @@ impl builder::ThirBuilder<'_, '_, '_> {
         written: Id<ast::Expr>,
         hint: Expected<'_>,
     ) -> Expr {
-        if matches!(
+        if !matches!(
             hint,
             Expected::Pending(_) | Expected::Unknown | Expected::Candidates(_)
         ) {
-            let tree = &self.checker.module().ast;
-            let source = super::value_source(tree, written);
-            if source != written && super::unsuffixed_literal(tree, source).is_some() {
-                return self.check_expr(source, hint);
-            }
+            return self.check_expr(written, hint);
         }
-        if !matches!(hint, Expected::Pending(_) | Expected::Unknown) {
+        let tree = &self.checker.module().ast;
+        let source = super::value_source(tree, written);
+        if source != written && super::unsuffixed_literal(tree, source).is_some() {
+            return self.check_expr(source, hint);
+        }
+        if matches!(hint, Expected::Candidates(_)) && self.leading_number(written).is_some() {
             return self.check_expr(written, hint);
         }
         let mut steps = Vec::new();
@@ -488,10 +517,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
             .body
             .add(value, self.checker.module().ast.exprs.span(written));
         let width = match minimum {
-            Some(PartialType::Typed(ty)) if self.checker.tables.types[ty].is_number() => ty,
-            Some(input) => hint
+            Some(PartialType::Typed(ty)) => ty,
+            Some(input @ PartialType::Number { .. }) => hint
                 .fixed_number(self.checker, input)
-                .unwrap_or(TypeId::INVALID),
+                .unwrap_or(TypeId::UNDECIDED),
+            Some(_) => TypeId::INVALID,
             None => shared.unwrap_or(TypeId::INVALID),
         };
         self.body.failed_expr(width, &[result.into()])

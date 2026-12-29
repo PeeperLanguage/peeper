@@ -144,9 +144,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             matches!(types[ty], Type::Float(_)) && !input.fits(self.checker, ty)
         });
         let expected = match hint {
-            Expected::Exact(ty) if types[ty].is_number() && !input.fits(self.checker, ty) => {
-                Expected::Infer(None)
-            }
+            Expected::Exact(ty) if !input.fits(self.checker, ty) => Expected::Infer(None),
             _ if needs_float => Expected::Infer(None),
             _ => hint,
         };
@@ -314,7 +312,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 let ty = self.choice_type([left.ty, right.ty], Some(left.ty));
                 (right, ty)
             }
-            Ok(right) if open && !op.shifts() && right.ty != TypeId::UNDECIDED => {
+            Ok(right) if open && !op.shifts() => {
                 let ty = right.ty;
                 (right, ty)
             }
@@ -388,9 +386,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return None;
         }
         let types = &self.checker.tables.types;
+        let mut divisors = choices.divisors.borrow_mut();
         let mut common = None;
         for &ty in &choices.types {
-            let value = self.integer_at(expr, ty, choices)?;
+            let value = crate::fold::operators::integer_at(
+                types,
+                &self.body.exprs,
+                expr,
+                ty,
+                &mut divisors,
+            )?;
             let value = exact_integer(&value, &types[ty], &types[TypeId::I32])?;
             if common.as_ref().is_some_and(|prior| *prior != value) {
                 return None;
@@ -400,49 +405,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         Some(Expr {
             ty: TypeId::I32,
             kind: ExprKind::Constant(common?),
-        })
-    }
-
-    /// Intermediate values can differ even when the answer agrees, as in
-    /// `(2 << 7) & 1` at u8 and u64. Only fold checked operations with an unsettled width.
-    fn integer_at(
-        &self,
-        expr: &Expr,
-        ty: TypeId,
-        choices: &CandidateTypes,
-    ) -> Option<constant::Value> {
-        let types = &self.checker.tables.types;
-        let target = &types[ty];
-        if let ExprKind::Constant(value) = &expr.kind {
-            return exact_integer(value, &types[expr.ty], target);
-        }
-        if expr.ty != TypeId::UNDECIDED {
-            return None;
-        }
-        let exprs = &self.body.exprs;
-        source::grow_stack(|| match expr.kind {
-            ExprKind::Convert(value)
-                if PartialType::Typed(exprs[value].ty).fits(self.checker, ty) =>
-            {
-                self.integer_at(&exprs[value], ty, choices)
-            }
-            ExprKind::Unary { op, value } => {
-                let operand = self.integer_at(&exprs[value], ty, choices)?;
-                Some(crate::fold::operators::unary(op, target, &operand))
-            }
-            ExprKind::Binary { op, left, right } => {
-                let left = self.integer_at(&exprs[left], ty, choices)?;
-                let right_type = if op.shifts() { exprs[right].ty } else { ty };
-                let operand = || self.integer_at(&exprs[right], right_type, choices);
-                let right = if op.can_trap() && !op.shifts() && exprs[right].ty == TypeId::UNDECIDED
-                {
-                    choices.divisor(right, ty, operand)?
-                } else {
-                    operand()?
-                };
-                crate::fold::operators::binary(op, target, &left, &types[right_type], &right).ok()
-            }
-            _ => None,
         })
     }
 
@@ -531,7 +493,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 } else {
                     self.check_numeric_operand(right_operand, hint)
                 };
-                if self.rejects_integer(right_operand, &checked, hint) {
+                if self.rejects_number(right_operand, &checked, hint) {
                     let span = self.checker.module().ast.exprs.span(right_operand);
                     self.rejected_operand(op, checked.ty, span);
                     return Err(checked);
@@ -651,7 +613,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             if !argument_rejected
                 && let ExprKind::Convert(id) = operand.kind
                 && operand.ty == TypeId::UNDECIDED
-                && self.rejects_width(self.body.exprs[id].ty, widths)
+                && self.rejects_width(PartialType::Typed(self.body.exprs[id].ty), widths)
             {
                 self.rejected_operand(op, self.body.exprs[id].ty, self.body.exprs.span(right));
                 continue;
@@ -694,23 +656,31 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// A typed integer can rule out every width. A literal's default i32 cannot.
-    pub(crate) fn rejects_integer(
+    /// A typed operand must convert. An unsuffixed number can take the target type directly.
+    pub(crate) fn rejects_number(
         &self,
         written: Id<ast::Expr>,
         checked: &Expr,
         hint: Expected<'_>,
     ) -> bool {
-        self.rejects_width(checked.ty, hint) && !self.provisional_width(written, checked, hint)
+        // A missing width cannot turn a bool into a number. A generic copy might resolve T.
+        let ty = &self.checker.tables.types[checked.ty];
+        if !ty.is_number() {
+            return checked.ty != TypeId::INVALID && !ty.is_decided_per_copy();
+        }
+        if !matches!(hint, Expected::Candidates(_)) {
+            return false;
+        }
+        let input = self
+            .leading_number(written)
+            .unwrap_or(PartialType::Typed(checked.ty));
+        self.rejects_width(input, hint)
     }
 
-    fn rejects_width(&self, ty: TypeId, hint: Expected<'_>) -> bool {
-        let types = &self.checker.tables.types;
-        matches!(types[ty], Type::Integer(_))
-            && hint.all_numbers(types, |target| {
-                matches!(types[target], Type::Integer(_))
-                    && !PartialType::Typed(ty).fits(self.checker, target)
-            })
+    fn rejects_width(&self, input: PartialType, hint: Expected<'_>) -> bool {
+        hint.all_numbers(&self.checker.tables.types, |ty| {
+            !input.fits(self.checker, ty)
+        })
     }
 
     /// Would the already checked right operand work after adding `.*` on
@@ -1069,6 +1039,22 @@ mod tests {
     //! Number suffixes, and `==` on values made of parts.
 
     use crate::testing;
+
+    #[test]
+    fn unsettled_width_keeps_the_operand_error() {
+        for parameters in ["a: u8, b: u16", "b: u16, a: u8", "a: u8, b: f64"] {
+            let (_, errors) = testing::bodies(&format!(
+                "fn take({parameters}) {{}} fn f() {{ take(1 + 2 + true + 4); }}"
+            ));
+            assert_eq!(errors.len(), 2, "{parameters}: {errors:?}");
+            assert!(
+                errors
+                    .iter()
+                    .any(|(code, _, at)| *code == "T0001" && at == "true")
+            );
+            assert!(errors.iter().any(|(code, _, _)| *code == "T0006"));
+        }
+    }
 
     /// A number's suffix names its type, whatever base the number is
     /// written in; one `_` may come before it.

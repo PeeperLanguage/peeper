@@ -218,4 +218,33 @@ fn agreed_context() {
     //~ error[T0004]: operator `<<` cannot be applied to `f64`
 }
 
+fn flag(b: bool) {}
+
+fn nested<T>(x: f32, b: bool, t: T) {
+    widths(1 + 2 + true + 4); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
+    widths(1 & 2 & true); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching type accepts `bool` as the right operand of `&`
+    widths((if b { 1 } else { 2 }) + true); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
+    widths(1 + 2 + { true }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
+    either((1 + 2) * (x == 0)); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching type accepts `bool` as the right operand of `*`
+    widths(1 + 2 + x); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching type accepts `f32` as the right operand of `+`
+    either(1 + 2 + x); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    either(1 + 2, 1 + 2 + x);
+    widths(1 + 2 + t.item); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    flag((if b { x } else { 4f32 }) + 1); //~ error[T0001]: mismatched types: expected `bool`, found `f32`
+}
+
+type Watts u8;
+fn pair<T>(a: T, b: T) {}
+
+fn power(a: Watts, b: Watts, ok: bool) {
+    pair((if ok { a } else { b }) + b); //~ error[T0006]: `pair` takes 2 arguments, but 1 was given
+    pair((if ok { a } else { b }) + b, b);
+}
+
 fn main() {}

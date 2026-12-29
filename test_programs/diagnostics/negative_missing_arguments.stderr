@@ -589,17 +589,12 @@
 114 |     widths(1 + true); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
     |     ^^^^^^^^^^^^^^^^
 
-[T0001]: mismatched types: expected `i32`, found `bool`
+[T0001]: no matching type accepts `bool` as the right operand of `+`
     --> src/main.peep:114:16
     |
 113 |     // An operator whose operands never fit is wrong for every parameter.
 114 |     widths(1 + true); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
     |                ^^^^
-    |
-    = help: add `as i32` to convert, which can change the value
-    |
-114 |     widths(1 + true as i32); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
-    |                     ++ +++
 
 [T0006]: `widths` takes 2 arguments, but 1 was given
     --> src/main.peep:116:5
@@ -608,14 +603,14 @@
  31 | fn widths(a: i32, b: i64) {}
     |           -------------- an argument may be missing here
 ...
-115 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+115 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
 116 |     widths(1 + half); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
     |     ^^^^^^^^^^^^^^^^
 
 [T0001]: no parameter of `widths` takes `f64`
     --> src/main.peep:116:12
     |
-115 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+115 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
 116 |     widths(1 + half); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
     |            ^^^^^^^^
 
@@ -704,36 +699,26 @@
 126 |     lists([1 + true, 2]); //~ error[T0006]: `lists` takes 2 arguments, but 1 was given
     |     ^^^^^^^^^^^^^^^^^^^^
 
-[T0001]: mismatched types: expected `i32`, found `bool`
+[T0001]: no matching type accepts `bool` as the right operand of `+`
     --> src/main.peep:126:16
     |
 125 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 126 |     lists([1 + true, 2]); //~ error[T0006]: `lists` takes 2 arguments, but 1 was given
     |                ^^^^
-    |
-    = help: add `as i32` to convert, which can change the value
-    |
-126 |     lists([1 + true as i32, 2]); //~ error[T0006]: `lists` takes 2 arguments, but 1 was given
-    |                     ++ +++
 
 [T0002]: unknown type `Missing`
     --> src/main.peep:128:15
     |
-127 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+127 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
 128 |     let lost: Missing = 1 + true; //~ error[T0002]: unknown type `Missing`
     |               ^^^^^^^
 
-[T0001]: mismatched types: expected `i32`, found `bool`
+[T0001]: no matching type accepts `bool` as the right operand of `+`
     --> src/main.peep:128:29
     |
-127 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+127 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
 128 |     let lost: Missing = 1 + true; //~ error[T0002]: unknown type `Missing`
     |                             ^^^^
-    |
-    = help: add `as i32` to convert, which can change the value
-    |
-128 |     let lost: Missing = 1 + true as i32; //~ error[T0002]: unknown type `Missing`
-    |                                  ++ +++
 
 [T0006]: `widths` takes 2 arguments, but 1 was given
     --> src/main.peep:133:12

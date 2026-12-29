@@ -112,7 +112,7 @@ fn test(shape: &Shape, wide: i64) {
 
     // An operator whose operands never fit is wrong for every parameter.
     widths(1 + true); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
-    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
     widths(1 + half); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
     //~ error[T0001]: no parameter of `widths` takes `f64`
     widths(1 / 0); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
@@ -124,9 +124,9 @@ fn test(shape: &Shape, wide: i64) {
     lists([1, true]); //~ error[T0006]: `lists` takes 2 arguments, but 1 was given
     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
     lists([1 + true, 2]); //~ error[T0006]: `lists` takes 2 arguments, but 1 was given
-    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
     let lost: Missing = 1 + true; //~ error[T0002]: unknown type `Missing`
-    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
 
     // The same operators are right for one of the parameters.
     let small: u8 = 1;

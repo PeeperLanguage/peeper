@@ -527,14 +527,14 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             } else {
                 std::mem::replace(&mut self.body.exprs[result], Expr::INVALID)
             };
-            if ty != TypeId::INVALID {
-                checked = self.require(checked, written, ty);
-            } else if matches!(hint, Expected::Pending(_) | Expected::Unknown) {
+            if ty == TypeId::INVALID {
                 minimum = match minimum {
                     None => Some(input),
                     Some(prior) => prior.common(self.checker, input),
                 };
                 valid &= minimum.is_some();
+            } else {
+                checked = self.require(checked, written, ty);
             }
             self.block = outer;
             valid &= !checked.is_invalid();

@@ -1505,4 +1505,149 @@
 217 |     either(1.0 << 8); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
     |            --- ^^
 
-Compilation failed with 157 error(s)
+[T0006]: `widths` takes 2 arguments, but 1 was given
+    --> src/main.peep:224:5
+    |
+  1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+    |           ------------- an argument may be missing here
+...
+223 | fn nested<T>(x: f32, b: bool, t: T) {
+224 |     widths(1 + 2 + true + 4); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts `bool` as the right operand of `+`
+    --> src/main.peep:224:20
+    |
+223 | fn nested<T>(x: f32, b: bool, t: T) {
+224 |     widths(1 + 2 + true + 4); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |                    ^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+    --> src/main.peep:226:5
+    |
+  1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+    |           ------------- an argument may be missing here
+...
+225 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
+226 |     widths(1 & 2 & true); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts `bool` as the right operand of `&`
+    --> src/main.peep:226:20
+    |
+225 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
+226 |     widths(1 & 2 & true); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |                    ^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+    --> src/main.peep:228:5
+    |
+  1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+    |           ------------- an argument may be missing here
+...
+227 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `&`
+228 |     widths((if b { 1 } else { 2 }) + true); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts `bool` as the right operand of `+`
+    --> src/main.peep:228:38
+    |
+227 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `&`
+228 |     widths((if b { 1 } else { 2 }) + true); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |                                      ^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+    --> src/main.peep:230:5
+    |
+  1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+    |           ------------- an argument may be missing here
+...
+229 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
+230 |     widths(1 + 2 + { true }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts `bool` as the right operand of `+`
+    --> src/main.peep:230:20
+    |
+229 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
+230 |     widths(1 + 2 + { true }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |                    ^^^^^^^^
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:232:5
+    |
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+120 | fn either(a: u8, b: f32) {}
+    |           ------------- an argument may be missing here
+...
+231 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
+232 |     either((1 + 2) * (x == 0)); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts `bool` as the right operand of `*`
+    --> src/main.peep:232:22
+    |
+231 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
+232 |     either((1 + 2) * (x == 0)); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |                      ^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+    --> src/main.peep:234:5
+    |
+  1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+    |           ------------- an argument may be missing here
+...
+233 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `*`
+234 |     widths(1 + 2 + x); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts `f32` as the right operand of `+`
+    --> src/main.peep:234:20
+    |
+233 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `*`
+234 |     widths(1 + 2 + x); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |                    ^
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:236:5
+    |
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+120 | fn either(a: u8, b: f32) {}
+    |           ------------- an argument may be missing here
+...
+235 |     //~ error[T0001]: no matching type accepts `f32` as the right operand of `+`
+236 |     either(1 + 2 + x); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+    --> src/main.peep:238:5
+    |
+  1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+    |           ------------- an argument may be missing here
+...
+237 |     either(1 + 2, 1 + 2 + x);
+238 |     widths(1 + 2 + t.item); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `bool`, found `f32`
+    --> src/main.peep:239:10
+    |
+221 | fn flag(b: bool) {}
+    |         ------- parameter declared here
+...
+238 |     widths(1 + 2 + t.item); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+239 |     flag((if b { x } else { 4f32 }) + 1); //~ error[T0001]: mismatched types: expected `bool`, found `f32`
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `pair` takes 2 arguments, but 1 was given
+    --> src/main.peep:246:5
+    |
+242 | type Watts u8;
+243 | fn pair<T>(a: T, b: T) {}
+    |            ---------- an argument may be missing here
+...
+245 | fn power(a: Watts, b: Watts, ok: bool) {
+246 |     pair((if ok { a } else { b }) + b); //~ error[T0006]: `pair` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 173 error(s)
