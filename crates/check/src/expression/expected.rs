@@ -88,12 +88,20 @@ impl PendingOperators<'_> {
 }
 
 impl<'a> Expected<'a> {
-    pub(super) fn requires_number(self, types: &Types) -> bool {
+    /// Before placement, only reject an operand if every possible slot rejects it.
+    pub(super) fn only_numeric_targets(
+        self,
+        types: &Types,
+        mut test: impl FnMut(TypeId) -> bool,
+    ) -> bool {
         match self {
             Self::Pending(pending) => pending.slots.iter().all(|&(_, ty)| {
-                ty.is_some_and(|ty| types[literals::literal_target(types, ty)].is_number())
+                ty.is_some_and(|ty| {
+                    let target = literals::literal_target(types, ty);
+                    types[target].is_number() && test(target)
+                })
             }),
-            _ => self.all_numbers(types, |_| true),
+            _ => self.all_numbers(types, test),
         }
     }
 
@@ -255,6 +263,15 @@ pub(crate) enum PartialType {
 }
 
 impl PartialType {
+    /// `none` and `.{ x = 1 }` can be named even without a target type.
+    pub(crate) fn literal_form(self) -> Option<&'static str> {
+        match self {
+            Self::None => Some("`none`"),
+            Self::Struct => Some("a struct literal"),
+            _ => None,
+        }
+    }
+
     /// `if ok { 1.0 } else { 2 }` still needs a float. A typed branch,
     /// as in `if ok { n } else { 2 }`, can also supply a minimum width.
     pub(crate) fn common(self, checker: &Checker<'_, '_>, other: Self) -> Option<Self> {
@@ -356,15 +373,57 @@ pub(crate) enum DeferredStep {
 }
 
 impl DeferredStep {
-    pub(crate) fn inputs(steps: &[Self]) -> impl Iterator<Item = (Id<ast::Expr>, PartialType)> {
+    pub(crate) fn values(
+        steps: &[Self],
+    ) -> impl Iterator<Item = (Id<ast::Expr>, PartialType, Id<Expr>)> {
         steps.iter().filter_map(|step| match step {
-            Self::Value { written, input, .. } => Some((*written, *input)),
+            &Self::Value {
+                written,
+                input,
+                result,
+                ..
+            } => Some((written, input, result)),
             Self::Join(_) | Self::Enter(_) | Self::Leave(_) => None,
         })
     }
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
+    /// In `if b { 1.5 } else { 1 }` the whole may have no type yet. Keep the
+    /// rejected value's location and checked type. Prefer a definite cause
+    /// like `none` over a number whose width still depends on context.
+    pub(crate) fn rejected_value(
+        &self,
+        written: Id<ast::Expr>,
+        input: PartialType,
+        value: &Expr,
+        steps: &[DeferredStep],
+        rejects: impl Fn(PartialType) -> bool,
+    ) -> Option<(Id<ast::Expr>, PartialType, TypeId)> {
+        let types = &self.checker.tables.types;
+        let mut fallback = None;
+        for (at, part, ty) in DeferredStep::values(steps)
+            .map(|(at, part, result)| (at, part, self.body.exprs[result].ty))
+            .chain(steps.is_empty().then_some((written, input, value.ty)))
+            .filter(|&(_, part, _)| rejects(part))
+        {
+            let found = match part {
+                PartialType::Typed(known) if !types.is_open(known) => known,
+                _ => ty,
+            };
+            let rejected = (at, part, found);
+            if part.literal_form().is_some()
+                || !part.depends_on_operands() && found != TypeId::INVALID && !types.is_open(found)
+            {
+                return Some(rejected);
+            }
+            if fallback.is_none() || found != TypeId::INVALID {
+                fallback = Some(rejected);
+            }
+        }
+        fallback
+    }
+
     /// A known result can settle the scope before any operand is checked.
     #[inline(always)]
     pub(crate) fn check_operands(
@@ -500,7 +559,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let tree = &self.checker.module().ast;
         let source = super::value_source(tree, written);
         if source != written && super::unsuffixed_literal(tree, source).is_some()
-            || matches!(hint, Expected::Candidates(_)) && self.leading_number(source).is_some()
+            || matches!(hint, Expected::Candidates(_) | Expected::Pending(_))
+                && self.leading_number(source).is_some()
         {
             return self.check_expr(source, hint);
         }
@@ -512,7 +572,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let shared = match hint {
             Expected::Pending(pending) if !steps.is_empty() => {
                 pending.common_width(types).filter(|&ty| {
-                    DeferredStep::inputs(&steps).any(|(_, part)| part.takes_type(&types[ty]))
+                    DeferredStep::values(&steps).any(|(_, part, _)| part.takes_type(&types[ty]))
                 })
             }
             _ => None,
@@ -526,26 +586,25 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         // In `1 + if ok { 2 } else { true }` no common type survives. Only then
         // look for an offending leaf. Otherwise the operator checks the result.
-        if shared.is_none() && minimum.is_none() && hint.requires_number(&self.checker.tables.types)
-        {
-            let inputs =
-                DeferredStep::inputs(&steps).chain(steps.is_empty().then_some((written, input)));
-            for (at, part) in inputs {
-                let found = match part {
-                    PartialType::None => "none".to_owned(),
-                    PartialType::Typed(ty)
-                        if ty != TypeId::INVALID
-                            && !self.checker.tables.types[ty].can_be_number() =>
-                    {
-                        self.checker.type_text(ty)
-                    }
-                    _ => continue,
+        let types = &self.checker.tables.types;
+        if shared.is_none() && minimum.is_none() && hint.only_numeric_targets(types, |_| true) {
+            let non_numeric = |part| match part {
+                PartialType::None => true,
+                PartialType::Typed(ty) => ty != TypeId::INVALID && !types[ty].can_be_number(),
+                _ => false,
+            };
+            if let Some((at, part, _)) =
+                self.rejected_value(written, input, &value, &steps, non_numeric)
+            {
+                let found = if let PartialType::Typed(ty) = part {
+                    self.checker.type_text(ty)
+                } else {
+                    "none".to_owned()
                 };
                 let message = format!("mismatched types: expected a number, found `{found}`");
                 let span = self.checker.module().ast.exprs.span(at);
                 self.checker
                     .error(diagnostics::TYPE_MISMATCH, message, span);
-                break;
             }
         }
         if steps.is_empty() || value.ty.gives_no_value() {

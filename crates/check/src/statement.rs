@@ -237,11 +237,10 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     ) -> Id<Stmt> {
         let span = self.checker.module().ast.exprs.span(tail);
         let target = (result != TypeId::VOID).then_some(result);
-        let checked = self.check_may_leave(tail, target);
+        let checked = self.check_way(tail, &mut target.into());
         let value = if checked.ty.gives_no_value() {
             checked
-        } else if let Some(result) = target {
-            let checked = self.require(checked, tail, result);
+        } else if target.is_some() {
             if reaches_tail && checked.ty != TypeId::INVALID && self.checker.frame().is_original() {
                 let owner = self.checker.current_declaration();
                 let fixes = vec![

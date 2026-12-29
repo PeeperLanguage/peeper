@@ -100,4 +100,27 @@ fn branches(b: bool) {
     //~ error[T0001]: no parameter of `shaped` takes `none`
 }
 
+fn limited(a: u16, b: i16) {}
+fn wider(a: u16, b: i32) {}
+
+fn destinations(b: bool) -> u16 {
+    widths(if b { return 1; } else { 1.5 }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `widths` takes `f64`
+    widths(match b { true => 1.5, false => 1 }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `widths` takes `f64`
+    widths(if b { return 1.5; } else { 300 }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `u16`, found `f64`
+    widths((if b { 1 } else { 2 }) + 1.5); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching type accepts `f64` as the right operand of `+`
+    floats(0xab + (if b { 1 } else { 2 })); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching type accepts both operands of `+`
+    widths(1 + if b { [1] } else { 1 }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected a number, found `[_]_`
+    limited((if b { 1 } else { 2 }) + (1 + 1i16 + 1u16)); //~ error[T0006]: `limited` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching type accepts both operands of `+`
+    wider((if b { 1 } else { 2 }) + (1 + 1i16 + 1u16)); //~ error[T0006]: `wider` takes 2 arguments, but 1 was given
+    wider(0, (if b { 1 } else { 2 }) + (1 + 1i16 + 1u16));
+    return 2;
+}
+
 fn main() {}

@@ -589,11 +589,14 @@ mod tests {
 
     #[test]
     fn a_missing_argument_does_not_hide_a_rejected_branch() {
-        for choice in [
-            "if b { none } else { 1 }",
-            "if b { 1 } else { none }",
-            "if b { 1.0 } else { none }",
-            "match b { true => none, false => 1 }",
+        for (choice, rejected) in [
+            ("if b { none } else { 1 }", "none"),
+            ("if b { 1 } else { none }", "none"),
+            ("if b { 1.0 } else { none }", "none"),
+            ("if b { [true] } else { none }", "none"),
+            ("match b { true => none, false => 1 }", "none"),
+            ("if b { 1.5 } else { 1 }", "1.5"),
+            ("match b { true => 1, false => 1.5 }", "1.5"),
         ] {
             let (_, errors) = testing::bodies(&format!(
                 "fn take(a: u8, b: u16) {{}} fn f(b: bool) {{ take({choice}); }}"
@@ -603,7 +606,8 @@ mod tests {
             assert!(
                 errors
                     .iter()
-                    .any(|(code, _, at)| *code == "T0001" && at == "none")
+                    .any(|(code, _, at)| *code == "T0001" && at == rejected),
+                "{choice}: {errors:?}"
             );
         }
     }

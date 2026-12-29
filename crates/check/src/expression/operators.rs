@@ -298,7 +298,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             right_operand,
             op_span,
             None,
-            right_hint.map(|hint| (written, hint)),
+            right_hint.map(|hint| (written, hint, placing)),
         );
         if let Some(outer) = outer {
             self.evaluation = outer;
@@ -450,18 +450,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
         right_operand: Id<ast::Expr>,
         op_span: Span,
         write_path: Option<bool>,
-        operation: Option<(Id<ast::Expr>, Expected<'_>)>,
+        operation: Option<(Id<ast::Expr>, Expected<'_>, bool)>,
     ) -> Result<Expr, Expr> {
         // Only an inferred result can change type with a suffix on the left.
         // A required type (`let x: f32 = 1 + n`) needs the right operand converted.
-        let hint = operation.map(|(_, hint)| hint);
-        let inferred = matches!(hint, Some(Expected::Infer(_)));
-        let open = if inferred { None } else { hint };
+        let inferred = matches!(operation, Some((_, Expected::Infer(_), _)));
+        let operation = operation.filter(|_| !inferred);
+        let open = operation.map(|(_, hint, _)| hint);
         let left_span = self.checker.module().ast.exprs.span(left_operand);
         let shift = op.shifts();
         let types = &self.checker.tables.types;
         // An error on the left can leave the width open but still require a number on the right.
-        if left == TypeId::INVALID && open.is_some_and(|hint| shift || hint.requires_number(types))
+        if left == TypeId::INVALID
+            && open.is_some_and(|hint| shift || hint.only_numeric_targets(types, |_| true))
         {
             left = TypeId::UNDECIDED;
         }
@@ -493,27 +494,31 @@ impl builder::ThirBuilder<'_, '_, '_> {
             // choice, as an `if`'s.
             self.check_way(right_operand, &mut Expected::Exact(left))
         } else {
-            let (checked, right_type) = if let Some(hint) = open {
-                let checked = if matches!(hint, Expected::Pending(_))
-                    && types[left].can_be_integer()
-                    && self.leading_number(right_operand).is_some()
+            let (checked, right_type) = if let Some((written, hint, placing)) = operation {
+                let checked = self.check_numeric_operand(right_operand, hint);
+                // Placement checks the result of `1 + x`. In `(if b { 1 } else { 2 }) + 1.5`
+                // the width is still open, so check the operands before losing their types.
+                let widths = if placing
+                    && matches!(hint, Expected::Pending(_))
+                    && left != TypeId::UNDECIDED
+                    && checked.ty != TypeId::UNDECIDED
                 {
-                    self.check_expr(right_operand, hint)
+                    Expected::Unknown
                 } else {
-                    self.check_numeric_operand(right_operand, hint)
+                    hint
                 };
-                let Some(input) = self.accepted_number(right_operand, &checked, hint) else {
+                let Some(input) = self.accepted_number(right_operand, &checked, widths) else {
                     let span = self.checker.module().ast.exprs.span(right_operand);
                     self.rejected_operand(op, checked.ty, span);
                     return Err(checked);
                 };
-                if let Some((written, Expected::Candidates(_))) = operation
+                if matches!(widths, Expected::Candidates(_) | Expected::Pending(_))
                     && !self.shared_number(
                         written,
                         (left_operand, right_operand),
                         left,
                         input,
-                        hint,
+                        widths,
                     )
                 {
                     let message = format!(
@@ -700,7 +705,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if !self.checker.tables.types[checked.ty].can_be_number() {
             return None;
         }
-        if !matches!(hint, Expected::Candidates(_)) {
+        if !matches!(hint, Expected::Candidates(_) | Expected::Pending(_)) {
             return Some(typed);
         }
         let input = self.leading_number(written).unwrap_or(typed);
@@ -720,6 +725,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let Some(first) = self.leading_number(left) else {
             return true;
         };
+        if right == PartialType::Typed(TypeId::UNDECIDED) {
+            return !self.rejects_width(first, hint);
+        }
         if let Some(common) = first.common(self.checker, right) {
             if !matches!(
                 common,
@@ -736,14 +744,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         // Leave a fixed pair to ordinary conversion. Otherwise both sides
         // may still widen to a third type, e.g. u16 and i16 to i32.
-        first == PartialType::Typed(ty) && self.leading_number(other).is_none()
-            || !hint.all_numbers(&self.checker.tables.types, |ty| {
+        matches!(hint, Expected::Candidates(_))
+            && first == PartialType::Typed(ty)
+            && self.leading_number(other).is_none()
+            || !hint.only_numeric_targets(&self.checker.tables.types, |ty| {
                 !first.fits(self.checker, ty) || !right.fits(self.checker, ty)
             })
     }
 
     fn rejects_width(&self, input: PartialType, hint: Expected<'_>) -> bool {
-        hint.all_numbers(&self.checker.tables.types, |ty| {
+        hint.only_numeric_targets(&self.checker.tables.types, |ty| {
             !input.fits(self.checker, ty)
         })
     }

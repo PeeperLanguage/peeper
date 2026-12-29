@@ -90,8 +90,8 @@ impl Checker<'_, '_> {
 impl Placement {
     /// Every branch that can supply a value must fit the same parameter.
     fn inputs(&self) -> impl Iterator<Item = PartialType> {
-        DeferredStep::inputs(&self.branches)
-            .map(|(_, input)| input)
+        DeferredStep::values(&self.branches)
+            .map(|(_, input, _)| input)
             .chain(self.branches.is_empty().then_some(self.input))
     }
 }
@@ -524,55 +524,36 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> thir::Expr {
         let tree = &self.checker.module().ast;
         let name = tree.file.slice(call.callee);
-        let form = |part| match part {
-            PartialType::None => Some("`none`"),
-            PartialType::Struct => Some("a struct literal"),
-            _ => None,
-        };
         let value = early.unwrap_or_else(|| {
-            self.inferred_argument(written, form(input).map(|_| TypeId::INVALID))
+            self.inferred_argument(written, input.literal_form().map(|_| TypeId::INVALID))
         });
 
-        let mut inputs = DeferredStep::inputs(branches);
-        let first = inputs.next().unwrap_or((written, input));
-        let mut others = inputs.filter(|(_, part)| *part != first.1).peekable();
-        let mixed = others.peek().is_some();
-        let mut rejected = false;
-        for (at, part) in std::iter::once(first).chain(others) {
-            // Even an occupied parameter may accept this branch, e.g. `none` for `?u8`.
-            if mixed
-                && call
+        // Even an occupied parameter may accept one path, e.g. `none` for `?u8`.
+        let rejected = self.rejected_value(written, input, &value, branches, |part| {
+            branches.is_empty()
+                || !call
                     .parameters
                     .iter()
                     .any(|&(_, ty)| ty.is_some_and(|ty| part.fits(self.checker, ty)))
-            {
-                continue;
-            }
-            rejected = true;
-            let found = match part {
-                PartialType::Typed(ty) if !self.checker.tables.types.is_open(ty) => ty,
-                _ => value.ty,
-            };
-            let found = match form(part) {
-                Some(form) => form.to_owned(),
-                None if found == TypeId::INVALID => continue,
-                None => format!("`{}`", self.checker.type_text(found)),
-            };
-            let message = format!("no parameter of `{name}` takes {found}");
-            let span = tree.exprs.span(if mixed { at } else { written });
-            self.checker
-                .error(diagnostics::TYPE_MISMATCH, message, span);
+        });
+        let Some((at, part, found)) = rejected else {
+            let message = format!("no parameter of `{name}` accepts all branches of this argument");
+            self.checker.error(
+                diagnostics::TYPE_MISMATCH,
+                message,
+                tree.exprs.span(written),
+            );
             return thir::Expr::INVALID;
-        }
-        if rejected {
-            return value;
-        }
-        let message = format!("no parameter of `{name}` accepts all branches of this argument");
-        self.checker.error(
-            diagnostics::TYPE_MISMATCH,
-            message,
-            tree.exprs.span(written),
-        );
+        };
+        let found = match part.literal_form() {
+            Some(form) => form.to_owned(),
+            None if found == TypeId::INVALID => return value,
+            None if found == TypeId::UNDECIDED => "this value".to_owned(),
+            None => format!("`{}`", self.checker.type_text(found)),
+        };
+        let message = format!("no parameter of `{name}` takes {found}");
+        self.checker
+            .error(diagnostics::TYPE_MISMATCH, message, tree.exprs.span(at));
         thir::Expr::INVALID
     }
 
