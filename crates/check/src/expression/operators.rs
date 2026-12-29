@@ -222,6 +222,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         let left = self.check_numeric_operand(left_operand, expected);
         let open = self.provisional_width(left_operand, &left, expected);
+        // A deferred block can fix its peer's type without being ready for evaluation.
+        let right_hint = open.then_some(expected).filter(|hint| {
+            !left.is_invalid()
+                || hint
+                    .fixed_float(self.checker, PartialType::Typed(left.ty))
+                    .is_none()
+        });
         // Comparing with `none` reads only whether a value is held, so the
         // inner type needs no `==`.
         let equality = matches!(op, BinaryOp::EqualTo | BinaryOp::NotEqualTo);
@@ -267,7 +274,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             right_operand,
             op_span,
             None,
-            open.then_some(expected),
+            right_hint,
         );
         if let Some(outer) = outer {
             self.evaluation = outer;
@@ -296,7 +303,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return Expr { ty, kind };
         }
         let pending = if open
-            && let Expected::Pending(checks) = expected
+            && let Expected::Pending(pending) = expected
             && (ty != TypeId::INVALID || left.ty == TypeId::INVALID && op.can_trap())
             && (matches!(right.kind, ExprKind::Constant(constant::Value::Integer(_)))
                 || right.ty == TypeId::UNDECIDED)
@@ -307,7 +314,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             if typed {
                 right = self.require(right, right_operand, TypeId::UNDECIDED);
             }
-            (typed || op.can_trap()).then_some(checks)
+            (typed || op.can_trap()).then_some(&pending.checks)
         } else {
             None
         };

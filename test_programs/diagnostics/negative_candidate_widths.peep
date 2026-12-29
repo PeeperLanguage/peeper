@@ -114,4 +114,43 @@ fn same_width(ok: bool) {
     //~ error[T0004]: division by zero
 }
 
+fn floats(a: f32, b: f64) {}
+fn constants(const a: f32, const b: f64) {}
+fn ordered(a: u8, b: f32, c: bool) {}
+fn either(a: u8, b: f32) {}
+
+fn floating_context(ok: bool, n: f64) {
+    bytes(1.0 + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `bytes` takes `f64`
+    bytes((1.0) + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `bytes` takes `f64`
+    bytes(1.0 + { 1 << 8 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    //~ error[T0004]: operator `<<` cannot be applied to `f64`
+    widths(1.0 / (if ok { 1 / 0 } else { 0 })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `widths` takes `f64`
+    bytes({ 1f32 } + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `bytes` takes `f32`
+    bytes({ 1.0 } + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `bytes` takes `f64`
+    bytes({ 1.0 + { 1 / 0 } }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `u8`, found `f64`
+    floats(1.0 + { 1 / 0 }, 1.0 + { 1 / 0 });
+    floats(1.0 + (if ok { n } else { 2 })); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    //~ fixed: floats(/* f32 */, 1.0 + (if ok { n } else { 2 }));
+    floats((1.0) + { 1 << 8 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    //~ error[T0004]: operator `<<` cannot be applied to any matching parameter type
+    floats({ 1f32 } + n); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    //~ fixed: floats(/* f32 */, { 1f32 } + n);
+    floats(1.0 + { 1 / 0 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    constants({ 1f64 } + 1); //~ error[T0006]: `constants` takes 2 arguments, but 1 was given
+    //~ fixed: constants(/* f32 */, { 1f64 } + 1);
+    either(1.0 + n); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `either` takes `f64`
+    ordered(1.0 + { 1 / 0 }, true); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+    //~ fixed: ordered(/* u8 */, 1.0 + { 1 / 0 }, true);
+    ordered(1.0 + { 1 / 0 }, 1f32); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+    bytes(1 + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+}
+
 fn main() {}

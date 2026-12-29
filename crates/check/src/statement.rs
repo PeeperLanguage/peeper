@@ -548,10 +548,9 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         if !value.ty.gives_no_value() {
             value.ty = if valid { ty } else { TypeId::INVALID };
         }
-        let width = match minimum {
-            Some(PartialType::Typed(ty)) if valid && self.checker.tables.types[ty].is_number() => {
-                Some(ty)
-            }
+        let width = match minimum.filter(|_| valid) {
+            Some(PartialType::Typed(ty)) if self.checker.tables.types[ty].is_number() => Some(ty),
+            Some(input) => hint.fixed_float(self.checker, input),
             _ => None,
         };
         (value, width)

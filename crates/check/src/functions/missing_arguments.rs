@@ -22,6 +22,7 @@ use crate::expression::expected::CandidateTypes;
 use crate::expression::expected::DeferredStep;
 use crate::expression::expected::Expected;
 use crate::expression::expected::PartialType;
+use crate::expression::expected::PendingOperators;
 use crate::expression::expected::Target;
 use crate::functions::calls::fixed_parameters;
 
@@ -37,7 +38,7 @@ pub(super) struct ShortCall<'a> {
 pub(super) struct Placement {
     input: PartialType,
     branches: Vec<DeferredStep>,
-    operators: RefCell<Vec<(BinaryOp, Id<thir::Expr>)>>,
+    operators: Vec<(BinaryOp, Id<thir::Expr>)>,
     calls: Vec<DeferredCall>,
     /// No parameter in the ordered window fits. Only the final signature
     /// can tell us whether the argument fits elsewhere.
@@ -182,7 +183,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // An unsettled width still rules out a boolean slot for arithmetic.
         // After an operand error, trust only an established result type.
         let check = |builder: &mut Self| {
-            let value = if matches!(input, PartialType::Unary(_) | PartialType::Binary(_)) {
+            let value = if matches!(
+                input,
+                PartialType::Unary(_) | PartialType::Binary(_) | PartialType::Number { .. }
+            ) {
                 match builder.check_for_evaluation(check) {
                     Ok(value) if value.ty == TypeId::INVALID => {
                         *independent_type = Some(input);
@@ -235,14 +239,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut deferred = false;
         let mut check = |builder: &mut Self| {
             let mut saved_names = builder.names.len();
+            let pending = PendingOperators {
+                slots,
+                checks: RefCell::default(),
+            };
             let (input, value) = builder.check_partial(
                 written,
-                Expected::Pending(&arg.operators),
+                Expected::Pending(&pending),
                 mixed,
                 accepts_type,
                 &mut arg.branches,
                 &mut saved_names,
             );
+            arg.operators = pending.checks.into_inner();
             arg.input = input;
             let Some(mut value) = value else {
                 deferred = true;
@@ -457,7 +466,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         given.resize_with(call.arguments.len(), || Placement {
             input: PartialType::Typed(TypeId::UNDECIDED),
             branches: Vec::new(),
-            operators: RefCell::default(),
+            operators: Vec::new(),
             calls: Vec::new(),
             misfit: false,
             first: required,
@@ -539,7 +548,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 finish(self)
             });
         }
-        self.check_pending_operators(arg.operators.into_inner(), hint, arg.misfit);
+        self.check_pending_operators(arg.operators, hint, arg.misfit);
         if !arg.calls.is_empty() {
             if constant {
                 let value = early.take().expect("checked argument with deferred calls");

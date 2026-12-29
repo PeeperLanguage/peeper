@@ -782,4 +782,263 @@
 112 |     bytes(if ok { 1 + 1i32 } else { 1 / 0u8 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
     |                                         ^^^
 
-Compilation failed with 84 error(s)
+[T0006]: `bytes` takes 2 arguments, but 1 was given
+    --> src/main.peep:123:5
+    |
+103 | fn bytes(a: u8, b: u8) {}
+    |          ------------ an argument may be missing here
+...
+122 | fn floating_context(ok: bool, n: f64) {
+123 |     bytes(1.0 + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `bytes` takes `f64`
+    --> src/main.peep:123:11
+    |
+122 | fn floating_context(ok: bool, n: f64) {
+123 |     bytes(1.0 + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |           ^^^^^^^^^^^^^^^
+
+[T0006]: `bytes` takes 2 arguments, but 1 was given
+    --> src/main.peep:125:5
+    |
+103 | fn bytes(a: u8, b: u8) {}
+    |          ------------ an argument may be missing here
+...
+124 |     //~ error[T0001]: no parameter of `bytes` takes `f64`
+125 |     bytes((1.0) + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `bytes` takes `f64`
+    --> src/main.peep:125:11
+    |
+124 |     //~ error[T0001]: no parameter of `bytes` takes `f64`
+125 |     bytes((1.0) + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |           ^^^^^^^^^^^^^^^^^
+
+[T0006]: `bytes` takes 2 arguments, but 1 was given
+    --> src/main.peep:127:5
+    |
+103 | fn bytes(a: u8, b: u8) {}
+    |          ------------ an argument may be missing here
+...
+126 |     //~ error[T0001]: no parameter of `bytes` takes `f64`
+127 |     bytes(1.0 + { 1 << 8 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: operator `<<` cannot be applied to `f64`
+    --> src/main.peep:127:21
+    |
+126 |     //~ error[T0001]: no parameter of `bytes` takes `f64`
+127 |     bytes(1.0 + { 1 << 8 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |                   - ^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+    --> src/main.peep:129:5
+    |
+  1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+    |           ------------- an argument may be missing here
+...
+128 |     //~ error[T0004]: operator `<<` cannot be applied to `f64`
+129 |     widths(1.0 / (if ok { 1 / 0 } else { 0 })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `widths` takes `f64`
+    --> src/main.peep:129:12
+    |
+128 |     //~ error[T0004]: operator `<<` cannot be applied to `f64`
+129 |     widths(1.0 / (if ok { 1 / 0 } else { 0 })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `bytes` takes 2 arguments, but 1 was given
+    --> src/main.peep:131:5
+    |
+103 | fn bytes(a: u8, b: u8) {}
+    |          ------------ an argument may be missing here
+...
+130 |     //~ error[T0001]: no parameter of `widths` takes `f64`
+131 |     bytes({ 1f32 } + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `bytes` takes `f32`
+    --> src/main.peep:131:11
+    |
+130 |     //~ error[T0001]: no parameter of `widths` takes `f64`
+131 |     bytes({ 1f32 } + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |           ^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `bytes` takes 2 arguments, but 1 was given
+    --> src/main.peep:133:5
+    |
+103 | fn bytes(a: u8, b: u8) {}
+    |          ------------ an argument may be missing here
+...
+132 |     //~ error[T0001]: no parameter of `bytes` takes `f32`
+133 |     bytes({ 1.0 } + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `bytes` takes `f64`
+    --> src/main.peep:133:11
+    |
+132 |     //~ error[T0001]: no parameter of `bytes` takes `f32`
+133 |     bytes({ 1.0 } + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |           ^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `bytes` takes 2 arguments, but 1 was given
+    --> src/main.peep:135:5
+    |
+103 | fn bytes(a: u8, b: u8) {}
+    |          ------------ an argument may be missing here
+...
+134 |     //~ error[T0001]: no parameter of `bytes` takes `f64`
+135 |     bytes({ 1.0 + { 1 / 0 } }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `u8`, found `f64`
+    --> src/main.peep:135:13
+    |
+134 |     //~ error[T0001]: no parameter of `bytes` takes `f64`
+135 |     bytes({ 1.0 + { 1 / 0 } }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |             ^^^^^^^^^^^^^^^
+    |
+    = help: add `as u8` to convert, which can change the value
+    |
+135 |     bytes({ (1.0 + { 1 / 0 }) as u8 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |             +               + ++ ++
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:138:12
+    |
+117 | fn floats(a: f32, b: f64) {}
+    |           ------ missing argument
+...
+137 |     floats(1.0 + { 1 / 0 }, 1.0 + { 1 / 0 });
+138 |     floats(1.0 + (if ok { n } else { 2 })); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+138 |     floats(/* f32 */, 1.0 + (if ok { n } else { 2 })); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |            ++ +++ +++
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:140:5
+    |
+117 | fn floats(a: f32, b: f64) {}
+    |           -------------- an argument may be missing here
+...
+139 |     //~ fixed: floats(/* f32 */, 1.0 + (if ok { n } else { 2 }));
+140 |     floats((1.0) + { 1 << 8 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: operator `<<` cannot be applied to any matching parameter type
+    --> src/main.peep:140:24
+    |
+139 |     //~ fixed: floats(/* f32 */, 1.0 + (if ok { n } else { 2 }));
+140 |     floats((1.0) + { 1 << 8 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |                        ^^
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:142:12
+    |
+117 | fn floats(a: f32, b: f64) {}
+    |           ------ missing argument
+...
+141 |     //~ error[T0004]: operator `<<` cannot be applied to any matching parameter type
+142 |     floats({ 1f32 } + n); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |            ^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+142 |     floats(/* f32 */, { 1f32 } + n); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |            ++ +++ +++
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:144:5
+    |
+117 | fn floats(a: f32, b: f64) {}
+    |           -------------- an argument may be missing here
+...
+143 |     //~ fixed: floats(/* f32 */, { 1f32 } + n);
+144 |     floats(1.0 + { 1 / 0 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `constants` takes 2 arguments, but 1 was given
+    --> src/main.peep:145:15
+    |
+117 | fn floats(a: f32, b: f64) {}
+118 | fn constants(const a: f32, const b: f64) {}
+    |              ------------ missing argument
+...
+144 |     floats(1.0 + { 1 / 0 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+145 |     constants({ 1f64 } + 1); //~ error[T0006]: `constants` takes 2 arguments, but 1 was given
+    |               ^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+145 |     constants(/* f32 */, { 1f64 } + 1); //~ error[T0006]: `constants` takes 2 arguments, but 1 was given
+    |               ++ +++ +++
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:147:5
+    |
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+120 | fn either(a: u8, b: f32) {}
+    |           ------------- an argument may be missing here
+...
+146 |     //~ fixed: constants(/* f32 */, { 1f64 } + 1);
+147 |     either(1.0 + n); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `either` takes `f64`
+    --> src/main.peep:147:12
+    |
+146 |     //~ fixed: constants(/* f32 */, { 1f64 } + 1);
+147 |     either(1.0 + n); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |            ^^^^^^^
+
+[T0006]: `ordered` takes 3 arguments, but 2 were given
+    --> src/main.peep:149:13
+    |
+118 | fn constants(const a: f32, const b: f64) {}
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+    |            ----- missing argument
+...
+148 |     //~ error[T0001]: no parameter of `either` takes `f64`
+149 |     ordered(1.0 + { 1 / 0 }, true); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+    |             ^^^^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+149 |     ordered(/* u8 */, 1.0 + { 1 / 0 }, true); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+    |             ++ ++ +++
+
+[T0006]: `ordered` takes 3 arguments, but 2 were given
+    --> src/main.peep:151:5
+    |
+118 | fn constants(const a: f32, const b: f64) {}
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+    |    ------- declared here
+...
+150 |     //~ fixed: ordered(/* u8 */, 1.0 + { 1 / 0 }, true);
+151 |     ordered(1.0 + { 1 / 0 }, 1f32); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `bytes` takes 2 arguments, but 1 was given
+    --> src/main.peep:152:5
+    |
+103 | fn bytes(a: u8, b: u8) {}
+    |          ------------ an argument may be missing here
+...
+151 |     ordered(1.0 + { 1 / 0 }, 1f32); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+152 |     bytes(1 + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+    --> src/main.peep:152:21
+    |
+151 |     ordered(1.0 + { 1 / 0 }, 1f32); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+152 |     bytes(1 + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |                     ^
+
+Compilation failed with 110 error(s)

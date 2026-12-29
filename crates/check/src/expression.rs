@@ -583,24 +583,28 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     // In `1 + x` the type of x can already rule out a parameter.
                     // A shift count cannot tell us the width of its left operand.
                     let placing = hint.is_none();
-                    let hint = match hint {
-                        None if !op.shifts()
-                            && unsuffixed_literal(tree, left).is_some()
-                            && operators::leading_number(tree, right).is_none() =>
-                        {
-                            width
+                    let mut result = PartialType::Binary(op);
+                    let hint = if placing && op.compares() {
+                        result = PartialType::Typed(TypeId::BOOL);
+                        width
+                    } else if placing
+                        && !op.shifts()
+                        && let Some(literal) = unsuffixed_literal(tree, left)
+                        && operators::leading_number(tree, right).is_none()
+                    {
+                        if literal.is_float() {
+                            result = PartialType::number(literal);
+                            if width.fixed_float(self.checker, result).is_some() {
+                                return Err(result);
+                            }
                         }
-                        _ => number_target()?,
+                        width
+                    } else {
+                        number_target()?
                     };
                     self.check_operands(
                         context,
-                        |_| {
-                            Some(if op.compares() {
-                                PartialType::Typed(TypeId::BOOL)
-                            } else {
-                                PartialType::Binary(op)
-                            })
-                        },
+                        |_| Some(result),
                         |builder| builder.check_binary(op, op_span, left, right, hint, placing),
                     )?
                 }

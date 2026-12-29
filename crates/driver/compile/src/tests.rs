@@ -2216,6 +2216,19 @@ fn editing_a_missing_argument_keeps_only_certain_traps() {
 }
 
 #[test]
+fn editing_a_literal_changes_the_nested_operator_type() {
+    let source = "fn need(a: u8, b: u8) {} fn main() { need(1 + { 1 / 0 }); }";
+    let changed = source.replace("1 +", "1.0 +");
+    let integer = [("app:main", source)];
+    let float = [("app:main", changed.as_str())];
+    let edits = messages_kept_as_fresh(&[&integer, &float, &integer]);
+    let count = "`need` takes 2 arguments, but 1 was given";
+    assert_eq!(edits[0], [count, "division by zero"]);
+    assert_eq!(edits[1], [count, "no parameter of `need` takes `f64`"]);
+    assert_eq!(edits[2], edits[0]);
+}
+
+#[test]
 fn editing_a_missing_argument_keeps_the_selected_match_arm() {
     let open = "fn need(const a: i32, const b: i64) {}
         fn g(n: i32) { need(match true { true => 7, false => n }); }";

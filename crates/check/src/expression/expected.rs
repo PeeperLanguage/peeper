@@ -34,8 +34,14 @@ pub(crate) enum Expected<'a> {
     /// At least two viable types, all known. Never pick one to infer a type.
     Candidates(&'a CandidateTypes),
     /// The width will arrive after placement. Keep only operations that need it.
-    Pending(&'a RefCell<Vec<(BinaryOp, Id<Expr>)>>),
+    Pending(&'a PendingOperators<'a>),
     Unknown,
+}
+
+/// The possible parameters are borrowed only while checking one unplaced argument.
+pub(crate) struct PendingOperators<'a> {
+    pub(crate) slots: &'a [(ParameterKind, Option<TypeId>)],
+    pub(crate) checks: RefCell<Vec<(BinaryOp, Id<Expr>)>>,
 }
 
 /// Scratch space for one incomplete argument. A nested divisor may have a
@@ -71,6 +77,33 @@ impl CandidateTypes {
 }
 
 impl<'a> Expected<'a> {
+    /// In `1.0 + { 1 / 0 }`, integer parameters cannot make the division an
+    /// integer operation. A typed peer can still distinguish f32 from f64.
+    pub(crate) fn fixed_float(
+        self,
+        checker: &Checker<'_, '_>,
+        input: PartialType,
+    ) -> Option<TypeId> {
+        let Self::Pending(pending) = self else {
+            return None;
+        };
+        let types = &checker.tables.types;
+        let fallback = match input {
+            PartialType::Number { integer: false, .. } => TypeId::F64,
+            PartialType::Typed(ty) if matches!(types[ty], Type::Float(_)) => ty,
+            _ => return None,
+        };
+        for &(_, slot) in pending.slots {
+            if let Some(ty) = slot
+                && !types.same(ty, fallback)
+                && input.fits(checker, ty)
+            {
+                return None;
+            }
+        }
+        Some(fallback)
+    }
+
     pub(crate) fn target(self) -> Option<TypeId> {
         match self {
             Self::Infer => None,
