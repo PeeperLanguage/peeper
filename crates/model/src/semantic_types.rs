@@ -254,6 +254,10 @@ impl Type {
         matches!(self, Type::Integer(_)) || self.is_decided_per_copy()
     }
 
+    pub fn can_be_number(&self) -> bool {
+        self.is_number() || self.is_decided_per_copy()
+    }
+
     /// A loan held directly. An owned interface holds an exclusive loan
     /// on its payload. Composite values count their parts in `Types::holds_loans`.
     fn own_loan(&self) -> Option<bool> {

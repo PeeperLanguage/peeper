@@ -313,7 +313,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 (right, ty)
             }
             Ok(right) if open && !op.shifts() => {
-                let ty = right.ty;
+                // In `(if ok { 1 } else { 2 }) + 3` neither side chose a width.
+                let ty = if left.ty == TypeId::UNDECIDED
+                    && self.leading_number(right_operand).is_some()
+                {
+                    left.ty
+                } else {
+                    right.ty
+                };
                 (right, ty)
             }
             Ok(right) => (right, left.ty),
@@ -352,7 +359,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             // Placement needs a lower bound. Nested arithmetic must wait for its actual width.
             let usable = |id| {
                 let value = &self.body.exprs[id];
-                self.checker.tables.types[value.ty].can_be_integer() && !value.is_invalid()
+                !value.is_invalid()
+                    && (value.ty == TypeId::UNDECIDED
+                        || matches!(value.kind, ExprKind::Constant(constant::Value::Integer(_))))
             };
             if placing
                 || !matches!(expected, Expected::Candidates(_) | Expected::Pending(_))
@@ -633,9 +642,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 
     fn rejected_operand(&mut self, op: BinaryOp, ty: TypeId, span: Span) {
-        let found = self.checker.type_text(ty);
         let op = op.symbol();
-        let message = format!("no matching type accepts `{found}` as the right operand of `{op}`");
+        let message = if ty == TypeId::UNDECIDED {
+            format!("no matching type accepts the right operand of `{op}`")
+        } else {
+            let found = self.checker.type_text(ty);
+            format!("no matching type accepts `{found}` as the right operand of `{op}`")
+        };
         self.checker
             .error(diagnostics::TYPE_MISMATCH, message, span);
     }
@@ -665,8 +678,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> bool {
         // A missing width cannot turn a bool into a number. A generic copy might resolve T.
         let ty = &self.checker.tables.types[checked.ty];
-        if !ty.is_number() {
-            return checked.ty != TypeId::INVALID && !ty.is_decided_per_copy();
+        if !ty.can_be_number() {
+            return checked.ty != TypeId::INVALID;
         }
         if !matches!(hint, Expected::Candidates(_)) {
             return false;
@@ -943,7 +956,7 @@ impl Expected<'_> {
             .is_some_and(|mut choices| choices.all(|ty| matches!(types[ty], Type::Integer(_))))
     }
 
-    fn all_numbers(self, types: &Types, mut test: impl FnMut(TypeId) -> bool) -> bool {
+    pub(super) fn all_numbers(self, types: &Types, mut test: impl FnMut(TypeId) -> bool) -> bool {
         self.literal_candidates()
             .is_some_and(|mut choices| choices.all(|ty| types[ty].is_number() && test(ty)))
     }
@@ -1042,15 +1055,26 @@ mod tests {
 
     #[test]
     fn unsettled_width_keeps_the_operand_error() {
-        for parameters in ["a: u8, b: u16", "b: u16, a: u8", "a: u8, b: f64"] {
+        for (a, b, argument, blamed) in [
+            ("u8", "u16", "1 + 2 + true + 4", "true"),
+            ("u16", "u8", "1 + 2 + true + 4", "true"),
+            ("u8", "f64", "1 + 2 + true + 4", "true"),
+            ("u8", "u16", "1 + 2 + none", "none"),
+            ("u8", "u16", "(1 + 2) + if ok { 1 } else { true }", "true"),
+            ("u8", "u8", "{x} + 1 + 2", "{x} + 1 + 2"),
+            ("u8", "f32", "(1 + u) + x", "x"),
+            ("f32", "f64", "1 + 2 + (0xab + 1)", "(0xab + 1)"),
+            ("f32", "f64", "1 + 2 + {0xab + 1}", "{0xab + 1}"),
+        ] {
             let (_, errors) = testing::bodies(&format!(
-                "fn take({parameters}) {{}} fn f() {{ take(1 + 2 + true + 4); }}"
+                "fn take(a: {a}, b: {b}) {{}} fn f(ok: bool, x: f32, u: u8) {{ take({argument}); }}"
             ));
-            assert_eq!(errors.len(), 2, "{parameters}: {errors:?}");
+            assert_eq!(errors.len(), 2, "{argument}: {errors:?}");
             assert!(
                 errors
                     .iter()
-                    .any(|(code, _, at)| *code == "T0001" && at == "true")
+                    .any(|(code, _, at)| *code == "T0001" && at == blamed),
+                "{argument}: {errors:?}"
             );
             assert!(errors.iter().any(|(code, _, _)| *code == "T0006"));
         }

@@ -88,6 +88,15 @@ impl PendingOperators<'_> {
 }
 
 impl<'a> Expected<'a> {
+    fn requires_number(self, types: &Types) -> bool {
+        match self {
+            Self::Pending(pending) => pending.slots.iter().all(|&(_, ty)| {
+                ty.is_some_and(|ty| types[literals::literal_target(types, ty)].is_number())
+            }),
+            _ => self.all_numbers(types, |_| true),
+        }
+    }
+
     /// A missing argument leaves placement open even when every slot agrees
     /// on the width of the literal inside a block or an operator.
     pub(super) fn fixed_number(
@@ -346,6 +355,15 @@ pub(crate) enum DeferredStep {
     Leave(usize),
 }
 
+impl DeferredStep {
+    pub(crate) fn inputs(steps: &[Self]) -> impl Iterator<Item = (Id<ast::Expr>, PartialType)> {
+        steps.iter().filter_map(|step| match step {
+            Self::Value { written, input, .. } => Some((*written, *input)),
+            Self::Join(_) | Self::Enter(_) | Self::Leave(_) => None,
+        })
+    }
+}
+
 impl builder::ThirBuilder<'_, '_, '_> {
     /// A known result can settle the scope before any operand is checked.
     #[inline(always)]
@@ -481,36 +499,56 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         let tree = &self.checker.module().ast;
         let source = super::value_source(tree, written);
-        if source != written && super::unsuffixed_literal(tree, source).is_some() {
+        if source != written && super::unsuffixed_literal(tree, source).is_some()
+            || matches!(hint, Expected::Candidates(_)) && self.leading_number(source).is_some()
+        {
             return self.check_expr(source, hint);
-        }
-        if matches!(hint, Expected::Candidates(_)) && self.leading_number(written).is_some() {
-            return self.check_expr(written, hint);
         }
         let mut steps = Vec::new();
         let mut saved_names = self.names.len();
-        let (_, Some(value)) =
-            self.check_partial(written, hint, None, false, &mut steps, &mut saved_names)
-        else {
-            return self.check_expr(written, hint);
-        };
-        if steps.is_empty() {
-            return self.value_or_exit(written, value);
-        }
-        // An agreed width can settle a pending literal. It cannot change
-        // an already typed operand, even when that operand is inside a block.
+        let (input, value) =
+            self.check_partial(written, hint, None, false, &mut steps, &mut saved_names);
         let types = &self.checker.tables.types;
         let shared = match hint {
-            Expected::Pending(pending) => pending.common_width(types).filter(|&ty| {
-                steps.iter().any(|step| {
-                    matches!(step, DeferredStep::Value { input, .. } if input.takes_type(&types[ty]))
+            Expected::Pending(pending) if !steps.is_empty() => {
+                pending.common_width(types).filter(|&ty| {
+                    DeferredStep::inputs(&steps).any(|(_, part)| part.takes_type(&types[ty]))
                 })
-            }),
+            }
             _ => None,
         };
-        let (value, minimum) =
-            self.finish_branches(value, steps, shared.map_or(hint, Expected::Exact));
-        if value.ty.gives_no_value() {
+        let (value, minimum) = match value {
+            Some(value) if steps.is_empty() => return self.value_or_exit(written, value),
+            Some(value) => {
+                self.finish_branches(value, &steps, shared.map_or(hint, Expected::Exact))
+            }
+            None => (self.check_expr(written, hint), None),
+        };
+        // In `1 + if ok { 2 } else { true }` no common type survives. Only then
+        // look for an offending leaf. Otherwise the operator checks the result.
+        if shared.is_none() && minimum.is_none() && hint.requires_number(&self.checker.tables.types)
+        {
+            let inputs =
+                DeferredStep::inputs(&steps).chain(steps.is_empty().then_some((written, input)));
+            for (at, part) in inputs {
+                let found = match part {
+                    PartialType::None => "none".to_owned(),
+                    PartialType::Typed(ty)
+                        if ty != TypeId::INVALID
+                            && !self.checker.tables.types[ty].can_be_number() =>
+                    {
+                        self.checker.type_text(ty)
+                    }
+                    _ => continue,
+                };
+                let message = format!("mismatched types: expected a number, found `{found}`");
+                let span = self.checker.module().ast.exprs.span(at);
+                self.checker
+                    .error(diagnostics::TYPE_MISMATCH, message, span);
+                break;
+            }
+        }
+        if steps.is_empty() || value.ty.gives_no_value() {
             return self.value_or_exit(written, value);
         }
         let result = self

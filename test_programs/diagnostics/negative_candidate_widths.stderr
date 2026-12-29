@@ -65,21 +65,28 @@
 16 |     widths(1 + (if ok { n } else { true })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+[T0001]: mismatched types: expected a number, found `bool`
+   --> src/main.peep:16:36
+   |
+15 |     //~ error[T0004]: division by zero
+16 |     widths(1 + (if ok { n } else { true })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                                    ^^^^
+
 [T0006]: `widths` takes 2 arguments, but 1 was given
-   --> src/main.peep:17:5
+   --> src/main.peep:18:5
    |
  1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
    |           ------------- an argument may be missing here
 ...
-16 |     widths(1 + (if ok { n } else { true })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
-17 |     widths(-(if ok { n } else {})); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+17 |     //~ error[T0001]: mismatched types: expected a number, found `bool`
+18 |     widths(-(if ok { n } else {})); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0004]: operator `-` cannot be applied to `void`
-   --> src/main.peep:17:12
+   --> src/main.peep:18:12
    |
-16 |     widths(1 + (if ok { n } else { true })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
-17 |     widths(-(if ok { n } else {})); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+17 |     //~ error[T0001]: mismatched types: expected a number, found `bool`
+18 |     widths(-(if ok { n } else {})); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
    |            ^^^^^^^^^^^^^^^^^^^^^^
 
 [T0006]: `wide` takes 2 arguments, but 1 was given
@@ -1650,4 +1657,122 @@
 246 |     pair((if ok { a } else { b }) + b); //~ error[T0006]: `pair` takes 2 arguments, but 1 was given
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Compilation failed with 173 error(s)
+[T0006]: `widths` takes 2 arguments, but 1 was given
+    --> src/main.peep:251:5
+    |
+  1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+    |           ------------- an argument may be missing here
+...
+250 | fn operands(ok: bool, x: f32, u: u8, v: u16) {
+251 |     widths(1 + 2 + none); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected a number, found `none`
+    --> src/main.peep:251:20
+    |
+250 | fn operands(ok: bool, x: f32, u: u8, v: u16) {
+251 |     widths(1 + 2 + none); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |                    ^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+    --> src/main.peep:253:5
+    |
+  1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+    |           ------------- an argument may be missing here
+...
+252 |     //~ error[T0001]: mismatched types: expected a number, found `none`
+253 |     widths((1 + 2) + if ok { 1 } else { true }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected a number, found `bool`
+    --> src/main.peep:253:41
+    |
+252 |     //~ error[T0001]: mismatched types: expected a number, found `none`
+253 |     widths((1 + 2) + if ok { 1 } else { true }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |                                         ^^^^
+
+[T0006]: `bytes` takes 2 arguments, but 1 was given
+    --> src/main.peep:255:5
+    |
+103 | fn bytes(a: u8, b: u8) {}
+    |          ------------ an argument may be missing here
+...
+254 |     //~ error[T0001]: mismatched types: expected a number, found `bool`
+255 |     bytes({x} + 1 + 2); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `bytes` takes `f32`
+    --> src/main.peep:255:11
+    |
+254 |     //~ error[T0001]: mismatched types: expected a number, found `bool`
+255 |     bytes({x} + 1 + 2); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |           ^^^^^^^^^^^
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:257:5
+    |
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+120 | fn either(a: u8, b: f32) {}
+    |           ------------- an argument may be missing here
+...
+256 |     //~ error[T0001]: no parameter of `bytes` takes `f32`
+257 |     either((1 + u) + x); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `u8`, found `f32`
+    --> src/main.peep:257:22
+    |
+256 |     //~ error[T0001]: no parameter of `bytes` takes `f32`
+257 |     either((1 + u) + x); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |                      ^
+    |
+    = help: add `as u8` to convert, which can change the value
+    |
+257 |     either((1 + u) + x as u8); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |                        ++ ++
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:259:5
+    |
+117 | fn floats(a: f32, b: f64) {}
+    |           -------------- an argument may be missing here
+...
+258 |     //~ error[T0001]: mismatched types: expected `u8`, found `f32`
+259 |     floats(1 + 2 + (0xab + 1)); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts the right operand of `+`
+    --> src/main.peep:259:20
+    |
+258 |     //~ error[T0001]: mismatched types: expected `u8`, found `f32`
+259 |     floats(1 + 2 + (0xab + 1)); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |                    ^^^^^^^^^^
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:261:5
+    |
+117 | fn floats(a: f32, b: f64) {}
+    |           -------------- an argument may be missing here
+...
+260 |     //~ error[T0001]: no matching type accepts the right operand of `+`
+261 |     floats(1 + 2 + {0xab + 1}); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts the right operand of `+`
+    --> src/main.peep:261:20
+    |
+260 |     //~ error[T0001]: no matching type accepts the right operand of `+`
+261 |     floats(1 + 2 + {0xab + 1}); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |                    ^^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+    --> src/main.peep:263:5
+    |
+  1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+    |           ------------- an argument may be missing here
+...
+262 |     //~ error[T0001]: no matching type accepts the right operand of `+`
+263 |     widths((if ok { 1 } else { 2 }) + 1 + 2); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 187 error(s)

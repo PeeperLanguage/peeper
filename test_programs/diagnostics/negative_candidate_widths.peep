@@ -14,9 +14,9 @@ fn choices(n: i32, ok: bool) {
     widths(1 / (2 - 2)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
     //~ error[T0004]: division by zero
     widths(1 + (if ok { n } else { true })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected a number, found `bool`
     widths(-(if ok { n } else {})); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
     //~ error[T0004]: operator `-` cannot be applied to `void`
-
     wide(0..1:5000000000, 0..1:5000000000);
     wide(0..1:5000000000); //~ error[T0006]: `wide` takes 2 arguments, but 1 was given
     mixed(0..1:5000000000); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
@@ -245,6 +245,23 @@ fn pair<T>(a: T, b: T) {}
 fn power(a: Watts, b: Watts, ok: bool) {
     pair((if ok { a } else { b }) + b); //~ error[T0006]: `pair` takes 2 arguments, but 1 was given
     pair((if ok { a } else { b }) + b, b);
+}
+
+fn operands(ok: bool, x: f32, u: u8, v: u16) {
+    widths(1 + 2 + none); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected a number, found `none`
+    widths((1 + 2) + if ok { 1 } else { true }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected a number, found `bool`
+    bytes({x} + 1 + 2); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `bytes` takes `f32`
+    either((1 + u) + x); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `u8`, found `f32`
+    floats(1 + 2 + (0xab + 1)); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching type accepts the right operand of `+`
+    floats(1 + 2 + {0xab + 1}); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no matching type accepts the right operand of `+`
+    widths((if ok { 1 } else { 2 }) + 1 + 2); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    widths((if ok { 1 } else { 2 }) + 1 + 2, (1 + u) + v);
 }
 
 fn main() {}

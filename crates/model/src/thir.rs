@@ -710,15 +710,16 @@ impl Body {
             }
         };
         let expr = &self.exprs[id];
-        let numeric = || types[expr.ty].is_number() || types[expr.ty].is_decided_per_copy();
         match expr.kind {
             ExprKind::Binary { op, left, right }
-                if op.short_circuit_value().is_none() && !op.can_trap() && numeric() =>
+                if op.short_circuit_value().is_none()
+                    && !op.can_trap()
+                    && types[expr.ty].can_be_number() =>
             {
                 operand(left)?;
                 operand(right)
             }
-            ExprKind::Unary { value, .. } if numeric() => operand(value),
+            ExprKind::Unary { value, .. } if types[expr.ty].can_be_number() => operand(value),
             _ => visit(StatementEffect::Evaluate(id)),
         }
     }

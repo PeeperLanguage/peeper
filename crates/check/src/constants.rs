@@ -192,8 +192,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         {
             return Err(checked);
         }
-        if failed {
-            // An unsettled width blocks evaluation of `1 + x`, but it still needs x.
+        if failed && !checked.is_invalid() {
+            // An invalid expression already blocks evaluation. Keep its type for its parent.
             checked.ty = semantic_types::TypeId::INVALID;
         }
         Ok(checked)

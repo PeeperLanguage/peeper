@@ -481,7 +481,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     pub(crate) fn finish_branches(
         &mut self,
         mut value: Expr,
-        steps: Vec<DeferredStep>,
+        steps: &[DeferredStep],
         hint: Expected<'_>,
     ) -> (Expr, Option<PartialType>) {
         let ty = hint.target().unwrap_or(TypeId::INVALID);
@@ -502,15 +502,15 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     }
                     continue;
                 }
-                DeferredStep::Leave(start) => {
+                &DeferredStep::Leave(start) => {
                     self.pop_names(start);
                     continue;
                 }
-                DeferredStep::Join(id) => {
+                &DeferredStep::Join(id) => {
                     self.body.exprs[id].ty = ty;
                     continue;
                 }
-                DeferredStep::Value {
+                &DeferredStep::Value {
                     written,
                     result,
                     block,

@@ -90,12 +90,8 @@ impl Checker<'_, '_> {
 impl Placement {
     /// Every branch that can supply a value must fit the same parameter.
     fn inputs(&self) -> impl Iterator<Item = PartialType> {
-        self.branches
-            .iter()
-            .filter_map(|step| match step {
-                DeferredStep::Value { input, .. } => Some(*input),
-                DeferredStep::Join(_) | DeferredStep::Enter(_) | DeferredStep::Leave(_) => None,
-            })
+        DeferredStep::inputs(&self.branches)
+            .map(|(_, input)| input)
             .chain(self.branches.is_empty().then_some(self.input))
     }
 }
@@ -221,11 +217,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 return thir::Expr::UNDECIDED;
             };
             if value.ty.gives_no_value() && !arg.branches.is_empty() {
-                (value, _) = builder.finish_branches(
-                    value,
-                    std::mem::take(&mut arg.branches),
-                    Expected::Unknown,
-                );
+                (value, _) = builder.finish_branches(value, &arg.branches, Expected::Unknown);
+                arg.branches.clear();
             }
             builder.argument_value(written, value)
         };
@@ -493,7 +486,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
         });
         if !arg.branches.is_empty() || matches!(arg.input, PartialType::Call(..)) {
-            let finish = |builder: &mut Self| {
+            let mut finish = |builder: &mut Self| {
                 if let PartialType::Call(callee, signature, owner) = arg.input {
                     let target = Target::Resolved(callee, signature, owner);
                     let value = builder
@@ -502,7 +495,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     builder.argument_value(written, value)
                 } else {
                     let value = early.take().expect("choice with checked branches");
-                    builder.finish_branches(value, arg.branches, hint).0
+                    builder.finish_branches(value, &arg.branches, hint).0
                 }
             };
             *early = Some(if constant {
