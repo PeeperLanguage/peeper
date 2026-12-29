@@ -826,12 +826,17 @@
 127 |     bytes(1.0 + { 1 << 8 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
     |     ^^^^^^^^^^^^^^^^^^^^^^^
 
-[T0004]: operator `<<` cannot be applied to `f64`
-    --> src/main.peep:127:21
+[T0001]: mismatched types: expected `f64`, found `i32`
+    --> src/main.peep:127:19
     |
 126 |     //~ error[T0001]: no parameter of `bytes` takes `f64`
 127 |     bytes(1.0 + { 1 << 8 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
-    |                   - ^^
+    |                   ^^^^^^
+    |
+    = help: add `as f64` to convert, which can change the value
+    |
+127 |     bytes(1.0 + { (1 << 8) as f64 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |                   +      + ++ +++
 
 [T0006]: `widths` takes 2 arguments, but 1 was given
     --> src/main.peep:129:5
@@ -839,14 +844,14 @@
   1 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
     |           ------------- an argument may be missing here
 ...
-128 |     //~ error[T0004]: operator `<<` cannot be applied to `f64`
+128 |     //~ error[T0001]: mismatched types: expected `f64`, found `i32`
 129 |     widths(1.0 / (if ok { 1 / 0 } else { 0 })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0001]: no parameter of `widths` takes `f64`
     --> src/main.peep:129:12
     |
-128 |     //~ error[T0004]: operator `<<` cannot be applied to `f64`
+128 |     //~ error[T0001]: mismatched types: expected `f64`, found `i32`
 129 |     widths(1.0 / (if ok { 1 / 0 } else { 0 })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -928,117 +933,576 @@
     |           -------------- an argument may be missing here
 ...
 139 |     //~ fixed: floats(/* f32 */, 1.0 + (if ok { n } else { 2 }));
-140 |     floats((1.0) + { 1 << 8 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+140 |     floats(1.0 + { 1 << 8 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
 
-[T0004]: operator `<<` cannot be applied to any matching parameter type
-    --> src/main.peep:140:24
+[T0001]: mismatched types: expected a floating-point value, found `i32`
+    --> src/main.peep:140:20
     |
 139 |     //~ fixed: floats(/* f32 */, 1.0 + (if ok { n } else { 2 }));
-140 |     floats((1.0) + { 1 << 8 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
-    |                        ^^
+140 |     floats(1.0 + { 1 << 8 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |                    ^^^^^^
 
 [T0006]: `floats` takes 2 arguments, but 1 was given
-    --> src/main.peep:142:12
-    |
-117 | fn floats(a: f32, b: f64) {}
-    |           ------ missing argument
-...
-141 |     //~ error[T0004]: operator `<<` cannot be applied to any matching parameter type
-142 |     floats({ 1f32 } + n); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
-    |            ^^^^^^^^^^^^
-    |
-    = help: provide the missing argument
-    |
-142 |     floats(/* f32 */, { 1f32 } + n); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
-    |            ++ +++ +++
-
-[T0006]: `floats` takes 2 arguments, but 1 was given
-    --> src/main.peep:144:5
+    --> src/main.peep:142:5
     |
 117 | fn floats(a: f32, b: f64) {}
     |           -------------- an argument may be missing here
 ...
-143 |     //~ fixed: floats(/* f32 */, { 1f32 } + n);
-144 |     floats(1.0 + { 1 / 0 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+141 |     //~ error[T0001]: mismatched types: expected a floating-point value, found `i32`
+142 |     floats((1.0) + { 1 << 8 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected a floating-point value, found `i32`
+    --> src/main.peep:142:22
+    |
+141 |     //~ error[T0001]: mismatched types: expected a floating-point value, found `i32`
+142 |     floats((1.0) + { 1 << 8 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |                      ^^^^^^
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:144:12
+    |
+117 | fn floats(a: f32, b: f64) {}
+    |           ------ missing argument
+...
+143 |     //~ error[T0001]: mismatched types: expected a floating-point value, found `i32`
+144 |     floats({ 1f32 } + n); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |            ^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+144 |     floats(/* f32 */, { 1f32 } + n); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |            ++ +++ +++
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:146:5
+    |
+117 | fn floats(a: f32, b: f64) {}
+    |           -------------- an argument may be missing here
+...
+145 |     //~ fixed: floats(/* f32 */, { 1f32 } + n);
+146 |     floats(1.0 + { 1 / 0 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
     |     ^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0006]: `constants` takes 2 arguments, but 1 was given
-    --> src/main.peep:145:15
+    --> src/main.peep:147:15
     |
 117 | fn floats(a: f32, b: f64) {}
 118 | fn constants(const a: f32, const b: f64) {}
     |              ------------ missing argument
 ...
-144 |     floats(1.0 + { 1 / 0 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
-145 |     constants({ 1f64 } + 1); //~ error[T0006]: `constants` takes 2 arguments, but 1 was given
+146 |     floats(1.0 + { 1 / 0 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+147 |     constants({ 1f64 } + 1); //~ error[T0006]: `constants` takes 2 arguments, but 1 was given
     |               ^^^^^^^^^^^^
     |
     = help: provide the missing argument
     |
-145 |     constants(/* f32 */, { 1f64 } + 1); //~ error[T0006]: `constants` takes 2 arguments, but 1 was given
+147 |     constants(/* f32 */, { 1f64 } + 1); //~ error[T0006]: `constants` takes 2 arguments, but 1 was given
     |               ++ +++ +++
 
 [T0006]: `either` takes 2 arguments, but 1 was given
-    --> src/main.peep:147:5
+    --> src/main.peep:149:5
     |
 119 | fn ordered(a: u8, b: f32, c: bool) {}
 120 | fn either(a: u8, b: f32) {}
     |           ------------- an argument may be missing here
 ...
-146 |     //~ fixed: constants(/* f32 */, { 1f64 } + 1);
-147 |     either(1.0 + n); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+148 |     //~ fixed: constants(/* f32 */, { 1f64 } + 1);
+149 |     either(1.0 + n); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
     |     ^^^^^^^^^^^^^^^
 
 [T0001]: no parameter of `either` takes `f64`
-    --> src/main.peep:147:12
+    --> src/main.peep:149:12
     |
-146 |     //~ fixed: constants(/* f32 */, { 1f64 } + 1);
-147 |     either(1.0 + n); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+148 |     //~ fixed: constants(/* f32 */, { 1f64 } + 1);
+149 |     either(1.0 + n); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
     |            ^^^^^^^
 
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:151:5
+    |
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+120 | fn either(a: u8, b: f32) {}
+    |           ------------- an argument may be missing here
+...
+150 |     //~ error[T0001]: no parameter of `either` takes `f64`
+151 |     either({ 1.0 } + n); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `either` takes `f64`
+    --> src/main.peep:151:12
+    |
+150 |     //~ error[T0001]: no parameter of `either` takes `f64`
+151 |     either({ 1.0 } + n); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |            ^^^^^^^^^^^
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:153:5
+    |
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+120 | fn either(a: u8, b: f32) {}
+    |           ------------- an argument may be missing here
+...
+152 |     //~ error[T0001]: no parameter of `either` takes `f64`
+153 |     either((1.0) + n); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `either` takes `f64`
+    --> src/main.peep:153:12
+    |
+152 |     //~ error[T0001]: no parameter of `either` takes `f64`
+153 |     either((1.0) + n); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |            ^^^^^^^^^
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:155:12
+    |
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+120 | fn either(a: u8, b: f32) {}
+    |           ----- missing argument
+...
+154 |     //~ error[T0001]: no parameter of `either` takes `f64`
+155 |     either({ 1.0 } + 1e45); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |            ^^^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+155 |     either(/* u8 */, { 1.0 } + 1e45); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |            ++ ++ +++
+
+[L0003]: literal `1e45` does not fit `f32`
+    --> src/main.peep:155:22
+    |
+154 |     //~ error[T0001]: no parameter of `either` takes `f64`
+155 |     either({ 1.0 } + 1e45); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |                      ^^^^
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:157:5
+    |
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+120 | fn either(a: u8, b: f32) {}
+    |                  ------ missing argument
+...
+156 |     //~ error[L0003]: literal `1e45` does not fit `f32`
+157 |     either(1 << 8); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+157 |     either(1 << 8, /* f32 */); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |                  + ++ +++ ++
+
+[T0004]: a shift count must be from 0 to 7
+    --> src/main.peep:157:17
+    |
+156 |     //~ error[L0003]: literal `1e45` does not fit `f32`
+157 |     either(1 << 8); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |                 ^
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+    --> src/main.peep:160:5
+    |
+117 | fn floats(a: f32, b: f64) {}
+    |           -------------- an argument may be missing here
+...
+159 |     //~ error[T0004]: a shift count must be from 0 to 7
+160 |     floats(1 << 8); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `floats` takes `i32`
+    --> src/main.peep:160:12
+    |
+159 |     //~ error[T0004]: a shift count must be from 0 to 7
+160 |     floats(1 << 8); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    |            ^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:162:5
+    |
+  2 | fn wide(a: range[u64], b: range[i64]) {}
+  3 | fn mixed(a: range[u8], b: range[i64]) {}
+    |          --------------------------- an argument may be missing here
+...
+161 |     //~ error[T0001]: no parameter of `floats` takes `i32`
+162 |     mixed(1.0..1); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^
+
+[P0011]: a range's values must be integers, found `f64`
+    --> src/main.peep:162:11
+    |
+161 |     //~ error[T0001]: no parameter of `floats` takes `i32`
+162 |     mixed(1.0..1); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |           ^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:164:5
+    |
+  2 | fn wide(a: range[u64], b: range[i64]) {}
+  3 | fn mixed(a: range[u8], b: range[i64]) {}
+    |          --------------------------- an argument may be missing here
+...
+163 |     //~ error[P0011]: a range's values must be integers, found `f64`
+164 |     mixed(1..1.0); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^
+
+[P0011]: a range's values must be integers, found `f64`
+    --> src/main.peep:164:11
+    |
+163 |     //~ error[P0011]: a range's values must be integers, found `f64`
+164 |     mixed(1..1.0); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |           ^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:166:5
+    |
+  2 | fn wide(a: range[u64], b: range[i64]) {}
+  3 | fn mixed(a: range[u8], b: range[i64]) {}
+    |          --------------------------- an argument may be missing here
+...
+165 |     //~ error[P0011]: a range's values must be integers, found `f64`
+166 |     mixed({ 1.0 }..256); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^
+
+[P0011]: a range's values must be integers, found `f64`
+    --> src/main.peep:166:11
+    |
+165 |     //~ error[P0011]: a range's values must be integers, found `f64`
+166 |     mixed({ 1.0 }..256); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |           ^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:168:5
+    |
+  2 | fn wide(a: range[u64], b: range[i64]) {}
+  3 | fn mixed(a: range[u8], b: range[i64]) {}
+    |          --------------------------- an argument may be missing here
+...
+167 |     //~ error[P0011]: a range's values must be integers, found `f64`
+168 |     mixed(256..{ 1.0 }); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^
+
+[P0011]: a range's values must be integers, found `f64`
+    --> src/main.peep:168:11
+    |
+167 |     //~ error[P0011]: a range's values must be integers, found `f64`
+168 |     mixed(256..{ 1.0 }); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |           ^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:170:5
+    |
+  2 | fn wide(a: range[u64], b: range[i64]) {}
+  3 | fn mixed(a: range[u8], b: range[i64]) {}
+    |          --------------------------- an argument may be missing here
+...
+169 |     //~ error[P0011]: a range's values must be integers, found `f64`
+170 |     mixed((1 / 0)..1.0); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^
+
+[P0011]: a range's values must be integers, found `f64`
+    --> src/main.peep:170:11
+    |
+169 |     //~ error[P0011]: a range's values must be integers, found `f64`
+170 |     mixed((1 / 0)..1.0); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |           ^^^^^^^^^^^^
+
+[T0004]: division by zero
+    --> src/main.peep:170:16
+    |
+169 |     //~ error[P0011]: a range's values must be integers, found `f64`
+170 |     mixed((1 / 0)..1.0); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |                ^
+
 [T0006]: `ordered` takes 3 arguments, but 2 were given
-    --> src/main.peep:149:13
+    --> src/main.peep:173:13
     |
 118 | fn constants(const a: f32, const b: f64) {}
 119 | fn ordered(a: u8, b: f32, c: bool) {}
     |            ----- missing argument
 ...
-148 |     //~ error[T0001]: no parameter of `either` takes `f64`
-149 |     ordered(1.0 + { 1 / 0 }, true); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+172 |     //~ error[T0004]: division by zero
+173 |     ordered(1.0 + { 1 / 0 }, true); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
     |             ^^^^^^^^^^^^^^^
     |
     = help: provide the missing argument
     |
-149 |     ordered(/* u8 */, 1.0 + { 1 / 0 }, true); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+173 |     ordered(/* u8 */, 1.0 + { 1 / 0 }, true); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
     |             ++ ++ +++
 
 [T0006]: `ordered` takes 3 arguments, but 2 were given
-    --> src/main.peep:151:5
+    --> src/main.peep:175:5
     |
 118 | fn constants(const a: f32, const b: f64) {}
 119 | fn ordered(a: u8, b: f32, c: bool) {}
     |    ------- declared here
 ...
-150 |     //~ fixed: ordered(/* u8 */, 1.0 + { 1 / 0 }, true);
-151 |     ordered(1.0 + { 1 / 0 }, 1f32); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+174 |     //~ fixed: ordered(/* u8 */, 1.0 + { 1 / 0 }, true);
+175 |     ordered(1.0 + { 1 / 0 }, 1f32); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0006]: `bytes` takes 2 arguments, but 1 was given
-    --> src/main.peep:152:5
+    --> src/main.peep:176:5
     |
 103 | fn bytes(a: u8, b: u8) {}
     |          ------------ an argument may be missing here
 ...
-151 |     ordered(1.0 + { 1 / 0 }, 1f32); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
-152 |     bytes(1 + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+175 |     ordered(1.0 + { 1 / 0 }, 1f32); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+176 |     bytes(1 + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
     |     ^^^^^^^^^^^^^^^^^^^^
 
 [T0004]: division by zero
-    --> src/main.peep:152:21
+    --> src/main.peep:176:21
     |
-151 |     ordered(1.0 + { 1 / 0 }, 1f32); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
-152 |     bytes(1 + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+175 |     ordered(1.0 + { 1 / 0 }, 1f32); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
+176 |     bytes(1 + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
     |                     ^
 
-Compilation failed with 110 error(s)
+[T0006]: `singles` takes 2 arguments, but 1 was given
+    --> src/main.peep:183:5
+    |
+180 | fn singles(a: f32, b: f32) {}
+    |            -------------- an argument may be missing here
+...
+182 | fn grouped_values(ok: bool, n: i32) {
+183 |     singles((if ok { 1 } else { n }) + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `f32`, found `i32`
+    --> src/main.peep:183:33
+    |
+182 | fn grouped_values(ok: bool, n: i32) {
+183 |     singles((if ok { 1 } else { n }) + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |                                 ^
+    |
+    = help: add `as f32` to convert, which can change the value
+    |
+183 |     singles((if ok { 1 } else { n as f32 }) + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |                                   ++ +++
+
+[T0001]: mismatched types: expected `f32`, found `i32`
+    --> src/main.peep:183:42
+    |
+182 | fn grouped_values(ok: bool, n: i32) {
+183 |     singles((if ok { 1 } else { n }) + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |                                          ^^^^^^
+    |
+    = help: add `as f32` to convert, which can change the value
+    |
+183 |     singles((if ok { 1 } else { n }) + { (1 << 8) as f32 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |                                          +      + ++ +++
+
+[T0006]: `singles` takes 2 arguments, but 1 was given
+    --> src/main.peep:186:5
+    |
+180 | fn singles(a: f32, b: f32) {}
+    |            -------------- an argument may be missing here
+...
+185 |     //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+186 |     singles((if ok { n } else { 1 }) + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `f32`, found `i32`
+    --> src/main.peep:186:22
+    |
+185 |     //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+186 |     singles((if ok { n } else { 1 }) + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |                      ^
+    |
+    = help: add `as f32` to convert, which can change the value
+    |
+186 |     singles((if ok { n as f32 } else { 1 }) + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |                        ++ +++
+
+[T0001]: mismatched types: expected `f32`, found `i32`
+    --> src/main.peep:186:42
+    |
+185 |     //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+186 |     singles((if ok { n } else { 1 }) + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |                                          ^^^^^^
+    |
+    = help: add `as f32` to convert, which can change the value
+    |
+186 |     singles((if ok { n } else { 1 }) + { (1 << 8) as f32 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |                                          +      + ++ +++
+
+[T0006]: `singles` takes 2 arguments, but 1 was given
+    --> src/main.peep:189:5
+    |
+180 | fn singles(a: f32, b: f32) {}
+    |            -------------- an argument may be missing here
+...
+188 |     //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+189 |     singles(1 + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `f32`, found `i32`
+    --> src/main.peep:189:19
+    |
+188 |     //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+189 |     singles(1 + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |                   ^^^^^^
+    |
+    = help: add `as f32` to convert, which can change the value
+    |
+189 |     singles(1 + { (1 << 8) as f32 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |                   +      + ++ +++
+
+[T0006]: `singles` takes 2 arguments, but 1 was given
+    --> src/main.peep:191:5
+    |
+180 | fn singles(a: f32, b: f32) {}
+    |            -------------- an argument may be missing here
+...
+190 |     //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+191 |     singles(1.0 + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `f32`, found `i32`
+    --> src/main.peep:191:21
+    |
+190 |     //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+191 |     singles(1.0 + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |                     ^^^^^^
+    |
+    = help: add `as f32` to convert, which can change the value
+    |
+191 |     singles(1.0 + { (1 << 8) as f32 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |                     +      + ++ +++
+
+[T0006]: `bytes` takes 2 arguments, but 1 was given
+    --> src/main.peep:193:5
+    |
+103 | fn bytes(a: u8, b: u8) {}
+    |          ------------ an argument may be missing here
+...
+192 |     //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+193 |     bytes({ 1 } + 1.5); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `u8`, found `f64`
+    --> src/main.peep:193:19
+    |
+192 |     //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+193 |     bytes({ 1 } + 1.5); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |                   ^^^
+    |
+    = help: add `as u8` to convert, which can change the value
+    |
+193 |     bytes({ 1 } + 1.5 as u8); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    |                       ++ ++
+
+[T0006]: `singles` takes 2 arguments, but 1 was given
+    --> src/main.peep:195:5
+    |
+180 | fn singles(a: f32, b: f32) {}
+    |            -------------- an argument may be missing here
+...
+194 |     //~ error[T0001]: mismatched types: expected `u8`, found `f64`
+195 |     singles((if ok { 1.0 } else { 2 }) << 2); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: operator `<<` cannot be applied to `f32`
+    --> src/main.peep:195:40
+    |
+194 |     //~ error[T0001]: mismatched types: expected `u8`, found `f64`
+195 |     singles((if ok { 1.0 } else { 2 }) << 2); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    |             -------------------------- ^^
+
+[T0006]: `alias_first` takes 2 arguments, but 1 was given
+    --> src/main.peep:208:5
+    |
+202 | type Real = f32;
+203 | fn alias_first(a: Real, b: f32) {}
+    |                --------------- an argument may be missing here
+...
+207 | fn agreed_context() {
+208 |     alias_first(1e45); //~ error[T0006]: `alias_first` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^
+
+[L0003]: literal `1e45` does not fit `f32`
+    --> src/main.peep:208:17
+    |
+207 | fn agreed_context() {
+208 |     alias_first(1e45); //~ error[T0006]: `alias_first` takes 2 arguments, but 1 was given
+    |                 ^^^^
+
+[T0006]: `alias_last` takes 2 arguments, but 1 was given
+    --> src/main.peep:210:5
+    |
+203 | fn alias_first(a: Real, b: f32) {}
+204 | fn alias_last(a: f32, b: Real) {}
+    |               --------------- an argument may be missing here
+...
+209 |     //~ error[L0003]: literal `1e45` does not fit `f32`
+210 |     alias_last(1e45); //~ error[T0006]: `alias_last` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^
+
+[L0003]: literal `1e45` does not fit `f32`
+    --> src/main.peep:210:16
+    |
+209 |     //~ error[L0003]: literal `1e45` does not fit `f32`
+210 |     alias_last(1e45); //~ error[T0006]: `alias_last` takes 2 arguments, but 1 was given
+    |                ^^^^
+
+[T0006]: `shift` takes 2 arguments, but 1 was given
+    --> src/main.peep:212:5
+    |
+204 | fn alias_last(a: f32, b: Real) {}
+205 | fn shift(const a: i32, const b: i32) {}
+    |          -------------------------- an argument may be missing here
+...
+211 |     //~ error[L0003]: literal `1e45` does not fit `f32`
+212 |     shift({ 1 } << { 1 << 8 }); //~ error[T0006]: `shift` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0044]: this expression cannot be evaluated at compile time
+    --> src/main.peep:212:11
+    |
+211 |     //~ error[L0003]: literal `1e45` does not fit `f32`
+212 |     shift({ 1 } << { 1 << 8 }); //~ error[T0006]: `shift` takes 2 arguments, but 1 was given
+    |           ^^^^^^^^^^^^^^^^^^^ a shift count must be from 0 to 31
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:214:5
+    |
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+120 | fn either(a: u8, b: f32) {}
+    |                  ------ missing argument
+...
+213 |     //~ error[T0044]: this expression cannot be evaluated at compile time
+214 |     either((1 + 1) << 8); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+214 |     either((1 + 1) << 8, /* f32 */); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |                        + ++ +++ ++
+
+[T0004]: a shift count must be from 0 to 7
+    --> src/main.peep:214:23
+    |
+213 |     //~ error[T0044]: this expression cannot be evaluated at compile time
+214 |     either((1 + 1) << 8); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |                       ^
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:217:5
+    |
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+120 | fn either(a: u8, b: f32) {}
+    |           ------------- an argument may be missing here
+...
+216 |     //~ error[T0004]: a shift count must be from 0 to 7
+217 |     either(1.0 << 8); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^
+
+[T0004]: operator `<<` cannot be applied to `f64`
+    --> src/main.peep:217:16
+    |
+216 |     //~ error[T0004]: a shift count must be from 0 to 7
+217 |     either(1.0 << 8); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |            --- ^^
+
+Compilation failed with 157 error(s)

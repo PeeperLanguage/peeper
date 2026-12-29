@@ -304,6 +304,10 @@ impl Type {
         }
     }
 
+    #[deny(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants
+    )]
     pub fn collection(&self) -> Option<(TypeId, Collection<'_>)> {
         match self {
             Type::Array { element, length } => Some((*element, Collection::Fixed(length))),
@@ -311,11 +315,31 @@ impl Type {
                 Some((*element, Collection::Slice { mutable: *mutable }))
             }
             Type::Range { element } => Some((*element, Collection::Range)),
-            _ => None,
+            Type::Invalid
+            | Type::Parameter { .. }
+            | Type::Undecided
+            | Type::Void
+            | Type::Never
+            | Type::Bool
+            | Type::Integer(_)
+            | Type::Float(_)
+            | Type::CString
+            | Type::Str
+            | Type::Function { .. }
+            | Type::Alias { .. }
+            | Type::Named { .. }
+            | Type::Struct { .. }
+            | Type::Enum { .. }
+            | Type::Optional { .. }
+            | Type::Tuple { .. }
+            | Type::Reference { .. }
+            | Type::Interface { .. }
+            | Type::InterfaceReference { .. }
+            | Type::RawPointer { .. } => None,
         }
     }
 
-    /// Only stored elements support indexing, slicing and `a.len`.
+    /// Only stored elements support indexing and slicing.
     pub fn elements(&self) -> Option<(TypeId, Option<u64>)> {
         let (element, source) = self.collection()?;
         match source {
@@ -323,6 +347,11 @@ impl Type {
             Collection::Slice { .. } => Some((element, None)),
             Collection::Range => None,
         }
+    }
+
+    /// Arrays and slices count elements. `&str` counts bytes.
+    pub fn has_len(&self) -> bool {
+        self.elements().is_some() || self.is_slice_shaped()
     }
 
     /// Whether the type is a number: an integer or a float.

@@ -37,6 +37,16 @@ impl Types {
         }
     }
 
+    /// For `(a: Metres, b: Metres)` keep `Metres`. For `(a: Metres, b: i32)`
+    /// only their shared identity `i32` is known before argument placement.
+    pub fn common_spelling(&self, a: TypeId, b: TypeId) -> Option<TypeId> {
+        if a == b {
+            return Some(a);
+        }
+        let real = self.real(a);
+        (real == self.real(b)).then_some(real)
+    }
+
     /// An alias has its own declaration. Its target is a separate part in `reached`.
     pub fn written_declaration(&self, id: TypeId) -> Option<DeclarationCopy> {
         let ty = self.written(id);

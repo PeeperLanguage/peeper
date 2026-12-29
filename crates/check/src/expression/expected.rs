@@ -76,10 +76,24 @@ impl CandidateTypes {
     }
 }
 
+impl PendingOperators<'_> {
+    fn common_width(&self, types: &Types) -> Option<TypeId> {
+        let mut widths = self
+            .slots
+            .iter()
+            .filter_map(|&(_, slot)| slot)
+            .map(|ty| literals::literal_target(types, ty));
+        let first = widths.next()?;
+        widths
+            .try_fold(first, |a, b| types.common_spelling(a, b))
+            .filter(|&ty| types[ty].is_number())
+    }
+}
+
 impl<'a> Expected<'a> {
-    /// In `1.0 + { 1 / 0 }`, integer parameters cannot make the division an
-    /// integer operation. A typed peer can still distinguish f32 from f64.
-    pub(crate) fn fixed_float(
+    /// A missing argument leaves placement open even when every slot agrees
+    /// on the width of the literal inside a block or an operator.
+    pub(super) fn fixed_number(
         self,
         checker: &Checker<'_, '_>,
         input: PartialType,
@@ -88,6 +102,12 @@ impl<'a> Expected<'a> {
             return None;
         };
         let types = &checker.tables.types;
+        if let Some(ty) = pending.common_width(types)
+            && input.takes_type(&types[ty])
+        {
+            return Some(ty);
+        }
+        // In `1.0 + { 1 / 0 }`, integer slots cannot make the division integer.
         let fallback = match input {
             PartialType::Number { integer: false, .. } => TypeId::F64,
             PartialType::Typed(ty) if matches!(types[ty], Type::Float(_)) => ty,
@@ -154,7 +174,34 @@ pub(crate) enum Target<'a> {
     },
 }
 
-impl Target<'_> {
+impl<'a> Target<'a> {
+    pub(super) fn hint(&self) -> Option<Expected<'a>> {
+        match self {
+            Self::Known(hint) => Some(*hint),
+            Self::Resolved(..) => Some(Expected::Unknown),
+            Self::Unplaced { .. } => None,
+        }
+    }
+
+    pub(super) fn accepts_type(&self) -> bool {
+        matches!(
+            self,
+            Self::Unplaced {
+                accepts_type: true,
+                ..
+            }
+        )
+    }
+
+    /// A literal can supply the T in ?T. A choice passes the full target
+    /// to its branches, so `none` still sees the optional.
+    pub(super) fn literal_hint(&self, types: &Types) -> Option<Expected<'a>> {
+        match self.hint() {
+            Some(Expected::Exact(ty)) => Some(Expected::Exact(literals::literal_target(types, ty))),
+            other => other,
+        }
+    }
+
     pub(crate) fn result(&self) -> Option<TypeId> {
         match self {
             Self::Known(hint) => hint.target(),
@@ -208,13 +255,52 @@ pub(crate) enum PartialType {
 }
 
 impl PartialType {
+    /// `if ok { 1.0 } else { 2 }` still needs a float. A typed branch,
+    /// as in `if ok { n } else { 2 }`, can also supply a minimum width.
+    pub(crate) fn common(self, checker: &Checker<'_, '_>, other: Self) -> Option<Self> {
+        match (self, other) {
+            (Self::Typed(a), Self::Typed(b))
+                if let Some(ty) = checker.tables.types.common_spelling(a, b) =>
+            {
+                Some(Self::Typed(ty))
+            }
+            (_, Self::Typed(ty)) if self.fits(checker, ty) => Some(other),
+            (Self::Typed(ty), _) => other.fits(checker, ty).then_some(self),
+            (
+                Self::Number {
+                    integer: i,
+                    float: f,
+                },
+                Self::Number { integer, float },
+            ) => {
+                let integer = i && integer;
+                let float = f && float;
+                (integer || float).then_some(Self::Number { integer, float })
+            }
+            _ => (self == other).then_some(self),
+        }
+    }
+
+    /// In `1 + n`, the number or operator constrains the result before
+    /// checking the operands can settle its type.
+    pub(crate) fn depends_on_operands(self) -> bool {
+        match self {
+            Self::Number { .. } | Self::Unary(_) | Self::Binary(_) => true,
+            Self::TypeArgument(_)
+            | Self::Call(..)
+            | Self::Unresolved(_)
+            | Self::Typed(_)
+            | Self::None
+            | Self::Struct => false,
+        }
+    }
+
     pub(crate) fn fits(self, checker: &Checker<'_, '_>, to: TypeId) -> bool {
         let types = &checker.tables.types;
-        let to = match self {
-            Self::Number { .. } | Self::Struct | Self::Unary(_) | Self::Binary(_) => {
-                literals::literal_target(types, to)
-            }
-            _ => to,
+        let to = if self.depends_on_operands() || matches!(self, Self::Struct) {
+            literals::literal_target(types, to)
+        } else {
+            to
         };
         match self {
             Self::TypeArgument(_) => false,
@@ -234,7 +320,7 @@ impl PartialType {
                 true
             }
             Self::Unary(op) => operators::unary_takes(types, op, to),
-            Self::Binary(op) => operators::operator_takes(types, op, to),
+            Self::Binary(op) => operators::unsupported_part(types, op, to).is_none(),
             Self::None => literals::none_value(types, to).is_some(),
             Self::Struct => structs::has_fields(checker, to),
             Self::Number { .. } => self.takes_type(types.identity(to)),
@@ -347,11 +433,21 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// With no width yet, let the ordinary branch checker keep the types
     /// established by the operand itself. That is a lower bound for placement,
     /// never a width at which it is safe to evaluate the operation.
-    pub(super) fn check_numeric_operand(
+    pub(crate) fn check_numeric_operand(
         &mut self,
         written: Id<ast::Expr>,
         hint: Expected<'_>,
     ) -> Expr {
+        if matches!(
+            hint,
+            Expected::Pending(_) | Expected::Unknown | Expected::Candidates(_)
+        ) {
+            let tree = &self.checker.module().ast;
+            let source = super::value_source(tree, written);
+            if source != written && super::unsuffixed_literal(tree, source).is_some() {
+                return self.check_expr(source, hint);
+            }
+        }
         if !matches!(hint, Expected::Pending(_) | Expected::Unknown) {
             return self.check_expr(written, hint);
         }
@@ -365,14 +461,33 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if steps.is_empty() {
             return self.value_or_exit(written, value);
         }
-        let (value, minimum) = self.finish_branches(value, steps, hint);
+        // An agreed width can settle a pending literal. It cannot change
+        // an already typed operand, even when that operand is inside a block.
+        let types = &self.checker.tables.types;
+        let shared = match hint {
+            Expected::Pending(pending) => pending.common_width(types).filter(|&ty| {
+                steps.iter().any(|step| {
+                    matches!(step, DeferredStep::Value { input, .. } if input.takes_type(&types[ty]))
+                })
+            }),
+            _ => None,
+        };
+        let (value, minimum) =
+            self.finish_branches(value, steps, shared.map_or(hint, Expected::Exact));
         if value.ty.gives_no_value() {
             return self.value_or_exit(written, value);
         }
         let result = self
             .body
             .add(value, self.checker.module().ast.exprs.span(written));
-        self.failed_expr(minimum.unwrap_or(TypeId::INVALID), &[result.into()])
+        let width = match minimum {
+            Some(PartialType::Typed(ty)) if self.checker.tables.types[ty].is_number() => ty,
+            Some(input) => hint
+                .fixed_number(self.checker, input)
+                .unwrap_or(TypeId::INVALID),
+            None => shared.unwrap_or(TypeId::INVALID),
+        };
+        self.body.failed_expr(width, &[result.into()])
     }
 
     /// A suffix or a typed operand can settle a width even in an incomplete expression.
@@ -383,8 +498,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         hint: Expected<'_>,
     ) -> bool {
         self.unknown_part(hint.target()).is_some()
-            && (checked.is_invalid()
-                || operators::leading_number(&self.checker.module().ast, written).is_some())
+            && (checked.is_invalid() || operators::leading_number(self.checker, written).is_some())
     }
 
     /// A provisional number can take the other operand's type. Never fold
@@ -410,7 +524,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let tree = &self.checker.module().ast;
         let takes = |written, current, target| {
             matches!(current, TypeId::I32 | TypeId::F64)
-                && operators::leading_number(tree, written)
+                && operators::leading_number(self.checker, written)
                     .is_some_and(|number| number.fits(self.checker, target))
         };
         if takes(other, found, ty) {
@@ -426,7 +540,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 );
             }
             let value = self.body.add(checked, tree.exprs.span(other));
-            return (self.failed_expr(ty, &[value.into()]), ty);
+            return (self.body.failed_expr(ty, &[value.into()]), ty);
         }
         if takes(first, ty, found) {
             return (checked, found);

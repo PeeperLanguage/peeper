@@ -68,8 +68,13 @@ pub fn binary(
         }
         (Type::Bool, constant::Value::Bool(left), Type::Bool, constant::Value::Bool(right)) => {
             return Ok(constant::Value::Bool(match op {
-                BinaryOp::LogicalAnd => *left && *right,
-                BinaryOp::LogicalOr => *left || *right,
+                _ if let Some(stop) = op.short_circuit_value() => {
+                    if *left == stop {
+                        stop
+                    } else {
+                        *right
+                    }
+                }
                 BinaryOp::EqualTo => left == right,
                 BinaryOp::NotEqualTo => left != right,
                 _ => unreachable!("check gives `{op:?}` no bool operands"),

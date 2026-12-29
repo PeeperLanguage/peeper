@@ -17,7 +17,7 @@ use crate::builder;
 
 /// Assignment needs storage for the whole value. A mutable borrow only
 /// needs permission to change the value it reaches.
-pub(crate) enum PlaceUse {
+enum PlaceUse {
     Assign,
     BorrowMutably,
     TakeAddress,
@@ -64,7 +64,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return;
         }
         let storage = self.lending_storage(place, ty);
-        self.check_writable(place, storage, PlaceUse::BorrowMutably);
+        self.check_write_access(place, storage, PlaceUse::BorrowMutably);
     }
 
     /// A slice lends its elements even from an immutable variable, but
@@ -103,7 +103,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .error(diagnostics::INVALID_OPERATION, message, span);
             return Expr::INVALID;
         };
-        self.check_writable(place, storage, PlaceUse::TakeAddress);
+        self.check_write_access(place, storage, PlaceUse::TakeAddress);
         Expr {
             ty,
             kind: ExprKind::Address { place, span },
@@ -239,13 +239,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// Checks write access and reports what prevents it.
-    pub(crate) fn check_writable(
+    /// A declaration without an initializer may be written once. MIR checks how often.
+    pub(crate) fn writable_target(
         &mut self,
         place: Id<Expr>,
         storage: Storage,
-        action: PlaceUse,
-    ) -> bool {
+    ) -> Option<Id<Expr>> {
+        let initializing = matches!(self.body.exprs[place].kind,
+            ExprKind::Variable(variable) if !self.body.variables[variable].initialized);
+        (initializing || self.check_write_access(place, storage, PlaceUse::Assign)).then_some(place)
+    }
+
+    /// Checks write access and reports what prevents it.
+    fn check_write_access(&mut self, place: Id<Expr>, storage: Storage, action: PlaceUse) -> bool {
         let place_span = self.body.exprs.span(place);
         // An interface reference points at the concrete payload. The
         // owner's two words may not fit there.

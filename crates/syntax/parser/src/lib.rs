@@ -56,10 +56,10 @@ use crate::types::TypeStartRule;
 
 /// The rules of each token, indexed by token kind. A token without a prefix
 /// rule cannot begin an expression; a token without an infix rule never
-/// continues one. `binary` is the operator a token of the `binary` rule
-/// writes. A statement or declaration rule reads what its keyword begins;
-/// any other token begins an expression statement. Two rules for one token
-/// are a build error, not one replacing the other.
+/// continues one. `binary` holds the same operation for `+` and `+=`,
+/// and none for plain `=`. A statement or declaration rule reads what its
+/// keyword begins. Other tokens start expression statements. Two rules
+/// for the same token in the same position fail the build.
 pub(crate) struct Rules {
     prefix: [Option<PrefixRule>; 256],
     /// After a path, indexed by the second of the two tokens there, the

@@ -125,7 +125,7 @@ fn floating_context(ok: bool, n: f64) {
     bytes((1.0) + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
     //~ error[T0001]: no parameter of `bytes` takes `f64`
     bytes(1.0 + { 1 << 8 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
-    //~ error[T0004]: operator `<<` cannot be applied to `f64`
+    //~ error[T0001]: mismatched types: expected `f64`, found `i32`
     widths(1.0 / (if ok { 1 / 0 } else { 0 })); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
     //~ error[T0001]: no parameter of `widths` takes `f64`
     bytes({ 1f32 } + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
@@ -137,8 +137,10 @@ fn floating_context(ok: bool, n: f64) {
     floats(1.0 + { 1 / 0 }, 1.0 + { 1 / 0 });
     floats(1.0 + (if ok { n } else { 2 })); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
     //~ fixed: floats(/* f32 */, 1.0 + (if ok { n } else { 2 }));
+    floats(1.0 + { 1 << 8 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected a floating-point value, found `i32`
     floats((1.0) + { 1 << 8 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
-    //~ error[T0004]: operator `<<` cannot be applied to any matching parameter type
+    //~ error[T0001]: mismatched types: expected a floating-point value, found `i32`
     floats({ 1f32 } + n); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
     //~ fixed: floats(/* f32 */, { 1f32 } + n);
     floats(1.0 + { 1 / 0 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
@@ -146,11 +148,74 @@ fn floating_context(ok: bool, n: f64) {
     //~ fixed: constants(/* f32 */, { 1f64 } + 1);
     either(1.0 + n); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
     //~ error[T0001]: no parameter of `either` takes `f64`
+    either({ 1.0 } + n); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `either` takes `f64`
+    either((1.0) + n); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `either` takes `f64`
+    either({ 1.0 } + 1e45); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    //~ error[L0003]: literal `1e45` does not fit `f32`
+    either(1 << 8); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    //~ fixed: either(1 << 8, /* f32 */);
+    //~ error[T0004]: a shift count must be from 0 to 7
+    floats(1 << 8); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `floats` takes `i32`
+    mixed(1.0..1); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[P0011]: a range's values must be integers, found `f64`
+    mixed(1..1.0); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[P0011]: a range's values must be integers, found `f64`
+    mixed({ 1.0 }..256); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[P0011]: a range's values must be integers, found `f64`
+    mixed(256..{ 1.0 }); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[P0011]: a range's values must be integers, found `f64`
+    mixed((1 / 0)..1.0); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    //~ error[P0011]: a range's values must be integers, found `f64`
+    //~ error[T0004]: division by zero
     ordered(1.0 + { 1 / 0 }, true); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
     //~ fixed: ordered(/* u8 */, 1.0 + { 1 / 0 }, true);
     ordered(1.0 + { 1 / 0 }, 1f32); //~ error[T0006]: `ordered` takes 3 arguments, but 2 were given
     bytes(1 + { 1 / 0 }); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
     //~ error[T0004]: division by zero
+}
+
+fn singles(a: f32, b: f32) {}
+
+fn grouped_values(ok: bool, n: i32) {
+    singles((if ok { 1 } else { n }) + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+    //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+    singles((if ok { n } else { 1 }) + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+    //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+    singles(1 + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+    singles(1.0 + { 1 << 8 }); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+    bytes({ 1 } + 1.5); //~ error[T0006]: `bytes` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `u8`, found `f64`
+    singles((if ok { 1.0 } else { 2 }) << 2); //~ error[T0006]: `singles` takes 2 arguments, but 1 was given
+    //~ error[T0004]: operator `<<` cannot be applied to `f32`
+    singles((if ok { 1 } else { 2.0 }) + 2, 0);
+    singles(1.0 + { 1 + 8 }, 0);
+    bytes(0, { 1 } + 1);
+}
+
+type Real = f32;
+fn alias_first(a: Real, b: f32) {}
+fn alias_last(a: f32, b: Real) {}
+fn shift(const a: i32, const b: i32) {}
+
+fn agreed_context() {
+    alias_first(1e45); //~ error[T0006]: `alias_first` takes 2 arguments, but 1 was given
+    //~ error[L0003]: literal `1e45` does not fit `f32`
+    alias_last(1e45); //~ error[T0006]: `alias_last` takes 2 arguments, but 1 was given
+    //~ error[L0003]: literal `1e45` does not fit `f32`
+    shift({ 1 } << { 1 << 8 }); //~ error[T0006]: `shift` takes 2 arguments, but 1 was given
+    //~ error[T0044]: this expression cannot be evaluated at compile time
+    either((1 + 1) << 8); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    //~ fixed: either((1 + 1) << 8, /* f32 */);
+    //~ error[T0004]: a shift count must be from 0 to 7
+    either(1.0 << 8); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    //~ error[T0004]: operator `<<` cannot be applied to `f64`
 }
 
 fn main() {}

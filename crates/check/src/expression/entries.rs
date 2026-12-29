@@ -199,7 +199,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     Some((ty, _)) => ty,
                     None => self.checker.array_type(element, None, span),
                 };
-                self.failed_expr(ty, parts)
+                self.body.failed_expr(ty, parts)
             }
             (EntryTarget::Variadic(parameter), Some(array)) => {
                 let place = self.body.add(array, span);

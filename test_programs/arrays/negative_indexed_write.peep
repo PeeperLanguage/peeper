@@ -1,0 +1,11 @@
+fn main() {
+    let mut values = [0];
+    values[1] = true; //~ error[T0004]: index `1` is outside `[1]i32`, whose length is 1
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    values[0] = 3;
+    values[values[2]] = false; //~ error[T0004]: index `2` is outside `[1]i32`, whose length is 1
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    let rows = [[1]];
+    let n = rows[3][4]; //~ error[T0004]: index `3` is outside `[1][1]i32`, whose length is 1
+    //~ error[T0004]: index `4` is outside `[1]i32`, whose length is 1
+}

@@ -183,6 +183,18 @@ impl Expr {
         kind: ExprKind::Undecided,
     };
 
+    /// For `a[i]` or `a[i..]`, `3` gives `Some(Some(3))`, a runtime `i` gives
+    /// `Some(None)`, and `-1` or a constant too large for u64 gives `None`.
+    pub fn position(&self, types: &Types) -> Option<Option<u64>> {
+        let ExprKind::Constant(constant::Value::Integer(value)) = &self.kind else {
+            return Some(None);
+        };
+        let Type::Integer(integer) = types[self.ty] else {
+            return None;
+        };
+        bigint::to_u64(integer.bits, integer.signed, value).map(Some)
+    }
+
     /// A failed call can keep its result type. A variable can keep its
     /// binding even when its declared type failed.
     pub fn is_invalid(&self) -> bool {
@@ -272,6 +284,7 @@ pub enum ExprKind {
     /// integer; outside the array or slice, the program fails. A slice's
     /// elements are behind it, as a reference's target: lowering adds that
     /// step, which THIR does not write.
+    #[non_exhaustive]
     Index {
         array: Id<Expr>,
         index: Id<Expr>,
@@ -342,6 +355,7 @@ pub enum ExprKind {
     },
     /// Assignment to a place, of type `void`. With `op`, read the place
     /// after evaluating `value`.
+    #[non_exhaustive]
     Assign {
         target: Id<Expr>,
         op: Option<BinaryOp>,
@@ -487,6 +501,58 @@ impl Body {
         )
     }
 
+    /// Keep evaluated operands for loan checking, even if the operation failed.
+    pub fn failed_expr(&mut self, ty: TypeId, operands: &[std::num::NonZeroU32]) -> Expr {
+        Expr {
+            ty,
+            kind: ExprKind::Invalid(self.children.lists.add(operands)),
+        }
+    }
+
+    /// Only a constant index can be out of bounds before the program runs.
+    pub fn index(
+        &mut self,
+        types: &Types,
+        array: Id<Expr>,
+        index: Id<Expr>,
+        (element, length): (TypeId, Option<u64>),
+    ) -> Option<Expr> {
+        if let Some(at) = self.exprs[index].position(types)?
+            && length.is_some_and(|length| at >= length)
+        {
+            return None;
+        }
+        // In rows[3][4], check the outer bound even if the inner index failed.
+        if self.exprs[array].is_invalid() || self.exprs[index].is_invalid() {
+            return Some(self.failed_expr(element, &[array.into(), index.into()]));
+        }
+        Some(Expr {
+            ty: element,
+            kind: ExprKind::Index { array, index },
+        })
+    }
+
+    /// Only storage owned by a binding can extend a temporary's lifetime.
+    pub fn assign(
+        &mut self,
+        writable: Option<Id<Expr>>,
+        op: Option<BinaryOp>,
+        value: Id<Expr>,
+        binding: Option<Id<Variable>>,
+    ) -> Option<Expr> {
+        let target = writable?;
+        if self.exprs[target].is_invalid() || self.exprs[value].is_invalid() {
+            return None;
+        }
+        if let (None, Some(binding)) = (op, binding) {
+            self.keep_temporaries(value, binding);
+        }
+        Some(Expr {
+            ty: TypeId::VOID,
+            kind: ExprKind::Assign { target, op, value },
+        })
+    }
+
     /// Positions before the first and just past the last element. An omitted
     /// end takes the source length, a runtime end stays unknown. Reject an
     /// out-of-bounds constant before any target-sized arithmetic.
@@ -505,15 +571,11 @@ impl Body {
             .zip([0, u64::from(inclusive)])
         {
             let Some(end) = end else { continue };
-            let Expr { ty, kind } = &self.exprs[end];
-            let ExprKind::Constant(constant::Value::Integer(value)) = kind else {
+            let Some(at) = self.exprs[end].position(types)? else {
                 *position = None;
                 continue;
             };
-            let Type::Integer(integer) = types[*ty] else {
-                return None;
-            };
-            let at = bigint::to_u64(integer.bits, integer.signed, value)?.checked_add(past)?;
+            let at = at.checked_add(past)?;
             if at > limit {
                 return None;
             }
@@ -539,15 +601,7 @@ impl Body {
                 ExprKind::Constant(value) => return Some(value),
                 ExprKind::Field { value, index } => (*value, usize::try_from(*index).ok()?),
                 ExprKind::Index { array, index } => {
-                    let Expr { ty, kind } = &body.exprs[*index];
-                    let (
-                        ExprKind::Constant(constant::Value::Integer(value)),
-                        Type::Integer(integer),
-                    ) = (kind, &types[*ty])
-                    else {
-                        return None;
-                    };
-                    let index = bigint::to_u64(integer.bits, integer.signed, value)?;
+                    let index = body.exprs[*index].position(types)??;
                     (*array, usize::try_from(index).ok()?)
                 }
                 _ => return None,
@@ -604,7 +658,7 @@ impl Body {
             }
             let choice = match expr.kind {
                 ExprKind::If { .. } | ExprKind::OrElse { .. } => true,
-                ExprKind::Binary { op, .. } => op.short_circuits(),
+                ExprKind::Binary { op, .. } => op.short_circuit_value().is_some(),
                 _ => false,
             };
             for i in start..parts.len() {
@@ -659,7 +713,7 @@ impl Body {
         let numeric = || types[expr.ty].is_number() || types[expr.ty].is_decided_per_copy();
         match expr.kind {
             ExprKind::Binary { op, left, right }
-                if !op.short_circuits() && !op.can_trap() && numeric() =>
+                if op.short_circuit_value().is_none() && !op.can_trap() && numeric() =>
             {
                 operand(left)?;
                 operand(right)
@@ -776,11 +830,9 @@ impl Body {
                             Conversion::Undecided | Conversion::ToInterface
                         )
                 }
-                ExprKind::Binary {
-                    op: BinaryOp::EqualTo | BinaryOp::NotEqualTo,
-                    left,
-                    ..
-                } => comparison_is_open(types, self.exprs[left].ty),
+                ExprKind::Binary { op, left, .. } if op.tests_equality() => {
+                    comparison_is_open(types, self.exprs[left].ty)
+                }
                 ExprKind::Slice { .. } => types[expr.ty]
                     .elements()
                     .is_some_and(|(element, _)| layout::depends_on_copy(types, element)),
@@ -940,8 +992,10 @@ impl Body {
                     }
                     pending.push(holds);
                 }
-                ExprKind::Binary { op, left, right } if !all_parts && op.short_circuits() => {
-                    if self.known_condition(left, types) == Some(op == BinaryOp::LogicalAnd) {
+                ExprKind::Binary { op, left, right }
+                    if !all_parts && let Some(stop) = op.short_circuit_value() =>
+                {
+                    if self.known_condition(left, types) == Some(!stop) {
                         pending.push(right);
                     }
                     pending.push(left);

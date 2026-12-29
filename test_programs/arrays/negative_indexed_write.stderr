@@ -1,0 +1,53 @@
+[T0004]: index `1` is outside `[1]i32`, whose length is 1
+  --> src/main.peep:3:12
+  |
+2 |     let mut values = [0];
+3 |     values[1] = true; //~ error[T0004]: index `1` is outside `[1]i32`, whose length is 1
+  |            ^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+  --> src/main.peep:3:17
+  |
+2 |     let mut values = [0];
+3 |     values[1] = true; //~ error[T0004]: index `1` is outside `[1]i32`, whose length is 1
+  |                 ^^^^
+  |
+  = help: add `as i32` to convert, which can change the value
+  |
+3 |     values[1] = true as i32; //~ error[T0004]: index `1` is outside `[1]i32`, whose length is 1
+  |                      ++ +++
+
+[T0004]: index `2` is outside `[1]i32`, whose length is 1
+  --> src/main.peep:6:19
+  |
+5 |     values[0] = 3;
+6 |     values[values[2]] = false; //~ error[T0004]: index `2` is outside `[1]i32`, whose length is 1
+  |                   ^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+  --> src/main.peep:6:25
+  |
+5 |     values[0] = 3;
+6 |     values[values[2]] = false; //~ error[T0004]: index `2` is outside `[1]i32`, whose length is 1
+  |                         ^^^^^
+  |
+  = help: add `as i32` to convert, which can change the value
+  |
+6 |     values[values[2]] = false as i32; //~ error[T0004]: index `2` is outside `[1]i32`, whose length is 1
+  |                               ++ +++
+
+[T0004]: index `3` is outside `[1][1]i32`, whose length is 1
+  --> src/main.peep:9:18
+  |
+8 |     let rows = [[1]];
+9 |     let n = rows[3][4]; //~ error[T0004]: index `3` is outside `[1][1]i32`, whose length is 1
+  |                  ^
+
+[T0004]: index `4` is outside `[1]i32`, whose length is 1
+  --> src/main.peep:9:21
+  |
+8 |     let rows = [[1]];
+9 |     let n = rows[3][4]; //~ error[T0004]: index `3` is outside `[1][1]i32`, whose length is 1
+  |                     ^
+
+Compilation failed with 6 error(s)

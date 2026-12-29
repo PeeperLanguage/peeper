@@ -24,15 +24,6 @@ use crate::concepts::slices;
 use crate::concepts::structs;
 use crate::concepts::tuples;
 
-/// Both `x[i]` and `&x[i..]` still check their bounds when x has type T.
-fn indexed_elements(ty: &Type) -> Option<(TypeId, Option<u64>)> {
-    if ty.is_decided_per_copy() {
-        Some((TypeId::UNDECIDED, None))
-    } else {
-        ty.elements()
-    }
-}
-
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `value.field`: a field of a struct, or of the struct a reference or
     /// typed raw pointer points to; or `len`, an array's, a slice's or a
@@ -43,8 +34,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let viewed = self.checker.tables.types[ty].pointee().unwrap_or(ty);
         let span = self.body.exprs.span(value);
         let types = &self.checker.tables.types;
-        // `&str` has a length as a slice does: an address, then a length.
-        if types[viewed].elements().is_some() || types[viewed].is_slice_shaped() {
+        if types[viewed].has_len() {
             return arrays::check_length(self, value, viewed, field);
         }
         let tuple = matches!(types[viewed], Type::Tuple { .. });
@@ -62,7 +52,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return Expr::UNDECIDED;
         }
         if viewed == TypeId::INVALID {
-            return self.failed_expr(TypeId::INVALID, &[value.into()]);
+            return self.body.failed_expr(TypeId::INVALID, &[value.into()]);
         }
         // Through a raw pointer, what it reaches is checked first.
         let place = self.through_pointer(value, span);
@@ -93,36 +83,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         let array = self.add_expr(array, None);
         let array = self.through_pointer(array, self.body.exprs.span(array));
-        let ty = self.body.exprs[array].ty;
         let index = self.add_expr(index, Some(self.checker.tables.types.usize));
-        let Some((element, length)) = indexed_elements(&self.checker.tables.types[ty]) else {
-            if ty != TypeId::INVALID {
-                let message = format!("`{}` cannot be indexed", self.checker.type_text(ty));
-                let span = self.body.exprs.span(array);
-                self.checker
-                    .error(diagnostics::INVALID_OPERATION, message, span);
-            }
-            return self.failed_expr(TypeId::INVALID, &[array.into(), index.into()]);
-        };
-        if arrays::valid_index(self, ty, index, length) && !self.body.exprs[array].is_invalid() {
-            self.indexed_element(array, index, element)
-        } else {
-            self.failed_expr(element, &[array.into(), index.into()])
-        }
-    }
-
-    /// A checked index or the counter of a loop over this array.
-    pub(crate) fn indexed_element(
-        &mut self,
-        array: Id<Expr>,
-        index: Id<Expr>,
-        element: TypeId,
-    ) -> Expr {
-        self.make_place(array);
-        Expr {
-            ty: element,
-            kind: ExprKind::Index { array, index },
-        }
+        arrays::index(self, array, index)
     }
 
     /// `&array[start..end]`, `&mut` when `mutable`, where `indexed` is
@@ -168,7 +130,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // Written `r[i..j]`, so a message names that, as `r[i]`.
         let array = self.through_pointer(array, tree.exprs.span(indexed));
         let ty = self.body.exprs[array].ty;
-        if let Some(elements) = indexed_elements(&self.checker.tables.types[ty]) {
+        if let Some(elements) = arrays::indexed_elements(&self.checker.tables.types[ty]) {
             return slices::check_slice(
                 self,
                 mutable,

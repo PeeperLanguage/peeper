@@ -145,7 +145,7 @@ fn float_arguments(x: f32) {
     one_fixed(x); //~ error[T0006]: `one_fixed` takes 2 arguments, but 1 was given
     one_fixed(0, x);
     floats(1 & 3); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
-    //~ error[T0004]: operator `&` cannot be applied to any matching parameter type
+    //~ error[T0001]: no parameter of `floats` takes `i32`
     floats(1 / 0); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
     mixed(1 & 3); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
     mixed(1 & 3, 1 / 0);
@@ -156,7 +156,7 @@ fn wider(a: u8, b: i64) {}
 
 fn numeric_arguments() {
     floats(~1); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
-    //~ error[T0004]: operator `~` cannot be applied to any matching parameter type
+    //~ error[T0001]: no parameter of `floats` takes `i32`
     widths(-(1 / 0)); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
     //~ error[T0004]: division by zero
     narrow(300); //~ error[T0006]: `narrow` takes 2 arguments, but 1 was given

@@ -126,14 +126,15 @@ impl<'t> Lowering<'t> {
                     value,
                     fallback,
                 } => self.lower_or_else(*holds, *value, *fallback, ty, span)?,
-                thir::ExprKind::Binary { op, left, right } if op.short_circuits() => {
-                    self.lower_short_circuit(*op, *left, *right, ty, span)?
+                thir::ExprKind::Binary { op, left, right }
+                    if let Some(stop) = op.short_circuit_value() =>
+                {
+                    self.lower_short_circuit(stop, *left, *right, ty, span)?
                 }
-                thir::ExprKind::Binary {
-                    op: op @ (operators::BinaryOp::EqualTo | operators::BinaryOp::NotEqualTo),
-                    left,
-                    right,
-                } if !self.types[self.thir.exprs[*left].ty].compares_held() => {
+                thir::ExprKind::Binary { op, left, right }
+                    if op.tests_equality()
+                        && !self.types[self.thir.exprs[*left].ty].compares_held() =>
+                {
                     self.lower_equal_in_memory(*op, *left, *right, span)?
                 }
                 thir::ExprKind::Binary { op, left, right } => {
@@ -187,7 +188,9 @@ impl<'t> Lowering<'t> {
                     self.lower_block_or_if(expression, Some(result.clone()))?;
                     self.read(result, ty, span)
                 }
-                thir::ExprKind::Assign { target, op, value } => {
+                thir::ExprKind::Assign {
+                    target, op, value, ..
+                } => {
                     self.lower_assign(*target, *op, *value, span)?;
                     Value::Nothing
                 }
@@ -525,14 +528,17 @@ impl<'t> Lowering<'t> {
         called_later: bool,
     ) -> Option<(mir::Step, Option<mir::Operand>)> {
         let span = self.thir.exprs.span(indexing);
-        let thir::ExprKind::Index { array, index } = self.thir.exprs[indexing].kind else {
+        let thir::ExprKind::Index { array, index, .. } = self.thir.exprs[indexing].kind else {
             unreachable!("the caller found an index")
         };
         let mut lent = None;
         let (element, checked, count) = match &self.types[self.thir.exprs[array].ty] {
             semantic_types::Type::Array {
                 element, length, ..
-            } if let Some(at) = self.known_position(index) => {
+            } if let Some(at) = self.thir.exprs[index]
+                .position(self.types)
+                .expect("the checker rejected invalid constant indexes") =>
+            {
                 let at = mir::Operand::integer(self.usize, at);
                 (*element, at, Some(length.laid_out_length()))
             }
@@ -583,23 +589,6 @@ impl<'t> Lowering<'t> {
             count,
         };
         Some((step, lent))
-    }
-
-    /// The integer `position`, an index or a slice's end, when it is a
-    /// constant: the checker took only those that fit a `usize`, and an
-    /// index into an array only one inside it.
-    pub(super) fn known_position(&self, position: Id<thir::Expr>) -> Option<u64> {
-        let thir::ExprKind::Constant(constant::Value::Integer(value)) =
-            &self.thir.exprs[position].kind
-        else {
-            return None;
-        };
-        let semantic_types::Type::Integer(integer) = self.types[self.thir.exprs[position].ty]
-        else {
-            unreachable!("a position is an integer")
-        };
-        let known = bigint::to_u64(integer.bits, integer.signed, value);
-        Some(known.expect("the checker took only constant positions that fit a `usize`"))
     }
 
     /// `value`, an integer of the type `ty`, as a `usize`, after stopping
@@ -684,123 +673,71 @@ impl<'t> Lowering<'t> {
         right_value: mir::Operand,
         span: Span,
     ) -> mir::Operand {
-        let right_constant = matches!(right_value, mir::Operand::Constant { .. });
-        let number = &self.types[left_type];
-        match *number {
-            semantic_types::Type::Integer(_) | semantic_types::Type::Float(_) => {
-                let Some(class) = self.class(left_type) else {
-                    unreachable!("a number is a register")
+        let class = self
+            .class(left_type)
+            .expect("a scalar operand is a register");
+        if class == mir::Class::Pointer && op == operators::BinaryOp::Add {
+            // `rawptr + usize` advances by bytes, with no integer narrowing.
+            return self.integer(mir::IntegerOp::Add, class, left_value, right_value, span);
+        }
+        match arithmetic::binary_operation(op, &self.types[left_type]) {
+            arithmetic::BinaryOperation::Compare {
+                comparison,
+                swapped,
+            } => {
+                let (left, right) = if swapped {
+                    (right_value, left_value)
+                } else {
+                    (left_value, right_value)
                 };
-                match arithmetic::binary_operation(op, number) {
-                    arithmetic::BinaryOperation::Compare {
-                        comparison,
-                        swapped,
-                    } => {
-                        let (left, right) = if swapped {
-                            (right_value, left_value)
-                        } else {
-                            (left_value, right_value)
-                        };
-                        self.compare(comparison, class, left, right, span)
-                    }
-                    arithmetic::BinaryOperation::Float(operation) => {
-                        let kind = mir::InstructionKind::Float {
-                            operation,
-                            class,
-                            left: left_value,
-                            right: right_value,
-                        };
-                        self.emit(kind, span)
-                    }
-                    arithmetic::BinaryOperation::Integer(operation) => {
-                        let semantic_types::Type::Integer(integer) = *number else {
-                            unreachable!("an integer operation is on integers")
-                        };
-                        let right = match operation {
-                            mir::IntegerOp::SignedDivide
-                            | mir::IntegerOp::UnsignedDivide
-                            | mir::IntegerOp::SignedRemainder
-                            | mir::IntegerOp::UnsignedRemainder => {
-                                if !right_constant {
-                                    let zero = Limbs::new(class.bits(), &[]);
-                                    let zero = self.class_constant(class, &zero, span);
-                                    let failed = self.compare(
-                                        mir::Comparison::Equal,
-                                        class,
-                                        right_value,
-                                        zero,
-                                        span,
-                                    );
-                                    self.emit_check(failed, messages::DIVISION_BY_ZERO, span);
-                                }
-                                right_value
-                            }
-                            mir::IntegerOp::ShiftLeft
-                            | mir::IntegerOp::SignedShiftRight
-                            | mir::IntegerOp::UnsignedShiftRight => {
-                                let semantic_types::Type::Integer(count_type) =
-                                    self.types[right_type]
-                                else {
-                                    unreachable!("a shift count is an integer")
-                                };
-                                self.shift_count(
-                                    right_value,
-                                    count_type,
-                                    integer,
-                                    right_constant,
-                                    span,
-                                )
-                            }
-                            _ => right_value,
-                        };
-                        self.arithmetic(operation, integer, left_value, right, span)
-                    }
-                }
+                self.compare(comparison, class, left, right, span)
             }
-            semantic_types::Type::Bool => {
-                let class = mir::Class::I8;
-                match op {
-                    operators::BinaryOp::EqualTo => {
-                        self.compare(mir::Comparison::Equal, class, left_value, right_value, span)
-                    }
-                    operators::BinaryOp::NotEqualTo => self.compare(
-                        mir::Comparison::NotEqual,
-                        class,
-                        left_value,
-                        right_value,
-                        span,
-                    ),
-                    _ => unreachable!("the checker allows no other `bool` operator"),
-                }
+            arithmetic::BinaryOperation::Float(operation) => {
+                let kind = mir::InstructionKind::Float {
+                    operation,
+                    class,
+                    left: left_value,
+                    right: right_value,
+                };
+                self.emit(kind, span)
             }
-            semantic_types::Type::RawPointer { .. }
-            | semantic_types::Type::CString
-            | semantic_types::Type::Reference { .. } => match op {
-                // `rawptr + usize`: the address that many bytes on.
-                operators::BinaryOp::Add => self.integer(
-                    mir::IntegerOp::Add,
-                    mir::Class::Pointer,
-                    left_value,
-                    right_value,
-                    span,
-                ),
-                operators::BinaryOp::EqualTo => self.compare(
-                    mir::Comparison::Equal,
-                    mir::Class::Pointer,
-                    left_value,
-                    right_value,
-                    span,
-                ),
-                operators::BinaryOp::NotEqualTo => self.compare(
-                    mir::Comparison::NotEqual,
-                    mir::Class::Pointer,
-                    left_value,
-                    right_value,
-                    span,
-                ),
-                _ => unreachable!("the checker allows no other pointer operator"),
-            },
-            _ => unreachable!("the checker allows operators on numbers, `bool`s and pointers"),
+            arithmetic::BinaryOperation::Integer(operation) => {
+                let semantic_types::Type::Integer(integer) = self.types[left_type] else {
+                    unreachable!("an integer operation is on integers")
+                };
+                let right_constant = matches!(right_value, mir::Operand::Constant { .. });
+                let right = match operation {
+                    mir::IntegerOp::SignedDivide
+                    | mir::IntegerOp::UnsignedDivide
+                    | mir::IntegerOp::SignedRemainder
+                    | mir::IntegerOp::UnsignedRemainder => {
+                        if !right_constant {
+                            let zero = Limbs::new(class.bits(), &[]);
+                            let zero = self.class_constant(class, &zero, span);
+                            let failed = self.compare(
+                                mir::Comparison::Equal,
+                                class,
+                                right_value,
+                                zero,
+                                span,
+                            );
+                            self.emit_check(failed, messages::DIVISION_BY_ZERO, span);
+                        }
+                        right_value
+                    }
+                    mir::IntegerOp::ShiftLeft
+                    | mir::IntegerOp::SignedShiftRight
+                    | mir::IntegerOp::UnsignedShiftRight => {
+                        let semantic_types::Type::Integer(count_type) = self.types[right_type]
+                        else {
+                            unreachable!("a shift count is an integer")
+                        };
+                        self.shift_count(right_value, count_type, integer, right_constant, span)
+                    }
+                    _ => right_value,
+                };
+                self.arithmetic(operation, integer, left_value, right, span)
+            }
         }
     }
 
@@ -1452,9 +1389,11 @@ impl<'t> Lowering<'t> {
                     thir::ExprKind::Block(_) | thir::ExprKind::If { .. } => {
                         self.lower_block_or_if(part, None)?;
                     }
-                    thir::ExprKind::Binary { op, left, right } if op.short_circuits() => {
+                    thir::ExprKind::Binary { op, left, right }
+                        if let Some(stop) = op.short_circuit_value() =>
+                    {
                         self.lower_short_circuit(
-                            op,
+                            stop,
                             left,
                             right,
                             semantic_types::TypeId::VOID,
@@ -1509,6 +1448,18 @@ impl<'t> Lowering<'t> {
         }
     }
 
+    /// A boolean cannot carry a loan. End its temporaries before either path runs.
+    pub(super) fn lower_condition(
+        &mut self,
+        value: Id<thir::Expr>,
+    ) -> Option<(mir::Operand, Span)> {
+        let span = self.thir.exprs.span(value);
+        let temporaries = self.declared.len();
+        let condition = self.lower_expr(value)?.register();
+        self.close_scopes(temporaries, span);
+        Some((condition, span))
+    }
+
     /// `if condition then else otherwise`, at `span`: each way stores its
     /// value `into` the place given, if any.
     fn lower_if(
@@ -1519,12 +1470,7 @@ impl<'t> Lowering<'t> {
         into: Option<mir::Place>,
         span: Span,
     ) -> Option<()> {
-        let condition_span = self.thir.exprs.span(condition);
-        let temporaries = self.declared.len();
-        let condition = self.lower_expr(condition)?.register();
-        // A `bool` holds no reference, so the condition's temporaries end
-        // before either way.
-        self.close_scopes(temporaries, condition_span);
+        let (condition, condition_span) = self.lower_condition(condition)?;
         let then_block = self.new_block(self.thir.blocks.span(then));
         let else_block = otherwise.map(|otherwise| self.new_block(self.thir.exprs.span(otherwise)));
         let join = self.new_block(span);
@@ -1595,33 +1541,26 @@ impl<'t> Lowering<'t> {
     /// the result where both meet, when it gives one.
     fn lower_short_circuit(
         &mut self,
-        op: operators::BinaryOp,
+        stop: bool,
         left: Id<thir::Expr>,
         right: Id<thir::Expr>,
         ty: semantic_types::TypeId,
         span: Span,
     ) -> Option<Value> {
-        let (left_span, right_span) = (self.thir.exprs.span(left), self.thir.exprs.span(right));
+        let right_span = self.thir.exprs.span(right);
         // A choice that gives no value has no place for one.
         let result = (!ty.gives_no_value()).then(|| self.register_slot(mir::Class::I8, span));
-        // Each side's temporaries end with it: a `bool` holds no reference,
-        // and `right` may not run.
-        let temporaries = self.declared.len();
-        let left = self.lower_expr(left)?.register();
-        self.close_scopes(temporaries, left_span);
-        // When `left` decides, `&&` is false and `||` is true.
-        let decided = mir::Operand::integer(
-            mir::Class::I8,
-            u64::from(op == operators::BinaryOp::LogicalOr),
-        );
+        let (left, left_span) = self.lower_condition(left)?;
+        let decided = mir::Operand::integer(mir::Class::I8, u64::from(stop));
         if let Some(result) = result {
             self.store(mir::Class::I8, mir::Place::whole(result), decided, span);
         }
         let right_block = self.new_block(right_span);
         let join = self.new_block(span);
-        let (then, otherwise) = match op {
-            operators::BinaryOp::LogicalAnd => (right_block, join),
-            _ => (join, right_block),
+        let (then, otherwise) = if stop {
+            (join, right_block)
+        } else {
+            (right_block, join)
         };
         self.finish(mir::Terminator::Branch {
             condition: left,
@@ -1630,6 +1569,7 @@ impl<'t> Lowering<'t> {
             otherwise,
         });
         self.block = right_block;
+        let temporaries = self.declared.len();
         if !self.lower_incomplete(right)?
             && let Some(right) = self.lower_branch(right)?
             && let Some(result) = result

@@ -147,7 +147,9 @@ pub(crate) fn check_range(
     };
     let step = check_range_step(builder, step, step_type, span);
     if ty == semantic_types::TypeId::INVALID {
-        return builder.failed_expr(ty, &[start.into(), end.into(), step.into()]);
+        return builder
+            .body
+            .failed_expr(ty, &[start.into(), end.into(), step.into()]);
     }
 
     thir::Expr {
@@ -176,24 +178,33 @@ impl builder::ThirBuilder<'_, '_, '_> {
             (start, end)
         };
         let hint = hint.into();
-        let first = self.add_expr(written, hint);
+        let first = self.check_numeric_operand(written, hint);
+        let first = self.body.add(first, tree.exprs.span(written));
         let mut ty = self.body.exprs[first].ty;
         // Only a type a range holds is given to the other end: matching it
         // to one the range rejects would blame that end too.
-        let second = if !self.checker.tables.types[ty].can_be_integer() {
-            self.add_expr(second, hint)
-        } else if self.checker.tables.types[ty].is_decided_per_copy() {
-            // Converting the other end to T would hide its type and any
-            // constant bound already available to a slice.
-            let other = self.add_expr(second, Some(ty));
-            if !self.checker.tables.types[self.body.exprs[other].ty].can_be_integer() {
-                ty = self.body.exprs[other].ty;
+        let open = self.checker.tables.types[ty].is_decided_per_copy();
+        let second = if open || !self.checker.tables.types[ty].can_be_integer() {
+            // Keep errors independent of a missing or generic first bound.
+            let target = if open { Expected::Exact(ty) } else { hint };
+            let other = self.check_numeric_operand(second, target);
+            let other = self.body.add(other, tree.exprs.span(second));
+            let found = self.body.exprs[other].ty;
+            if (open || ty == semantic_types::TypeId::INVALID)
+                && found != semantic_types::TypeId::INVALID
+                && !self.checker.tables.types[found].can_be_integer()
+            {
+                ty = found;
             }
             other
         } else if self.provisional_width(written, &self.body.exprs[first], hint) {
-            let checked = self.check_expr(second, hint);
+            let checked = self.check_numeric_operand(second, hint);
             let (checked, shared) = self.check_peer(written, ty, second, checked);
-            ty = semantic_types::TypeId::UNDECIDED;
+            ty = if self.checker.tables.types[shared].can_be_integer() {
+                semantic_types::TypeId::UNDECIDED
+            } else {
+                shared
+            };
             let value = self.require(checked, second, shared);
             self.body.add(value, tree.exprs.span(second))
         } else {

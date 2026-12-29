@@ -1,12 +1,11 @@
-//! The MIR operation each operator on numbers is: lowering makes it, and
-//! the checker's constant folder (`check::fold`) computes constants with
-//! the same.
+//! MIR operations for numbers and register comparisons. Constant folding
+//! and lowering use the same interpretation of numeric operators.
 
 use tree::operators;
 
 use crate::semantic_types;
 
-/// The MIR operation of a binary operator on two numbers.
+/// A binary operation on two registers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BinaryOperation {
     Integer(mir::IntegerOp),
@@ -19,9 +18,22 @@ pub enum BinaryOperation {
     },
 }
 
-/// The MIR operation of `op` on two values of the number type `number`.
-pub fn binary_operation(op: operators::BinaryOp, number: &semantic_types::Type) -> BinaryOperation {
-    let (float, signed) = match *number {
+/// The left operand determines the operation even if the right is a shift count.
+pub fn binary_operation(op: operators::BinaryOp, left: &semantic_types::Type) -> BinaryOperation {
+    debug_assert!(
+        left.compares_held(),
+        "aggregate equality compares the parts"
+    );
+    let compare = |comparison, swapped| BinaryOperation::Compare {
+        comparison,
+        swapped,
+    };
+    match op {
+        operators::BinaryOp::EqualTo => return compare(mir::Comparison::Equal, false),
+        operators::BinaryOp::NotEqualTo => return compare(mir::Comparison::NotEqual, false),
+        _ => {}
+    }
+    let (float, signed) = match *left {
         semantic_types::Type::Float(_) => (true, false),
         semantic_types::Type::Integer(semantic_types::Integer { signed, .. }) => (false, signed),
         _ => unreachable!("only numbers have arithmetic"),
@@ -34,15 +46,9 @@ pub fn binary_operation(op: operators::BinaryOp, number: &semantic_types::Type) 
     } else {
         mir::Comparison::integer_less(signed)
     };
-    let compare = |comparison, swapped| BinaryOperation::Compare {
-        comparison,
-        swapped,
-    };
     let integer = BinaryOperation::Integer;
     let float_operation = BinaryOperation::Float;
     match (op, float) {
-        (operators::BinaryOp::EqualTo, _) => compare(mir::Comparison::Equal, false),
-        (operators::BinaryOp::NotEqualTo, _) => compare(mir::Comparison::NotEqual, false),
         (operators::BinaryOp::LessThan, _) => compare(less, false),
         (operators::BinaryOp::LessOrEqual, _) => compare(less_or_equal, false),
         (operators::BinaryOp::GreaterThan, _) => compare(less, true),

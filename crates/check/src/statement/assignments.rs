@@ -6,123 +6,173 @@ use model::semantic_types::TypeId;
 use model::thir::Expr;
 use model::thir::ExprKind;
 use model::thir::Local;
+use model::thir::Stmt;
 use model::thir::Symbol;
-use model::thir::Variable;
 use source::Span;
 use tree::ast;
 use tree::operators::BinaryOp;
 
 use crate::builder;
-use crate::expression::borrows::PlaceUse;
 use crate::expression::borrows::Storage;
 
 impl builder::ThirBuilder<'_, '_, '_> {
-    /// `target = value` or `target op= value`, with `=` or `op=` written at
-    /// `op_span`, of type `void`; `None` after
-    /// an error in the target or the value. Plain assignment into a
-    /// variable's own storage keeps the value's temporaries as long as the
-    /// variable, as `let` does. A place behind a pointer or slice does not
-    /// own that storage.
+    /// Always check the right side, even when the place cannot be written.
     pub(crate) fn assign(
         &mut self,
         written_target: Id<ast::Expr>,
         op: Option<BinaryOp>,
         value: Id<ast::Expr>,
         op_span: Span,
-    ) -> Option<Expr> {
-        let Some(target) = self.assigned_place(written_target) else {
-            self.add_expr(value, None); // for its own errors
-            return None;
+    ) -> Expr {
+        let Some((target, storage)) = self.assigned_place(written_target) else {
+            let value = self.add_expr(value, None);
+            return self.body.failed_expr(TypeId::INVALID, &[value.into()]);
         };
-        let Some(storage) = self.existing_storage(target) else {
-            let message = self
-                .fixed_length(target)
-                .unwrap_or("cannot assign to a temporary value");
-            let span = self.body.exprs.span(target);
-            self.checker
-                .error(diagnostics::INVALID_ASSIGNMENT, message, span);
-            self.add_expr(value, None);
-            return None;
+        let writable = storage.and_then(|storage| self.writable_target(target, storage));
+        let binding = match storage {
+            Some(Storage::Binding(variable)) => Some(variable),
+            _ => None,
         };
-        // MIR checks that a variable declared without a value is set only once.
-        let initializing = matches!(self.body.exprs[target].kind,
-            ExprKind::Variable(variable) if !self.body.variables[variable].initialized);
-        let writable = initializing || self.check_writable(target, storage, PlaceUse::Assign);
         let ty = self.body.exprs[target].ty;
         let value = if let Some(op) = op {
-            // An immutable binding may hold `&mut`, but a shared borrow blocks writes through it.
-            let writable_path = matches!(storage, Storage::Binding(_)) || writable;
-            let right = self
-                .check_binary_right(
-                    op,
-                    ty,
-                    written_target,
-                    value,
-                    op_span,
-                    Some(writable_path),
-                    None,
-                )
-                .ok()?;
-            self.body
-                .add(right, self.checker.module().ast.exprs.span(value))
+            // A binding may hold a mutable reference even if it cannot be reassigned.
+            let writable_path = binding.is_some() || writable.is_some();
+            let right = self.check_binary_right(
+                op,
+                ty,
+                written_target,
+                value,
+                op_span,
+                Some(writable_path),
+                None,
+            );
+            let span = self.checker.module().ast.exprs.span(value);
+            let right = right.unwrap_or_else(|failed| {
+                let used = self.body.add(failed, span);
+                self.body.failed_expr(TypeId::INVALID, &[used.into()])
+            });
+            self.body.add(right, span)
         } else {
-            let value = self.add_required(value, ty);
-            if let Storage::Binding(variable) = storage {
-                self.body.keep_temporaries(value, variable);
-            }
-            value
+            self.add_required(value, ty)
         };
-        Some(Expr {
-            ty: TypeId::VOID,
-            kind: ExprKind::Assign { target, op, value },
-        })
+        if let Some(write) = self.body.assign(writable, op, value, binding) {
+            return write;
+        }
+        self.failed_assignment(target, value)
     }
 
-    /// Resolve the target even when it cannot be written, so the value is
-    /// still checked against its type.
-    fn assigned_place(&mut self, target: Id<ast::Expr>) -> Option<Id<Expr>> {
+    /// Keep the value's effects before locating the target, without moving or writing it.
+    fn failed_assignment(&mut self, target: Id<Expr>, value: Id<Expr>) -> Expr {
+        let span = self.body.exprs.span(target);
+        let block = self.add_block(span, |builder| {
+            let at = builder.body.exprs.span(value);
+            let mut effects = vec![builder.body.add(Stmt::Expression(value), at)];
+            if !matches!(builder.body.exprs[target].kind, ExprKind::Variable(_)) {
+                effects.push(builder.body.add(Stmt::Prepare(target), span));
+            }
+            effects
+        });
+        Expr {
+            ty: TypeId::INVALID,
+            kind: ExprKind::Block(block),
+        }
+    }
+
+    /// A bad index can leave a typed target without storage. For `a[9] = true`
+    /// the element type still tells us whether `true` fits.
+    #[deny(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants
+    )]
+    fn assigned_place(&mut self, target: Id<ast::Expr>) -> Option<(Id<Expr>, Option<Storage>)> {
         let tree = &self.checker.module().ast;
         let target = tree.unparenthesized(target);
+        let span = tree.exprs.span(target);
         let place = match tree.exprs[target] {
             ast::Expr::Selector { .. } | ast::Expr::Dereference(_) | ast::Expr::Index { .. } => {
                 self.add_expr(target, None)
             }
-            _ => {
-                let variable = self.assigned_variable(target)?;
-                let ty = self.body.variables[variable].ty;
-                let kind = ExprKind::Variable(variable);
-                self.body.add(Expr { ty, kind }, tree.exprs.span(target))
+            ast::Expr::Name { .. } => {
+                let symbol = self.resolve(span)?;
+                self.assigned_variable(symbol, span)?
             }
-        };
-        // Its error was reported, or what it sets, each copy decides.
-        if let ExprKind::Invalid(_) | ExprKind::Undecided = self.body.exprs[place].kind {
-            return None;
-        }
-        Some(place)
-    }
-
-    /// The variable that `target` names, reporting a target that is not a
-    /// variable.
-    pub(super) fn assigned_variable(&mut self, target: Id<ast::Expr>) -> Option<Id<Variable>> {
-        let tree = &self.checker.module().ast;
-        let span = tree.exprs.span(target);
-        let symbol = match tree.exprs[target] {
-            ast::Expr::Name { .. } => self.resolve(span)?,
-            ast::Expr::Path(path) => self.checker.resolve_value_path(path)?.0,
+            ast::Expr::Path(path) => {
+                let (symbol, _) = self.checker.resolve_value_path(path)?;
+                self.assigned_variable(symbol, span)?
+            }
             // `*p = x;`: reported as a type, with the `p.*` help.
             ast::Expr::Type(_) => {
                 self.add_expr(target, None);
                 return None;
             }
-            _ => {
+            ast::Expr::Number
+            | ast::Expr::None
+            | ast::Expr::Bool(_)
+            | ast::Expr::String(_)
+            | ast::Expr::Cast { .. }
+            | ast::Expr::Binary { .. }
+            | ast::Expr::Unary { .. }
+            | ast::Expr::Reference { .. }
+            | ast::Expr::Call { .. }
+            | ast::Expr::Spread(_)
+            | ast::Expr::Parentheses(_)
+            | ast::Expr::ArrayLiteral(_)
+            | ast::Expr::Tuple(_)
+            | ast::Expr::CaseTest { .. }
+            | ast::Expr::Char { .. }
+            | ast::Expr::OrElse { .. }
+            | ast::Expr::Return(_)
+            | ast::Expr::Panic(_)
+            | ast::Expr::Break
+            | ast::Expr::Continue
+            | ast::Expr::Block(_)
+            | ast::Expr::If { .. }
+            | ast::Expr::Match { .. }
+            | ast::Expr::Assign { .. }
+            | ast::Expr::Unsafe(_)
+            | ast::Expr::Pipe { .. }
+            | ast::Expr::Print { .. }
+            | ast::Expr::Range(_)
+            | ast::Expr::RawAddress(_)
+            | ast::Expr::StructLiteral { .. }
+            | ast::Expr::TypedLiteral { .. }
+            | ast::Expr::PathValue { .. }
+            | ast::Expr::Invalid => {
                 self.checker
                     .not_supported(span, "assignments to targets other than names");
                 return None;
             }
         };
-        let name = tree.file.slice(span);
+        let checked = &self.body.exprs[place];
+        if checked.ty == TypeId::INVALID || matches!(checked.kind, ExprKind::Undecided) {
+            return None;
+        }
+        if checked.is_invalid() {
+            return Some((place, None));
+        }
+        let Some(storage) = self.existing_storage(place) else {
+            let message = self
+                .fixed_length(place)
+                .unwrap_or("cannot assign to a temporary value");
+            self.checker.error(
+                diagnostics::INVALID_ASSIGNMENT,
+                message,
+                self.body.exprs.span(place),
+            );
+            return None;
+        };
+        Some((place, Some(storage)))
+    }
+
+    /// Resolve a named destination and point back to the declaration of a constant.
+    fn assigned_variable(&mut self, symbol: Symbol, span: Span) -> Option<Id<Expr>> {
+        let name = self.checker.module().ast.file.slice(span);
         let (declared_in, declared) = match symbol {
-            Symbol::Local(Local::Variable(variable)) => return Some(variable),
+            Symbol::Local(Local::Variable(variable)) => {
+                let ty = self.body.variables[variable].ty;
+                let kind = ExprKind::Variable(variable);
+                return Some(self.body.add(Expr { ty, kind }, span));
+            }
             Symbol::Local(Local::Constant(constant)) => (
                 self.checker.current_declaration(),
                 self.body.constants.span(constant),

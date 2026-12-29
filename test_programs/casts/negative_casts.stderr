@@ -69,4 +69,66 @@
 16 |     let single: f32 = (wide + 1.0) as f32; //~ error[T0001]: mismatched types: expected `f32`, found `f64`
    |                       +          + ++ +++
 
-Compilation failed with 8 error(s)
+[T0001]: mismatched types: expected `f64`, found `i32`
+   --> src/main.peep:18:23
+   |
+17 |     //~ fixed: let single: f32 = (wide + 1.0) as f32;
+18 |     let sum = 1.0 + { 1 << 8 }; //~ error[T0001]: mismatched types: expected `f64`, found `i32`
+   |                       ^^^^^^
+   |
+   = help: add `as f64` to convert, which can change the value
+   |
+18 |     let sum = 1.0 + { (1 << 8) as f64 }; //~ error[T0001]: mismatched types: expected `f64`, found `i32`
+   |                       +      + ++ +++
+
+[T0001]: mismatched types: expected `f32`, found `i32`
+   --> src/main.peep:20:24
+   |
+19 |     //~ fixed: let sum = 1.0 + { (1 << 8) as f64 };
+20 |     let shifted: f32 = 8 >> 1; //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+   |                        ^^^^^^
+   |
+   = help: add `as f32` to convert, which can change the value
+   |
+20 |     let shifted: f32 = (8 >> 1) as f32; //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+   |                        +      + ++ +++
+
+[T0004]: operator `<<` cannot be applied to `f64`
+   --> src/main.peep:22:21
+   |
+21 |     //~ fixed: let shifted: f32 = (8 >> 1) as f32;
+22 |     let bad = (wide << 1) as f64; //~ error[T0004]: operator `<<` cannot be applied to `f64`
+   |                ---- ^^
+
+[T0004]: a shift count must be an integer, found `bool`
+   --> src/main.peep:23:29
+   |
+22 |     let bad = (wide << 1) as f64; //~ error[T0004]: operator `<<` cannot be applied to `f64`
+23 |     let count_error = (1 << true) as f64; //~ error[T0004]: a shift count must be an integer, found `bool`
+   |                             ^^^^
+
+[T0001]: mismatched types: expected `f32`, found `i32`
+   --> src/main.peep:24:25
+   |
+23 |     let count_error = (1 << true) as f64; //~ error[T0004]: a shift count must be an integer, found `bool`
+24 |     let plus: f32 = 1 + (1 << 8); //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+   |                         ^^^^^^^^
+   |
+   = help: add `as f32` to convert, which can change the value
+   |
+24 |     let plus: f32 = 1 + (1 << 8) as f32; //~ error[T0001]: mismatched types: expected `f32`, found `i32`
+   |                                  ++ +++
+
+[T0001]: mismatched types: expected `i32`, found `f64`
+   --> src/main.peep:26:26
+   |
+25 |     //~ fixed: let plus: f32 = 1 + (1 << 8) as f32;
+26 |     let exact: i32 = 1 + wide; //~ error[T0001]: mismatched types: expected `i32`, found `f64`
+   |                          ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+26 |     let exact: i32 = 1 + wide as i32; //~ error[T0001]: mismatched types: expected `i32`, found `f64`
+   |                               ++ +++
+
+Compilation failed with 14 error(s)

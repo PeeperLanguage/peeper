@@ -43,8 +43,29 @@ macro_rules! operators {
 }
 
 impl BinaryOp {
-    pub const fn short_circuits(self) -> bool {
-        matches!(self, BinaryOp::LogicalAnd | BinaryOp::LogicalOr)
+    /// A left operand equal to this value decides the result by itself.
+    /// Other operators always evaluate both operands.
+    pub const fn short_circuit_value(self) -> Option<bool> {
+        match self {
+            BinaryOp::LogicalAnd => Some(false),
+            BinaryOp::LogicalOr => Some(true),
+            BinaryOp::Add
+            | BinaryOp::Subtract
+            | BinaryOp::Multiply
+            | BinaryOp::Divide
+            | BinaryOp::Remainder
+            | BinaryOp::ShiftLeft
+            | BinaryOp::ShiftRight
+            | BinaryOp::BitAnd
+            | BinaryOp::BitOr
+            | BinaryOp::BitXor
+            | BinaryOp::EqualTo
+            | BinaryOp::NotEqualTo
+            | BinaryOp::LessThan
+            | BinaryOp::LessOrEqual
+            | BinaryOp::GreaterThan
+            | BinaryOp::GreaterOrEqual => None,
+        }
     }
 
     /// Whether the right operand is a count, of a type of its own.
@@ -52,17 +73,20 @@ impl BinaryOp {
         matches!(self, BinaryOp::ShiftLeft | BinaryOp::ShiftRight)
     }
 
+    pub const fn tests_equality(self) -> bool {
+        matches!(self, BinaryOp::EqualTo | BinaryOp::NotEqualTo)
+    }
+
     /// Whether the operator compares its operands, giving a `bool`.
     pub const fn compares(self) -> bool {
-        matches!(
-            self,
-            BinaryOp::EqualTo
-                | BinaryOp::NotEqualTo
-                | BinaryOp::LessThan
-                | BinaryOp::LessOrEqual
-                | BinaryOp::GreaterThan
-                | BinaryOp::GreaterOrEqual
-        )
+        self.tests_equality()
+            || matches!(
+                self,
+                BinaryOp::LessThan
+                    | BinaryOp::LessOrEqual
+                    | BinaryOp::GreaterThan
+                    | BinaryOp::GreaterOrEqual
+            )
     }
 
     /// Whether the operator can stop a program, for some operands: a division

@@ -125,7 +125,7 @@ impl ShortCall<'_> {
             return (ParameterKind::Value, Expected::Unknown, None);
         }
         let (mut kind, first) = self.parameters[arg.first];
-        let first = first.expect("a value fills a value parameter");
+        let mut first = first.expect("a value fills a value parameter");
         // Two parameters can agree on a type even if only one requires a constant.
         let types = &checker.tables.types;
         let mut broken = first == TypeId::INVALID;
@@ -141,10 +141,11 @@ impl ShortCall<'_> {
             if broken || !all_known || ty == first {
                 continue;
             }
-            if choices.is_empty() && types.same(first, ty) {
-                continue;
-            }
             if choices.is_empty() {
+                if let Some(shared) = types.common_spelling(first, ty) {
+                    first = shared;
+                    continue;
+                }
                 choices.push(first);
             }
             all_known = !types.is_open(ty);
@@ -183,10 +184,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // An unsettled width still rules out a boolean slot for arithmetic.
         // After an operand error, trust only an established result type.
         let check = |builder: &mut Self| {
-            let value = if matches!(
-                input,
-                PartialType::Unary(_) | PartialType::Binary(_) | PartialType::Number { .. }
-            ) {
+            let value = if input.depends_on_operands() {
                 match builder.check_for_evaluation(check) {
                     Ok(value) if value.ty == TypeId::INVALID => {
                         *independent_type = Some(input);

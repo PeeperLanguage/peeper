@@ -20,11 +20,14 @@ use tree::ast;
 use tree::operators::BinaryOp;
 use tree::operators::UnaryOp;
 
+use crate::Checker;
 use crate::builder;
 use crate::expression::expected::CandidateTypes;
 use crate::expression::expected::Expected;
 use crate::expression::expected::PartialType;
+use crate::expression::expected::Target;
 use crate::expression::unsuffixed_literal;
+use crate::expression::value_source;
 use crate::fold::conversions::exact_integer;
 use crate::fold::operators::known_trap;
 
@@ -113,7 +116,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             };
         } else if expected.target() == Some(TypeId::INVALID) && literal.suffix.is_empty() {
             // Only the provisional width failed. A wider target may work.
-            return self.failed_expr(ty, &[]);
+            return self.body.failed_expr(ty, &[]);
         } else {
             format!("`{}`", self.checker.type_text(ty))
         };
@@ -124,6 +127,41 @@ impl builder::ThirBuilder<'_, '_, '_> {
         self.checker
             .error(diagnostics::INVALID_NUMBER, message, written);
         Expr::INVALID
+    }
+
+    /// In `(1 << 8) as f64`, the cast converts the result. Its type can
+    /// guide the operands only if the operation supports that type.
+    pub(super) fn check_operator(
+        &mut self,
+        context: Target<'_>,
+        input: PartialType,
+        hint: Expected<'_>,
+        span: Span,
+        check: impl FnOnce(&mut Self, Expected<'_>) -> Expr,
+    ) -> Result<Expr, PartialType> {
+        let types = &self.checker.tables.types;
+        // When several widths remain, only report a requirement they share.
+        let needs_float = hint.all_numbers(types, |ty| {
+            matches!(types[ty], Type::Float(_)) && !input.fits(self.checker, ty)
+        });
+        let expected = match hint {
+            Expected::Exact(ty) if types[ty].is_number() && !input.fits(self.checker, ty) => {
+                Expected::Infer
+            }
+            _ if needs_float => Expected::Infer,
+            _ => hint,
+        };
+        let value =
+            self.check_operands(context, |_| Some(input), |builder| check(builder, expected))?;
+        if needs_float && !value.is_invalid() {
+            let found = self.checker.type_text(value.ty);
+            let message =
+                format!("mismatched types: expected a floating-point value, found `{found}`");
+            self.checker
+                .error(diagnostics::TYPE_MISMATCH, message, span);
+            return Ok(Expr::INVALID);
+        }
+        Ok(value)
     }
 
     /// `op operand`, written at `span`.
@@ -149,15 +187,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if checked.is_invalid() {
             let ty = checked.ty;
             let operand = self.body.add(checked, operand_span);
-            return self.failed_expr(ty, &[operand.into()]);
+            return self.body.failed_expr(ty, &[operand.into()]);
         }
         let types = &self.checker.tables.types;
         let ty = &types[checked.ty];
         let fits = |types: &Types, ty: TypeId| unary_takes(types, op, ty);
-        if expected.all_numbers(types, |ty| !fits(types, ty)) {
-            self.invalid_candidate_operator(op.symbol(), span);
-            return Expr::INVALID;
-        }
         // On a type each copy decides, each copy decides whether it applies.
         if !ty.is_decided_per_copy() && !fits(types, checked.ty) {
             let diagnostic = self.invalid_operand(op.symbol(), checked.ty, operand, span, fits);
@@ -207,9 +241,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
             tree.exprs.span(right_operand),
         );
         let comparison = op.compares();
+        let equality = op.tests_equality();
         // `none` takes its type from the other operand, so `none == p` is
         // checked as `p == none`: the same result, and `none` does nothing.
-        if matches!(op, BinaryOp::EqualTo | BinaryOp::NotEqualTo)
+        if equality
             && matches!(tree.exprs[left_operand], ast::Expr::None)
             && !matches!(tree.exprs[right_operand], ast::Expr::None)
         {
@@ -223,15 +258,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let left = self.check_numeric_operand(left_operand, expected);
         let open = self.provisional_width(left_operand, &left, expected);
         // A deferred block can fix its peer's type without being ready for evaluation.
-        let right_hint = open.then_some(expected).filter(|hint| {
-            !left.is_invalid()
-                || hint
-                    .fixed_float(self.checker, PartialType::Typed(left.ty))
-                    .is_none()
-        });
+        let right_hint = (open || matches!(expected, Expected::Infer))
+            .then_some(expected)
+            .filter(|hint| {
+                !left.is_invalid()
+                    || hint
+                        .fixed_number(self.checker, PartialType::Typed(left.ty))
+                        .is_none()
+            });
         // Comparing with `none` reads only whether a value is held, so the
         // inner type needs no `==`.
-        let equality = matches!(op, BinaryOp::EqualTo | BinaryOp::NotEqualTo);
         if equality
             && matches!(
                 self.checker.module().ast.exprs[right_operand],
@@ -254,17 +290,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         // In a constant's value, `false && x` and `true || x` are the left
         // operand: `x` is checked but, as when the program runs, not run.
+        let stop = op.short_circuit_value();
         let skips_right = !matches!(self.evaluation, builder::Evaluation::Runtime)
-            && matches!(
-                (op, &left.kind),
-                (
-                    BinaryOp::LogicalAnd,
-                    ExprKind::Constant(constant::Value::Bool(false))
-                ) | (
-                    BinaryOp::LogicalOr,
-                    ExprKind::Constant(constant::Value::Bool(true))
-                )
-            );
+            && matches!(&left.kind, ExprKind::Constant(constant::Value::Bool(value)) if stop == Some(*value));
         let outer = skips_right
             .then(|| std::mem::replace(&mut self.evaluation, builder::Evaluation::Runtime));
         let right = self.check_binary_right(
@@ -283,7 +311,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let (mut right, mut ty) = match right {
             Err(right) => (right, TypeId::INVALID),
             Ok(right) if comparison => (right, TypeId::BOOL),
-            Ok(right) if op.short_circuits() => {
+            Ok(right) if stop.is_some() => {
                 let ty = self.choice_type([left.ty, right.ty], Some(left.ty));
                 (right, ty)
             }
@@ -335,7 +363,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 || !usable(left_id)
                 || !usable(right_id)
             {
-                return self.failed_expr(ty, &[left_id.into(), right_id.into()]);
+                return self
+                    .body
+                    .failed_expr(ty, &[left_id.into(), right_id.into()]);
             }
             ty = TypeId::UNDECIDED;
         }
@@ -451,33 +481,35 @@ impl builder::ThirBuilder<'_, '_, '_> {
         right_operand: Id<ast::Expr>,
         op_span: Span,
         write_path: Option<bool>,
-        open: Option<Expected<'_>>,
+        hint: Option<Expected<'_>>,
     ) -> Result<Expr, Expr> {
+        // Only an inferred result can change type with a suffix on the left.
+        // A required type (`let x: f32 = 1 + n`) needs the right operand converted.
+        let inferred = matches!(hint, Some(Expected::Infer));
+        let open = if inferred { None } else { hint };
         let left_span = self.checker.module().ast.exprs.span(left_operand);
         let shift = op.shifts();
-        let fits = |types: &Types, ty: TypeId| operator_takes(types, op, ty);
         let types = &self.checker.tables.types;
         // An unresolved left operand cannot choose a width. All choices can
         // still require an integer on the right, including a nonzero divisor.
         if left == TypeId::INVALID && open.is_some_and(|hint| shift || hint.all_integers(types)) {
             left = TypeId::UNDECIDED;
         }
-        let mut left_fits = fits(types, left);
-        let rejected = open.is_some_and(|hint| hint.all_numbers(types, |ty| !fits(types, ty)));
+        let mut problem = unsupported_part(types, op, left);
         // `==` compares two values of one type, so its right operand is
         // matched to the left one even when that type does not define `==`,
         // but has values. Matching another operator's to a left one it
         // rejects would blame the right one.
-        let equality = matches!(op, BinaryOp::EqualTo | BinaryOp::NotEqualTo);
+        let equality = op.tests_equality();
         let right_is_none = matches!(
             self.checker.module().ast.exprs[right_operand],
             ast::Expr::None
         );
-        let mut right = if equality && !left_fits && right_is_none {
+        let mut right = if equality && problem.is_some() && right_is_none {
             // `none` holds nothing to check: the left operand's error is the
             // one mistake.
             Expr::INVALID
-        } else if shift || rejected || !left_fits && (!equality || left.gives_no_value()) {
+        } else if shift || problem.is_some() && (!equality || left.gives_no_value()) {
             // Beside a left operand of no known type, the right one's is
             // not known either: a `none` there needs none.
             let hint = if left == TypeId::INVALID {
@@ -486,7 +518,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 Expected::Infer
             };
             self.check_expr(right_operand, hint)
-        } else if op.short_circuits() {
+        } else if op.short_circuit_value().is_some() {
             // It runs only when the left one does not decide: a way of a
             // choice, as an `if`'s.
             self.check_way(right_operand, &mut Expected::Exact(left))
@@ -494,7 +526,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let (checked, right_type) = if let Some(hint) = open {
                 let checked = if matches!(hint, Expected::Pending(_))
                     && types[left].can_be_integer()
-                    && leading_number(&self.checker.module().ast, right_operand).is_some()
+                    && leading_number(self.checker, right_operand).is_some()
                 {
                     self.check_expr(right_operand, hint)
                 } else {
@@ -506,8 +538,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     return Err(checked);
                 }
                 let (checked, shared) = self.check_peer(left_operand, left, right_operand, checked);
-                left = shared;
-                left_fits = fits(&self.checker.tables.types, left);
+                if shared != left {
+                    left = shared;
+                    problem = unsupported_part(&self.checker.tables.types, op, left);
+                }
                 (checked, shared)
             } else {
                 let target = right_target(&self.checker.tables.types, op, left);
@@ -519,10 +553,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 Err((mut mismatch, conversion)) => {
                     let checker = &self.checker;
                     let tree = &checker.module().ast;
-                    if unsuffixed_literal(tree, left_operand).is_some_and(|literal| {
-                        PartialType::number(literal)
-                            .takes_type(checker.tables.types.identity(found))
-                    }) {
+                    if inferred
+                        && unsuffixed_literal(tree, left_operand).is_some_and(|literal| {
+                            PartialType::number(literal)
+                                .takes_type(checker.tables.types.identity(found))
+                        })
+                    {
                         // The suffix names the type itself, not an alias.
                         let literal = tree.file.slice(left_span);
                         let found = checker.type_text(checker.tables.types.real(found));
@@ -540,23 +576,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if left == TypeId::INVALID {
             return Err(right);
         }
-        if rejected {
-            self.invalid_candidate_operator(op.symbol(), op_span);
-            return Err(right);
-        }
         // An error in the right operand does not make the left one fit.
-        if !left_fits {
+        if let Some(part) = problem {
             let declaration = self.checker.current_declaration();
             let accepts = |types: &Types, ty| {
                 write_path.is_none_or(|writable| writable && self.writes_through(left))
-                    && fits(types, ty)
-                    && self.right_fits(op, ty, right_operand, &right, shift)
+                    && unsupported_part(types, op, ty).is_none()
+                    && self.right_fits(op, ty, right_operand, &right)
             };
             let mut diagnostic = self
                 .invalid_operand(op.symbol(), left, left_operand, op_span, accepts)
                 .label(declaration, left_span, "");
             if equality {
-                diagnostic = self.explain_uncompared(diagnostic, left);
+                diagnostic = self.explain_uncompared(diagnostic, part);
             }
             self.checker.report(diagnostic);
             return Err(right);
@@ -566,7 +598,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         let right_span = self.checker.module().ast.exprs.span(right_operand);
         let types = &self.checker.tables.types;
-        if shift && !fits(types, right.ty) {
+        if shift && unsupported_part(types, op, right.ty).is_some() {
             let count = self.checker.type_text(right.ty);
             let message = format!("a shift count must be an integer, found `{count}`");
             let diagnostic = self.type_error(
@@ -575,7 +607,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 right_span,
                 right_operand,
                 right.ty,
-                |ty| !types.is_open(ty) && fits(types, ty),
+                |ty| !types.is_open(ty) && unsupported_part(types, op, ty).is_none(),
             );
             self.checker.report(diagnostic);
             return Err(right);
@@ -682,22 +714,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             })
     }
 
-    fn invalid_candidate_operator(&mut self, op: &str, span: Span) {
-        let message = format!("operator `{op}` cannot be applied to any matching parameter type");
-        self.checker
-            .error(diagnostics::INVALID_OPERATION, message, span);
-    }
-
     /// Would the already checked right operand work after adding `.*` on
     /// the left? A literal may now have a different expected type.
-    fn right_fits(
-        &self,
-        op: BinaryOp,
-        left: TypeId,
-        written: Id<ast::Expr>,
-        right: &Expr,
-        shift: bool,
-    ) -> bool {
+    fn right_fits(&self, op: BinaryOp, left: TypeId, written: Id<ast::Expr>, right: &Expr) -> bool {
         let types = &self.checker.tables.types;
         if right.is_invalid() || types.is_open(right.ty) {
             return false;
@@ -709,8 +728,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let safe = |ty: TypeId| {
             value.is_none_or(|v| known_trap(op, &types[left], &types[ty], || v).is_none())
         };
-        if shift {
-            return operator_takes(types, op, right.ty) && safe(right.ty);
+        if op.shifts() {
+            return unsupported_part(types, op, right.ty).is_none() && safe(right.ty);
         }
         let target = right_target(types, op, left);
         let cast = match types.direct_conversion(right.ty, target) {
@@ -788,14 +807,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         )
     }
 
-    /// `diagnostic`, which says `==` cannot compare a value of the type
-    /// `ty`, with why: the part that does not define `==`, and the path that
-    /// reaches it in the value. The note stays true once a type can define
-    /// `==`; only the help would change.
-    pub(crate) fn explain_uncompared(&self, diagnostic: Diagnostic, ty: TypeId) -> Diagnostic {
-        let Some((path, part)) = uncompared_part(&self.checker.tables.types, ty) else {
-            return diagnostic;
-        };
+    pub(crate) fn explain_uncompared(
+        &self,
+        diagnostic: Diagnostic,
+        (path, part): (String, TypeId),
+    ) -> Diagnostic {
         let part = self.checker.type_text(part);
         if path.is_empty() {
             return diagnostic.note(format!("`{part}` does not define `==`"));
@@ -829,7 +845,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let value_span = self.checker.module().ast.exprs.span(value);
         if checked.ty == TypeId::INVALID || to == TypeId::INVALID {
             let operand = self.body.add(checked, value_span);
-            return self.failed_expr(to, &[operand.into()]);
+            return self.body.failed_expr(to, &[operand.into()]);
         }
         let found = checked.ty;
         let conversion = self.checker.tables.types.conversion(found, to);
@@ -877,16 +893,81 @@ fn right_target(types: &Types, op: BinaryOp, left: TypeId) -> TypeId {
     }
 }
 
+impl<'a> Target<'a> {
+    pub(super) fn number_target(
+        &self,
+        checker: &Checker<'_, '_>,
+        written: Id<ast::Expr>,
+    ) -> Result<Expected<'a>, PartialType> {
+        if let Self::Unplaced { width, .. } = self {
+            return leading_number(checker, written).map_or(Ok(*width), Err);
+        }
+        Ok(self
+            .literal_hint(&checker.tables.types)
+            .expect("known target"))
+    }
+
+    /// In `1 + x` the type of x can already rule out a parameter.
+    /// A shift count cannot tell us the width of its left operand.
+    pub(super) fn binary_target(
+        &self,
+        checker: &Checker<'_, '_>,
+        written: Id<ast::Expr>,
+        op: BinaryOp,
+        left: Id<ast::Expr>,
+        right: Id<ast::Expr>,
+    ) -> Result<(PartialType, Expected<'a>), PartialType> {
+        let input = PartialType::Binary(op);
+        if let Self::Unplaced { width, .. } = self {
+            if op.compares() {
+                return Ok((PartialType::Typed(TypeId::BOOL), *width));
+            }
+            let tree = &checker.module().ast;
+            if !op.shifts()
+                && let Some(literal) = unsuffixed_literal(tree, value_source(tree, left))
+                && leading_number(checker, right).is_none()
+            {
+                let number = PartialType::number(literal);
+                // In a floating context, `1 + x` and `1.0 + x` both give
+                // x that width. An integer peer can still widen `1 + x`.
+                if let Some(ty) = width.fixed_number(checker, number)
+                    && matches!(checker.tables.types[ty], Type::Float(_))
+                {
+                    return Err(number);
+                }
+                return Ok((if literal.is_float() { number } else { input }, *width));
+            }
+        }
+        Ok((input, self.number_target(checker, written)?))
+    }
+}
+
 /// Follow only the operand that supplies an arithmetic expression's type.
 /// A comparison gives bool and a shift count has its own type.
-pub(super) fn leading_number(tree: &ast::Tree, mut id: Id<ast::Expr>) -> Option<PartialType> {
+pub(super) fn leading_number(
+    checker: &Checker<'_, '_>,
+    mut id: Id<ast::Expr>,
+) -> Option<PartialType> {
+    let tree = &checker.module().ast;
+    // In `(1 + 2) << 3` the literal can take a float, but the shift cannot.
+    let mut allows_float = true;
     loop {
-        id = tree.unwrapped(id);
-        id = match tree.exprs[id] {
-            ast::Expr::Unary { op, value } if op != UnaryOp::LogicalNot => value,
-            ast::Expr::Binary { op, left, .. } if !op.compares() => left,
-            _ => return unsuffixed_literal(tree, id).map(PartialType::number),
+        id = value_source(tree, id);
+        let (input, child) = match tree.exprs[id] {
+            ast::Expr::Unary { op, value } if op != UnaryOp::LogicalNot => {
+                (PartialType::Unary(op), value)
+            }
+            ast::Expr::Binary { op, left, .. } if !op.compares() => (PartialType::Binary(op), left),
+            _ => {
+                let mut number = PartialType::number(unsuffixed_literal(tree, id)?);
+                if let PartialType::Number { float, .. } = &mut number {
+                    *float &= allows_float;
+                }
+                return Some(number);
+            }
         };
+        allows_float = allows_float && input.fits(checker, TypeId::F64);
+        id = child;
     }
 }
 
@@ -928,14 +1009,18 @@ pub(super) fn unary_takes(types: &Types, op: UnaryOp, ty: TypeId) -> bool {
     }
 }
 
-/// Whether `op` accepts `ty` on the left. Shifts apply this rule to both
-/// sides independently. Each can be an integer of a different width.
-pub(crate) fn operator_takes(types: &Types, op: BinaryOp, ty: TypeId) -> bool {
+/// An operator rejects the whole operand or, for equality, its first
+/// incomparable part. Keep the path so diagnostics need no second walk.
+pub(crate) fn unsupported_part(
+    types: &Types,
+    op: BinaryOp,
+    ty: TypeId,
+) -> Option<(String, TypeId)> {
     let operand = &types[ty];
     if operand.is_decided_per_copy() {
-        return true;
+        return None;
     }
-    match op {
+    let accepts = match op {
         BinaryOp::Add => {
             operand.is_number() || matches!(operand, Type::RawPointer { target: None })
         }
@@ -952,9 +1037,10 @@ pub(crate) fn operator_takes(types: &Types, op: BinaryOp, ty: TypeId) -> bool {
         | BinaryOp::BitAnd
         | BinaryOp::BitOr
         | BinaryOp::BitXor => matches!(operand, Type::Integer(_)),
-        BinaryOp::EqualTo | BinaryOp::NotEqualTo => uncompared_part(types, ty).is_none(),
+        BinaryOp::EqualTo | BinaryOp::NotEqualTo => return uncompared_part(types, ty),
         BinaryOp::LogicalAnd | BinaryOp::LogicalOr => *operand == Type::Bool,
-    }
+    };
+    (!accepts).then(|| (String::new(), ty))
 }
 
 /// The first part of a value of the type `ty` that `==` cannot compare,

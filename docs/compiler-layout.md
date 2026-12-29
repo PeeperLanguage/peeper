@@ -1,10 +1,9 @@
 # Design page: the compiler's layout
 
 Decided by Fuad on 2026-11-18, after the registry pilot (kept as a stash).
-Each phase can be read alone, and a developer adding a feature is led to
-every place that must change by the compiler itself, never by memory,
-docs or a search. The shape follows Carbon's toolchain: split by phase,
-and inside a phase one list, one dispatch and one file per concept.
+Each phase has its own vocabulary. Rust checks exhaustive matches when a
+new kind is added. For combinations of existing kinds, reuse the operation
+that already checks them and test both successful and failed uses.
 
 ## The rules
 
@@ -20,12 +19,10 @@ and inside a phase one list, one dispatch and one file per concept.
    later fails clippy. A concept file must be named by a `mod` line;
    `cargo dev lint` fails on a source file no `mod` names, which Rust
    would skip without a word.
-3. **One file per concept, same name in every phase.** Pipes are
-   `parser/src/concepts/pipes.rs` and `check/src/concepts/pipes.rs`; to
-   read how pipes work, open those two files. A concept file uses its
-   phase's engine, never another concept file. The dispatch files share names too:
-   `expression.rs` (with `expression/literals.rs`), `statement.rs` and
-   `declaration.rs` in both.
+3. **Keep each decision with its owner.** A feature calls the checks it
+   needs. An array literal and a variadic call both ask the spread checker
+   about their entries. Neither needs its own list of spreadable types.
+   Keep the feature's parsing and checking in the respective phases.
 4. **Each fact about a type has one exhaustive function.** A question
    every checked type must answer (how it is laid out and held, whether
    it copies or holds loans, its text and hash) is one `match` in
@@ -91,10 +88,34 @@ the parser, its check half one of the checker.
 | a token, if new | `token` | the developer |
 | a precedence rung, if new | `tree/operators.rs` | the developer |
 | the node | `tree/ast.rs` | the developer: the start |
-| how it is read | `parser/src/<concept>.rs`, one line in `RULES` | the developer |
+| how it is read | `parser/src/concepts/<concept>.rs`, a rule in the parser | the developer |
 | its precedence, dump, check | the exhaustive `match`es | compile errors |
-| how it is checked | `check/src/<concept>.rs` | the dispatch arm calls it |
+| how it is checked | `check/src/concepts/<concept>.rs` | the dispatch arm calls it |
 | a new type | `semantic_types.rs`, then each fact it must answer | compile errors |
+
+### How checks fit together
+
+For `a[i] = x`, find the owner of each decision before adding code.
+
+1. [Array indexing](../crates/check/src/concepts/arrays.rs) asks the type for
+   its element and length, then requires an integer index. Generated loop
+   accesses use this same function. [THIR](../crates/model/src/thir.rs)
+   checks a known position against the length. A failed index keeps its
+   element type so `a[9] = true` can still report a wrong value type.
+2. [Assignment](../crates/check/src/statement/assignments.rs) asks
+   [access checking](../crates/check/src/expression/borrows.rs) whether the
+   destination can be written. It checks `x` against the destination type
+   or applies the ordinary operator rules for `+=`. The
+   [parser](../crates/syntax/parser/src/expression.rs) registers `+` and
+   `+=` together.
+3. `Body::assign` needs a writable target and valid operands to build a
+   write. On failure, the checker preserves the effects of evaluating `x`
+   and then locating `a[i]`. Flow can still check moves and loans.
+
+Rust prevents other crates from constructing these two THIR variants
+directly. It cannot verify that a caller chose the right type or granted
+permission correctly. [Mix valid and invalid writes](../test_programs/arrays/negative_indexed_write.peep)
+and [check which writes survived](../crates/check/src/testing/tests.rs).
 
 ## Measures
 

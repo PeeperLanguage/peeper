@@ -11,7 +11,6 @@ use crate::expression::entries::EntryTarget;
 use arena::Id;
 use arena::List;
 use diagnostics::suggest::nearest_name;
-use mir::constant;
 use model::semantic_types;
 use model::semantic_types::TypeId;
 use model::thir;
@@ -158,7 +157,7 @@ pub(crate) fn length(
             thir::ExprKind::Field { value, .. } | thir::ExprKind::Dereference(value) => {
                 part = value;
             }
-            thir::ExprKind::Index { array, index }
+            thir::ExprKind::Index { array, index, .. }
                 if matches!(builder.body.exprs[index].kind, thir::ExprKind::Constant(_))
                     && !builder.checker.tables.types[builder.body.exprs[array].ty]
                         .is_slice_shaped() =>
@@ -182,14 +181,34 @@ pub(crate) fn length(
     }
 }
 
-/// Check constant indexes against the known length. A slice's upper
-/// bound is checked at runtime, but a negative index is always invalid.
-pub(crate) fn valid_index(
+/// Both `x[i]` and `&x[i..]` still check their bounds when x has type T.
+pub(crate) fn indexed_elements(ty: &semantic_types::Type) -> Option<(TypeId, Option<u64>)> {
+    if ty.is_decided_per_copy() {
+        Some((TypeId::UNDECIDED, None))
+    } else {
+        ty.elements()
+    }
+}
+
+/// Source indexes and generated loop accesses follow the same rules.
+pub(crate) fn index(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    ty: semantic_types::TypeId,
+    array: Id<thir::Expr>,
     index: Id<thir::Expr>,
-    length: Option<u64>,
-) -> bool {
+) -> thir::Expr {
+    let operands = [array.into(), index.into()];
+    let ty = builder.body.exprs[array].ty;
+    let Some(elements) = indexed_elements(&builder.checker.tables.types[ty]) else {
+        if ty != TypeId::INVALID {
+            let message = format!("`{}` cannot be indexed", builder.checker.type_text(ty));
+            let span = builder.body.exprs.span(array);
+            builder
+                .checker
+                .error(diagnostics::INVALID_OPERATION, message, span);
+        }
+        return builder.body.failed_expr(TypeId::INVALID, &operands);
+    };
+    let (element, length) = elements;
     if let semantic_types::Type::Range { .. } =
         builder.checker.tables.types[builder.body.exprs[index].ty]
     {
@@ -197,22 +216,19 @@ pub(crate) fn valid_index(
         builder
             .checker
             .not_supported(span, "range values as indexes");
-        return false;
+        return builder.body.failed_expr(element, &operands);
     }
     if builder.require_integer(index, "an index").is_none() {
-        return false;
+        return builder.body.failed_expr(element, &operands);
     }
-    let checked = &builder.body.exprs[index];
-    let (
-        semantic_types::Type::Integer(integer),
-        thir::ExprKind::Constant(constant::Value::Integer(value)),
-    ) = (&builder.checker.tables.types[checked.ty], &checked.kind)
-    else {
-        return true;
-    };
-    let position = bigint::to_u64(integer.bits, integer.signed, value);
-    if position.is_some_and(|at| length.is_none_or(|length| at < length)) {
-        return true;
+    if let Some(access) = builder
+        .body
+        .index(&builder.checker.tables.types, array, index, elements)
+    {
+        if !access.is_invalid() {
+            builder.make_place(array);
+        }
+        return access;
     }
     let span = builder.body.exprs.span(index);
     let written = builder.checker.module().ast.file.slice(span);
@@ -226,7 +242,7 @@ pub(crate) fn valid_index(
     builder
         .checker
         .error(diagnostics::INVALID_OPERATION, message, span);
-    false
+    builder.body.failed_expr(element, &operands)
 }
 
 /// Every position in an array has the same element type, even before
@@ -238,7 +254,7 @@ pub(crate) fn array_parts(
 ) -> Result<destructure::ShapeParts, diagnostics::Diagnostic> {
     let ty = builder.body.exprs[value].ty;
     let array = &builder.checker.tables.types[ty];
-    let semantic_types::Type::Array { element, .. } = *array else {
+    let semantic_types::Type::Array { element, length } = array else {
         let message = format!(
             "`[ ]` takes apart an array, found `{}`",
             builder.checker.type_text(ty)
@@ -248,7 +264,7 @@ pub(crate) fn array_parts(
             message,
         ));
     };
-    let length = array.elements().and_then(|(_, length)| length);
+    let (element, length) = (*element, length.known_length());
     destructure::placed_parts(
         builder.checker,
         builder.body,

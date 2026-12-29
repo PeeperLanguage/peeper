@@ -442,7 +442,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // Even a folded-away call must fail its enclosing constant or body.
         let Some(callee) = callee else {
             self.body.has_errors = true;
-            return self.failed_expr(result, &checked);
+            return self.body.failed_expr(result, &checked);
         };
         if let Callee::Function(function) = callee
             && declaration.is_some_and(|(_, entry)| entry.is_builtin())

@@ -101,8 +101,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return self.check_for_range(index, Some(value), iterable, body);
         }
 
-        let elements = types[viewed].elements();
-        let iterable = if elements.is_some() {
+        let stored = types[viewed].elements().is_some();
+        let iterable = if stored {
             self.lend_elements(iterable)
         } else {
             self.reborrow_in_place(iterable);
@@ -127,10 +127,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         let start = constant(0);
         let step = constant(1);
-        let (array, element, end) = if let Some((element, _)) = elements {
+        let (array, end) = if stored {
             let place = self.through_pointer(read, span);
             let length = arrays::length(self, place, viewed);
-            (place, element, self.body.add(length, span))
+            (place, self.body.add(length, span))
         } else {
             if items_type != TypeId::INVALID {
                 self.checker.not_supported(
@@ -139,7 +139,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 );
             }
             // Keep checking the body with an invalid element.
-            (read, TypeId::INVALID, constant(0))
+            (read, constant(0))
         };
         let range = self.body.add(
             Expr {
@@ -166,7 +166,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
             },
             span,
         );
-        let access = self.indexed_element(array, at, element);
+        let access = if stored {
+            arrays::index(self, array, at)
+        } else {
+            Expr::INVALID
+        };
+        let element = access.ty;
         let item = self.body.add(access, span);
         let lends = match self.place_root(item).1 {
             Some(storage @ Storage::Through(_)) => Some(self.can_write(storage)),

@@ -179,6 +179,53 @@ fn body_reports(text: &str) -> Vec<Reported> {
 }
 
 #[test]
+fn only_valid_writes_become_assignments() {
+    let source = "fn f() {
+        let a = [1];
+        let mut b = [2];
+        let mut c: [1]?i32 = [none];
+        a[0] = true;
+        a[0] = 3;
+        b[0] = false;
+        b[a[3]] = 4;
+        c[0] = a[5];
+        b[0] += a[0];
+        c[0] = b[0];
+    }";
+    let (writes, errors) = super::with_functions(source, |checker, functions| {
+        let (definition, span) = functions[0];
+        let mut body = thir::Body::default();
+        let copy = DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        };
+        checker.check_body(copy, span, &mut body).unwrap();
+        let file = &checker.modules[definition.module.index()].ast.file;
+        body.exprs
+            .ids()
+            .filter(|&id| matches!(body.exprs[id].kind, thir::ExprKind::Assign { .. }))
+            .map(|id| file.slice(body.exprs.span(id)).to_owned())
+            .collect::<Vec<_>>()
+    });
+    let errors: Vec<_> = errors
+        .iter()
+        .map(|(code, _, at)| (*code, at.as_str()))
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            ("T0007", "a[0]"),
+            ("T0001", "true"),
+            ("T0007", "a[0]"),
+            ("T0001", "false"),
+            ("T0004", "3"),
+            ("T0004", "5")
+        ]
+    );
+    assert_eq!(writes, ["b[0] += a[0]", "c[0] = b[0]"]);
+}
+
+#[test]
 fn an_interface_write_still_checks_the_value_against_the_target() {
     let found = body_reports(
         "iface I { fn m(&self) }

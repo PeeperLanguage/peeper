@@ -66,6 +66,12 @@ impl Rules {
         self.infix(kind, op.precedence(), binary);
         self.binary[kind as usize] = Some(op);
     }
+
+    const fn compound(&mut self, kind: TokenKind, compound: TokenKind, op: BinaryOp) {
+        self.binary_operator(kind, op);
+        self.infix(compound, Precedence::Assign, assignment);
+        self.binary[compound as usize] = Some(op);
+    }
 }
 
 /// Adds the rules of names, literals and operators to `rules`.
@@ -86,9 +92,9 @@ pub(crate) const fn expression_rows(rules: &mut Rules) {
 
     // prefix operators
     rules.prefix(TokenKind::Plus, leading_plus);
-    rules.prefix(TokenKind::Minus, unary);
-    rules.prefix(TokenKind::Bang, unary);
-    rules.prefix(TokenKind::Tilde, unary);
+    rules.prefix(TokenKind::Minus, |p| unary(p, UnaryOp::Negate));
+    rules.prefix(TokenKind::Bang, |p| unary(p, UnaryOp::LogicalNot));
+    rules.prefix(TokenKind::Tilde, |p| unary(p, UnaryOp::BitNot));
     rules.prefix(TokenKind::Ampersand, reference);
     rules.prefix(TokenKind::AndAnd, double_reference);
 
@@ -112,11 +118,19 @@ pub(crate) const fn expression_rows(rules: &mut Rules) {
     // arithmetic
     rules.binary_operator(TokenKind::ShiftLeft, BinaryOp::ShiftLeft);
     rules.binary_operator(TokenKind::ShiftRight, BinaryOp::ShiftRight);
-    rules.binary_operator(TokenKind::Plus, BinaryOp::Add);
-    rules.binary_operator(TokenKind::Minus, BinaryOp::Subtract);
-    rules.binary_operator(TokenKind::Asterisk, BinaryOp::Multiply);
-    rules.binary_operator(TokenKind::Slash, BinaryOp::Divide);
-    rules.binary_operator(TokenKind::Percent, BinaryOp::Remainder);
+    rules.compound(TokenKind::Plus, TokenKind::PlusAssign, BinaryOp::Add);
+    rules.compound(TokenKind::Minus, TokenKind::MinusAssign, BinaryOp::Subtract);
+    rules.compound(
+        TokenKind::Asterisk,
+        TokenKind::AsteriskAssign,
+        BinaryOp::Multiply,
+    );
+    rules.compound(TokenKind::Slash, TokenKind::SlashAssign, BinaryOp::Divide);
+    rules.compound(
+        TokenKind::Percent,
+        TokenKind::PercentAssign,
+        BinaryOp::Remainder,
+    );
 
     // call, index and selector
     rules.infix(TokenKind::LeftParen, Precedence::Call, call);
@@ -127,11 +141,6 @@ pub(crate) const fn expression_rows(rules: &mut Rules) {
 
     // assignment
     rules.infix(TokenKind::Assign, Precedence::Assign, assignment);
-    rules.infix(TokenKind::PlusAssign, Precedence::Assign, assignment);
-    rules.infix(TokenKind::MinusAssign, Precedence::Assign, assignment);
-    rules.infix(TokenKind::AsteriskAssign, Precedence::Assign, assignment);
-    rules.infix(TokenKind::SlashAssign, Precedence::Assign, assignment);
-    rules.infix(TokenKind::PercentAssign, Precedence::Assign, assignment);
 }
 
 /// Whether an expression can begin with `kind`.
@@ -284,15 +293,8 @@ fn unsafe_value(p: &mut Parser) -> Id<Expr> {
 /// lowest precedence, so `a = b = c` is `a = (b = c)`.
 fn assignment(p: &mut Parser, target: Id<Expr>) -> Id<Expr> {
     let token = p.next();
-    let op = match token.kind {
-        TokenKind::Assign => None,
-        TokenKind::PlusAssign => Some(BinaryOp::Add),
-        TokenKind::MinusAssign => Some(BinaryOp::Subtract),
-        TokenKind::AsteriskAssign => Some(BinaryOp::Multiply),
-        TokenKind::SlashAssign => Some(BinaryOp::Divide),
-        TokenKind::PercentAssign => Some(BinaryOp::Remainder),
-        _ => unreachable!("an assignment's rule is added for its operators only"),
-    };
+    let op = RULES.binary[token.kind as usize];
+    debug_assert_eq!(op.is_none(), token.kind == TokenKind::Assign);
     let value = p.expr(Precedence::Lowest);
     p.add(
         p.start_of(target),
@@ -419,14 +421,8 @@ fn leading_plus(p: &mut Parser) -> Id<Expr> {
 }
 
 /// Reads `-x`, `!x` or `~x`.
-fn unary(p: &mut Parser) -> Id<Expr> {
+fn unary(p: &mut Parser, op: UnaryOp) -> Id<Expr> {
     let token = p.next();
-    let op = match token.kind {
-        TokenKind::Minus => UnaryOp::Negate,
-        TokenKind::Bang => UnaryOp::LogicalNot,
-        TokenKind::Tilde => UnaryOp::BitNot,
-        _ => unreachable!("unary is the rule of operator tokens only"),
-    };
     let value = p.expr(Precedence::Prefix);
     p.add(token.span.start, Expr::Unary { op, value })
 }

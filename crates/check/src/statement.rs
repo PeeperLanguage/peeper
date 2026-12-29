@@ -477,13 +477,13 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     }
 
     /// Use each checked result once. Only values waiting for a type need their names back.
-    /// Report a numeric lower bound separately from the type used for evaluation.
+    /// Keep the common evidence separate from the type used for evaluation.
     pub(crate) fn finish_branches(
         &mut self,
         mut value: Expr,
         steps: Vec<DeferredStep>,
         hint: Expected<'_>,
-    ) -> (Expr, Option<TypeId>) {
+    ) -> (Expr, Option<PartialType>) {
         let ty = hint.target().unwrap_or(TypeId::INVALID);
         let mut minimum: Option<PartialType> = None;
         let mut valid = !value.is_invalid();
@@ -530,16 +530,11 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             if ty != TypeId::INVALID {
                 checked = self.require(checked, written, ty);
             } else if matches!(hint, Expected::Pending(_) | Expected::Unknown) {
-                // In `1 + (if ok { n } else { 1 })`, an i32 n rules out u8.
-                // The unsuffixed 1 establishes no width of its own.
-                match (minimum, input) {
-                    (None, _) => minimum = Some(input),
-                    (Some(prior), PartialType::Typed(ty)) if prior.fits(self.checker, ty) => {
-                        minimum = Some(input);
-                    }
-                    (Some(PartialType::Typed(ty)), _) => valid &= input.fits(self.checker, ty),
-                    (Some(prior), _) => valid &= prior == input,
-                }
+                minimum = match minimum {
+                    None => Some(input),
+                    Some(prior) => prior.common(self.checker, input),
+                };
+                valid &= minimum.is_some();
             }
             self.block = outer;
             valid &= !checked.is_invalid();
@@ -548,12 +543,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         if !value.ty.gives_no_value() {
             value.ty = if valid { ty } else { TypeId::INVALID };
         }
-        let width = match minimum.filter(|_| valid) {
-            Some(PartialType::Typed(ty)) if self.checker.tables.types[ty].is_number() => Some(ty),
-            Some(input) => hint.fixed_float(self.checker, input),
-            _ => None,
-        };
-        (value, width)
+        (value, minimum.filter(|_| valid))
     }
 
     fn pop_names(&mut self, start: usize) {

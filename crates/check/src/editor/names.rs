@@ -78,7 +78,7 @@ impl<'p> Checker<'_, 'p> {
         let modules = self.modules;
         let viewed = types[ty].pointee().unwrap_or(ty);
         let mut names = Vec::new();
-        if types[viewed].elements().is_some() || types[viewed].is_slice_shaped() {
+        if types[viewed].has_len() {
             names.push((Cow::Borrowed("len"), None));
         } else if let semantic_types::Type::Tuple { parts } = &types[viewed] {
             names.extend((0..parts.len()).map(|place| {

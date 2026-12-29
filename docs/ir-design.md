@@ -1099,7 +1099,9 @@ entry and no `main`, and `build`, `run` and `-interpret` refuse it;
   (`1i64 + 2i32` is `i64`; `1i32 + 2i64` is an error). A shift's count keeps its
   own type. A literal without a suffix takes the type its context expects, else
   `i32` or `f64`; the right operand's context is the left operand's type, and
-  the left operand's is the type the whole expression is expected to have. So
+  the left operand's is the expected result type when the operator accepts it.
+  In `(1 << 8) as f64` the shift happens in `i32` and the cast converts its result.
+  A floating-point operand such as `1.0 << 8` remains an error. So
   `x + 1` and `let y: i64 = 1 + x` are `i64`, and `1 + x` with nothing expected
   is `i32 + i64`, an error whose help suggests `1i64`. (Provisional: the left
   literal could later take the right operand's type instead.)

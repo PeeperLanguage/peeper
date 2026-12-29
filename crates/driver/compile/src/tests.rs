@@ -2231,6 +2231,72 @@ fn editing_a_literal_changes_the_nested_operator_type() {
 }
 
 #[test]
+fn missing_arguments_keep_errors_shared_by_both_positions() {
+    for (ty, bad, good, error) in [
+        (
+            "f32",
+            "1 + { 1 << 8 }",
+            "1 + { 1 + 8 }",
+            "mismatched types: expected `f32`, found `i32`",
+        ),
+        (
+            "f32",
+            "1.0 + { 1 << 8 }",
+            "1.0 + { 1 + 8 }",
+            "mismatched types: expected `f32`, found `i32`",
+        ),
+        (
+            "u8",
+            "{ 1 } + 1.5",
+            "{ 1 } + 1",
+            "mismatched types: expected `u8`, found `f64`",
+        ),
+    ] {
+        let source =
+            |args: &str| format!("fn need(a: {ty}, b: {ty}) {{}} fn main() {{ need({args}); }}");
+        let short = source(bad);
+        let first = source(&format!("{bad}, 0"));
+        let second = source(&format!("0, {bad}"));
+        let fixed = source(&format!("0, {good}"));
+        let edits = messages_kept_as_fresh(&[
+            &[("app:main", &short)],
+            &[("app:main", &first)],
+            &[("app:main", &second)],
+            &[("app:main", &fixed)],
+            &[("app:main", &short)],
+        ]);
+        assert_eq!(
+            edits[0],
+            ["`need` takes 2 arguments, but 1 was given", error]
+        );
+        assert_eq!(edits[1], [error]);
+        assert_eq!(edits[2], [error]);
+        assert!(edits[3].is_empty(), "{edits:?}");
+        assert_eq!(edits[4], edits[0]);
+    }
+}
+
+#[test]
+fn grouping_and_parameter_order_keep_the_operand_mismatch() {
+    let count = "`need` takes 2 arguments, but 1 was given";
+    let mismatch = "mismatched types: expected a floating-point value, found `i32`";
+    for (a, b) in [("f32", "f64"), ("f64", "f32")] {
+        let source = |left: &str| {
+            format!("fn need(a: {a}, b: {b}) {{}} fn main() {{ need({left} + {{ 1 << 8 }}); }}")
+        };
+        let edits = messages_kept_as_fresh(&[
+            &[("app:main", &source("1"))],
+            &[("app:main", &source("(1)"))],
+            &[("app:main", &source("{ 1 }"))],
+            &[("app:main", &source("unsafe { 1 }"))],
+        ]);
+        for errors in edits {
+            assert_eq!(errors, [count, mismatch]);
+        }
+    }
+}
+
+#[test]
 fn editing_a_missing_argument_keeps_the_selected_match_arm() {
     let open = "fn need(const a: i32, const b: i64) {}
         fn g(n: i32) { need(match true { true => 7, false => n }); }";
@@ -6511,6 +6577,9 @@ fn a_failed_operand_keeps_independent_stores() {
         format!("[1 / X, {store}][1]"),
         format!("({store}, 1 / X).0"),
         format!("Pair::{{ a = {store}, b = 1 / X }}.a"),
+        format!("{{ let mut a = [0, 1]; a[{store}] = 1 / X; 1 }}"),
+        format!("{{ let mut a = [0, 1]; a[{store}] += 1 / X; 1 }}"),
+        format!("{{ let mut a = [0, 1]; a[(1i32 / X) as usize] = {store}; 1 }}"),
         format!("[{store}, 4][(1i32 / X) as usize]"),
         format!("{{ let (k, _) = [({store}, 4)][(1i32 / X) as usize]; k }}"),
         format!("match [({store}, 4)][(1i32 / X) as usize] {{ (k, _) => k }}"),

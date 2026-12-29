@@ -18,6 +18,7 @@ use crate::builder::Binding;
 use crate::concepts::enums;
 use crate::concepts::optionals;
 use crate::destructure;
+use crate::expression::operators::unsupported_part;
 
 const MATCH_BINDING: Binding = Binding::ReadOnly("`match`");
 
@@ -185,13 +186,12 @@ pub(crate) fn check_value(
         }
     };
     let equal = operators::BinaryOp::EqualTo;
-    let takes = crate::expression::operators::operator_takes;
-    if !takes(&builder.checker.tables.types, equal, ty) {
+    if let Some(part) = unsupported_part(&builder.checker.tables.types, equal, ty) {
         let message = builder.invalid_operand_message(equal.symbol(), ty);
         let declaration = builder.checker.current_declaration();
         let diagnostic =
             Diagnostic::new(diagnostics::INVALID_OPERATION, message).label(declaration, span, "");
-        let diagnostic = builder.explain_uncompared(diagnostic, ty);
+        let diagnostic = builder.explain_uncompared(diagnostic, part);
         builder.checker.report(diagnostic);
         return None;
     }

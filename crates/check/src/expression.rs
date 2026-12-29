@@ -49,14 +49,6 @@ pub(crate) fn constant_expr(constant: Option<CheckedConstant>) -> Expr {
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
-    /// Keep evaluated operands for loan checking, even if the operation failed.
-    pub(crate) fn failed_expr(&mut self, ty: TypeId, operands: &[std::num::NonZeroU32]) -> Expr {
-        Expr {
-            ty,
-            kind: ExprKind::Invalid(self.body.children.lists.add(operands)),
-        }
-    }
-
     /// `expression` (`check_expr`), added to the body.
     pub(crate) fn add_expr<'t>(
         &mut self,
@@ -218,6 +210,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         to: TypeId,
         (target, conversion): (TypeId, Conversion),
     ) -> Option<Expr> {
+        // A conversion cannot turn a failed operand into a usable value.
+        if matches!(expr.kind, ExprKind::Invalid(_)) && conversion != Conversion::Refused {
+            return Some(Expr {
+                ty: to,
+                kind: expr.kind,
+            });
+        }
         if target != to {
             let Type::Optional { value } = self.checker.tables.types[to] else {
                 unreachable!("only optionals wrap a converted value")
@@ -358,7 +357,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let exit = self
             .body
             .add(checked, self.checker.module().ast.exprs.span(expression));
-        self.failed_expr(TypeId::INVALID, &[exit.into()])
+        self.body.failed_expr(TypeId::INVALID, &[exit.into()])
     }
 
     /// `expression`, which may leave and so give no value (`check_expr`
@@ -388,32 +387,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // A long chain of operators, calls or parentheses is a deep recursion.
         let checked = source::grow_stack(|| {
             let mut context = context.into();
-            let (hint, accepts_type, width) = match &context {
-                Target::Known(hint) => (Some(*hint), false, *hint),
-                Target::Resolved(..) => (Some(Expected::Unknown), false, Expected::Unknown),
-                Target::Unplaced {
-                    accepts_type,
-                    width,
-                    ..
-                } => (None, *accepts_type, *width),
-            };
             let tree = &self.checker.module().ast;
             let span = tree.exprs.span(expression);
-            // A literal can supply the T in ?T. A choice passes the full
-            // target on to its ways, so `none` still sees the optional.
-            let types = &self.checker.tables.types;
-            let target = hint.map(Expected::target);
-            let literal_hint = || match hint {
-                Some(Expected::Exact(ty)) => {
-                    Some(Expected::Exact(literals::literal_target(types, ty)))
-                }
-                _ => hint,
-            };
+            let accepts_type = context.accepts_type();
+            let literal_hint = || context.literal_hint(&self.checker.tables.types);
             let literal_type = || literal_hint().map(Expected::target);
-            let number_target = || match literal_hint() {
-                Some(hint) => Ok(hint),
-                None => operators::leading_number(tree, expression).map_or(Ok(width), Err),
-            };
             Ok(match tree.exprs[expression] {
                 ast::Expr::ArrayLiteral(entries) => {
                     let expected = literal_type().ok_or_else(|| {
@@ -470,7 +448,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     op,
                     op_span,
                     value,
-                } => (self.assign(target, op, value, op_span)).unwrap_or(Expr::INVALID),
+                } => self.assign(target, op, value, op_span),
                 ast::Expr::Unsafe(value) => {
                     let enclosing = std::mem::replace(&mut self.in_unsafe, true);
                     let checked = self.check_with_target(value, context.value_only());
@@ -564,14 +542,18 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     };
                     self.check_symbol_value(symbol, span)
                 }
-                ast::Expr::Number => self.check_number(span, None, number_target()?),
+                ast::Expr::Number => {
+                    self.check_number(span, None, context.number_target(self.checker, expression)?)
+                }
                 ast::Expr::Parentheses(inner) => return self.check_with_target(inner, context),
                 ast::Expr::Unary { op, value } => {
-                    let expected = number_target()?;
-                    self.check_operands(
+                    let expected = context.number_target(self.checker, expression)?;
+                    self.check_operator(
                         context,
-                        |_| Some(PartialType::Unary(op)),
-                        |builder| builder.check_unary(op, value, span, expected),
+                        PartialType::Unary(op),
+                        expected,
+                        span,
+                        |builder, hint| builder.check_unary(op, value, span, hint),
                     )?
                 }
                 ast::Expr::Binary {
@@ -580,33 +562,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     left,
                     right,
                 } => {
-                    // In `1 + x` the type of x can already rule out a parameter.
-                    // A shift count cannot tell us the width of its left operand.
-                    let placing = hint.is_none();
-                    let mut result = PartialType::Binary(op);
-                    let hint = if placing && op.compares() {
-                        result = PartialType::Typed(TypeId::BOOL);
-                        width
-                    } else if placing
-                        && !op.shifts()
-                        && let Some(literal) = unsuffixed_literal(tree, left)
-                        && operators::leading_number(tree, right).is_none()
-                    {
-                        if literal.is_float() {
-                            result = PartialType::number(literal);
-                            if width.fixed_float(self.checker, result).is_some() {
-                                return Err(result);
-                            }
-                        }
-                        width
-                    } else {
-                        number_target()?
-                    };
-                    self.check_operands(
-                        context,
-                        |_| Some(result),
-                        |builder| builder.check_binary(op, op_span, left, right, hint, placing),
-                    )?
+                    let placing = matches!(context, Target::Unplaced { .. });
+                    let (result, hint) =
+                        context.binary_target(self.checker, expression, op, left, right)?;
+                    self.check_operator(context, result, hint, span, |builder, expected| {
+                        builder.check_binary(op, op_span, left, right, expected, placing)
+                    })?
                 }
                 ast::Expr::Invalid => Expr::INVALID, // the parser reported it
                 // Only an argument that takes a type reads one.
@@ -682,7 +643,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     })?;
                     self.check_reference(mutable, value, span, expected)
                 }
-                ast::Expr::None => self.check_none(span, target.ok_or(PartialType::None)?),
+                ast::Expr::None => {
+                    self.check_none(span, context.hint().ok_or(PartialType::None)?.target())
+                }
                 ast::Expr::Bool(value) => Expr {
                     ty: TypeId::BOOL,
                     kind: ExprKind::Constant(constant::Value::Bool(value)),
@@ -855,6 +818,22 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 Fix::insert(owner, span.end, format!("){suffix}")),
             ]
         })
+    }
+}
+
+/// Look through grouping for type evidence only. A block with statements
+/// introduces its own context and must be checked in source order.
+fn value_source(tree: &ast::Tree, mut value: Id<ast::Expr>) -> Id<ast::Expr> {
+    loop {
+        value = tree.unwrapped(value);
+        if let ast::Expr::Block(block) = tree.exprs[value]
+            && tree.blocks[block].statements.is_empty()
+            && let Some(tail) = tree.blocks[block].tail
+        {
+            value = tail;
+        } else {
+            return value;
+        }
     }
 }
 

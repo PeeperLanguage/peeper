@@ -253,10 +253,7 @@ impl Lowering<'_> {
                     self.block = start;
                     let exit = self.new_block(span);
                     if let Some(condition) = condition {
-                        let condition_span = self.thir.exprs.span(condition);
-                        let condition = self.lower_expr(condition)?.register();
-                        // As an `if` condition's, in each pass.
-                        self.close_scopes(temporaries, condition_span);
+                        let (condition, condition_span) = self.lower_condition(condition)?;
                         let then = self.new_block(self.thir.blocks.span(body));
                         self.finish(mir::Terminator::Branch {
                             condition,

@@ -48,7 +48,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     // A bad entry can still establish the array's element type and size.
                     let ty = value.ty;
                     let failed = self.body.add(value, span);
-                    self.failed_expr(ty, &[failed.into()])
+                    self.body.failed_expr(ty, &[failed.into()])
                 })
         } else {
             self.check_expr(values, hint)
