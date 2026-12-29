@@ -31,18 +31,19 @@ whole program.
 - Every hover, definition and completion answer in the fixtures
   (`^ hover`, `^ definition`, `^ completion`) and the language server's
   tests.
-- A one-off compile records neither facts nor reads. A reusable compile
-  keeps both (`Tables::new`).
+- The CLI records neither facts nor reads. The language server requests
+  both. A fresh editor check can collect facts without recording reads.
 
 ## 3. The design
 
 ### 3.1 Facts are kept with their results
 
-A reusable session (`compile::Results::reusable`) keeps editor facts with
-the result that recorded them. A function's signature and body have
-separate results. [Reusing a result](reuse-per-declaration.md) moves
-its facts with their declaration. Facts refer to `TypeId`s in the type
-table kept by the session.
+`Results::with_editor` enables facts independently of `Results::reusable`.
+Each module keeps facts by the signature or body that recorded them.
+Retries replace that result's facts. [Reusing a result](reuse-per-declaration.md)
+moves its facts with their declaration. Facts refer to `TypeId`s in the type
+table kept by the session. Enabling capture after a compile without facts
+requires a fresh check, even on an unchanged save.
 
 ### 3.2 No table of locals
 
@@ -75,17 +76,17 @@ expression before a `.`, the locals in scope) and the checker's names.
 
 **References, document highlight, rename and semantic tokens read the kept
 facts:** they need every declaration's, which a check of one does not
-give, and a check of all would be a compile per request. The playground,
-which keeps no results, compiles the program as a reusable
-session for the request and reads the same way.
+give, and a check of all would be a compile per request. The browser
+also runs the [language server](../crates/driver/browser/src/lib.rs)
+and uses its saved results.
 
 ### 3.4 References, without a stored index
 
 The uses of a declaration, a member, a type parameter or a local are the
 kept facts that name it, plus its declared name. They are found by
-scanning the program's kept facts; an index kept between compiles would
-store what the facts already hold (`RULES.md`, 5.1). An index is added
-only if the scan measures too slow on the benchmark program.
+scanning the program's kept facts. [References and rename](../crates/driver/editor/src/lib.rs)
+share this scan. Rename keeps the enclosing declaration of each use for
+collision checks, so it can skip a second scan of the facts.
 
 - **Find references:** every use, in every module.
 - **Document highlight:** the uses in the file asked about.

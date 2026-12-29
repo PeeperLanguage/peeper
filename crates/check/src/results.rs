@@ -180,7 +180,11 @@ impl Checker<'_, '_> {
                 self.declared_type(definition, entry.name.span);
             }
         }
-        let pending = std::mem::take(&mut self.tables.work[module.index()].forward_arguments);
+        let pending = self
+            .tables
+            .forward_arguments
+            .remove(&module)
+            .unwrap_or_default();
         for (frame, ty, span) in pending {
             self.in_frame(frame, |checker| checker.type_argument(ty, span));
         }
@@ -199,6 +203,21 @@ impl crate::Tables {
                 .pending_readers
                 .values()
                 .any(|readers| readers.contains(&by))
+    }
+
+    /// Remember which unfinished results can change this decision. A
+    /// borrow check can consume a callee's effects even on a skipped call.
+    pub fn read_pending(&mut self, by: Checking, reads: impl Fn(Checking) -> bool) -> bool {
+        let mut pending = false;
+        for (&root, readers) in &mut self.pending_readers {
+            if by != root && (reads(root) || readers.iter().copied().any(&reads)) {
+                pending = true;
+                if !readers.contains(&by) {
+                    readers.push(by);
+                }
+            }
+        }
+        pending
     }
 
     /// Clear the whole affected set before rechecking even the first reader.
@@ -249,9 +268,7 @@ impl crate::Tables {
     /// Replace observations of a result whose input failed late. Keep the
     /// original reads so that an edit to that input can fix the failure.
     fn discard_result(&mut self, by: Checking) {
-        if let Some(facts) = &mut self.facts {
-            facts.remove(&by);
-        }
+        self.discard_facts(by);
         self.withdraw_calls(by);
         let module = self.result_module(by).index();
         let checks = &mut self.module_checks[module];

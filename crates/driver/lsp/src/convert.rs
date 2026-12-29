@@ -53,30 +53,43 @@ pub(crate) fn quick_fixes(
                 title: note.text.clone(),
                 kind: Some(CodeActionKind::QUICKFIX),
                 is_preferred: Some(note.has_sure_fix()),
-                edit: Some(workspace_edit(note.fixes(), map, texts, versioned)?),
+                edit: Some(fix_edits(note.fixes(), map, texts, versioned)?),
                 ..CodeAction::default()
             })
         })
         .collect()
 }
-/// `fixes` as one edit of the files they touch. When the editor takes
-/// `versioned` edits (`documentChanges`), each file's edits name the version
-/// of the open text they were made for (`texts`), so the editor refuses
-/// them once that text has changed; else they go in `changes`, unversioned.
-/// `None` when a fix is in a file that has no URI, or there are no fixes.
-pub(crate) fn workspace_edit<'f>(
+
+/// Only diagnostic fixes need a source map. Rename already has each file.
+pub(crate) fn fix_edits<'f>(
     fixes: impl IntoIterator<Item = &'f Fix>,
     map: &SourceMap,
     texts: &HashMap<PathBuf, HeldText>,
     versioned: bool,
 ) -> Option<WorkspaceEdit> {
-    let mut documents: Vec<TextDocumentEdit> = Vec::new();
-    for fix in fixes {
+    let edits = fixes.into_iter().map(|fix| {
         let (file, span) = map.locate(&fix.at);
+        (file.as_ref(), span, fix.new_text.as_str())
+    });
+    workspace_edit(edits, texts, versioned)
+}
+
+/// One edit of the files touched. When the editor takes
+/// `versioned` edits (`documentChanges`), each file's edits name the version
+/// of the open text they were made for (`texts`), so the editor refuses
+/// them once that text has changed; else they go in `changes`, unversioned.
+/// `None` when a file has no URI, or there are no edits.
+pub(crate) fn workspace_edit<'f>(
+    edits: impl Iterator<Item = (&'f SourceFile, Span, &'f str)>,
+    texts: &HashMap<PathBuf, HeldText>,
+    versioned: bool,
+) -> Option<WorkspaceEdit> {
+    let mut documents: Vec<TextDocumentEdit> = Vec::new();
+    for (file, span, new_text) in edits {
         let uri = Url::from_file_path(&file.path).ok()?;
         let edit = OneOf::Left(TextEdit {
             range: range(file, span),
-            new_text: fix.new_text.clone(),
+            new_text: new_text.to_owned(),
         });
         if let Some(document) = documents
             .iter_mut()

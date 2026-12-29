@@ -11,6 +11,8 @@ use diagnostics::Diagnostic;
 use diagnostics::Severity;
 use ids::ConstArguments;
 use ids::ModuleId;
+use model::editor_facts::FactKind;
+use model::thir::Symbol;
 use source::Owner;
 use source::Span;
 use tree::ast;
@@ -4199,7 +4201,7 @@ fn a_module_added_before_others_keeps_their_tables() {
         "import \"app:maker\";\nfn main() { let wrong: i32 = maker::Make(); }",
     );
     let before = load(&[point, maker, main]);
-    let (first, _) = checked_modules(&before, Results::reusable());
+    let (first, _) = checked_modules(&before, Results::reusable().with_editor());
     let added = ("app:added", "struct Other { y: bool }");
     let importing = (
         "app:main",
@@ -4209,6 +4211,13 @@ fn a_module_added_before_others_keeps_their_tables() {
     let after = load_after(&program, project::Load::Reuse(&before));
     let (second, checked) = checked_modules(&after, first);
     assert!(checked.is_empty(), "{checked:?}");
+    let imports = second
+        .facts(after.entry)
+        .filter_map(|(_, fact)| match fact.kind {
+            FactKind::Name(Symbol::Module(id)) => id.resolve(&after.modules).name(),
+            _ => None,
+        });
+    assert_eq!(imports.collect::<Vec<_>>(), ["maker"]);
     let reused: Vec<String> = reused_files(&second);
     assert_eq!(
         reused,
@@ -4265,6 +4274,46 @@ fn a_fresh_load_with_fewer_modules_reuses_nothing() {
     }
 }
 
+#[test]
+fn editor_facts_are_independent_of_reuse() {
+    let text = "fn Id<T>(x: T) -> T { return x; } fn main() { let wrong: bool = 1; }";
+    let program = load(&[("app:main", text)]);
+    let moved = format!("// note\n{text}");
+    let edited = load_after(&[("app:main", &moved)], project::Load::Reuse(&program));
+    for (initial, reuse) in [(Results::default(), false), (Results::reusable(), true)] {
+        let (first, checked) = checked_modules(&program, initial);
+        assert_eq!(checked, ["app:main"]);
+        assert_eq!(
+            messages(&program, &first),
+            ["mismatched types: expected `bool`, found `i32`"]
+        );
+        assert_eq!(first.facts(None).count(), 0);
+        let (again, checked) = checked_modules(&program, first);
+        assert_eq!(checked.is_empty(), reuse);
+        assert_eq!(again.facts(None).count(), 0);
+        let expected = described(&program, &again);
+        let (editor, checked) = checked_modules(&program, again.with_editor());
+        assert_eq!(checked, ["app:main"]);
+        let facts = editor.facts(None).count();
+        assert!(facts > 0);
+        let (saved, checked) = checked_modules(&program, editor.with_editor());
+        assert_eq!(checked.is_empty(), reuse);
+        assert_eq!(saved.facts(None).count(), facts);
+        assert_eq!(described(&program, &saved), expected);
+        let (shifted, checked) = checked_modules(&edited, saved);
+        assert_eq!(checked.is_empty(), reuse);
+        let parameter = moved.find('T').unwrap();
+        let declared = shifted.facts(None).filter_map(|(_, fact)| match fact.kind {
+            FactKind::Name(Symbol::TypeArgument { declared, .. }) => Some(declared),
+            _ => None,
+        });
+        assert_eq!(
+            declared.collect::<Vec<_>>(),
+            [Span::new(parameter, parameter + 1); 3]
+        );
+    }
+}
+
 /// A module the load no longer reaches keeps its id but is not checked, so
 /// nothing reports from it; imported again, it has that id.
 #[test]
@@ -4274,7 +4323,7 @@ fn a_module_no_longer_imported_keeps_its_id() {
     let with_side = ("app:main", "import \"app:side\";\nfn main() {}");
     let first = load(&[side, with_side]);
     let id = first.module_id(file).unwrap();
-    let results = Results::reusable();
+    let results = Results::reusable().with_editor();
     assert!(results.facts(Some(id)).next().is_none());
     let (results, _) = checked_modules(&first, results);
     assert!(results.facts(Some(id)).next().is_some());

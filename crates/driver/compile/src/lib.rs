@@ -61,6 +61,7 @@ pub struct Results {
     /// A startup error from `run_hosted`, outside the reusable modules.
     entry_error: Option<Diagnostic>,
     reuse: ReuseMode,
+    editor: bool,
 }
 
 /// A one-off build records no reads. An editor can reuse individual
@@ -80,6 +81,19 @@ impl Results {
     pub fn reusable() -> Results {
         Results {
             reuse: ReuseMode::Declarations,
+            ..Results::default()
+        }
+    }
+
+    /// Collect editor facts, with or without reuse. Enabling this on a
+    /// previous compile without facts requires a fresh check of its text.
+    pub fn with_editor(self) -> Results {
+        if self.editor {
+            return self;
+        }
+        Results {
+            editor: true,
+            reuse: self.reuse,
             ..Results::default()
         }
     }
@@ -360,10 +374,10 @@ pub fn run<'p>(
 ) -> Results {
     let reusable = previous.reuse != ReuseMode::Disabled;
     if !program.checkable {
-        return if reusable {
-            Results::reusable()
-        } else {
-            Results::default()
+        return Results {
+            editor: previous.editor,
+            reuse: previous.reuse,
+            ..Results::default()
         };
     }
     let modules = program.modules.as_slice();
@@ -387,6 +401,9 @@ pub fn run<'p>(
         _ => (Types::new(target), Vec::new()),
     };
     let mut tables = Tables::new(modules, types, reusable);
+    if previous.editor {
+        tables.record_at(None);
+    }
     let mut session = Session::new(modules, debug_info, output);
     // One THIR body for every function, so its memory is reused.
     let mut thir = thir::Body::default();
@@ -421,6 +438,7 @@ pub fn run<'p>(
         },
         types: Some(types),
         entry_error: None,
+        editor: previous.editor,
         reuse: if reusable {
             ReuseMode::Declarations
         } else {

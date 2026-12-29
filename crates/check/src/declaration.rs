@@ -478,8 +478,10 @@ impl Checker<'_, '_> {
             .is_none()
         {
             let frame = *self.frame();
-            self.tables.work[module]
+            self.tables
                 .forward_arguments
+                .entry(definition.module)
+                .or_default()
                 .push((frame, declared, span));
         } else {
             self.type_argument(declared, span);

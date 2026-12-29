@@ -27,7 +27,6 @@ use crate::HeldText;
 use crate::checked::Published;
 use crate::convert;
 use crate::convert::file_diagnostics;
-use crate::convert::workspace_edit;
 use crate::server::Server;
 use crate::server::file_path;
 impl Server {
@@ -283,13 +282,15 @@ impl Server {
             }
             let chosen = fix::chosen(in_file, root, &report.sources);
             let fixes = chosen.into_iter().map(|(fix, _)| fix);
-            let fix_all = workspace_edit(fixes, &report.sources, &self.texts, self.versioned_edits)
-                .map(|edit| CodeAction {
-                    title: "Apply all sure fixes".to_string(),
-                    kind: Some(CodeActionKind::SOURCE_FIX_ALL),
-                    edit: Some(edit),
-                    ..CodeAction::default()
-                });
+            let fix_all =
+                convert::fix_edits(fixes, &report.sources, &self.texts, self.versioned_edits).map(
+                    |edit| CodeAction {
+                        title: "Apply all sure fixes".to_string(),
+                        kind: Some(CodeActionKind::SOURCE_FIX_ALL),
+                        edit: Some(edit),
+                        ..CodeAction::default()
+                    },
+                );
             shown.insert(
                 file,
                 Published {

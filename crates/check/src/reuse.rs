@@ -14,12 +14,12 @@ use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
 use ids::ModuleId;
-use model::editor_facts::Fact;
 use model::program::Import;
 use model::program::Module;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Symbol;
+use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 use source::Origin;
 use source::Owner;
@@ -33,6 +33,14 @@ use crate::Tables;
 use crate::results::Declaration;
 use crate::scope;
 
+/// Reads collected until the module finishes and can fingerprint each result.
+#[derive(Default)]
+pub(super) struct Dependencies {
+    reads: FxHashMap<Checking, FxHashSet<Read>>,
+    /// Each result walks a type's reachable declarations only once.
+    read_types: FxHashSet<(Checking, TypeId)>,
+}
+
 /// What one result read, kept between compiles.
 pub(super) struct Kept {
     /// Its source and the signatures containing its other source positions.
@@ -43,9 +51,6 @@ pub(super) struct Kept {
     /// Bodies need their own reuse check. Failed copies cannot be reused.
     /// Only comparable reads have a fingerprint.
     reads: Box<[(Read, Option<u64>)]>,
-    /// What an editor is told about its text (`editor_facts`), when facts
-    /// are recorded: find references and the like read them.
-    facts: Vec<Fact>,
     /// Taken from a compile before, not checked in this one.
     reused: bool,
 }
@@ -58,7 +63,7 @@ pub(super) struct ModuleResolution {
 
 /// What a result reads, by a key that outlives a compile.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Read {
+enum Read {
     /// A declaration's type, signature or value, or a body needed at compile time.
     Result(Checking),
     /// A distinct target such as `Number<T>` has no saved result of its own.
@@ -119,13 +124,6 @@ impl ModuleChecks {
                 && (Arc::ptr_eq(&self.file, &new.ast.file) || self.file.text == new.ast.file.text))
     }
 
-    /// What an editor is told about the module's text, each fact with the
-    /// result that found it; none unless the compile kept results.
-    pub fn facts(&self) -> impl Iterator<Item = (Checking, &Fact)> {
-        let results = self.results.iter();
-        results.flat_map(|(&by, kept)| kept.facts.iter().map(move |fact| (by, fact)))
-    }
-
     /// Which results the checker took from an earlier compile.
     pub fn reuse_status(&self) -> impl Iterator<Item = (DefId, bool)> + '_ {
         self.results
@@ -151,13 +149,13 @@ impl ModuleChecks {
 impl Tables {
     /// Whether the compile keeps dependencies for the next edit.
     pub fn records_reads(&self) -> bool {
-        self.records_reads
+        !self.dependencies.is_empty()
     }
 
     /// The declaration already resolved these types. Keep them for readers
     /// of its face without giving the bare name a layout or type arguments.
     pub(crate) fn keep_open_parts(&mut self, parts: impl Iterator<Item = Option<TypeId>>) {
-        if !self.records_reads {
+        if !self.records_reads() {
             return;
         }
         let by = self.building().expect("checking a type declaration");
@@ -174,10 +172,10 @@ impl Tables {
         given: DeclarationCopy,
         parts: Box<[Option<TypeId>]>,
     ) {
-        let reads = if self.records_reads {
+        let reads = if self.records_reads() {
             let result = Checking::Declaration(given);
             let module = self.result_module(result).index();
-            let mut reads = self.work[module]
+            let mut reads = self.dependencies[module]
                 .reads
                 .remove(&result)
                 .expect("an open check records its reads");
@@ -200,7 +198,7 @@ impl Tables {
             && let Some(by) = self.building()
         {
             let module = self.result_module(by).index();
-            let reads = self.work[module]
+            let reads = self.dependencies[module]
                 .reads
                 .get_mut(&by)
                 .expect("a result records its reads");
@@ -211,10 +209,10 @@ impl Tables {
 
     /// A fresh result records its own reads until the module finishes.
     pub(crate) fn begin_reads(&mut self, result: Checking) {
-        if self.records_reads {
+        if self.records_reads() {
             let module = self.result_module(result).index();
             // A retry must still depend on what invalidated the first result.
-            self.work[module].reads.entry(result).or_default();
+            self.dependencies[module].reads.entry(result).or_default();
         }
     }
 
@@ -226,7 +224,10 @@ impl Tables {
         self.module_checks[module.index()]
             .results
             .contains_key(&result)
-            || self.work[module.index()].reads.contains_key(&result)
+            || self
+                .dependencies
+                .get(module.index())
+                .is_some_and(|module| module.reads.contains_key(&result))
     }
 
     /// Unchanged source alone cannot prove that a run gives the same value.
@@ -251,36 +252,28 @@ impl Tables {
     }
 
     fn reads_for(&mut self, by: Checking) -> Option<&mut FxHashSet<Read>> {
-        if !self.records_reads {
+        if !self.records_reads() {
             return None;
         }
         let module = self.result_module(by).index();
-        self.work[module].reads.get_mut(&by)
-    }
-
-    /// Remember which unfinished results can change this decision. A
-    /// borrow check can consume a callee's effects even on a skipped call.
-    pub fn read_pending(&mut self, by: Checking, reads: impl Fn(Checking) -> bool) -> bool {
-        let mut pending = false;
-        for (&root, readers) in &mut self.pending_readers {
-            if by != root && (reads(root) || readers.iter().copied().any(&reads)) {
-                pending = true;
-                if !readers.contains(&by) {
-                    readers.push(by);
-                }
-            }
-        }
-        pending
+        self.dependencies[module].reads.get_mut(&by)
     }
 
     pub fn read_result(&mut self, used: Checking) {
-        if !self.pending_readers.is_empty()
-            && let Some(by) = self.building()
-        {
+        let pending = !self.pending_readers.is_empty();
+        if !pending && !self.records_reads() {
+            return;
+        }
+        let Some(by) = self.building() else {
+            return;
+        };
+        if pending {
             self.read_pending(by, |input| input == used);
         }
-        if self.records_reads && matches!(used, Checking::Declaration(_)) {
-            self.read(Read::Result(used));
+        if matches!(used, Checking::Declaration(_))
+            && let Some(reads) = self.reads_for(by)
+        {
+            reads.insert(Read::Result(used));
         }
     }
 
@@ -318,17 +311,16 @@ impl<'p> Checker<'_, 'p> {
     /// signatures, through pointers too. A change to any of them checks the
     /// result again.
     pub(crate) fn read_types(&mut self, ty: Option<TypeId>) {
-        let Some(by) = self.tables.building() else {
-            return;
-        };
-        if !self.tables.records_reads {
+        if !self.tables.records_reads() {
             return;
         }
-        let mut pending: Vec<TypeId> = ty.into_iter().collect();
+        let (Some(by), Some(ty)) = (self.tables.building(), ty) else {
+            return;
+        };
+        let module = self.tables.result_module(by).index();
+        let mut pending = vec![ty];
         while let Some(ty) = pending.pop() {
-            let module = self.tables.result_module(by).index();
-            let work = &mut self.tables.work[module];
-            if !work.read_types.insert((by, ty)) {
+            if !self.tables.dependencies[module].read_types.insert((by, ty)) {
                 continue;
             }
             if let Some(copy) = self.tables.types.written_declaration(ty) {
@@ -362,7 +354,7 @@ impl<'p> Checker<'_, 'p> {
         name: &str,
     ) -> Option<Symbol> {
         let found = scope::name_of(self.modules, module, owner, name);
-        if !self.tables.records_reads {
+        if !self.tables.records_reads() {
             return found;
         }
         let read = match found {
@@ -402,12 +394,17 @@ impl<'p> Checker<'_, 'p> {
     /// Finishes the check of `module`: each result it built keeps its reads
     /// with their fingerprints, everything read being settled now.
     pub fn finish_module(&mut self, module: ModuleId) {
-        let reads = std::mem::take(&mut self.tables.work[module.index()].reads);
+        if !self.tables.records_reads() {
+            return;
+        }
+        let reads = std::mem::take(&mut self.tables.dependencies[module.index()].reads);
         for (result, keys) in reads {
             // Keep interrupted checks settled for later importers in this
             // compile. Their signatures and bodies cannot be reused apart.
             if self.tables.affected_by_limit(result.copy()) {
-                self.tables.work[module.index()].reads.insert(result, keys);
+                self.tables.dependencies[module.index()]
+                    .reads
+                    .insert(result, keys);
                 continue;
             }
             let places = self.found_places(module, result);
@@ -420,14 +417,10 @@ impl<'p> Checker<'_, 'p> {
                     (read, fingerprint)
                 })
                 .collect();
-            let facts = (self.tables.facts.as_mut())
-                .and_then(|facts| facts.remove(&result))
-                .unwrap_or_default();
             let kept = Kept {
                 text,
                 places,
                 reads,
-                facts,
                 reused: false,
             };
             (self.tables.module_checks[module.index()].results).insert(result, kept);
@@ -516,10 +509,6 @@ impl<'p> Checker<'_, 'p> {
         let places = (kept.places.iter())
             .map(|&(definition, _)| (definition, self.declaration_start(definition)))
             .collect();
-        let mut facts = kept.facts.clone();
-        for fact in &mut facts {
-            move_span(result.definition(), &mut fact.span, &shifts);
-        }
         let reads = kept.reads.iter().map(|entry| {
             if let (Read::Projection(copy), _) = *entry {
                 self.tables.types.reuse_definition(copy);
@@ -530,11 +519,13 @@ impl<'p> Checker<'_, 'p> {
             text: kept.text,
             places,
             reads: reads.collect(),
-            facts,
             reused: true,
         };
         let module = self.tables.result_module(result).index();
         let checks = &mut self.tables.module_checks[module];
+        checks.restore_facts(self.modules, previous, result, |span| {
+            move_span(result.definition(), span, &shifts);
+        });
         match result {
             Checking::Declaration(copy) if copy.arguments == ConstArguments::NONE => {
                 let index = copy.definition.index as usize;

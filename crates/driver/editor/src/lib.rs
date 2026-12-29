@@ -143,7 +143,11 @@ pub fn references<'p>(
     let Some(target) = named_at(program, results, module, line, column) else {
         return Vec::new();
     };
-    places_of(program, results, target, only_this_file.then_some(module))
+    let only = only_this_file.then_some(module);
+    let (places, _) = places_of(program, results, target, only, None);
+    places
+        .map(|(module, span)| (&module.ast.file, span))
+        .collect()
 }
 
 /// The places `references` gives, to be written as `new_name`, or why the
@@ -169,38 +173,25 @@ pub fn rename<'p>(
     else {
         return Err("no name here to rename".to_string());
     };
-    let places = places_of(program, results, target, None);
-    // A file in no package, a lone file's, is the project's own.
-    let in_other_package = |file: &SourceFile| {
-        let module = program.module_of(Path::new(&file.path));
-        let path = module.map(|module| module.path.as_str());
-        path.and_then(|path| path.split_once(':'))
+    let (locations, written_there) = places_of(program, results, target, None, Some(new_name));
+    let mut places = Vec::with_capacity(locations.len());
+    for (module, span) in locations {
+        let file = &module.ast.file;
+        // A lone file belongs to the project and has no package prefix.
+        if module
+            .path
+            .split_once(':')
             .is_some_and(|(of, _)| of != package)
-    };
-    if let Some((outside, span)) = places.iter().find(|(file, _)| in_other_package(file)) {
-        return Err(format!(
-            "`{}` is written in `{}`, outside this project",
-            outside.slice(*span),
-            outside.path
-        ));
+        {
+            return Err(format!(
+                "`{}` is written in `{}`, outside this project",
+                file.slice(span),
+                file.path
+            ));
+        }
+        places.push((file, span));
     }
     let modules = program.modules.as_slice();
-    let text_of = |module: ModuleId, span: Span| modules[module.index()].ast.file.slice(span);
-    // The declarations the rename reaches, and the names written in them.
-    let reached: Vec<DefId> = match target {
-        Named::Local { owner, .. } => vec![owner.definition()],
-        Named::TypeParameter { owner, .. } => vec![owner],
-        Named::Declaration(_) | Named::Member { .. } => {
-            let uses = (results.facts(None)).filter(|&(by, fact)| named(by, fact) == Some(target));
-            let mut users: Vec<DefId> = uses.map(|(by, _)| by.definition()).collect();
-            users.sort_by_key(|definition| (definition.module.index(), definition.index));
-            users.dedup();
-            users
-        }
-    };
-    let written_there = (results.facts(None))
-        .filter(|&(by, fact)| reached.contains(&by.definition()) && named(by, fact).is_some())
-        .any(|(by, fact)| text_of(by.definition().module, fact.span) == new_name);
     // A type's function is a separate declaration, not a member fact.
     let member_of = match target {
         Named::Member { owner, .. } => Some(owner),
@@ -430,34 +421,51 @@ fn named_at(
     })
 }
 
-/// Every place `target` is written, by `results`' kept facts and a
-/// declaration's own name, ordered by file and place.
+/// Find each use and, for a rename, whether a declaration containing a
+/// use already mentions the new name. A signature and body share names.
 fn places_of<'p>(
     program: &'p Program,
     results: &compile::Results,
     target: Named,
     only: Option<ModuleId>,
-) -> Vec<(&'p Arc<SourceFile>, Span)> {
+    new_name: Option<&str>,
+) -> (impl ExactSizeIterator<Item = (&'p Module, Span)>, bool) {
     let modules = program.modules.as_slice();
-    let file_of = |module: ModuleId| &modules[module.index()].ast.file;
-    let used = (results.facts(only))
-        .filter(|&(by, fact)| named(by, fact) == Some(target))
-        .map(|(by, fact)| (by.definition().module, fact.span));
-    // A declaration's own name is not a fact: its check names what it declares.
-    let mut places: Vec<(ModuleId, Span)> = used.collect();
+    let module = |owner: DefId| &modules[owner.module.index()];
+    let key = |owner: DefId| (owner.module.index(), owner.index);
+    let mut taken = Vec::new();
+    let mut places = Vec::new();
+    for (by, fact) in results.facts(only) {
+        let Some(name) = named(by, fact) else {
+            continue;
+        };
+        let owner = by.definition();
+        if name == target {
+            places.push((owner, fact.span));
+        }
+        if let Some(new_name) = new_name
+            && module(owner).ast.file.slice(fact.span) == new_name
+        {
+            taken.push(key(owner));
+        }
+    }
+    taken.sort_unstable();
+    let collision = !taken.is_empty()
+        && places
+            .iter()
+            .any(|&(owner, _)| taken.binary_search(&key(owner)).is_ok());
+    // A declaration's own name is not a use. Include it in the ordered places.
     if let Named::Declaration(definition) = target
         && only.is_none_or(|module| module == definition.module)
-        && let Some(entry) = modules[definition.module.index()]
-            .declarations
-            .get(definition.index)
+        && let Some(entry) = module(definition).declarations.get(definition.index)
     {
-        places.push((definition.module, entry.name.span));
+        places.push((definition, entry.name.span));
     }
-    places.sort_by_key(|&(module, span)| (file_of(module).path.as_str(), span.start, span.end));
-    places.dedup();
-    (places.into_iter())
-        .map(|(module, span)| (file_of(module), span))
-        .collect()
+    places
+        .sort_by_key(|&(owner, span)| (module(owner).ast.file.path.as_str(), span.start, span.end));
+    places.dedup_by_key(|(owner, span)| (owner.module, *span));
+    let locations = (places.into_iter()).map(move |(owner, span)| (module(owner), span));
+    (locations, collision)
 }
 
 /// Suggestions at one source position and the text they replace.

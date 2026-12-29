@@ -6,7 +6,6 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use compile::Report;
-use diagnostics::fix::Fix;
 use diagnostics::printer;
 use eval::interpreter::program::Stream;
 use ids::ModuleId;
@@ -37,8 +36,6 @@ use lsp_types::TextEdit;
 use lsp_types::Url;
 use project::manifest;
 use serde_json::json;
-use source::Origin;
-use source::Owner;
 use source::SourceFile;
 
 use crate::checked::Checked;
@@ -419,17 +416,9 @@ impl Server {
                 Ok(places) => places,
                 Err(message) => return refused(message),
             };
-            let fixes: Vec<Fix> = (places.into_iter())
-                .map(|(written, span)| Fix {
-                    at: Origin {
-                        owner: Owner::File(written.clone()),
-                        span,
-                    },
-                    new_text: params.new_name.clone(),
-                })
-                .collect();
-            let map = program.source_map();
-            let edit = workspace_edit(&fixes, &map, &self.texts, self.versioned_edits);
+            let edits = (places.into_iter())
+                .map(|(file, span)| (file.as_ref(), span, params.new_name.as_str()));
+            let edit = workspace_edit(edits, &self.texts, self.versioned_edits);
             return Response::new_ok(id, edit);
         }
         refused("no program holds this file".to_string())

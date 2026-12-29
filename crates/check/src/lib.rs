@@ -40,7 +40,6 @@ use model::thir;
 use reporting::Diagnostics;
 use results::Declaration;
 use rustc_hash::FxHashMap;
-use rustc_hash::FxHashSet;
 use source::SourceFile;
 use source::Span;
 use stack::Frame;
@@ -53,13 +52,13 @@ use stack::Frame;
 pub struct Tables {
     pub module_checks: Vec<ModuleChecks>,
     pub types: Types,
-    /// What each module's check works out on its way, by module.
-    work: Vec<TableWork>,
+    /// Check forward type arguments once their declarations have a kind.
+    forward_arguments: FxHashMap<ModuleId, Vec<(Frame, TypeId, Span)>>,
     /// The module being compiled: the copies made while no result is
     /// built, at its end, are its.
     compiling: ModuleId,
-    /// Whether each result records its reads for a later compile.
-    records_reads: bool,
+    /// One per module when checking for reuse, none for a one-off check.
+    dependencies: Box<[reuse::Dependencies]>,
     /// Readers of unfinished values in this compile, even without incremental reuse.
     pending_readers: FxHashMap<Checking, Vec<Checking>>,
     /// Each copy of a declaration with type or `const` parameters that
@@ -73,11 +72,7 @@ pub struct Tables {
     /// Open arguments need checked parts only for this compile. Each user
     /// inherits their reads instead of keeping a result for every nesting.
     open_part_types: FxHashMap<DeclarationCopy, reuse::OpenParts>,
-    /// What a reusable compile or a cursor query found about each declaration.
-    facts: Option<FxHashMap<Checking, Vec<Fact>>>,
-    /// Only a cursor query needs locals from a constant or a `where` clause.
-    cursor: Option<(DefId, u32)>,
-    declaration_body: Option<Box<thir::Body>>,
+    editor: editor::Capture,
     /// Outermost first. A declaration asked for again while on it depends
     /// on itself.
     stack: Vec<Frame>,
@@ -111,19 +106,6 @@ pub trait ConstEvaluator {
 
     /// The outermost declaration can now supply values to waiting checks.
     fn finish_constants(&mut self, _: &mut Tables) {}
-}
-
-/// Work collected while checking one module.
-#[derive(Default)]
-struct TableWork {
-    /// Check forward type arguments once their declarations have a kind.
-    forward_arguments: Vec<(Frame, TypeId, Span)>,
-    /// Each type whose declarations a result has read (`read_types`), so
-    /// each is walked once for it.
-    read_types: FxHashSet<(Checking, TypeId)>,
-    /// What each result checked in the module read; fingerprinted when the
-    /// module finishes, everything read being settled then.
-    reads: FxHashMap<Checking, FxHashSet<reuse::Read>>,
 }
 
 /// What a check builds: the type, signature or value of a declaration or
@@ -165,6 +147,8 @@ pub struct ModuleChecks {
     declarations: Vec<Option<Declaration>>,
     /// Each result checked or reused in the module.
     results: FxHashMap<Checking, reuse::Kept>,
+    /// Facts about the current text, including checks that cannot be reused.
+    facts: FxHashMap<Checking, Vec<Fact>>,
     /// Checked fields or payloads without a layout, in declaration order.
     open_parts: FxHashMap<u32, Arc<[Option<TypeId>]>>,
     diagnostics: Diagnostics,
@@ -180,7 +164,7 @@ impl Tables {
     /// Nothing checked yet of `modules`, in the type table `types`, for its
     /// target: a new one, or the one an earlier compile of the program kept,
     /// whose results this compile may reuse. A reusable compile records
-    /// each result's reads and editor facts together.
+    /// each result's reads. Editor queries opt in separately with `record_at`.
     pub fn new(modules: &[model::program::Module], types: Types, reusable: bool) -> Tables {
         let module_checks = (0..modules.len())
             .map(|index| {
@@ -190,6 +174,7 @@ impl Tables {
                     resolution: None,
                     declarations: vec![None; declarations],
                     results: FxHashMap::default(),
+                    facts: FxHashMap::default(),
                     open_parts: FxHashMap::default(),
                     diagnostics: Diagnostics::default(),
                     generic_uses: FxHashMap::default(),
@@ -200,17 +185,22 @@ impl Tables {
         Tables {
             module_checks,
             types,
-            work: (0..modules.len()).map(|_| TableWork::default()).collect(),
+            forward_arguments: FxHashMap::default(),
             compiling: ModuleId::from_index(0),
-            records_reads: reusable,
+            dependencies: if reusable {
+                modules
+                    .iter()
+                    .map(|_| reuse::Dependencies::default())
+                    .collect()
+            } else {
+                Box::default()
+            },
             pending_readers: FxHashMap::default(),
             copies: FxHashMap::default(),
             expansions: generics::copies::GenericExpansions::default(),
             deferred_signatures: FxHashMap::default(),
             open_part_types: FxHashMap::default(),
-            facts: reusable.then(FxHashMap::default),
-            cursor: None,
-            declaration_body: None,
+            editor: editor::Capture::Disabled,
             stack: Vec::new(),
         }
     }

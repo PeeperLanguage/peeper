@@ -108,9 +108,9 @@ something it read did; its readers follow when its face changed.
 #### Plan for part 2
 
 Reads are recorded only in a session that gives each compile's results to
-the next (`compile::Results::reusable`, the language server's): a compile
-no other follows, as `peeper build` and `peeper check`, records none, as
-editor facts are recorded only for the editor (`Tables::new`).
+the next (`compile::Results::reusable`). The language server also requests
+editor facts with `with_editor`. A fresh editor check can request facts alone.
+`peeper build` and `peeper check` request neither.
 
 **What is kept moves from the module to the declaration.** Reuse happens
 only in a session that keeps `Results` (the editor, the tests); a CLI build
@@ -430,6 +430,12 @@ Measured with compile tests that count checked declarations, not modules.
 Each part keeps every test passing and stops for review.
 
 ## 9. What was built
+
+[Dependency tracking](../crates/check/src/reuse.rs) allocates per-module
+read sets only for `Results::reusable()`. Tracking readers of unfinished
+constants is separate. Even a fresh compile must revisit those readers if
+the value fails validation. [Editor facts](editor-facts-kept.md) can be
+enabled independently with `with_editor()`.
 
 ### Part 2 (results per declaration)
 

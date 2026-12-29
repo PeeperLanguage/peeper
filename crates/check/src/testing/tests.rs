@@ -232,6 +232,7 @@ fn Keep(const n: i32) -> i32 where n: Above(Limit) { n }";
     let target = machine::Machine::named("x86_64-linux").unwrap();
     let types = semantic_types::Types::new(target);
     let mut tables = crate::Tables::new(&modules, types, true);
+    tables.record_at(None);
     let mut no_runs = super::NoRuns;
     let mut checker = Checker::new(&modules, &mut tables, &mut no_runs);
     let main = ModuleId::from_index(0);
@@ -242,7 +243,10 @@ fn Keep(const n: i32) -> i32 where n: Above(Limit) { n }";
             index,
         });
     }
-    assert!(checker.tables.declaration_body.is_none());
+    assert!(matches!(
+        checker.tables.editor,
+        crate::editor::Capture::Program
+    ));
     checker.finish_module(main);
     let checked = &tables.module_checks[0];
     assert!(checked.emitted_diagnostics().is_empty());

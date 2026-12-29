@@ -26,7 +26,7 @@ impl Default for Checked {
     /// Nothing checked yet; each check's results are kept for the next.
     fn default() -> Checked {
         Checked {
-            results: compile::Results::reusable(),
+            results: compile::Results::reusable().with_editor(),
             published: HashMap::new(),
             program: None,
         }
