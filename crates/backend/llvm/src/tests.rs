@@ -317,13 +317,12 @@ fn an_address_at_no_offset_is_its_root() {
     assert!(text.contains("store ptr %a0, ptr %s1"), "{text}");
 }
 
-/// A jump goes past a block that only jumps on (the `break` alone in a branch,
-/// the `if`'s join at the end of the pass), and the code no path reaches (the
-/// join after two `return`s) is not written.
+/// The `break` and the end of the loop both mark `x` dead. LLVM jumps
+/// past those blocks and omits the unreachable join after two returns.
 #[test]
 fn jumps_skip_empty_blocks_and_unreached_ones_are_left_out() {
     let text = ll(
-        "fn f(n: i32) -> i32 { for { if n > 1 { break; } } \
+        "fn f(n: i32) -> i32 { for { let x = n; if x > 1 { break; } } \
          if n > 0 { return 1; } else { return 2; } }",
         "x86_64-linux",
     );

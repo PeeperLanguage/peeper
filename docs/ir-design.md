@@ -574,8 +574,12 @@ loan check can use a partial body as described above. The LLVM
 writer and the interpreter both read MIR; nothing below MIR reads THIR or a
 type. Nothing removes what the path checks needed: a block no path reaches
 (`bb3`, `bb4` above) stays in the MIR, the LLVM writer leaves it out and jumps
-past empty blocks. The LLVM writer emits no code for `read`, `moved`,
-`hold` or `dead` (`InstructionKind::runs`).
+past empty blocks. The writer, missing-return check and unreachable-code
+check use [`Body::native_instructions`](../crates/mir/src/lib.rs) to select
+the instructions that produce native code. The filter and the writer share
+`mir::no_native_code!`. A new instruction needs a native implementation or
+an explicit skip. Loan checks and the interpreter still see the full body.
+For example, the interpreter uses `locate` and `read` to track constant captures.
 
 The missing-return check (T0017, `flow`) reports a function whose
 `fall off` block is reachable. It walks back from that block through blocks

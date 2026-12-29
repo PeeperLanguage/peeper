@@ -37,19 +37,14 @@ pub fn warn_unreachable_code(body: &mir::Body, diagnostics: &mut Vec<Diagnostic>
         }
         let mut first: Option<Span> = None;
         body.mark_reachable(start, &mut seen, |block| {
-            let mir::Block {
-                instructions,
-                terminator,
-                ..
-            } = &body.blocks[block];
-            let terminator = match *terminator {
+            let terminator = match body.blocks[block].terminator {
                 mir::Terminator::Return { span, .. }
                 | mir::Terminator::Panic { span, .. }
                 | mir::Terminator::Branch { span, .. } => Some(span),
                 mir::Terminator::Jump(_) | mir::Terminator::FallOff(_) => None,
             };
-            let spans = (body.lists.items(*instructions))
-                .filter(|&instruction| body.instructions[instruction].kind.runs())
+            let spans = body
+                .native_instructions(block)
                 .map(|instruction| body.instructions.span(instruction));
             // The earliest, and of those the widest: the whole statement.
             first = (first.into_iter().chain(spans).chain(terminator))

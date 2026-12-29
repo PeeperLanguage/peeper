@@ -836,6 +836,20 @@ pub enum InstructionKind {
     },
 }
 
+/// Shared by `InstructionKind::runs` and the native writer's exhaustive
+/// match. The interpreter still uses some of these for constant captures.
+#[macro_export]
+macro_rules! no_native_code {
+    () => {
+        $crate::InstructionKind::Locate(_)
+            | $crate::InstructionKind::Read { .. }
+            | $crate::InstructionKind::Moved { .. }
+            | $crate::InstructionKind::Dead(_)
+            | $crate::InstructionKind::Hold(_)
+            | $crate::InstructionKind::HoldPlace { .. }
+    };
+}
+
 /// Who a `Call` calls.
 #[derive(Clone, Copy, Debug)]
 pub enum Callee {
@@ -1008,16 +1022,27 @@ impl InstructionKind {
     }
 
     /// Whether the instruction emits code in a compiled program.
-    pub fn runs(&self) -> bool {
-        !matches!(
-            self,
-            InstructionKind::Locate(_)
-                | InstructionKind::Read { .. }
-                | InstructionKind::Moved { .. }
-                | InstructionKind::Dead(_)
-                | InstructionKind::Hold(_)
-                | InstructionKind::HoldPlace { .. }
-        )
+    #[deny(
+        unreachable_patterns,
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants
+    )]
+    fn runs(&self) -> bool {
+        match self {
+            no_native_code!() => false,
+            InstructionKind::Integer { .. }
+            | InstructionKind::Float { .. }
+            | InstructionKind::Compare { .. }
+            | InstructionKind::Convert { .. }
+            | InstructionKind::Load { .. }
+            | InstructionKind::Store { .. }
+            | InstructionKind::Copy { .. }
+            | InstructionKind::CompareBytes { .. }
+            | InstructionKind::Address { .. }
+            | InstructionKind::Call { .. }
+            | InstructionKind::Check { .. }
+            | InstructionKind::Borrow { .. } => true,
+        }
     }
 }
 
@@ -1063,6 +1088,14 @@ impl Terminator {
 }
 
 impl Body {
+    /// Native code and source reachability skip the same analysis instructions.
+    /// The interpreter and ownership checks still need the full block.
+    pub fn native_instructions(&self, block: Id<Block>) -> impl Iterator<Item = Id<Instruction>> {
+        self.lists
+            .items(self.blocks[block].instructions)
+            .filter(|&id| self.instructions[id].kind.runs())
+    }
+
     /// Which blocks control can reach from the entry, by index.
     pub fn reachable(&self) -> Vec<bool> {
         let mut reachable = vec![false; self.blocks.len()];

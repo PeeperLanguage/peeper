@@ -72,8 +72,7 @@ pub fn report_missing_return(
 /// nothing when `end` itself runs code, as one `return` there fixes every path.
 fn missing_return_causes(body: &mir::Body, end: Id<mir::Block>) -> Vec<(Span, &'static str)> {
     let mut causes = Vec::new();
-    let mut end_code = body.lists.items(body.blocks[end].instructions);
-    if end_code.any(|id| body.instructions[id].kind.runs()) {
+    if body.native_instructions(end).next().is_some() {
         return causes;
     }
     let predecessors = predecessors(body);
@@ -84,17 +83,12 @@ fn missing_return_causes(body: &mir::Body, end: Id<mir::Block>) -> Vec<(Span, &'
     let mut pending = vec![end];
     while let Some(block) = pending.pop() {
         for &predecessor in &predecessors[block.index()] {
-            let mir::Block {
-                instructions,
-                terminator,
-                ..
-            } = &body.blocks[predecessor];
             if let mir::Terminator::Branch {
                 condition,
                 span,
                 then,
                 ..
-            } = *terminator
+            } = body.blocks[predecessor].terminator
             {
                 // A constant condition still has two sides (the module doc
                 // of `lib.rs`); the label only says which side it takes.
@@ -118,8 +112,7 @@ fn missing_return_causes(body: &mir::Body, end: Id<mir::Block>) -> Vec<(Span, &'
                     Some(_) => {}
                 }
             } else if !std::mem::replace(&mut visited[predecessor.index()], true) {
-                let code = body.lists.items(*instructions);
-                match code.filter(|&id| body.instructions[id].kind.runs()).last() {
+                match body.native_instructions(predecessor).last() {
                     Some(last) => causes.push((
                         body.instructions.span(last),
                         "this path ends without returning",

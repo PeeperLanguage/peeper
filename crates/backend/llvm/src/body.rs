@@ -634,7 +634,7 @@ impl Writer<'_, '_, '_> {
         let body = self.body;
         let data = &body.blocks[block];
         (self.block, self.checked) = (block.index(), 0);
-        for id in body.lists.items(data.instructions) {
+        for id in body.native_instructions(block) {
             self.write_instruction(out, id);
         }
         // The line, then the location of its span, if it has one.
@@ -689,6 +689,7 @@ impl Writer<'_, '_, '_> {
     }
 
     #[deny(
+        unreachable_patterns,
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
@@ -697,12 +698,10 @@ impl Writer<'_, '_, '_> {
         let mir::Instruction {
             kind, debug_scope, ..
         } = &body.instructions[id];
-        if !kind.runs() {
-            return; // for the path checks only
-        }
         let location = self.location(body.instructions.span(id), *debug_scope);
         let name = format!("%i{}", id.index());
         match kind {
+            mir::no_native_code!() => unreachable!("filtered by native_instructions"),
             mir::InstructionKind::Integer {
                 operation: mir::IntegerOp::Add,
                 class: mir::Class::Pointer,
@@ -924,14 +923,6 @@ impl Writer<'_, '_, '_> {
                 self.write_panic(&mut panics, message.as_bytes(), span, *debug_scope);
                 panics.push('\n');
                 self.panics = panics;
-            }
-            mir::InstructionKind::Locate(_)
-            | mir::InstructionKind::Read { .. }
-            | mir::InstructionKind::Moved { .. }
-            | mir::InstructionKind::Dead(_)
-            | mir::InstructionKind::Hold(_)
-            | mir::InstructionKind::HoldPlace { .. } => {
-                unreachable!("returned above")
             }
         }
     }
@@ -1203,13 +1194,13 @@ impl Writer<'_, '_, '_> {
 /// stops on one of them.
 fn jump_targets(body: &mir::Body) -> Vec<Id<mir::Block>> {
     let passed_through = |block: Id<mir::Block>| {
-        let data = &body.blocks[block];
-        let mir::Terminator::Jump(next) = data.terminator else {
+        let mir::Terminator::Jump(next) = body.blocks[block].terminator else {
             return None;
         };
-        let writes =
-            (body.lists.items(data.instructions)).any(|id| body.instructions[id].kind.runs());
-        (!writes).then_some(next)
+        body.native_instructions(block)
+            .next()
+            .is_none()
+            .then_some(next)
     };
     // Each block is followed once: a chain found is kept for every block on it.
     let mut targets: Vec<Option<Id<mir::Block>>> = vec![None; body.blocks.len()];
