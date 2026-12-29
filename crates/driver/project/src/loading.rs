@@ -4,35 +4,24 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
 use diagnostics::suggest::nearest_name;
 use ids::ModuleId;
 use model::entries;
-use model::program::FileStamp;
-use model::program::Import;
-use model::program::ImportKind;
-use model::program::Module;
-use source::Origin;
-use source::Owner;
-use source::SourceFile;
-use source::Span;
+use model::program::{FileStamp, Import, ImportKind, Module};
+use source::{Origin, Owner, SourceFile, Span};
 use tree::ast::Tree;
 
 use crate::PRELUDE_PATH;
+use crate::entries::module_entries;
 use crate::names;
+use crate::packages;
 use crate::packages::InvalidImport;
-use crate::packages::SOURCE_EXTENSION;
-use crate::packages::dotted_name;
-use crate::packages::is_source_file;
-use crate::packages::module_name;
-use crate::packages::resolve;
 use crate::path_text;
 
 /// A module being loaded: its imports are known by path until every module
@@ -184,7 +173,7 @@ pub(crate) fn load_module(
         diagnostics,
         stamp: job.stamp,
     };
-    if dotted_name(&loaded.path) && is_source_file(&job.file) {
+    if packages::dotted_name(&loaded.path) && packages::is_source_file(&job.file) {
         loaded.bad_names.push((loaded.path.clone(), None));
     }
     loaded.resolve_imports(packages, open_files, job.standalone, with_prelude);
@@ -209,7 +198,7 @@ fn parse(
     Vec<Diagnostic>,
 ) {
     let (tree, mut errors) = parser::parse(&Arc::new(file));
-    let entries = crate::entries::module_entries(&tree);
+    let entries = module_entries(&tree);
     let previous = previous.map(|module| (&*module.declarations, &*module.ast.file));
     let declarations = entries::Declarations::new(entries, &tree.file, previous);
     let (names, name_errors) = names::module_names(&tree, &declarations);
@@ -306,7 +295,7 @@ impl Loaded {
                 self.imports_complete = false;
                 continue;
             }
-            let (path, imported_file) = match resolve(packages, &written) {
+            let (path, imported_file) = match packages::resolve(packages, &written) {
                 Ok(resolved) => resolved,
                 Err(reason) => {
                     match reason {
@@ -332,7 +321,7 @@ impl Loaded {
             }
             let alias = match import.alias {
                 Some(alias) => alias.text(&file),
-                None => module_name(&path),
+                None => packages::module_name(&path),
             };
             if let Some(previous) = aliases.get(alias) {
                 if *previous != path {
@@ -406,8 +395,8 @@ fn nearest_module(
         .chain(open.filter_map(|open| open.file_name()).map(OsString::from))
         .filter_map(|name| {
             let name = name.into_string().ok()?;
-            let stem = name.strip_suffix(SOURCE_EXTENSION)?;
-            (!dotted_name(stem)).then(|| stem.to_string())
+            let stem = name.strip_suffix(packages::SOURCE_EXTENSION)?;
+            (!packages::dotted_name(stem)).then(|| stem.to_string())
         })
         .filter(|name| format!("{folder_path}{name}") != importer)
         .collect();

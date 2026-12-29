@@ -4,8 +4,7 @@ use std::ops::Range;
 
 use mir::Step;
 
-use crate::loans::holders::Borrowed;
-use crate::loans::holders::Holders;
+use crate::loans::holders::{Borrowed, Holders};
 use crate::places;
 use crate::places::Overlap;
 

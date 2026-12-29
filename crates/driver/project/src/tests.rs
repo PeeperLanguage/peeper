@@ -1,13 +1,10 @@
 use std::fmt::Write;
 use std::sync::Arc;
 
-use model::program::Import;
-use model::program::Module;
-use source::Owner;
-use source::SourceFile;
+use model::program::{Import, Module};
+use source::{Owner, SourceFile};
 
 use super::*;
-use crate::packages::resolve;
 
 /// The module of `program` at the import path `path`.
 fn module_named<'p>(program: &'p Program, path: &str) -> &'p Module {
@@ -968,7 +965,7 @@ fn path_of_a_file() {
         import_path_of(&project.packages, &project.root.join("tool.peep")),
         ("tool".to_string(), false)
     );
-    let (path, file) = resolve(&project.packages, "myapp:v1.2/b.peep").unwrap();
+    let (path, file) = packages::resolve(&project.packages, "myapp:v1.2/b.peep").unwrap();
     assert_eq!(path, "myapp:v1.2/b");
     assert_eq!(file, project.root.join("src/v1.2/b.peep"));
 }
@@ -983,7 +980,7 @@ fn a_key_keeps_its_slot_while_loads_follow_each_other() {
     let load = |text: &str, previous: Option<(&model::entries::Declarations, &SourceFile)>| {
         let file = Arc::new(SourceFile::new("main.peep", text));
         let (tree, _) = parser::parse(&file);
-        let entries = crate::entries::module_entries(&tree);
+        let entries = entries::module_entries(&tree);
         (
             model::entries::Declarations::new(entries, &file, previous),
             file,

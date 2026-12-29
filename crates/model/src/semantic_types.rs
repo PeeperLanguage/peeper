@@ -5,19 +5,15 @@ use std::cell::OnceCell;
 use std::fmt;
 use std::fmt::Display;
 use std::fmt::Write as _;
-use std::hash::BuildHasher;
-use std::hash::Hash;
+use std::hash::{BuildHasher, Hash};
 use std::mem;
 use std::ops::Index;
 
 use hashbrown::HashTable;
-use rustc_hash::FxBuildHasher;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use crate::layout;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
+use ids::{ConstArguments, DeclarationCopy, DefId};
 use machine::Machine;
 use mir::constant;
 

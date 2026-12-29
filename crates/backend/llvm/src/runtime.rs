@@ -2,14 +2,12 @@
 //! describes it: its file name, which `library` looks for, and how `rustc`
 //! builds it from the Rust file beside that file.
 
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use machine::Machine;
 
-use crate::link::call_tool;
-use crate::link::file_error;
+use crate::link;
 
 // LIBRARY (the archive's file name, which `library` looks for), SOURCE (the
 // path of the runtime's root Rust file in this checkout) and FLAGS (rustc's
@@ -25,7 +23,8 @@ pub fn build(installation: &Path, target: &Machine) -> Result<PathBuf, String> {
     let library = library(target, installation);
     let folder = library.parent().expect("a library is in a folder");
     let staging = folder.join(format!(".build-{}", std::process::id()));
-    std::fs::create_dir_all(&staging).map_err(|error| file_error("make", &staging, &error))?;
+    std::fs::create_dir_all(&staging)
+        .map_err(|error| link::file_error("make", &staging, &error))?;
     let staged = staging.join(LIBRARY);
     let built = (|| {
         let mut rustc = Command::new("rustc");
@@ -36,8 +35,9 @@ pub fn build(installation: &Path, target: &Machine) -> Result<PathBuf, String> {
             .arg(SOURCE)
             .arg("-o")
             .arg(&staged);
-        call_tool(rustc, "compile the runtime")?;
-        std::fs::rename(&staged, &library).map_err(|error| file_error("write", &library, &error))
+        link::call_tool(rustc, "compile the runtime")?;
+        std::fs::rename(&staged, &library)
+            .map_err(|error| link::file_error("write", &library, &error))
     })();
     _ = std::fs::remove_dir_all(&staging);
     built.map(|()| library)

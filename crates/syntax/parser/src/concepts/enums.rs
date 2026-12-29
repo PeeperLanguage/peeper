@@ -11,9 +11,7 @@ use tree::operators;
 use arena::Id;
 use token::TokenKind;
 
-use crate::ListSite;
-use crate::Parser;
-use crate::Rules;
+use crate::{ListSite, Parser, Rules};
 
 /// Adds the rules that read enum types and declarations, values given to a
 /// path and `is` tests to `rules`.

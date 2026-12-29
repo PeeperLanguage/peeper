@@ -10,20 +10,12 @@ use ids::DeclarationCopy;
 use source::Span;
 
 use crate::Bits;
-use crate::loans::Holder;
-use crate::loans::Loan;
-use crate::loans::LoanSummary;
-use crate::loans::Loans;
-use crate::loans::ParameterLoan;
-use crate::loans::ParameterStore;
-use crate::loans::Path;
 use crate::loans::holder_ids;
-use crate::loans::holders::Borrowed;
-use crate::loans::holders::Held;
-use crate::loans::holders::HolderOf;
-use crate::loans::holders::Lent;
+use crate::loans::holders::{Borrowed, Held, HolderOf, Lent};
 use crate::loans::passes::StoreBehindPointer;
 use crate::loans::two_phase::Reservation;
+use crate::loans::{Holder, Loan, LoanSummary, Loans, ParameterLoan, ParameterStore, Path};
+use crate::slot_name;
 
 /// Adds to `diagnostics` an error for each table of function addresses
 /// `body` makes, as a function value or an interface's methods, that holds
@@ -186,7 +178,7 @@ impl<'b> Loans<'b> {
                     if !self.holders.ended.has(slot) {
                         continue;
                     }
-                    let name = crate::slot_name(self.holders.body, slot);
+                    let name = slot_name(self.holders.body, slot);
                     let message = format!(
                         "returns {returned} {name}, which is gone once the function returns"
                     );
@@ -213,7 +205,7 @@ impl<'b> Loans<'b> {
                             reported.set(loan);
                         }
                     }
-                    let name = crate::slot_name(self.holders.body, slot);
+                    let name = slot_name(self.holders.body, slot);
                     let message = format!("returns {returned} {name}, which `in` does not name");
                     Diagnostic::new(diagnostics::INVALID_RETURN, message)
                         .label(owner, span, "")
@@ -263,7 +255,7 @@ impl<'b> Loans<'b> {
                                     pointee: false,
                                 }) =>
                         {
-                            let name = crate::slot_name(holders.body, into.slot());
+                            let name = slot_name(holders.body, into.slot());
                             let message = format!("stores {name} in what {name} points to");
                             Diagnostic::new(diagnostics::INVALID_ASSIGNMENT, message)
                                 .label(owner, span, "")
@@ -277,8 +269,8 @@ impl<'b> Loans<'b> {
                             let Some(slot) = borrow.own_slot() else {
                                 continue;
                             };
-                            let name = crate::slot_name(holders.body, slot);
-                            let into = crate::slot_name(holders.body, into.slot());
+                            let name = slot_name(holders.body, slot);
+                            let into = slot_name(holders.body, into.slot());
                             let words = borrow.words;
                             let message = format!(
                                 "stores a {} {} {name} in what {into} points to, which outlives it",
@@ -402,7 +394,7 @@ impl<'b> Loans<'b> {
         let mir::Root::Slot(slot) = access.place.root else {
             unreachable!("only slots can have conflicting loans")
         };
-        let name = crate::slot_name(body, slot);
+        let name = slot_name(body, slot);
         let (subject, event) = (access.subject, access.event);
         let first = conflicts[0].1;
         let (noun, to) = (first.words.noun, first.words.to);

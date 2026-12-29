@@ -1,10 +1,8 @@
 //! Semantic facts recorded for hover, definition and completion.
 
 use crate::semantic_types::TypeId;
-use crate::thir::Local;
-use crate::thir::Symbol;
-use ids::DeclarationCopy;
-use ids::DefId;
+use crate::thir::{Local, Symbol};
+use ids::{DeclarationCopy, DefId};
 use source::Span;
 
 /// What the checker found at a span in a module. Collected only for an

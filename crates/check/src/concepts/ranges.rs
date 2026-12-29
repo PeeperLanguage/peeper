@@ -4,8 +4,7 @@
 //! file.
 
 use crate::builder;
-use crate::expression::expected::CandidateTypes;
-use crate::expression::expected::Expected;
+use crate::expression::expected::{CandidateTypes, Expected};
 use crate::expression::unsuffixed_literal;
 use arena::Id;
 use bigint::Limbs;

@@ -2,20 +2,17 @@
 
 use std::sync::Arc;
 
-use diagnostics::Code;
-use diagnostics::Diagnostic;
 use diagnostics::printer::Highlight;
+use diagnostics::{Code, Diagnostic};
 use literal::escape;
 use literal::next_char_width;
 use literal::numeric;
 use literal::quote;
-use source::SourceFile;
-use source::Span;
+use source::{SourceFile, Span};
 use token::KEYWORDS;
 use token::NAMES;
 use token::OPERATORS;
-use token::Token;
-use token::TokenKind;
+use token::{Token, TokenKind};
 use unicode_general_category::GeneralCategory;
 use unicode_general_category::get_general_category;
 

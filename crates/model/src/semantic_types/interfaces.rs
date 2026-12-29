@@ -3,10 +3,7 @@
 
 use ids::DeclarationCopy;
 
-use super::ImplementationId;
-use super::Type;
-use super::TypeId;
-use super::Types;
+use super::{ImplementationId, Type, TypeId, Types};
 use crate::layout;
 
 impl ImplementationId {

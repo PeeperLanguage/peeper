@@ -5,18 +5,14 @@ mod tests;
 
 use std::sync::Arc;
 
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
-use ids::ModuleId;
+use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::program;
 use model::semantic_types;
 use model::thir;
-use source::SourceFile;
-use source::Span;
+use source::{SourceFile, Span};
 use tree::ast;
 
-use crate::Checker;
+use crate::{Checker, ConstEvaluator, Tables};
 
 /// The module `path`, written as `text`, with `imports`; its text must parse
 /// without errors.
@@ -45,10 +41,10 @@ pub(crate) fn module(
 /// What a checking test gives a checker: no run at compile time.
 pub(crate) struct NoRuns;
 
-impl crate::ConstEvaluator for NoRuns {
+impl ConstEvaluator for NoRuns {
     fn evaluate(
         &mut self,
-        _: &mut crate::Tables,
+        _: &mut Tables,
         _: DefId,
         _: &thir::Body,
         _: arena::Id<thir::Expr>,
@@ -88,7 +84,7 @@ pub(crate) fn with_checker<T>(
     let file = modules[1].ast.file.clone();
     let target = machine::Machine::named("x86_64-linux").unwrap();
     let types = semantic_types::Types::new(target);
-    let mut tables = crate::Tables::new(&modules, types, false);
+    let mut tables = Tables::new(&modules, types, false);
     let mut no_runs = NoRuns;
     let mut checker = Checker::new(&modules, &mut tables, &mut no_runs);
     checker.begin_module(main_id);
@@ -140,7 +136,7 @@ pub(crate) fn with_functions<T>(
         .collect();
     let target = machine::Machine::named("x86_64-linux").unwrap();
     let types = semantic_types::Types::new(target);
-    let mut tables = crate::Tables::new(&modules, types, false);
+    let mut tables = Tables::new(&modules, types, false);
     let result = work(
         &mut Checker::new(&modules, &mut tables, &mut NoRuns),
         &functions,

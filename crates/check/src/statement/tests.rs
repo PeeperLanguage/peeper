@@ -1,18 +1,14 @@
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
+use ids::{ConstArguments, DeclarationCopy, DefId};
 use model::semantic_types::Naming;
 use model::thir::Body;
 use tree::ast;
 
-use crate::testing::Reported;
-use crate::testing::reported;
-use crate::testing::with_checker;
+use crate::testing;
 
 /// The THIR of every function body of `text`, as text, and the
 /// diagnostics.
-fn bodies(text: &str) -> (Vec<String>, Vec<Reported>) {
-    let ((bodies, declared), types, reported) = with_checker(text, |checker, main| {
+fn bodies(text: &str) -> (Vec<String>, Vec<testing::Reported>) {
+    let ((bodies, declared), types, reported) = testing::with_checker(text, |checker, main| {
         let tree = &checker.modules[main.index()].ast;
         let declarations: Vec<_> = tree.declarations().collect();
         let declared = declarations.len();
@@ -184,7 +180,7 @@ fn hidden_names_come_back_level_by_level() {
     let (_, reported) = bodies("fn g() { { let y = 1; } let d = y; }");
     assert_eq!(
         reported,
-        crate::testing::reported(&[("T0002", "unknown name `y`", "y")])
+        testing::reported(&[("T0002", "unknown name `y`", "y")])
     );
 }
 
@@ -203,7 +199,7 @@ fn types_and_values_share_names() {
             }",
     );
     let taken = "is a type; a value can't take its name";
-    let expected = reported(&[
+    let expected = testing::reported(&[
         ("T0003", &format!("`Meters` {taken}"), "Meters"),
         ("T0003", &format!("`i32` {taken}"), "i32"),
         ("T0004", "`i32` is a type, not a value", "i32"),
@@ -228,7 +224,7 @@ fn a_block_declares_a_name_once() {
     );
     let again = "is already declared in this block";
     let twice = "`a` is already declared in this parameter list";
-    let expected = reported(&[
+    let expected = testing::reported(&[
         ("T0003", twice, "a"),
         ("T0003", &format!("`b` {again}"), "b"),
         ("T0003", &format!("`C` {again}"), "C"),
@@ -253,7 +249,7 @@ fn failed_patterns_resolve_each_name_in_order() {
     let shape = "`i32` is not a struct";
     let mismatch = "mismatched types: expected `bool`, found `i32`";
     let duplicate = "`Limit` is already declared in this block";
-    let expected = reported(&[
+    let expected = testing::reported(&[
         ("T0001", shape, ".{ a as Limit }"),
         ("T0001", mismatch, "Limit"),
         ("T0001", shape, ".{ Limit, a as Limit }"),
@@ -337,7 +333,7 @@ fn errors_are_located() {
             fn helper() { return 1; }
             fn calls_back(callback: fn(i32)) { callback(1); }",
     );
-    let expected = reported(&[
+    let expected = testing::reported(&[
         ("L0003", "literal `300` does not fit `u8`", "300"),
         ("L0003", "literal `-1` does not fit `u8`", "-1"),
         ("L0003", "literal `128` does not fit `i8`", "128"),
@@ -403,7 +399,7 @@ fn errors_are_located() {
 /// The diagnostics of the body of `text`'s first function, as each
 /// message with its first note.
 fn notes(text: &str) -> Vec<(String, Option<String>)> {
-    let (notes, _, _) = with_checker(text, |checker, main| {
+    let (notes, _, _) = testing::with_checker(text, |checker, main| {
         let tree = &checker.modules[main.index()].ast;
         let declaration = tree.declarations().next().unwrap();
         let ast::Decl::Function(function) = tree.decls[declaration] else {
@@ -559,7 +555,7 @@ fn a_constant_cannot_be_lent_as_writable() {
                 let sum = &mut (LIMIT + 1);
             }",
     );
-    let expected = reported(&[
+    let expected = testing::reported(&[
         (
             "T0018",
             "cannot mutably borrow constant `LIMIT`",
@@ -630,7 +626,7 @@ fn a_choice_gives_its_ways_type() {
     let never = "the `never` type does not produce a value";
     assert_eq!(
         found,
-        reported(&[
+        testing::reported(&[
             ("T0004", never, "if c { return 1; } else { return 2; }"),
             ("T0004", never, "if c { return 1 } else { return 2 }"),
             ("T0001", void, "if c { 1 } else { }"),
@@ -652,7 +648,7 @@ fn return_hint(value: &str) -> (&'static str, &'static str, &str) {
 #[test]
 fn function_tail_suggests_return() {
     let (checked, found) = bodies("fn twice(n: i32) -> i32 { n * 2 }");
-    assert_eq!(found, reported(&[return_hint("n * 2")]));
+    assert_eq!(found, testing::reported(&[return_hint("n * 2")]));
     assert_eq!(checked.len(), 1);
 }
 
@@ -693,7 +689,7 @@ fn invalid_tails_do_not_suggest_return() {
     let (_, found) = bodies("fn f() -> i32 { missing } fn g() -> i32 { true }");
     assert_eq!(
         found,
-        reported(&[
+        testing::reported(&[
             ("T0002", "unknown name `missing`", "missing"),
             (
                 "T0001",
@@ -721,7 +717,7 @@ fn unreachable_function_tails_still_use_the_result_type() {
     );
     assert_eq!(
         found,
-        reported(&[
+        testing::reported(&[
             (
                 "T0001",
                 "mismatched types: expected `i32`, found `&str`",
@@ -750,7 +746,10 @@ fn code_after_a_return_does_not_determine_the_choice_type() {
              n
          }",
     );
-    assert_eq!(found, reported(&[return_hint("n"), return_hint("n")]));
+    assert_eq!(
+        found,
+        testing::reported(&[return_hint("n"), return_hint("n")])
+    );
 }
 
 #[test]
@@ -802,7 +801,7 @@ fn returned_addresses_are_checked_through_choices() {
     );
     assert_eq!(
         found,
-        reported(&[
+        testing::reported(&[
             return_hint("if c { @x } else { @x }"),
             (
                 "T0036",
@@ -856,7 +855,7 @@ fn only_addresses_contributing_to_a_return_escape() {
     );
     assert_eq!(
         found,
-        reported(&[
+        testing::reported(&[
             (
                 "T0036",
                 "returns a pointer to `a`, which is gone once the function returns",

@@ -3,13 +3,8 @@
 //! types, so the MIR carries it and no backend reads a type.
 
 use machine::CAbi;
-use mir::CPassing;
-use mir::CSignature;
-use mir::Extension;
-use model::semantic_types::Integer;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
-use model::semantic_types::Types;
+use mir::{CPassing, CSignature, Extension};
+use model::semantic_types::{Integer, Type, TypeId, Types};
 
 /// How C on the target of `types` passes a call's arguments, of the types `parameters`,
 /// and its result of the type `result`. x86-64 System V passes the first

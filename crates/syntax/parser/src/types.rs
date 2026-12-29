@@ -1,19 +1,15 @@
 //! Types: names and paths, references, slices, function types, and the
 //! types a keyword begins, as the enum type of a type declaration.
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use diagnostics::Diagnostic;
 use source::Span;
-use token::Token;
-use token::TokenKind;
+use token::{Token, TokenKind};
 use tree::ast;
-use tree::ast::Param;
-use tree::ast::Type;
+use tree::ast::{Param, Type};
 
-use crate::ListSite;
-use crate::Parser;
 use crate::RULES;
+use crate::{ListSite, Parser};
 
 /// Reads the type a token begins, after the token, as one starting at
 /// `start`.

@@ -13,10 +13,8 @@ use runtime_abi::messages;
 use source::Span;
 use tree::operators;
 
-use crate::Loop;
-use crate::Lowering;
-use crate::Value;
 use crate::c_abi;
+use crate::{Loop, Lowering, Value};
 
 /// The kinds of expression that name a place (`Lowering::place_lent`),
 /// whose value is read there: a variable, a temporary, a field, a

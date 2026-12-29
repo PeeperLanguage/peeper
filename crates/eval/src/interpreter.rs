@@ -22,24 +22,14 @@ use std::sync::Arc;
 
 use arena::Id;
 use bigint::Limbs;
-use ids::DeclarationCopy;
-use ids::DefId;
+use ids::{DeclarationCopy, DefId};
 use machine::Machine;
-use mir::Block;
-use mir::Body;
-use mir::Callee;
-use mir::Class;
-use mir::Global;
-use mir::Instruction;
-use mir::InstructionKind;
-use mir::Operand;
-use mir::Passing;
-use mir::Place;
-use mir::Signature;
-use mir::Slot;
-use mir::Terminator;
 use mir::constant;
 use mir::constant_value;
+use mir::{
+    Block, Body, Callee, Class, Global, Instruction, InstructionKind, Operand, Passing, Place,
+    Signature, Slot, Terminator,
+};
 use rustc_hash::FxHashMap;
 use source::Span;
 
@@ -1036,10 +1026,8 @@ fn fits(called: &Signature, body: &Signature) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ids::ConstArguments;
-    use ids::ModuleId;
-    use mir::Root;
-    use mir::Step;
+    use ids::{ConstArguments, ModuleId};
+    use mir::{Root, Step};
 
     fn returning(
         declaration: DefId,

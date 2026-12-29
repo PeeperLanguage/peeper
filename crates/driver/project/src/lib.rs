@@ -9,17 +9,11 @@ pub mod names;
 mod order;
 mod packages;
 
-use std::collections::BTreeMap;
-use std::collections::HashMap;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
-use std::io::ErrorKind;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::panic::AssertUnwindSafe;
-use std::path::Component;
-use std::path::Path;
-use std::path::PathBuf;
-use std::path::Prefix;
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::Mutex;
 use std::sync::mpsc;
 

@@ -4,11 +4,8 @@
 //! checker rejects a type too big for the target with it; the backend
 //! places and copies values with it, and LLVM sees only the bytes.
 
-use crate::semantic_types::Type;
-use crate::semantic_types::TypeId;
-use crate::semantic_types::Types;
-use mir::Class;
-use mir::Step;
+use crate::semantic_types::{Type, TypeId, Types};
+use mir::{Class, Step};
 
 /// How a value of a type is laid out: the few shapes every kind of value
 /// takes, worked out once per compile (`Types::representation`). The walks
@@ -347,8 +344,7 @@ pub fn part_placed(types: &Types, ty: TypeId, index: u64) -> (Step, TypeId) {
 
 #[cfg(test)]
 mod tests {
-    use crate::semantic_types::TypeId;
-    use crate::semantic_types::Types;
+    use crate::semantic_types::{TypeId, Types};
     use machine::Machine;
 
     use super::Representation;

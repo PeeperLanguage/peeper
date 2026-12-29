@@ -2,8 +2,7 @@
 
 use std::ops::Range;
 
-use mir::Operand;
-use mir::Step;
+use mir::{Operand, Step};
 
 pub(super) enum Overlap<'a> {
     Part,

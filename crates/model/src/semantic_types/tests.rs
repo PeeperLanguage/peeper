@@ -1,20 +1,11 @@
-use super::CheckedConstant;
-use super::ConstArgument;
-use super::Constant;
-use super::Conversion;
-use super::Float;
-use super::Integer;
-use super::Naming;
-use super::Type;
-use super::TypeId;
-use super::Types;
 use super::builtin;
 use super::integers;
+use super::{
+    CheckedConstant, ConstArgument, Constant, Conversion, Float, Integer, Naming, Type, TypeId,
+    Types,
+};
 use crate::layout;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
-use ids::ModuleId;
+use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use machine::Machine;
 use mir::constant;
 

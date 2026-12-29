@@ -1,8 +1,7 @@
 //! Lowering values kept in memory: struct and array literals, arrays
 //! filled from spread parts, ranges and the `for` over one, and slices.
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use bigint::Limbs;
 use model::layout;
 use model::semantic_types;
@@ -11,10 +10,8 @@ use model::thir;
 use runtime_abi::messages;
 use source::Span;
 
-use crate::Loop;
-use crate::Lowering;
-use crate::Value;
 use crate::expression;
+use crate::{Loop, Lowering, Value};
 
 /// A range's walk: the five fields of a range value (`range_fields`). Its
 /// values are `start`, then each `delta` more than the one before,

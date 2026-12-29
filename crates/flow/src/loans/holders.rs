@@ -8,12 +8,8 @@ use ids::DeclarationCopy;
 use source::Span;
 
 use crate::Bits;
-use crate::loans::Holder;
-use crate::loans::Loan;
-use crate::loans::LoanSummary;
-use crate::loans::ParameterHolder;
-use crate::loans::ParameterLoan;
 use crate::loans::holder_ids;
+use crate::loans::{Holder, Loan, LoanSummary, ParameterHolder, ParameterLoan};
 
 /// The loans each holder may hold at one point of a function, as pairs in
 /// order, none for a holder without one. A table of every holder and every

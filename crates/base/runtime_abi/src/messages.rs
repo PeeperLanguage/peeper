@@ -3,8 +3,7 @@
 
 use std::path::Path;
 
-use source::SourceFile;
-use source::Span;
+use source::{SourceFile, Span};
 
 use crate::abi::PANIC_PREFIX;
 

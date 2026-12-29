@@ -10,11 +10,9 @@ use source::Span;
 use std::num;
 use tree::ast;
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use bigint::Limbs;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
+use ids::{ConstArguments, DeclarationCopy};
 use model::Callee;
 
 /// `print(values)`, or `println(values)` when `newline`: each value of a

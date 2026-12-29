@@ -2,8 +2,7 @@
 //! loading and linking. It is here, not in the command, so the compile
 //! benchmark times the work a build does.
 
-use compile::CheckedFunction;
-use compile::Output;
+use compile::{CheckedFunction, Output};
 use llvm::BuildMode;
 use machine::Machine;
 use model::program::Program;

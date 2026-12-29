@@ -5,22 +5,16 @@
 //! binds tighter than the operator before it, so precedence and associativity
 //! live in the table below and not in nested grammar rules.
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use diagnostics::Diagnostic;
 use source::Span;
 use token::TokenKind;
-use tree::ast::Expr;
-use tree::ast::Ident;
-use tree::ast::Type;
-use tree::operators::BinaryOp;
-use tree::operators::Precedence;
-use tree::operators::UnaryOp;
+use tree::ast::{Expr, Ident, Type};
+use tree::operators::{BinaryOp, Precedence, UnaryOp};
 
-use crate::ListSite;
-use crate::Parser;
 use crate::RULES;
-use crate::Rules;
+use crate::statement;
+use crate::{ListSite, Parser, Rules};
 
 mod literals;
 
@@ -79,7 +73,7 @@ pub(crate) const fn expression_rows(rules: &mut Rules) {
     // values
     rules.prefix(TokenKind::Ident, name_or_path);
     rules.prefix(TokenKind::LeftBrace, block_value);
-    rules.prefix(TokenKind::If, crate::statement::if_expression);
+    rules.prefix(TokenKind::If, statement::if_expression);
     rules.prefix(TokenKind::Unsafe, unsafe_value);
     rules.prefix(TokenKind::SelfValue, self_name);
     rules.prefix(TokenKind::Number, literals::number_literal);
@@ -499,20 +493,16 @@ fn selector(p: &mut Parser, value: Id<Expr>) -> Id<Expr> {
 
 #[cfg(test)]
 mod tests {
-    use tree::ast::Decl;
-    use tree::ast::Stmt;
-    use tree::ast::StringKind;
-    use tree::ast::Tree;
+    use tree::ast::{Decl, Stmt, StringKind, Tree};
 
     use super::*;
     use crate::testing;
-    use crate::tests::dump_of;
-    use crate::tests::one_error;
+    use crate::tests;
 
     /// There is no unary `+`: a leading one is reported, and its fix removes it.
     #[test]
     fn leading_plus() {
-        one_error(
+        tests::one_error(
             "fn f() { let a = +5; }",
             "`+` is not a prefix operator",
             Some("fn f() { let a = 5; }"),
@@ -715,12 +705,12 @@ mod tests {
           name reference n
 "#;
         assert!(testing::messages(text).is_empty());
-        assert_eq!(dump_of(text), want);
+        assert_eq!(tests::dump_of(text), want);
     }
 
     #[test]
     fn expression_errors() {
-        one_error("fn f() { a.; }", "expected `identifier`, found `;`", None);
+        tests::one_error("fn f() { a.; }", "expected `identifier`, found `;`", None);
     }
 
     /// A spelling that can only be a type is read as one where a value could go,
@@ -745,7 +735,7 @@ mod tests {
             name reference x
 "#;
         assert!(testing::messages(text).is_empty());
-        assert_eq!(dump_of(text), want);
+        assert_eq!(tests::dump_of(text), want);
     }
 
     /// In an expression `<` compares; type arguments follow `::`.

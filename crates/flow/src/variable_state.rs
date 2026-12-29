@@ -4,24 +4,22 @@
 
 use std::cell::OnceCell;
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::ops::Range;
 
 use arena::Id;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
-use mir::AccessKind;
-use mir::InstructionKind;
-use mir::PlaceRef;
-use mir::Root;
-use mir::Slot;
-use mir::Step;
+use mir::{AccessKind, InstructionKind, PlaceRef, Root, Slot, Step};
 use source::Span;
 
 use crate::Bits;
 use crate::dataflow;
+use crate::places;
 use crate::predecessors_from;
+use crate::proven_safe;
+use crate::slot_name;
+use crate::sorted_union;
 
 /// A slot the check follows, numbered from 0 in slot order. Only named by
 /// `Id<Tracked>`.
@@ -95,7 +93,7 @@ pub(super) fn constant<'a>(
 ) -> Option<impl FnMut(Id<mir::Instruction>, &mut Vec<Diagnostic>) -> bool + use<'a>> {
     let (tracked, mut facts) = tracked_slots(body, diagnostics)?;
     let paths = OnceCell::new();
-    if crate::proven_safe(body, |errors| {
+    if proven_safe(body, |errors| {
         report_paths(body, &tracked, facts.clone(), &paths, errors);
     }) {
         return None;
@@ -203,7 +201,7 @@ fn tracked_slots(
                         let (_, missing) = moved_place(body, site);
                         needs_tracking |= matches!(access.kind, AccessKind::Move)
                             || missing.is_empty()
-                            || crate::places::overlap(access.place.steps, missing).is_some();
+                            || places::overlap(access.place.steps, missing).is_some();
                     }
                 });
             }
@@ -386,7 +384,7 @@ impl Facts {
                 let (owner, missing) = moved_place(body, site);
                 owner == slot
                     && (!matches!(access.kind, AccessKind::Write) || missing.len() < steps.len())
-                    && crate::places::overlap(steps, missing).is_some()
+                    && places::overlap(steps, missing).is_some()
             })
             .collect()
     }
@@ -470,7 +468,7 @@ impl Facts {
             always: self.always.combine(&other.always, |a, b| a & b),
             maybe: self.maybe.combine(&other.maybe, |a, b| a | b),
             moved: self.moved.combine(&other.moved, |a, b| a | b),
-            parts: crate::sorted_union(&self.parts, &other.parts, |&a, &b| move_order(body, a, b)),
+            parts: sorted_union(&self.parts, &other.parts, |&a, &b| move_order(body, a, b)),
         }
     }
 }
@@ -662,7 +660,7 @@ fn moved_use(
     written: Option<&str>,
 ) -> Diagnostic {
     let owner = body.declaration;
-    let name = crate::slot_name(body, slot);
+    let name = slot_name(body, slot);
     let whole = moves
         .iter()
         .any(|&(site, _)| moved_place(body, site).1.is_empty());

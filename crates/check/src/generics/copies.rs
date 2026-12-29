@@ -7,27 +7,20 @@
 use std::collections::hash_map::Entry;
 use std::ops::Range;
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use diagnostics::Diagnostic;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
-use ids::ModuleId;
+use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::entries;
 use model::semantic_types;
-use rustc_hash::FxHashMap;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use source::Span;
 use tree::ast;
 
 use super::uses::GenericUse;
-use crate::Checker;
-use crate::Checking;
-use crate::constants::DeferredCall;
-use crate::constants::FunctionUse;
+use crate::constants::{DeferredCall, FunctionUse};
 use crate::reporting;
 use crate::stack::Frame;
+use crate::{Checker, Checking, Tables};
 
 /// A copy of a declaration with type or `const` parameters (`Tables::copies`).
 /// How it was reached, its nesting, holds only for a copy made in this
@@ -598,7 +591,7 @@ impl Checker<'_, '_> {
     }
 }
 
-impl crate::Tables {
+impl Tables {
     fn expansion(
         &self,
         copy: DeclarationCopy,

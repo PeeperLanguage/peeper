@@ -5,25 +5,21 @@ use std::collections::HashSet;
 use std::fmt::Write;
 use std::sync::Arc;
 
-use arena::Arena;
-use arena::Id;
+use arena::{Arena, Id};
 use ids::DefId;
 use model::editor_facts;
 use model::entries;
 use model::semantic_types;
 use model::thir;
-use source::SourceFile;
-use source::Span;
-use token::Token;
-use token::TokenKind;
+use source::{SourceFile, Span};
+use token::{Token, TokenKind};
 use tree::ast;
 
-use crate::CallSnippet;
-use crate::Completion;
-use crate::Completions;
-use crate::Found;
-use crate::Member;
-use crate::NameKind;
+use crate::binding;
+use crate::head;
+use crate::member;
+use crate::one_line;
+use crate::{CallSnippet, Completion, Completions, Found, Member, NameKind};
 
 #[derive(Clone, Copy)]
 struct CallSite<'p> {
@@ -215,22 +211,19 @@ impl<'p> Found<'p> {
             None => (NameKind::Field, None),
             Some(editor_facts::FactKind::Member { owner, place }) => {
                 let tree = &modules[owner.module.index()].ast;
-                match crate::member(modules, owner, place) {
+                match member(modules, owner, place) {
                     Some(Member::Field(field)) => {
                         let declared = tree.children.fields.span(field);
-                        (NameKind::Field, Some(crate::one_line(&tree.file, declared)))
+                        (NameKind::Field, Some(one_line(&tree.file, declared)))
                     }
                     Some(Member::Method(method)) => {
                         snippet = self.call_snippet(&name, tree, method, site, None);
-                        let head = crate::head(tree, method);
-                        (NameKind::Method, Some(crate::one_line(&tree.file, head)))
+                        let declared = head(tree, method);
+                        (NameKind::Method, Some(one_line(&tree.file, declared)))
                     }
                     Some(Member::Case(case)) => {
                         let declared = tree.children.variants.span(case);
-                        (
-                            NameKind::EnumCase,
-                            Some(crate::one_line(&tree.file, declared)),
-                        )
+                        (NameKind::EnumCase, Some(one_line(&tree.file, declared)))
                     }
                     None => unreachable!("a member's place is among its owner's members"),
                 }
@@ -251,10 +244,7 @@ impl<'p> Found<'p> {
                     let tree = &modules[function.module.index()].ast;
                     let declaration = model::program::entry(modules, function).declaration;
                     snippet = self.call_snippet(&name, tree, declaration, site, Some(function));
-                    (
-                        kind,
-                        Some(crate::one_line(&tree.file, crate::head(tree, declaration))),
-                    )
+                    (kind, Some(one_line(&tree.file, head(tree, declaration))))
                 }
                 thir::Symbol::Type(definition) => {
                     let kind = match model::program::entry(modules, definition).kind {
@@ -275,8 +265,10 @@ impl<'p> Found<'p> {
                 thir::Symbol::Local(thir::Local::Variable(variable)) => {
                     let variable = &self.body.variables[variable];
                     let ty = self.known_type(variable.ty);
-                    let binding = crate::binding(variable.mutable, &name, ty.as_deref());
-                    (NameKind::Variable, Some(binding))
+                    (
+                        NameKind::Variable,
+                        Some(binding(variable.mutable, &name, ty.as_deref())),
+                    )
                 }
                 thir::Symbol::Local(thir::Local::Constant(constant)) => {
                     let ty = match &self.body.constants[constant].value {
@@ -286,13 +278,13 @@ impl<'p> Found<'p> {
                         Some(semantic_types::CheckedConstant::PerCopy(ty)) => self.known_type(*ty),
                         None => None,
                     };
-                    let binding = crate::binding(false, &name, ty.as_deref());
-                    (NameKind::Constant, Some(format!("const {binding}")))
+                    let shown = binding(false, &name, ty.as_deref());
+                    (NameKind::Constant, Some(format!("const {shown}")))
                 }
-                thir::Symbol::TypeArgument { .. } => {
-                    let binding = crate::binding(false, &name, Some("type"));
-                    (NameKind::TypeParameter, Some(binding))
-                }
+                thir::Symbol::TypeArgument { .. } => (
+                    NameKind::TypeParameter,
+                    Some(binding(false, &name, Some("type"))),
+                ),
                 thir::Symbol::Builtin(_) => (NameKind::Type, None),
             },
             Some(editor_facts::FactKind::Part { tuple, place }) => {
@@ -300,8 +292,7 @@ impl<'p> Found<'p> {
                     unreachable!("a part is a tuple's")
                 };
                 let ty = self.known_type(parts[place as usize]);
-                let binding = crate::binding(false, &name, ty.as_deref());
-                (NameKind::Field, Some(binding))
+                (NameKind::Field, Some(binding(false, &name, ty.as_deref())))
             }
             Some(_) => unreachable!("completion offers only names, members and parts"),
         };
@@ -403,13 +394,11 @@ impl<'p> Found<'p> {
         Some(CallSnippet { text, prefix })
     }
 
-    /// The head of the declaration `definition` on one line (`crate::head`).
     fn declared_head(&self, definition: DefId) -> String {
         let modules = &self.program.modules;
         let tree = &modules[definition.module.index()].ast;
         let declaration = model::program::entry(modules, definition).declaration;
-        let head = crate::head(tree, declaration);
-        crate::one_line(&tree.file, head)
+        one_line(&tree.file, head(tree, declaration))
     }
 }
 

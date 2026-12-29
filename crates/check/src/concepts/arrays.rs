@@ -6,10 +6,9 @@ use std::num::NonZeroU32;
 use crate::Checker;
 use crate::builder;
 use crate::destructure;
-use crate::expression::entries::EntryCount;
-use crate::expression::entries::EntryTarget;
-use arena::Id;
-use arena::List;
+use crate::expression;
+use crate::expression::entries::{EntryCount, EntryTarget};
+use arena::{Id, List};
 use diagnostics::suggest::nearest_name;
 use model::semantic_types;
 use model::semantic_types::TypeId;
@@ -172,7 +171,7 @@ pub(crate) fn length(
     if runs_nothing
         && let semantic_types::Type::Array { length, .. } = &builder.checker.tables.types[viewed]
     {
-        return crate::expression::constant_expr(Some(length.clone()));
+        return expression::constant_expr(Some(length.clone()));
     }
     let value = builder.through_pointer(value, builder.body.exprs.span(value));
     thir::Expr {

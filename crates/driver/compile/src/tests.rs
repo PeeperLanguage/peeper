@@ -1,20 +1,14 @@
 use std::collections::HashMap;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use super::CheckedFunction;
-use super::Output;
-use super::Results;
 use super::reported;
 use super::run;
-use diagnostics::Diagnostic;
-use diagnostics::Severity;
-use ids::ConstArguments;
-use ids::ModuleId;
+use super::{CheckedFunction, Output, Results};
+use diagnostics::{Diagnostic, Severity};
+use ids::{ConstArguments, ModuleId};
 use model::editor_facts::FactKind;
 use model::thir::Symbol;
-use source::Owner;
-use source::Span;
+use source::{Owner, Span};
 use tree::ast;
 
 /// The machine the tests check for, but where they test another.

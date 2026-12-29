@@ -9,25 +9,21 @@
 use std::fs;
 use std::fs::File;
 use std::io;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use llvm::link::file_error;
 use llvm::link::run_tool;
-use machine::Machine;
-use machine::Os;
+use machine::{Machine, Os};
 
 use crate::SOURCES_LOCK;
-use crate::Source;
-use crate::SourcesLock;
-use crate::Toolchain;
 use crate::curl;
 use crate::read_json;
 use crate::sha256;
 use crate::write_json;
+use crate::{Source, SourcesLock, Toolchain};
 
 /// Builds this machine's pack in `folder` as `<id>.tar.gz`, checks it, and
 /// writes `<id>.json`, its record for the toolchains lock, with the URL of

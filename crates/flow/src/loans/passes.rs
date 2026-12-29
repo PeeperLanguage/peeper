@@ -7,18 +7,9 @@ use arena::Id;
 
 use crate::Bits;
 use crate::dataflow;
-use crate::loans::Holder;
-use crate::loans::Loan;
-use crate::loans::LoanSummary;
-use crate::loans::Loans;
-use crate::loans::ParameterHolder;
-use crate::loans::ParameterLoan;
 use crate::loans::holder_ids;
-use crate::loans::holders::Borrowed;
-use crate::loans::holders::Held;
-use crate::loans::holders::HolderOf;
-use crate::loans::holders::Holders;
-use crate::loans::holders::Lent;
+use crate::loans::holders::{Borrowed, Held, HolderOf, Holders, Lent};
+use crate::loans::{Holder, Loan, LoanSummary, Loans, ParameterHolder, ParameterLoan};
 use crate::predecessors;
 use crate::sorted_union;
 

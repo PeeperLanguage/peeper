@@ -8,8 +8,7 @@ pub mod graphs;
 
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
-use std::ops::Index;
-use std::ops::IndexMut;
+use std::ops::{Index, IndexMut};
 
 use source::Span;
 

@@ -1,13 +1,9 @@
 use super::*;
 use eval::interpreter::program::Stream;
-use lsp_server::Notification;
-use lsp_server::Request;
-use lsp_server::RequestId;
-use lsp_server::Response;
+use lsp_server::{Notification, Request, RequestId, Response};
 use lsp_types::Url;
 use serde_json::Value;
-use test_programs::Mode;
-use test_programs::TestProgram;
+use test_programs::{Mode, TestProgram};
 
 const MANIFEST: &str = manifest::FILE_NAME;
 

@@ -6,18 +6,11 @@
 
 use std::sync::Arc;
 
-use arena::Arena;
-use arena::Id;
-use arena::List;
-use arena::Lists;
-use arena::Node;
 use arena::nodes;
-use source::SourceFile;
-use source::Span;
+use arena::{Arena, Id, List, Lists, Node};
+use source::{SourceFile, Span};
 
-use crate::operators::BinaryOp;
-use crate::operators::Precedence;
-use crate::operators::UnaryOp;
+use crate::operators::{BinaryOp, Precedence, UnaryOp};
 
 /// A range as written: `start..end`, or `start..=end` when `inclusive`,
 /// stepping by `start..end:step`, inside `[ ]`, after `in` or as an array

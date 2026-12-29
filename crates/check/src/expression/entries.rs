@@ -5,15 +5,14 @@ use std::num::NonZeroU32;
 use std::ops::ControlFlow;
 
 use arena::Id;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
+use model::semantic_types::{Type, TypeId};
 use model::thir::Expr;
 use source::Span;
 use tree::ast;
 
+use super::expected::Expected;
 use crate::builder;
 use crate::concepts::spreads::SpreadPeers;
-use crate::expression::expected::Expected;
 
 pub(crate) enum EntryTarget {
     Array(Option<(TypeId, u64)>),

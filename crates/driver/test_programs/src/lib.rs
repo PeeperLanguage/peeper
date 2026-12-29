@@ -29,8 +29,7 @@
 //! answers to its `^` questions. `PEEPER_BLESS=1` rewrites them all.
 
 use std::collections::HashSet;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A test program and what it expects.
 pub struct TestProgram {

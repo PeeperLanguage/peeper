@@ -11,14 +11,11 @@ mod sources;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
-use std::process::Command;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 use llvm::link::file_error;
-use serde::Deserialize;
-use serde::Serialize;
-use sha2::Digest;
-use sha2::Sha256;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 const USAGE: &str = "usage: toolchain pack <repository> <folder>
        toolchain lock <record>...

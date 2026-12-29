@@ -3,6 +3,9 @@ use super::*;
 use source::Origin;
 
 use crate::Code;
+use crate::IMPLICIT_RETURN;
+use crate::UNDEFINED_NAME;
+use crate::colors::BOLD_RED;
 
 fn span(file: &SourceFile, text: &str) -> Span {
     let start = file.text.find(text).unwrap();
@@ -197,9 +200,9 @@ fn order_and_summary() {
 
 #[test]
 fn editor_hints_do_not_take_up_the_terminal_limit() {
-    let mut found = vec![Diagnostic::new(crate::IMPLICIT_RETURN, "hint"); MOST_WRITTEN];
+    let mut found = vec![Diagnostic::new(IMPLICIT_RETURN, "hint"); MOST_WRITTEN];
     assert!(render(&found).is_empty());
-    found.push(Diagnostic::new(crate::UNDEFINED_NAME, "missing"));
+    found.push(Diagnostic::new(UNDEFINED_NAME, "missing"));
     assert_eq!(render(&found), render(&found[MOST_WRITTEN..]));
 }
 
@@ -432,7 +435,7 @@ fn labels_in_color() {
     )
     .unwrap();
     let out = String::from_utf8(out).unwrap();
-    let [result, left, ..] = LABEL_COLORS;
+    let [result, left, ..] = colors::LABEL_COLORS;
     for painted in [
         format!("{BOLD_RED}^{RESET} cannot add\n"),
         format!("{result}-{RESET}"),

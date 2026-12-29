@@ -31,26 +31,16 @@ use std::num::NonZeroU32;
 use std::ops::Range;
 use std::sync::Arc;
 
-use arena::Id;
-use arena::List;
-use arena::Node;
+use arena::{Id, List, Node};
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
-use source::Origin;
-use source::Owner;
-use source::SourceFile;
-use source::Span;
-use token::Token;
-use token::TokenKind;
-use tree::ast::Ident;
-use tree::ast::Tree;
-use tree::operators::BinaryOp;
-use tree::operators::Precedence;
+use source::{Origin, Owner, SourceFile, Span};
+use token::{Token, TokenKind};
+use tree::ast::{Ident, Tree};
+use tree::operators::{BinaryOp, Precedence};
 
 use crate::declaration::DeclarationRule;
-use crate::expression::AfterPathRule;
-use crate::expression::InfixRule;
-use crate::expression::PrefixRule;
+use crate::expression::{AfterPathRule, InfixRule, PrefixRule};
 use crate::statement::StatementRule;
 use crate::types::TypeStartRule;
 

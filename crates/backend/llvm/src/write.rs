@@ -5,21 +5,17 @@
 
 use std::num::NonZero;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 
-use ids::DeclarationCopy;
-use ids::ModuleId;
+use ids::{DeclarationCopy, ModuleId};
 use machine::Machine;
 use mir::DebugTypes;
 use rustc_hash::FxHashMap;
-use source::SourceMap;
-use source::Span;
+use source::{SourceMap, Span};
 
-use crate::BuildMode;
-use crate::Module;
 use crate::body::Defined;
+use crate::{BuildMode, Module};
 
 /// One module's functions, with the symbol of each function they define or
 /// name and, in a debug build, the debug types they name.

@@ -3,19 +3,14 @@
 
 use std::num;
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use diagnostics::Diagnostic;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
+use ids::{ConstArguments, DeclarationCopy, DefId};
 use model::Callee;
 use model::editor_facts;
-use model::entries::FunctionEntry;
-use model::entries::ParameterKind;
+use model::entries::{FunctionEntry, ParameterKind};
 use model::semantic_types;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
+use model::semantic_types::{Type, TypeId};
 use model::thir;
 use source::Span;
 use tree::ast;
@@ -24,10 +19,7 @@ use crate::Checker;
 use crate::builder;
 use crate::declaration::ArgumentRole;
 use crate::expression::entries::EntryTarget;
-use crate::expression::expected::CandidateTypes;
-use crate::expression::expected::Expected;
-use crate::expression::expected::PartialType;
-use crate::expression::expected::Target;
+use crate::expression::expected::{CandidateTypes, Expected, PartialType, Target};
 use crate::functions::missing_arguments::ShortCall;
 use crate::reporting;
 use crate::scope;

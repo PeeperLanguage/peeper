@@ -1,17 +1,14 @@
 //! Arrays: `[N]T` and the array literal `[ ... ]`. A literal's entries may
 //! spread (`values...`), which a call to a `...` parameter takes too.
 
-use crate::ListSite;
-use crate::Parser;
 use crate::RULES;
-use crate::Rules;
 use crate::expression;
 use crate::types;
+use crate::{ListSite, Parser, Rules};
 use arena::Id;
 use diagnostics::Diagnostic;
 use source::Span;
-use token::Token;
-use token::TokenKind;
+use token::{Token, TokenKind};
 use tree::ast;
 
 /// Adds the rules that read array types and array literals to `rules`.

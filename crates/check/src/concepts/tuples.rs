@@ -7,8 +7,7 @@
 use crate::Checker;
 use crate::builder;
 use crate::destructure;
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use model::editor_facts;
 use model::layout;
 use model::semantic_types;

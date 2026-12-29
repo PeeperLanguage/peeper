@@ -4,23 +4,15 @@
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 
-use diagnostics::Code;
-use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
-use ids::DeclarationCopy;
-use ids::DefId;
-use model::semantic_types::Naming;
-use model::semantic_types::TypeId;
+use diagnostics::{Code, Diagnostic};
+use ids::{DeclarationCopy, DefId};
+use model::semantic_types::{Naming, TypeId};
 use model::thir::Symbol;
 use rustc_hash::FxHashMap;
-use source::Origin;
-use source::Owner;
-use source::Span;
+use source::{Origin, Owner, Span};
 
-use crate::Checker;
-use crate::Checking;
-use crate::ModuleChecks;
-use crate::Tables;
+use crate::{Checker, Checking, ModuleChecks, Tables};
 
 /// Checks can nest. Keep messages in emission order and index each check's own.
 #[derive(Default)]

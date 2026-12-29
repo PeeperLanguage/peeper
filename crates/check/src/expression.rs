@@ -10,27 +10,31 @@ pub(crate) mod operators;
 pub(crate) mod places;
 
 use arena::Id;
-use diagnostics::Code;
-use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
+use diagnostics::{Code, Diagnostic};
 use mir::constant;
-use model::semantic_types::CheckedConstant;
-use model::semantic_types::Constant;
-use model::semantic_types::Conversion;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
-use model::thir::Expr;
-use model::thir::ExprKind;
+use model::semantic_types::{CheckedConstant, Constant, Conversion, Type, TypeId};
+use model::thir::{Expr, ExprKind};
 use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
 
 use crate::builder;
+use crate::concepts::arrays;
+use crate::concepts::chars;
+use crate::concepts::enums;
+use crate::concepts::leaving;
+use crate::concepts::matching;
+use crate::concepts::optionals;
+use crate::concepts::pipes;
+use crate::concepts::printing;
+use crate::concepts::ranges;
+use crate::concepts::structs;
+use crate::concepts::tuples;
 use crate::conformance::Conformance;
 use crate::declaration::ArgumentRole;
-use crate::expression::expected::Target;
-use expected::Expected;
-use expected::PartialType;
+use crate::fold::conversions;
+use expected::{Expected, PartialType, Target};
 
 /// The value of a constant as an expression: each copy's, when only its
 /// type is known.
@@ -236,7 +240,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             Conversion::Implicit(cast) | Conversion::NeedsCast(cast) => match expr.kind {
                 ExprKind::Constant(constant) => {
                     let types = &self.checker.tables.types;
-                    ExprKind::Constant(crate::fold::conversions::convert(
+                    ExprKind::Constant(conversions::convert(
                         cast,
                         &types[expr.ty],
                         &types[to],
@@ -352,7 +356,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if checked.ty != TypeId::NEVER {
             return checked;
         }
-        crate::concepts::leaving::report_never_value(self, &checked, expression);
+        leaving::report_never_value(self, &checked, expression);
         // The missing value is an error, but the exit still ends this path.
         let exit = self
             .body
@@ -397,48 +401,38 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     let expected = literal_type().ok_or_else(|| {
                         PartialType::Typed(self.checker.array_type(TypeId::UNDECIDED, None, span))
                     })?;
-                    crate::concepts::arrays::check_array_literal(self, entries, expected, span)
+                    arrays::check_array_literal(self, entries, expected, span)
                 }
                 ast::Expr::Tuple(parts) => {
                     let expected = literal_type().ok_or_else(|| {
                         let fields = vec![TypeId::UNDECIDED; parts.len()];
-                        let shape =
-                            crate::concepts::tuples::tuple_type(self.checker, fields.into(), span);
+                        let shape = tuples::tuple_type(self.checker, fields.into(), span);
                         self.composite_argument(expression, shape, accepts_type)
                     })?;
-                    crate::concepts::tuples::check_tuple_literal(self, parts, expected, span)
+                    tuples::check_tuple_literal(self, parts, expected, span)
                 }
-                ast::Expr::CaseTest { value, case } => {
-                    crate::concepts::enums::check_case_test(self, value, case)
-                }
-                ast::Expr::Char { .. } => crate::concepts::chars::check_char_literal(self, span),
+                ast::Expr::CaseTest { value, case } => enums::check_case_test(self, value, case),
+                ast::Expr::Char { .. } => chars::check_char_literal(self, span),
                 ast::Expr::OrElse { value, fallback } => {
-                    crate::concepts::optionals::check_or_else(self, value, fallback)
+                    optionals::check_or_else(self, value, fallback)
                 }
                 ast::Expr::Pipe { value, target } => {
-                    crate::concepts::pipes::check_pipe(self, value, target, span, context)?
+                    pipes::check_pipe(self, value, target, span, context)?
                 }
-                ast::Expr::Return(value) => {
-                    crate::concepts::leaving::check_return(self, value, span)
-                }
-                ast::Expr::Panic(message) => crate::concepts::leaving::check_panic(self, message),
-                ast::Expr::Break => {
-                    crate::concepts::leaving::check_jump(self, ExprKind::Break, span)
-                }
-                ast::Expr::Continue => {
-                    crate::concepts::leaving::check_jump(self, ExprKind::Continue, span)
-                }
+                ast::Expr::Return(value) => leaving::check_return(self, value, span),
+                ast::Expr::Panic(message) => leaving::check_panic(self, message),
+                ast::Expr::Break => leaving::check_jump(self, ExprKind::Break, span),
+                ast::Expr::Continue => leaving::check_jump(self, ExprKind::Continue, span),
                 ast::Expr::Block(written) => self.check_block(written, context),
                 ast::Expr::If {
                     condition,
                     then,
                     otherwise,
                 } => self.check_if(condition, then, otherwise, context, span)?,
-                ast::Expr::Match { subject, arms } => {
-                    self.check_choice(context, |builder, paths| {
-                        crate::concepts::matching::check_match(builder, subject, arms, paths, span)
-                    })
-                }
+                ast::Expr::Match { subject, arms } => self
+                    .check_choice(context, |builder, paths| {
+                        matching::check_match(builder, subject, arms, paths, span)
+                    }),
                 ast::Expr::Assign {
                     target,
                     op,
@@ -452,23 +446,21 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     return checked;
                 }
                 ast::Expr::Print { newline, values } => {
-                    crate::concepts::printing::check_print(self, newline, values, span)
+                    printing::check_print(self, newline, values, span)
                 }
                 ast::Expr::Range(written) => {
                     let expected = literal_hint().ok_or_else(|| {
                         PartialType::Typed(self.checker.range_type(TypeId::UNDECIDED, span))
                     })?;
-                    crate::concepts::ranges::check_range(self, written, span, expected)
+                    ranges::check_range(self, written, span, expected)
                 }
                 ast::Expr::RawAddress(place) => self.check_address(place, span),
-                ast::Expr::StructLiteral { fields } => {
-                    crate::concepts::structs::check_struct_literal(
-                        self,
-                        fields,
-                        span,
-                        literal_type().ok_or(PartialType::Struct)?,
-                    )
-                }
+                ast::Expr::StructLiteral { fields } => structs::check_struct_literal(
+                    self,
+                    fields,
+                    span,
+                    literal_type().ok_or(PartialType::Struct)?,
+                ),
                 // The path names the literal's type, or an enum case the
                 // literal is the payload of.
                 ast::Expr::TypedLiteral { path, literal }
@@ -487,7 +479,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                                     // Reported; its fields still are checked.
                                     return Ok(self.check_expr(literal, Some(TypeId::INVALID)));
                                 };
-                                return Ok(crate::concepts::enums::check_case_payload(
+                                return Ok(enums::check_case_payload(
                                     self, owner, place, written, literal, span,
                                 ));
                             }
@@ -608,7 +600,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     }
                     match self.checker.as_value_path(path, found) {
                         Some((model::thir::Symbol::Case { place, .. }, Some(owner))) => {
-                            crate::concepts::enums::check_case_value(self, owner, place, span)
+                            enums::check_case_value(self, owner, place, span)
                         }
                         found => self.check_symbol_value(found.map(|(symbol, _)| symbol), span),
                     }

@@ -94,14 +94,13 @@ use arena::Id;
 use arena::graphs;
 use diagnostics::Diagnostic;
 use ids::DeclarationCopy;
-use rustc_hash::FxHashMap;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::Bits;
-use crate::loans::holders::Held;
-use crate::loans::holders::Holders;
-use crate::loans::holders::Lent;
+use crate::loans::holders::{Held, Holders, Lent};
 use crate::loans::two_phase::Reservation;
+use crate::proven_safe;
+use crate::sorted_union;
+use crate::{Bits, ConstantPath};
 
 /// A pointer that may hold loans: each slot's holders in slot order, then
 /// one for each `Borrow`, `Load` or `Call` giving a pointer, then one for a
@@ -222,7 +221,7 @@ impl Analysis {
     pub fn check_path(
         &self,
         body: &mir::Body,
-        path: crate::ConstantPath,
+        path: ConstantPath,
         pointer_bytes: u64,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
@@ -386,10 +385,8 @@ impl Analysis {
                         continue;
                     }
                     summary = LoanSummary {
-                        result: crate::sorted_union(&summary.result, &earlier.result, Ord::cmp)
-                            .into(),
-                        stores: crate::sorted_union(&summary.stores, &earlier.stores, Ord::cmp)
-                            .into(),
+                        result: sorted_union(&summary.result, &earlier.result, Ord::cmp).into(),
+                        stores: sorted_union(&summary.stores, &earlier.stores, Ord::cmp).into(),
                     };
                     changed |= *earlier != summary;
                 }
@@ -478,7 +475,7 @@ impl<'b> Loans<'b> {
         watched: &mut Vec<bool>,
     ) -> Option<Self> {
         let loans = Self::new(body, pointer_bytes, summary_of, diagnostics)?;
-        if crate::proven_safe(body, |errors| {
+        if proven_safe(body, |errors| {
             loans.report_graph(errors);
         }) {
             return None;

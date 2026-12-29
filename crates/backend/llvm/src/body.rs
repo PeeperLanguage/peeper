@@ -6,20 +6,16 @@
 //! MIR's classes, sizes and passings are all the writer knows.
 
 use std::fmt;
-use std::fmt::Display;
-use std::fmt::Write;
+use std::fmt::{Display, Write};
 use std::sync::Arc;
 
 use arena::Id;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
+use ids::{ConstArguments, DeclarationCopy};
 use runtime_abi::abi;
 use runtime_abi::messages;
-use runtime_abi::symbols::Carrier;
-use runtime_abi::symbols::Runtime;
+use runtime_abi::symbols::{Carrier, Runtime};
 use rustc_hash::FxHashMap;
-use source::SourceMap;
-use source::Span;
+use source::{SourceMap, Span};
 
 use crate::Module;
 use crate::debug_info;

@@ -9,16 +9,12 @@
 //! Checks use `Checker::name_in` and `Checker::names_in` to record dependencies.
 //! Reuse calls `name_of` and `names_of` to validate reads without recording them.
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use diagnostics::Diagnostic;
 use diagnostics::suggest::nearest_name;
-use ids::ConstArguments;
-use ids::DefId;
-use ids::ModuleId;
+use ids::{ConstArguments, DefId, ModuleId};
 use model::editor_facts;
-use model::program::ImportId;
-use model::program::ImportKind;
+use model::program::{ImportId, ImportKind};
 use model::semantic_types;
 use model::thir::Symbol;
 use rustc_hash::FxHashMap;
@@ -506,11 +502,8 @@ pub(crate) fn nearest<'d, 'f: 'd>(
 
 #[cfg(test)]
 mod tests {
-    use ids::DefId;
-    use ids::ModuleId;
-    use model::program::Import;
-    use model::program::ImportId;
-    use model::program::ImportKind;
+    use ids::{DefId, ModuleId};
+    use model::program::{Import, ImportId, ImportKind};
     use model::thir::Symbol;
 
     use super::Owner;

@@ -11,35 +11,14 @@ use std::io::Write;
 use std::ops::Range;
 use std::sync::Arc;
 
-use source::SourceFile;
-use source::SourceMap;
-use source::Span;
+use source::{SourceFile, SourceMap, Span};
 use unicode_general_category::GeneralCategory;
 use unicode_general_category::get_general_category;
 
-use crate::Diagnostic;
-use crate::Label;
-use crate::NoteKind;
-use crate::Severity;
-use crate::colors::BLUE;
-use crate::colors::BOLD_CYAN;
-use crate::colors::BOLD_RED;
-use crate::colors::BOLD_YELLOW;
-use crate::colors::CYAN;
-use crate::colors::GREEN;
-use crate::colors::GREY;
-use crate::colors::LABEL_COLORS;
-use crate::colors::LIGHT_GREEN;
-use crate::colors::LIGHT_ORANGE;
-use crate::colors::ORANGE;
-use crate::colors::PURPLE;
-use crate::colors::RED;
+use crate::colors;
 use crate::colors::RESET;
-use crate::colors::WHITE;
 use crate::fix::Fix;
-use crate::printer::layout::line_number_width;
-use crate::printer::layout::mark_rows;
-use crate::printer::layout::snippets;
+use crate::{Diagnostic, Label, NoteKind, Severity};
 
 const TAB_WIDTH: usize = 4;
 
@@ -109,15 +88,15 @@ pub fn print(
     match (errors, warnings) {
         (0, 0) => return out.write_all(p.out.as_bytes()),
         (0, _) => p.paint(
-            ORANGE,
+            colors::ORANGE,
             format_args!("Compilation succeeded with {warnings} warning(s)"),
         ),
         (_, 0) => p.paint(
-            RED,
+            colors::RED,
             format_args!("Compilation failed with {errors} error(s)"),
         ),
         _ => p.paint(
-            RED,
+            colors::RED,
             format_args!("Compilation failed with {errors} error(s) and {warnings} warning(s)"),
         ),
     }
@@ -182,7 +161,7 @@ impl Printer<'_> {
 
     fn write_blank_gutter(&mut self) {
         let width = self.width;
-        self.paint(GREY, format_args!("{:>width$} | ", ""));
+        self.paint(colors::GREY, format_args!("{:>width$} | ", ""));
     }
 
     fn write_blank_gutter_line(&mut self) {
@@ -191,8 +170,8 @@ impl Printer<'_> {
     }
 
     fn write_diagnostic(&mut self, d: &Diagnostic) {
-        let snippets = snippets(d, self.map);
-        self.width = line_number_width(d, &snippets, self.map);
+        let snippets = layout::snippets(d, self.map);
+        self.width = layout::line_number_width(d, &snippets, self.map);
         let header = severity_color(d.code.severity);
         self.paint(header, format_args!("[{}]", d.code.id));
         self.out.push_str(": ");
@@ -205,7 +184,7 @@ impl Printer<'_> {
             }
             let pad = self.width + 1;
             self.paint(
-                BLUE,
+                colors::BLUE,
                 format_args!(
                     "{:pad$}--> {}:{}:{}",
                     "", snippet.file.path, snippet.line, snippet.column
@@ -219,11 +198,11 @@ impl Printer<'_> {
                 let first_shown = line.number - usize::from(context);
                 if last_shown > 0 && first_shown > last_shown + 1 {
                     let width = self.width;
-                    self.paint(GREY, format_args!("{:>width$}", "..."));
+                    self.paint(colors::GREY, format_args!("{:>width$}", "..."));
                     self.out.push('\n');
                 }
                 if context {
-                    self.write_gutter(GREY, line.number - 1);
+                    self.write_gutter(colors::GREY, line.number - 1);
                     self.write_source_line(snippet.file, line.number - 1);
                     self.out.push('\n');
                 }
@@ -241,9 +220,9 @@ impl Printer<'_> {
                 self.write_blank_gutter_line();
             }
             let (kind, color) = match note.kind {
-                NoteKind::Note => ("note", CYAN),
-                _ if note.has_sure_fix() => ("fix", GREEN),
-                _ => ("help", GREEN),
+                NoteKind::Note => ("note", colors::CYAN),
+                _ if note.has_sure_fix() => ("fix", colors::GREEN),
+                _ => ("help", colors::GREEN),
             };
             let pad = self.width + 1;
             _ = write!(self.out, "{:pad$}", "");
@@ -271,10 +250,10 @@ impl Printer<'_> {
                 start..cell_of(text, end).max(start + 1)
             })
             .collect();
-        self.write_gutter(WHITE, line.number);
+        self.write_gutter(colors::WHITE, line.number);
         self.write_source_line(file, line.number);
         self.out.push('\n');
-        for row in &mark_rows(text, &line.marks, &cells) {
+        for row in &layout::mark_rows(text, &line.marks, &cells) {
             self.write_strokes(row, severity);
         }
     }
@@ -292,7 +271,7 @@ impl Printer<'_> {
                 .extend(std::iter::repeat_n(' ', stroke.cell - cell));
             let color = match stroke.label {
                 0 => severity_color(severity),
-                label => LABEL_COLORS[(label - 1) % LABEL_COLORS.len()],
+                label => colors::LABEL_COLORS[(label - 1) % colors::LABEL_COLORS.len()],
             };
             if stroke.length > 0 {
                 self.paint(color, stroke.glyph.repeat(stroke.length));
@@ -332,7 +311,7 @@ impl Printer<'_> {
             let comment_end = comment + text.trim().len();
             for (range, color) in [
                 (gap.start..comment, None),
-                (comment..comment_end, Some(GREY)),
+                (comment..comment_end, Some(colors::GREY)),
                 (comment_end..gap.end, None),
             ] {
                 if !range.is_empty() {
@@ -351,10 +330,10 @@ impl Printer<'_> {
             push_gap(&mut pieces, position..piece.start);
             position = piece.end;
             let color = highlight.map(|highlight| match highlight {
-                Highlight::Text => LIGHT_GREEN,
-                Highlight::Number => LIGHT_ORANGE,
-                Highlight::Comment => GREY,
-                Highlight::Keyword => PURPLE,
+                Highlight::Text => colors::LIGHT_GREEN,
+                Highlight::Number => colors::LIGHT_ORANGE,
+                Highlight::Comment => colors::GREY,
+                Highlight::Keyword => colors::PURPLE,
             });
             pieces.push((piece, color));
         }
@@ -424,10 +403,10 @@ impl Printer<'_> {
                     continue;
                 }
                 self.write_blank_gutter();
-                ('-', RED)
+                ('-', colors::RED)
             } else {
-                self.write_gutter(GREY, number);
-                ('+', GREEN)
+                self.write_gutter(colors::GREY, number);
+                ('+', colors::GREEN)
             };
             let mut marks = String::new();
             let (mut cells, mut position) = (0, span.start as usize);
@@ -492,9 +471,9 @@ fn push_cell(out: &mut String, c: char, column: usize) -> usize {
 /// The color of a diagnostic's header and of its primary place.
 fn severity_color(severity: Severity) -> &'static str {
     match severity {
-        Severity::Error => BOLD_RED,
-        Severity::Warning => BOLD_YELLOW,
-        Severity::Info | Severity::Hint => BOLD_CYAN,
+        Severity::Error => colors::BOLD_RED,
+        Severity::Warning => colors::BOLD_YELLOW,
+        Severity::Info | Severity::Hint => colors::BOLD_CYAN,
     }
 }
 

@@ -7,10 +7,11 @@ use std::sync::Arc;
 use arena::Id;
 use ids::DeclarationCopy;
 use model::semantic_types;
-use source::SourceFile;
-use source::Span;
+use source::{SourceFile, Span};
 use token::TokenKind;
 use tree::ast;
+
+use crate::head;
 
 /// What hover writes in place of what it leaves out, as a function's body.
 pub(crate) const HIDDEN: &str = "/* ... */";
@@ -65,7 +66,7 @@ pub(crate) fn declaration_hover(
             (facts, (initializer != checked).then_some(initializer))
         }
         (ast::Decl::Function(ast::Function { body: Some(_), .. }), _) => {
-            let signature = written(crate::head(tree, declaration).end);
+            let signature = written(head(tree, declaration).end);
             (format!("{signature} {{ {HIDDEN} }}"), None)
         }
         (ast::Decl::Type(declared) | ast::Decl::Distinct(declared), _) => {
@@ -109,7 +110,7 @@ fn write_functions(tree: &ast::Tree, owner: ast::Ident, exported_only: bool, fac
             continue;
         }
         facts.push_str(separator);
-        facts.push_str(tree.file.slice(crate::head(tree, declaration)).trim());
+        facts.push_str(tree.file.slice(head(tree, declaration)).trim());
         if function.body.is_some() {
             _ = write!(facts, " {{ {HIDDEN} }}");
         }

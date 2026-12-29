@@ -4,14 +4,12 @@
 use arena::Id;
 use diagnostics::Diagnostic;
 use source::Span;
-use token::Token;
-use token::TokenKind;
+use token::{Token, TokenKind};
 use tree::ast::Pattern;
 use tree::operators::Precedence;
 
-use crate::ListSite;
-use crate::Parser;
 use crate::is_name;
+use crate::{ListSite, Parser};
 
 /// A `let mut` applies to every name inside the pattern. Keep its span for
 /// the diagnostic when a name also has its own `mut`.

@@ -14,11 +14,9 @@ pub mod server;
 use std::collections::HashMap;
 use std::error::Error;
 use std::path::Path;
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use lsp_server::Connection;
-use lsp_server::Message;
+use lsp_server::{Connection, Message};
 use machine::Machine;
 
 use crate::server::Server;

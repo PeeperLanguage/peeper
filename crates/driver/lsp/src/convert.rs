@@ -1,34 +1,18 @@
 //! Turning the compiler's diagnostics, fixes and spans into LSP values.
 
 use std::collections::HashMap;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use diagnostics::Severity;
 use diagnostics::fix::Fix;
 use editor::NameClass;
-use lsp_types::CodeAction;
-use lsp_types::CodeActionKind;
-use lsp_types::DiagnosticRelatedInformation;
-use lsp_types::DiagnosticSeverity;
-use lsp_types::DocumentChanges;
-use lsp_types::Location;
-use lsp_types::NumberOrString;
-use lsp_types::OneOf;
-use lsp_types::OptionalVersionedTextDocumentIdentifier;
-use lsp_types::Position;
-use lsp_types::Range;
-use lsp_types::SemanticToken;
-use lsp_types::SemanticTokenModifier;
-use lsp_types::SemanticTokenType;
-use lsp_types::SemanticTokens;
-use lsp_types::TextDocumentEdit;
-use lsp_types::TextEdit;
-use lsp_types::Url;
-use lsp_types::WorkspaceEdit;
-use source::SourceFile;
-use source::SourceMap;
-use source::Span;
+use lsp_types::{
+    CodeAction, CodeActionKind, DiagnosticRelatedInformation, DiagnosticSeverity, DocumentChanges,
+    Location, NumberOrString, OneOf, OptionalVersionedTextDocumentIdentifier, Position, Range,
+    SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens, TextDocumentEdit,
+    TextEdit, Url, WorkspaceEdit,
+};
+use source::{SourceFile, SourceMap, Span};
 
 use crate::HeldText;
 

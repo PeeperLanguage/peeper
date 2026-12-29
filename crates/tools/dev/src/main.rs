@@ -3,12 +3,9 @@
 //! one line, and all it wrote when it fails; the rest still run, and the
 //! exit code is 1 when any failed.
 
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
-use std::path::Path;
-use std::path::PathBuf;
-use std::process::Command;
-use std::process::ExitCode;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 use serde_json::Value;

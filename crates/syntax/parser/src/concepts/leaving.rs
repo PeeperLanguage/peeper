@@ -8,10 +8,9 @@ use token::TokenKind;
 use tree::ast;
 use tree::operators;
 
-use crate::Parser;
-use crate::Rules;
 use crate::expression;
 use crate::expression::PrefixRule;
+use crate::{Parser, Rules};
 
 /// Each keyword that begins a leaving expression, with its reader.
 const LEAVING: [(TokenKind, PrefixRule); 4] = [
@@ -82,6 +81,7 @@ mod tests {
     //! Reading the leaving expressions.
 
     use crate::testing;
+    use crate::tests;
     use tree::ast;
 
     /// The text of the expressions each statement of the first function
@@ -141,11 +141,11 @@ mod tests {
     #[test]
     fn leaving_starts_a_line() {
         let text = "fn f() {\n    let a = 1\n    return a;\n}";
-        crate::tests::one_error(
+        tests::one_error(
             text,
             "expected `;`, found `return`",
             Some("fn f() {\n    let a = 1;\n    return a;\n}"),
         );
-        assert!(crate::tests::dump_of(text).contains("return expression"));
+        assert!(tests::dump_of(text).contains("return expression"));
     }
 }

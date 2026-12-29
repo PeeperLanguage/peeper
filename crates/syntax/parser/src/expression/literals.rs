@@ -2,8 +2,7 @@
 
 use arena::Id;
 use token::TokenKind;
-use tree::ast::Expr;
-use tree::ast::StringKind;
+use tree::ast::{Expr, StringKind};
 
 use crate::Parser;
 

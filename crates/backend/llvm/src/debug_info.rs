@@ -6,20 +6,12 @@ use std::fmt::Write;
 use std::path::Path;
 
 use arena::Id;
-use mir::Body;
-use mir::DebugScope;
-use mir::DebugType;
-use mir::DebugTypeId;
-use mir::DebugTypes;
-use mir::Passing;
+use mir::{Body, DebugScope, DebugType, DebugTypeId, DebugTypes, Passing};
 use rustc_hash::FxHashMap;
-use source::SourceFile;
-use source::SourceMap;
-use source::Span;
+use source::{SourceFile, SourceMap, Span};
 
 use crate::Module;
-use crate::text::comma_separated;
-use crate::text::quoted;
+use crate::text;
 
 /// The module's debug info: numbered metadata nodes.
 pub(crate) struct Metadata {
@@ -59,8 +51,8 @@ impl Metadata {
         let folder = path.parent().unwrap_or(Path::new("")).to_string_lossy();
         let id = self.add(format_args!(
             "!DIFile(filename: {}, directory: {})",
-            quoted(name.as_bytes()),
-            quoted(folder.as_bytes())
+            text::quoted(name.as_bytes()),
+            text::quoted(folder.as_bytes())
         ));
         self.files.insert(key, id);
         id
@@ -106,14 +98,14 @@ impl Metadata {
                     node,
                     format_args!(
                         "!DIBasicType(name: {}, size: {bits}, encoding: {encoding})",
-                        quoted(name.as_bytes())
+                        text::quoted(name.as_bytes())
                     ),
                 ),
                 DebugType::Pointer { name, to } => {
                     let name = if name.is_empty() {
                         String::new()
                     } else {
-                        format!("name: {}, ", quoted(name.as_bytes()))
+                        format!("name: {}, ", text::quoted(name.as_bytes()))
                     };
                     let base = match to {
                         Some(to) => format!("!{}", self.debug_type_node(*to, &mut pending)),
@@ -137,7 +129,7 @@ impl Metadata {
                             self.add(format_args!(
                                 "!DIDerivedType(tag: DW_TAG_member, name: {}, scope: !{node}, \
                                  baseType: !{base}, offset: {})",
-                                quoted(member.name.as_bytes()),
+                                text::quoted(member.name.as_bytes()),
                                 member.offset * 8
                             ))
                         })
@@ -148,7 +140,7 @@ impl Metadata {
                         format_args!(
                             "distinct !DICompositeType(tag: DW_TAG_structure_type, name: {}, \
                              size: {}, elements: !{elements})",
-                            quoted(name.as_bytes()),
+                            text::quoted(name.as_bytes()),
                             size * 8
                         ),
                     );
@@ -200,7 +192,7 @@ fn nodes(ids: &[usize]) -> impl fmt::Display {
     let ids = ids
         .iter()
         .map(|id| fmt::from_fn(move |out| write!(out, "!{id}")));
-    fmt::from_fn(move |out| write!(out, "!{{{}}}", comma_separated(ids.clone())))
+    fmt::from_fn(move |out| write!(out, "!{{{}}}", text::comma_separated(ids.clone())))
 }
 
 /// The line and column of `offset`, as debug info writes them. LLVM keeps a
@@ -283,8 +275,8 @@ impl Module<'_> {
             "distinct !DISubprogram(name: {}, linkageName: {}, scope: !{file}, file: !{file}, \
              line: {line}, type: !{subroutine}, scopeLine: {line}, spFlags: DISPFlagDefinition, \
              unit: !{unit})",
-            quoted(shown_name.as_bytes()),
-            quoted(symbol.as_bytes()),
+            text::quoted(shown_name.as_bytes()),
+            text::quoted(symbol.as_bytes()),
         ));
         let mut declares = vec![false; body.debug_scopes.len()];
         for slot in body.slots.ids() {

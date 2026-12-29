@@ -3,11 +3,7 @@
 use arena::Id;
 use diagnostics::Diagnostic;
 use model::semantic_types::TypeId;
-use model::thir::Expr;
-use model::thir::ExprKind;
-use model::thir::Local;
-use model::thir::Stmt;
-use model::thir::Symbol;
+use model::thir::{Expr, ExprKind, Local, Stmt, Symbol};
 use source::Span;
 use tree::ast;
 use tree::operators::BinaryOp;

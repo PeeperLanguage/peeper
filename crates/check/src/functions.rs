@@ -640,7 +640,7 @@ mod tests {
         let extern_body = "an `extern` function has no body: C gives its code";
         assert_eq!(
             reported,
-            crate::testing::reported(&[("P0005", extern_body, "f"), ("P0005", body, "g")])
+            testing::reported(&[("P0005", extern_body, "f"), ("P0005", body, "g")])
         );
     }
 }

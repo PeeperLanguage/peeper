@@ -2,47 +2,25 @@
 //! and code actions.
 
 use std::collections::HashMap;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use compile::Report;
 use diagnostics::printer;
 use eval::interpreter::program::Stream;
 use ids::ModuleId;
-use lsp_server::ErrorCode;
-use lsp_server::Request;
-use lsp_server::RequestId;
-use lsp_server::Response;
-use lsp_types::CodeAction;
-use lsp_types::CodeActionKind;
-use lsp_types::CodeActionOrCommand;
-use lsp_types::CodeActionParams;
-use lsp_types::CompletionItem;
-use lsp_types::CompletionItemKind;
-use lsp_types::CompletionTextEdit;
-use lsp_types::DocumentHighlight;
-use lsp_types::Hover;
-use lsp_types::HoverContents;
-use lsp_types::InsertTextFormat;
-use lsp_types::Location;
-use lsp_types::MarkupContent;
-use lsp_types::MarkupKind;
-use lsp_types::Position;
-use lsp_types::ReferenceParams;
-use lsp_types::RenameParams;
-use lsp_types::SemanticTokensParams;
-use lsp_types::TextDocumentPositionParams;
-use lsp_types::TextEdit;
-use lsp_types::Url;
+use lsp_server::{ErrorCode, Request, RequestId, Response};
+use lsp_types::{
+    CodeAction, CodeActionKind, CodeActionOrCommand, CodeActionParams, CompletionItem,
+    CompletionItemKind, CompletionTextEdit, DocumentHighlight, Hover, HoverContents,
+    InsertTextFormat, Location, MarkupContent, MarkupKind, Position, ReferenceParams, RenameParams,
+    SemanticTokensParams, TextDocumentPositionParams, TextEdit, Url,
+};
 use project::manifest;
 use serde_json::json;
 use source::SourceFile;
 
 use crate::checked::Checked;
-use crate::convert::DIAGNOSTIC_SOURCE;
-use crate::convert::range;
-use crate::convert::semantic_tokens;
-use crate::convert::workspace_edit;
+use crate::convert;
 use crate::server::Server;
 use crate::server::file_path;
 
@@ -125,7 +103,7 @@ impl Server {
                         let uri = Url::from_file_path(&written.path).ok()?;
                         Some(Location {
                             uri,
-                            range: range(written, span),
+                            range: convert::range(written, span),
                         })
                     })
                     .collect();
@@ -133,7 +111,7 @@ impl Server {
             }
             let highlights: Vec<DocumentHighlight> = (places.into_iter())
                 .map(|(written, span)| DocumentHighlight {
-                    range: range(written, span),
+                    range: convert::range(written, span),
                     kind: None,
                 })
                 .collect();
@@ -168,7 +146,7 @@ impl Server {
             let location = editor::definition(&modules, line, column, self.target).and_then(
                 |(file, declared)| {
                     let uri = Url::from_file_path(&file.path).ok()?;
-                    let range = range(file, declared);
+                    let range = convert::range(file, declared);
                     serde_json::to_value(Location { uri, range }).ok()
                 },
             );
@@ -247,7 +225,7 @@ impl Server {
         let only = params.context.only.as_ref();
         if asks_for(only, &CodeActionKind::QUICKFIX) {
             for diagnostic in params.context.diagnostics {
-                if diagnostic.source.as_deref() != Some(DIAGNOSTIC_SOURCE) {
+                if diagnostic.source.as_deref() != Some(convert::DIAGNOSTIC_SOURCE) {
                     continue;
                 }
                 let Some(fix_id) = diagnostic.data.as_ref().and_then(serde_json::Value::as_u64)
@@ -300,7 +278,7 @@ impl Server {
             };
             let classes = editor::name_classes(program, &checked.results, module);
             let source = &program.modules[module.index()].ast.file;
-            return Response::new_ok(id, semantic_tokens(source, classes));
+            return Response::new_ok(id, convert::semantic_tokens(source, classes));
         }
         Response::new_ok(id, None::<()>)
     }
@@ -418,7 +396,7 @@ impl Server {
             };
             let edits = (places.into_iter())
                 .map(|(file, span)| (file.as_ref(), span, params.new_name.as_str()));
-            let edit = workspace_edit(edits, &self.texts, self.versioned_edits);
+            let edit = convert::workspace_edit(edits, &self.texts, self.versioned_edits);
             return Response::new_ok(id, edit);
         }
         refused("no program holds this file".to_string())
@@ -426,7 +404,7 @@ impl Server {
 }
 
 fn completion_items(result: editor::Completions<'_>, cursor: Position) -> Vec<CompletionItem> {
-    let range = range(result.file, result.word);
+    let range = convert::range(result.file, result.word);
     result
         .items
         .into_iter()
@@ -452,7 +430,7 @@ fn completion_items(result: editor::Completions<'_>, cursor: Position) -> Vec<Co
                     new_text: snippet.text,
                 };
                 let filter = snippet.prefix.map(|(start, filter)| {
-                    edit.range.start = crate::convert::position(result.file, start as usize);
+                    edit.range.start = convert::position(result.file, start as usize);
                     filter
                 });
                 (Some(InsertTextFormat::SNIPPET), filter, Some(edit))

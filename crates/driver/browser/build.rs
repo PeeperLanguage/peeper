@@ -3,8 +3,7 @@
 //! file added to a library is then embedded with no other change.
 
 use std::fmt::Write;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn main() {
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_builtin_library");

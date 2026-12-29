@@ -7,8 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use runtime_abi::symbols;
-use runtime_abi::symbols::Carrier;
-use runtime_abi::symbols::Runtime;
+use runtime_abi::symbols::{Carrier, Runtime};
 
 /// A function's parameters and result, as C passes them.
 type Carriers = (Vec<Carrier>, Option<Carrier>);

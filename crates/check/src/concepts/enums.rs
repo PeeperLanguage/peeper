@@ -6,10 +6,8 @@
 //! of `match`.
 
 use crate::builder;
-use arena::Id;
-use arena::List;
-use ids::DeclarationCopy;
-use ids::DefId;
+use arena::{Id, List};
+use ids::{DeclarationCopy, DefId};
 use model::layout;
 use model::semantic_types;
 use model::thir;

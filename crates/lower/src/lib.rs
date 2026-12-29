@@ -15,9 +15,7 @@ mod tests;
 
 use std::num::NonZeroU32;
 
-use arena::Arena;
-use arena::Id;
-use arena::Lists;
+use arena::{Arena, Id, Lists};
 use ids::DefId;
 use model::entries::ParameterKind;
 use model::layout;

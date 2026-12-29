@@ -7,9 +7,11 @@ use diagnostics::Diagnostic;
 use source::SourceFile;
 use tree::ast;
 
+use crate::parse;
+
 /// The tree of `text` and its syntax errors.
 pub(crate) fn parse_text(text: &str) -> (ast::Tree, Vec<Diagnostic>) {
-    crate::parse(&Arc::new(SourceFile::new("t.peep", text)))
+    parse(&Arc::new(SourceFile::new("t.peep", text)))
 }
 
 /// The message of each syntax error of `text`.

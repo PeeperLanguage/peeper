@@ -5,10 +5,7 @@ use std::cell::RefCell;
 
 use arena::Id;
 use model::semantic_types::TypeId;
-use model::thir::Block;
-use model::thir::Body;
-use model::thir::Local;
-use model::thir::Variable;
+use model::thir::{Block, Body, Local, Variable};
 use rustc_hash::FxHashMap;
 use source::Span;
 use tree::ast::Ident;

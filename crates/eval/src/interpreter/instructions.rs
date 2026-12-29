@@ -9,12 +9,10 @@ use bigint::Limbs;
 use crate::operations;
 
 use super::ADDRESS_NOT_KNOWN;
-use super::Failure;
-use super::Halt;
 use super::INVALID_ACCESS;
-use super::Interpreter;
 use super::memory::ReadError;
 use super::word;
+use super::{Failure, Halt, Interpreter};
 
 impl Interpreter<'_> {
     /// Runs the instruction `id`, giving its value, if it has one.

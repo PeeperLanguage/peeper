@@ -1,13 +1,10 @@
 use bigint::Limbs;
 
 use mir::constant;
-use model::semantic_types::Float;
-use model::semantic_types::Integer;
-use model::semantic_types::Type;
+use model::semantic_types::{Float, Integer, Type};
 use runtime_abi::messages::DIVISION_BY_ZERO;
 use runtime_abi::messages::shift_count_message;
-use tree::operators::BinaryOp;
-use tree::operators::UnaryOp;
+use tree::operators::{BinaryOp, UnaryOp};
 
 use super::conversions::convert;
 use super::operators::binary;

@@ -12,12 +12,8 @@ pub mod constant;
 
 use std::fmt::Write;
 
-use arena::Arena;
-use arena::Id;
-use arena::List;
-use arena::Lists;
-use ids::DeclarationCopy;
-use ids::DefId;
+use arena::{Arena, Id, List, Lists};
+use ids::{DeclarationCopy, DefId};
 use source::Span;
 
 arena::nodes! {

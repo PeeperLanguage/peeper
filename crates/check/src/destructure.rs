@@ -9,8 +9,7 @@
 use std::mem;
 use std::num;
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use diagnostics::Diagnostic;
 use model::editor_facts;
 use model::semantic_types;

@@ -10,36 +10,23 @@ use std::num::NonZeroU32;
 use arena::Id;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
+use ids::{ConstArguments, DeclarationCopy};
 use mir::constant;
 use model::editor_facts::FactKind;
-use model::semantic_types::CheckedConstant;
-use model::semantic_types::ConstArgument;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
+use model::semantic_types::{CheckedConstant, ConstArgument, Type, TypeId};
 use model::thir;
-use model::thir::Block;
-use model::thir::Body;
-use model::thir::Expr;
-use model::thir::ExprKind;
-use model::thir::Local;
-use model::thir::Stmt;
-use model::thir::Symbol;
+use model::thir::{Block, Body, Expr, ExprKind, Local, Stmt, Symbol};
 use source::Span;
 use tree::ast;
 
-use crate::Checker;
-use crate::Checking;
 use crate::builder;
 use crate::builder::BindingSite;
 use crate::concepts::leaving;
-use crate::expression::expected::DeferredStep;
-use crate::expression::expected::Expected;
-use crate::expression::expected::PartialType;
-use crate::expression::expected::Target;
+use crate::destructure;
+use crate::expression::expected::{DeferredStep, Expected, PartialType, Target};
 use crate::functions::Signature;
 use crate::results::Declaration;
+use crate::{Checker, Checking};
 
 /// One choice shares a target while checking its paths. Even with a known
 /// target, `if b { return } else { return }` has type `never`.
@@ -797,13 +784,13 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 // block, so the names stay visible after it.
                 ast::Stmt::Destructure { pattern, value } => {
                     let value = self.add_expr(value, None);
-                    let subject = crate::destructure::subject(self, value, checked);
-                    let binds = crate::destructure::Binds {
+                    let subject = destructure::subject(self, value, checked);
+                    let binds = destructure::Binds {
                         lends: subject.lends,
                         visible_from: span.end,
                     };
                     let mut bindings =
-                        crate::destructure::destructure(self, subject.place, pattern, binds)?;
+                        destructure::destructure(self, subject.place, pattern, binds)?;
                     subject.locate_if_ignored(self.body, &mut bindings);
                     let (&last, before) = bindings.split_last()?;
                     checked.extend(before.iter().map(|&binding| NonZeroU32::from(binding)));

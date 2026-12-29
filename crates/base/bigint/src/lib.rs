@@ -470,8 +470,7 @@ fn divide_unsigned(left: &[u64], right: &[u64], bits: usize) -> (Vec<u64>, Vec<u
 mod tests {
     use std::cmp::Ordering;
 
-    use super::Limbs;
-    use super::Storage;
+    use super::{Limbs, Storage};
 
     /// `value` in `bits` bits, sign-extended to every limb before wrapping.
     fn limbs(bits: u32, value: i128) -> Limbs {

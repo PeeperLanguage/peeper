@@ -6,8 +6,7 @@ use token::TokenKind;
 use tree::ast;
 use tree::operators;
 
-use crate::Parser;
-use crate::Rules;
+use crate::{Parser, Rules};
 
 /// Adds the rule that reads pipes to `rules`.
 pub(crate) const fn rows(rules: &mut Rules) {

@@ -1,9 +1,7 @@
 //! Compiler diagnostics. Each step returns the diagnostics it finds together
 //! with its result; nothing collects them in a shared place.
 
-use source::Origin;
-use source::Owner;
-use source::Span;
+use source::{Origin, Owner, Span};
 
 use crate::fix::Fix;
 

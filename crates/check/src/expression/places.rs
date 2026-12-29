@@ -9,14 +9,11 @@
 use arena::Id;
 use diagnostics::Diagnostic;
 use model::editor_facts::FactKind;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
-use model::thir::Expr;
-use model::thir::ExprKind;
+use model::semantic_types::{Type, TypeId};
+use model::thir::{Expr, ExprKind};
 use source::Span;
 use tree::ast;
-use tree::ast::Ident;
-use tree::ast::WrittenRange;
+use tree::ast::{Ident, WrittenRange};
 
 use crate::builder;
 use crate::concepts::arrays;

@@ -10,9 +10,8 @@ use model::thir;
 use source::Span;
 use tree::operators;
 
-use crate::Lowering;
-use crate::Value;
 use crate::expression::names_place;
+use crate::{Lowering, Value};
 
 impl Lowering<'_> {
     /// `left == right`, or `!=` as `op` says, of a type compared by what it

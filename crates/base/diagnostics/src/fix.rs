@@ -1,16 +1,12 @@
 //! Applying the fixes that diagnostics suggest without asking the programmer:
 //! which of them can go in together, and writing them into the files.
 
-use source::Origin;
-use source::Owner;
-use source::SourceMap;
-use source::Span;
+use source::{Origin, Owner, SourceMap, Span};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
-use crate::Diagnostic;
-use crate::NoteKind;
+use crate::{Diagnostic, NoteKind};
 
 /// Replaces a place in the source with new text: an empty span inserts,
 /// empty text removes.
@@ -199,14 +195,11 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use source::Origin;
-    use source::Owner;
-    use source::SourceFile;
-    use source::SourceMap;
-    use source::Span;
+    use source::{Origin, Owner, SourceFile, SourceMap, Span};
 
     use super::Fix;
     use crate::Diagnostic;
+    use crate::UNDEFINED_NAME;
 
     /// Only a diagnostic's first help line is applied, and a help line is
     /// dropped whole when it is a guess, overlaps a fix already taken or
@@ -223,7 +216,7 @@ mod tests {
             },
             new_text: String::new(),
         };
-        let code = crate::UNDEFINED_NAME;
+        let code = UNDEFINED_NAME;
         let all = [
             Diagnostic::new(code, "")
                 .help("first", vec![fix(&file, 8, 12)])

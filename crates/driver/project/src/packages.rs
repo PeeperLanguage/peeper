@@ -2,8 +2,7 @@
 //! import paths of the files in them.
 
 use std::collections::HashMap;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use diagnostics::Diagnostic;
 use diagnostics::suggest::nearest_name;

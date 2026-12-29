@@ -7,6 +7,7 @@ use crate::builder;
 use crate::destructure;
 use crate::expression::expected::Expected;
 use crate::pattern;
+use crate::statement;
 use arena::Id;
 use model::layout;
 use model::semantic_types;
@@ -70,7 +71,7 @@ pub(crate) fn check_or_else(
     // A way of a choice, as an `if`'s: one that leaves gives no value.
     let fallback_span = builder.checker.module().ast.exprs.span(fallback);
     let fallback = builder.check_way(fallback, &mut Expected::Exact(result));
-    let ty = crate::statement::choice_type(result, fallback.ty);
+    let ty = statement::choice_type(result, fallback.ty);
     let fallback = builder.body.add(fallback, fallback_span);
     if held == semantic_types::TypeId::INVALID {
         return thir::Expr::INVALID;

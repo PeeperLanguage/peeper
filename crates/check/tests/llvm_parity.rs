@@ -33,16 +33,12 @@ use llvm::body::integer_instruction;
 use llvm::body::saturating_cast;
 use llvm::body::signed_division;
 use llvm::link::TOOLCHAIN_FOLDER;
-use mir::Class;
-use mir::IntegerOp;
 use mir::constant;
+use mir::{Class, IntegerOp};
 use model::arithmetic;
 use model::semantic_types;
-use model::semantic_types::Float;
-use model::semantic_types::Integer;
-use model::semantic_types::Type;
-use tree::operators::BinaryOp;
-use tree::operators::UnaryOp;
+use model::semantic_types::{Float, Integer, Type};
+use tree::operators::{BinaryOp, UnaryOp};
 
 const WIDTHS: &[u32] = &[
     1, 2, 3, 5, 7, 8, 9, 15, 16, 17, 24, 31, 32, 33, 63, 64, 65, 100, 127, 128, 129, 192, 200, 255,

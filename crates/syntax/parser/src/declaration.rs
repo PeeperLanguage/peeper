@@ -1,34 +1,21 @@
 //! The module and its declarations: imports, functions, constants and type
 //! declarations, with their doc comments and attributes.
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use diagnostics::Diagnostic;
 use source::Span;
 use token::TokenKind;
-use tree::ast::Attribute;
-use tree::ast::Constraint;
-use tree::ast::Decl;
-use tree::ast::Expr;
-use tree::ast::Function;
-use tree::ast::Ident;
-use tree::ast::Import;
-use tree::ast::Metadata;
-use tree::ast::Name;
-use tree::ast::Param;
-use tree::ast::Signature;
-use tree::ast::Type;
-use tree::ast::TypeDecl;
+use tree::ast::{
+    Attribute, Constraint, Decl, Expr, Function, Ident, Import, Metadata, Name, Param, Signature,
+    Type, TypeDecl,
+};
 use tree::operators::Precedence;
 
-use crate::ListSite;
-use crate::Parser;
 use crate::RULES;
-use crate::Rules;
-use crate::expression::name_or_path;
-use crate::expression::starts_expression;
+use crate::expression;
 use crate::is_name;
 use crate::types::starts_type;
+use crate::{ListSite, Parser, Rules};
 
 /// Reads the declaration the current keyword begins, with its doc comment and
 /// attributes.
@@ -179,7 +166,7 @@ impl Parser {
                 TokenKind::LeftParen,
                 TokenKind::RightParen,
                 ListSite::Plain,
-                starts_expression,
+                expression::starts_expression,
                 |p| p.expr(Precedence::Lowest),
             );
         }
@@ -256,7 +243,7 @@ impl Parser {
         let subject = self.tree.add(Expr::Name { name_only: true }, subject.span);
         self.expect(TokenKind::Colon);
         let bound = if self.at(TokenKind::Ident) {
-            name_or_path(self)
+            expression::name_or_path(self)
         } else {
             let missing = self.name(); // reported
             self.tree.add(Expr::Name { name_only: false }, missing.span)
@@ -267,7 +254,7 @@ impl Parser {
                 TokenKind::LeftParen,
                 TokenKind::RightParen,
                 ListSite::Plain,
-                starts_expression,
+                expression::starts_expression,
                 |p| p.expr(Precedence::Lowest),
             );
         }
@@ -671,8 +658,7 @@ pub(crate) fn type_decl(p: &mut Parser, metadata: Metadata) -> Id<Decl> {
 #[cfg(test)]
 mod tests {
     use crate::testing;
-    use crate::tests::dump_of;
-    use crate::tests::one_error;
+    use crate::tests;
 
     #[test]
     fn parses_variadic_parameters() {
@@ -694,7 +680,7 @@ mod tests {
         type name i32
 ";
         assert!(testing::messages(text).is_empty());
-        assert_eq!(dump_of(text), want);
+        assert_eq!(tests::dump_of(text), want);
     }
 
     /// The angle list declares T. The positional marker refers to it.
@@ -716,7 +702,7 @@ mod tests {
       type name T
 ";
         assert!(testing::messages(text).is_empty());
-        assert_eq!(dump_of(text), want);
+        assert_eq!(tests::dump_of(text), want);
     }
 
     /// The lexer reads `&&` as one token; in a type it is two references.
@@ -738,7 +724,7 @@ mod tests {
           type name u8
 ";
         assert!(testing::messages(text).is_empty());
-        assert_eq!(dump_of(text), want);
+        assert_eq!(tests::dump_of(text), want);
     }
 
     #[test]
@@ -840,7 +826,7 @@ fn Use(callback: fn(value: &Box, i32) -> &Box in value, view: &[]u8, edit: &mut 
           type name T
 ";
         assert!(testing::messages(text).is_empty());
-        assert_eq!(dump_of(text), want);
+        assert_eq!(tests::dump_of(text), want);
     }
 
     #[test]
@@ -865,7 +851,7 @@ fn Use(callback: fn(value: &Box, i32) -> &Box in value, view: &[]u8, edit: &mut 
             ("fn f() -> i32", "missing function body", None),
             ("fn f<T U>() {}", "expected `,`", Some("fn f<T, U>() {}")),
         ] {
-            one_error(text, message, fixed);
+            tests::one_error(text, message, fixed);
         }
     }
 
@@ -914,7 +900,7 @@ fn Pair::new() {}
     block {}
 "#;
         assert!(testing::messages(text).is_empty());
-        assert_eq!(dump_of(text), want);
+        assert_eq!(tests::dump_of(text), want);
     }
 
     #[test]
@@ -929,7 +915,7 @@ fn Pair::new() {}
             ("fn (p: Point) f() {}", "expected `identifier`, found `(`"),
             ("type A;", "expected type, found `;`"),
         ] {
-            one_error(text, message, None);
+            tests::one_error(text, message, None);
         }
     }
 
@@ -937,6 +923,6 @@ fn Pair::new() {}
     /// documentation.
     #[test]
     fn doc_comment_after_code() {
-        assert!(!dump_of("const a = 1; /// about a\nconst b = 2;").contains("metadata"));
+        assert!(!tests::dump_of("const a = 1; /// about a\nconst b = 2;").contains("metadata"));
     }
 }

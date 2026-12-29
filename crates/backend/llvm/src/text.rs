@@ -1,8 +1,7 @@
 //! The LLVM text of names, declarations and lists.
 
 use std::fmt;
-use std::fmt::Display;
-use std::fmt::Write;
+use std::fmt::{Display, Write};
 
 /// `bytes` in double quotes, as LLVM reads a string: a quote, a backslash
 /// and each byte outside printable ASCII as `\XX`.

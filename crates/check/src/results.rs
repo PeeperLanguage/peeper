@@ -4,22 +4,16 @@
 //! the compile's one type table, so any module reads them as they are.
 
 use arena::graphs;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
-use ids::ModuleId;
+use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::editor_facts::FactKind;
 use model::entries;
 use model::semantic_types;
-use model::semantic_types::Constant;
-use model::semantic_types::TypeId;
+use model::semantic_types::{Constant, TypeId};
 use model::thir::Symbol;
 use source::Span;
 
-use crate::Checker;
-use crate::Checking;
-use crate::ModuleChecks;
 use crate::functions::Signature;
+use crate::{Checker, Checking, ModuleChecks, Tables};
 
 /// One checked result per occupied declaration slot. A failed constant is
 /// still a completed check. An empty slot has no result yet.
@@ -191,7 +185,7 @@ impl Checker<'_, '_> {
     }
 }
 
-impl crate::Tables {
+impl Tables {
     /// Multiple expressions in one result can need the same final decision.
     pub fn defer_result(&mut self, by: Checking) {
         self.pending_readers.entry(by).or_default();
@@ -285,7 +279,7 @@ impl crate::Tables {
     /// What checking each module found, by module id, and the compile's
     /// type table their results are in, which a compile that reuses them
     /// starts from (`Checker::group_holds`).
-    pub fn into_checks_and_types(self) -> (Vec<crate::ModuleChecks>, semantic_types::Types) {
+    pub fn into_checks_and_types(self) -> (Vec<ModuleChecks>, semantic_types::Types) {
         debug_assert!(self.pending_readers.is_empty());
         (self.module_checks, self.types)
     }

@@ -5,8 +5,7 @@ use std::fmt;
 
 use bigint::Limbs;
 
-use super::Integer;
-use super::Type;
+use super::{Integer, Type};
 
 impl fmt::Display for Integer {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {

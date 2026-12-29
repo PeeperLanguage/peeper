@@ -2,33 +2,23 @@
 //! publishing the diagnostics.
 
 use std::collections::HashMap;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use compile::Report;
 use diagnostics::fix;
-use lsp_server::Message;
-use lsp_server::Notification;
-use lsp_server::Request;
-use lsp_server::RequestId;
-use lsp_types::CodeAction;
-use lsp_types::CodeActionKind;
-use lsp_types::DidChangeTextDocumentParams;
-use lsp_types::DidCloseTextDocumentParams;
-use lsp_types::DidOpenTextDocumentParams;
-use lsp_types::DidSaveTextDocumentParams;
-use lsp_types::PublishDiagnosticsParams;
-use lsp_types::Url;
+use lsp_server::{Message, Notification, Request, RequestId};
+use lsp_types::{
+    CodeAction, CodeActionKind, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
+    DidOpenTextDocumentParams, DidSaveTextDocumentParams, PublishDiagnosticsParams, Url,
+};
 
-use crate::BoxError;
 use crate::DEBOUNCE;
-use crate::HeldText;
-use crate::checked::Published;
+use crate::checked::{Checked, Published};
 use crate::convert;
-use crate::convert::file_diagnostics;
 use crate::server::Server;
 use crate::server::file_path;
+use crate::{BoxError, HeldText};
 impl Server {
     /// Keeps the open files' text current and checks the program of the file
     /// the notification is about: at once for an opened, saved or closed file
@@ -196,7 +186,7 @@ impl Server {
         let project = match project {
             Ok(project) => project,
             Err(problem) => {
-                let mut empty = crate::checked::Checked::default();
+                let mut empty = Checked::default();
                 let manifest = key.join(project::manifest::FILE_NAME);
                 let report = Report::project_error(problem);
                 empty.published = self.publish(&report, checked.published, &manifest, &key);
@@ -268,7 +258,7 @@ impl Server {
                 });
                 (diagnostic, fix_id)
             });
-            let diagnostics = file_diagnostics(&uri, &report.sources, entries);
+            let diagnostics = convert::file_diagnostics(&uri, &report.sources, entries);
             let params = PublishDiagnosticsParams {
                 uri,
                 diagnostics,

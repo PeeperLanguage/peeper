@@ -3,8 +3,7 @@
 use arena::Id;
 use diagnostics::Diagnostic;
 use eval::interpreter;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
+use ids::{ConstArguments, DeclarationCopy};
 use model::entries;
 use model::semantic_types;
 use model::thir;

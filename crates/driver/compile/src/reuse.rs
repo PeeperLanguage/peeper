@@ -5,24 +5,16 @@
 use std::sync::Arc;
 
 use arena::graphs;
-use check::Checker;
-use check::Checking;
-use check::Tables;
+use check::{Checker, Checking, Tables};
 use flow::loans;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
-use ids::ModuleId;
+use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use machine::Machine;
 use model::program::Module;
-use rustc_hash::FxHashMap;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::ModuleResults;
-use crate::Results;
-use crate::ReuseMode;
 use crate::session::Session;
 use crate::session::has_body;
+use crate::{ModuleResults, Results, ReuseMode};
 
 /// A reader reaches its declaration in source order. Once its checker
 /// inputs hold, its calls can wait in dependency order for loan summaries.

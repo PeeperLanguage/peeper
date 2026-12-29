@@ -12,24 +12,17 @@
 //! are false when either side is NaN. Which NaN an operation gives is not
 //! specified, as in LLVM.
 
-use std::borrow::Borrow;
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 
 use arena::Arena;
 use bigint::Limbs;
-use mir::Class;
-use mir::IntegerOp;
 use mir::constant;
+use mir::{Class, IntegerOp};
 use model::arithmetic;
-use model::semantic_types::Integer;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
-use model::semantic_types::Types;
-use model::thir::Expr;
-use model::thir::ExprKind;
+use model::semantic_types::{Integer, Type, TypeId, Types};
+use model::thir::{Expr, ExprKind};
 use rustc_hash::FxHashMap;
-use tree::operators::BinaryOp;
-use tree::operators::UnaryOp;
+use tree::operators::{BinaryOp, UnaryOp};
 
 use eval::operations;
 use eval::operations::RegisterValue;

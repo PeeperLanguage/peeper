@@ -5,19 +5,13 @@ use std::sync::Arc;
 
 use arena::Id;
 use check::Checker;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
-use ids::ModuleId;
+use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 
 use machine::Machine;
-use mir::DebugType;
-use mir::DebugTypes;
-use model::semantic_types::TypeId;
-use model::semantic_types::Types;
+use mir::{DebugType, DebugTypes};
+use model::semantic_types::{TypeId, Types};
 use model::thir;
-use source::SourceFile;
-use source::Span;
+use source::{SourceFile, Span};
 use tree::ast;
 
 /// The MIR text of the function `main` of the one-module program `text`,

@@ -1,22 +1,16 @@
 //! Blocks and statements.
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use diagnostics::Diagnostic;
 use token::TokenKind;
-use tree::ast::Block;
-use tree::ast::Expr;
-use tree::ast::Metadata;
-use tree::ast::Stmt;
+use tree::ast::{Block, Expr, Metadata, Stmt};
 use tree::operators::Precedence;
 
-use crate::Parser;
 use crate::RULES;
-use crate::Rules;
-use crate::declaration::const_decl;
-use crate::declaration::starts_declaration;
+use crate::declaration;
 use crate::pattern::PatternSite;
 use crate::starts_statement;
+use crate::{Parser, Rules};
 
 /// Reads the statement the current keyword begins.
 pub(crate) type StatementRule = fn(&mut Parser) -> Id<Stmt>;
@@ -26,7 +20,7 @@ pub(crate) type StatementRule = fn(&mut Parser) -> Id<Stmt>;
 pub(crate) const fn statement_rows(rules: &mut Rules) {
     rules.statement(TokenKind::Let, let_statement);
     rules.statement(TokenKind::Const, |p| {
-        let decl = const_decl(p, Metadata::NONE);
+        let decl = declaration::const_decl(p, Metadata::NONE);
         let span = p.tree.decls.span(decl);
         p.tree.add(Stmt::Const(decl), span)
     });
@@ -118,7 +112,7 @@ impl Parser {
             let kind = self.tok().kind;
             if kind == TokenKind::RightBrace
                 || kind == TokenKind::Eof
-                || starts_declaration(kind) && !is_statement_keyword(kind)
+                || declaration::starts_declaration(kind) && !is_statement_keyword(kind)
             {
                 break;
             }
@@ -308,22 +302,21 @@ fn for_statement(p: &mut Parser) -> Id<Stmt> {
 
 #[cfg(test)]
 mod tests {
+    use crate::dump::dump;
     use crate::testing;
-    use crate::tests::dump_of;
-    use crate::tests::fixed;
-    use crate::tests::one_error;
+    use crate::tests;
 
     /// A `return` without a value needs only its `;`, and none as a block's
     /// tail: one missing at a line end is read past with a fix, one missing
     /// inside a line is reported.
     #[test]
     fn lone_return() {
-        one_error(
+        tests::one_error(
             "fn f() {\n    return\n    let x = 1;\n}",
             "expected `;`, found `let`",
             Some("fn f() {\n    return;\n    let x = 1;\n}"),
         );
-        one_error(
+        tests::one_error(
             "fn f() { return let x = 1; }",
             "expected `;`, found `let`",
             None,
@@ -425,7 +418,7 @@ mod tests {
         block { }
 ";
         assert!(testing::messages(text).is_empty());
-        assert_eq!(dump_of(text), want);
+        assert_eq!(tests::dump_of(text), want);
     }
 
     /// Recovery must read the same tree as the proposed edit.
@@ -444,9 +437,9 @@ mod tests {
             let text = format!("fn f() {{ if {condition} {{}} }}");
             let (tree, errors) = testing::parse_text(&text);
             assert_eq!(errors.len(), 1, "{text}: {errors:?}");
-            let edited = fixed(&text, &errors[0]);
+            let edited = tests::fixed(&text, &errors[0]);
             assert_eq!(edited, text.replace(" = ", " == "));
-            assert_eq!(crate::dump::dump(&tree, false), dump_of(&edited), "{text}");
+            assert_eq!(dump(&tree, false), tests::dump_of(&edited), "{text}");
             assert_eq!(errors[0].notes[0].has_sure_fix(), sure, "{text}");
         }
     }
@@ -530,7 +523,7 @@ mod tests {
             ),
         ] {
             let fixed = fixed.map(|f| format!("fn f() {{ {f} }}"));
-            one_error(&format!("fn f() {{ {text} }}"), message, fixed.as_deref());
+            tests::one_error(&format!("fn f() {{ {text} }}"), message, fixed.as_deref());
         }
     }
 
@@ -560,7 +553,7 @@ fn g() { }
     declared name g
     block { }
 ";
-        assert_eq!(dump_of(text), want);
+        assert_eq!(tests::dump_of(text), want);
         assert_eq!(
             testing::messages("fn f() { unsafe fn g() {} }"),
             ["expected expression, found `fn`"]
@@ -608,6 +601,6 @@ fn g() { }
           number literal 1
       name reference x
 ";
-        assert_eq!(dump_of(text), want);
+        assert_eq!(tests::dump_of(text), want);
     }
 }

@@ -6,23 +6,19 @@ use arena::Id;
 use mir::constant;
 use model::Callee;
 use model::entries::ParameterKind;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
-use model::semantic_types::Types;
+use model::semantic_types::{Type, TypeId, Types};
 use model::thir;
-use model::thir::Expr;
-use model::thir::ExprKind;
+use model::thir::{Expr, ExprKind};
 use rustc_hash::FxHashMap;
 use tree::ast;
-use tree::operators::BinaryOp;
-use tree::operators::UnaryOp;
+use tree::operators::{BinaryOp, UnaryOp};
 
 use super::literals;
 use super::operators;
 use crate::Checker;
 use crate::builder;
 use crate::concepts::structs;
-use crate::fold::conversions::exact_integer;
+use crate::fold::conversions;
 
 /// What the surrounding code tells us about a value's type. In `let n: u8 = 7`
 /// the literal must fit `u8`. In `let n = 7` we can infer its type. If a missing
@@ -624,7 +620,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         if takes(other, found, ty) {
             if let ExprKind::Constant(value) = &checked.kind
-                && let Some(value) = exact_integer(value, &types[found], &types[ty])
+                && let Some(value) = conversions::exact_integer(value, &types[found], &types[ty])
             {
                 return (
                     Expr {

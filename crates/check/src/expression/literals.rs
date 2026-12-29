@@ -2,11 +2,8 @@
 
 use mir::constant;
 use model::editor_facts::FactKind;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
-use model::semantic_types::Types;
-use model::thir::Expr;
-use model::thir::ExprKind;
+use model::semantic_types::{Type, TypeId, Types};
+use model::thir::{Expr, ExprKind};
 use source::Span;
 
 use crate::builder;

@@ -3,8 +3,7 @@
 //! them (`Tree::written_range`); the checker's file checks a range into the
 //! built-in type `range[T]`.
 
-use crate::Parser;
-use crate::Rules;
+use crate::{Parser, Rules};
 use arena::Id;
 use diagnostics::Diagnostic;
 use token::TokenKind;

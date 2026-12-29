@@ -3,8 +3,7 @@
 //! materialized copy check its constraints. A known runtime signature in
 //! a generic own check does not make a copy or check its constraints.
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use diagnostics::Diagnostic;
 use mir::constant;
 use model::semantic_types;

@@ -4,8 +4,7 @@ use arena::Id;
 use token::TokenKind;
 use tree::ast;
 
-use crate::Parser;
-use crate::Rules;
+use crate::{Parser, Rules};
 
 /// Adds the rules that read character literals to `rules`.
 pub(crate) const fn rows(rules: &mut Rules) {

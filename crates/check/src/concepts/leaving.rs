@@ -3,8 +3,7 @@
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
+use model::semantic_types::{Type, TypeId};
 use model::thir;
 use source::Span;
 use tree::ast;

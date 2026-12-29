@@ -7,9 +7,7 @@ use arena::Id;
 use token::TokenKind;
 use tree::ast;
 
-use crate::ListSite;
-use crate::Parser;
-use crate::Rules;
+use crate::{ListSite, Parser, Rules};
 
 /// Adds the rules that read interfaces to `rules`.
 pub(crate) const fn rows(rules: &mut Rules) {

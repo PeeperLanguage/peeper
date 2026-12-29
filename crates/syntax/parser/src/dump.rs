@@ -5,25 +5,13 @@
 
 use std::fmt::Write;
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use source::Span;
 use tree::ast;
-use tree::ast::Attribute;
-use tree::ast::Block;
-use tree::ast::Constraint;
-use tree::ast::Decl;
-use tree::ast::Expr;
-use tree::ast::Ident;
-use tree::ast::Import;
-use tree::ast::Metadata;
-use tree::ast::Param;
-use tree::ast::Pattern;
-use tree::ast::Signature;
-use tree::ast::Stmt;
-use tree::ast::StringKind;
-use tree::ast::Tree;
-use tree::ast::Type;
+use tree::ast::{
+    Attribute, Block, Constraint, Decl, Expr, Ident, Import, Metadata, Param, Pattern, Signature,
+    Stmt, StringKind, Tree, Type,
+};
 
 use token::TokenKind;
 

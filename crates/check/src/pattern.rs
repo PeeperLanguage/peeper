@@ -11,14 +11,14 @@ use model::semantic_types;
 use model::thir;
 use source::Span;
 use tree::ast;
-use tree::operators;
+use tree::operators::BinaryOp;
 
 use crate::builder;
 use crate::builder::Binding;
 use crate::concepts::enums;
 use crate::concepts::optionals;
 use crate::destructure;
-use crate::expression::operators::unsupported_part;
+use crate::expression::operators;
 
 const MATCH_BINDING: Binding = Binding::ReadOnly("`match`");
 
@@ -185,8 +185,8 @@ pub(crate) fn check_value(
             return None;
         }
     };
-    let equal = operators::BinaryOp::EqualTo;
-    if let Some(part) = unsupported_part(&builder.checker.tables.types, equal, ty) {
+    let equal = BinaryOp::EqualTo;
+    if let Some(part) = operators::unsupported_part(&builder.checker.tables.types, equal, ty) {
         let message = builder.invalid_operand_message(equal.symbol(), ty);
         let declaration = builder.checker.current_declaration();
         let diagnostic =
@@ -412,7 +412,7 @@ pub(crate) fn both_tests(
     let both = thir::Expr {
         ty: semantic_types::TypeId::BOOL,
         kind: thir::ExprKind::Binary {
-            op: operators::BinaryOp::LogicalAnd,
+            op: BinaryOp::LogicalAnd,
             left,
             right,
         },

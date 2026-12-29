@@ -2,8 +2,7 @@
 
 use std::borrow::Cow;
 
-use ids::DefId;
-use ids::ModuleId;
+use ids::{DefId, ModuleId};
 use model::editor_facts;
 use model::entries;
 use model::semantic_types;

@@ -6,13 +6,11 @@
 //! `declaration`).
 //! Entries hold places in the module's file (`ast.file`) and tree, not text.
 
-use std::hash::Hash;
-use std::hash::Hasher;
+use std::hash::{Hash, Hasher};
 
 use arena::Id;
 use rustc_hash::FxHashMap;
-use source::SourceFile;
-use source::Span;
+use source::{SourceFile, Span};
 use tree::ast;
 use tree::ast::Ident;
 

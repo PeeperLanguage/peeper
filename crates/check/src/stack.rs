@@ -3,18 +3,13 @@
 //! keeping its diagnostics and dependencies with the caller.
 
 use diagnostics::Diagnostic;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
-use ids::ModuleId;
+use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::entries;
 use source::Span;
 use tree::ast;
 
-use crate::Checker;
-use crate::Checking;
-use crate::Tables;
 use crate::generics::copies::SignatureCheck;
+use crate::{Checker, Checking, Tables};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Frame {

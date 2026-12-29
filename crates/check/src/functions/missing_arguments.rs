@@ -7,24 +7,19 @@ use arena::Id;
 use diagnostics::Diagnostic;
 use ids::DefId;
 use model::entries::ParameterKind;
-use model::semantic_types::ConstArgument;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
+use model::semantic_types::{ConstArgument, Type, TypeId};
 use model::thir;
 use source::Span;
 use tree::ast;
 use tree::operators::BinaryOp;
 
+use super::calls;
 use crate::Checker;
 use crate::builder;
 use crate::constants::DeferredCall;
-use crate::expression::expected::CandidateTypes;
-use crate::expression::expected::DeferredStep;
-use crate::expression::expected::Expected;
-use crate::expression::expected::PartialType;
-use crate::expression::expected::PendingOperators;
-use crate::expression::expected::Target;
-use crate::functions::calls::fixed_parameters;
+use crate::expression::expected::{
+    CandidateTypes, DeferredStep, Expected, PartialType, PendingOperators, Target,
+};
 
 pub(super) struct ShortCall<'a> {
     pub(super) arguments: &'a [Id<ast::Expr>],
@@ -341,7 +336,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 unreachable!("only a function can have missing arguments")
             };
             call.parameters.clear();
-            call.parameters.extend(fixed_parameters(
+            call.parameters.extend(calls::fixed_parameters(
                 function,
                 parameters,
                 call.receiver,

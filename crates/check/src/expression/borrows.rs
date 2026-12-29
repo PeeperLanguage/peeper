@@ -4,12 +4,8 @@
 use arena::Id;
 use diagnostics::Diagnostic;
 use mir::constant;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
-use model::thir::Expr;
-use model::thir::ExprKind;
-use model::thir::Local;
-use model::thir::Variable;
+use model::semantic_types::{Type, TypeId};
+use model::thir::{Expr, ExprKind, Local, Variable};
 use source::Span;
 use tree::ast;
 

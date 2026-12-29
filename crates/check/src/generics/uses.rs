@@ -2,22 +2,15 @@
 //! A shared check owns its errors until the first remaining use is known.
 
 use diagnostics::Diagnostic;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
-use model::program::Module;
-use model::program::Program;
+use ids::{ConstArguments, DeclarationCopy, DefId};
+use model::program::{Module, Program};
 use model::semantic_types::Types;
-use rustc_hash::FxHashMap;
-use rustc_hash::FxHashSet;
-use source::Owner;
-use source::Span;
+use rustc_hash::{FxHashMap, FxHashSet};
+use source::{Owner, Span};
 
 use super::copies::SignatureCheck;
-use crate::Checker;
-use crate::Checking;
-use crate::ModuleChecks;
 use crate::stack::Frame;
+use crate::{Checker, Checking, ModuleChecks};
 
 /// A result required a copy or an open type check at this place.
 #[derive(Clone, Copy, Debug)]

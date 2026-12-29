@@ -11,10 +11,8 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::path::Path;
-use std::path::PathBuf;
-use std::time::Duration;
-use std::time::Instant;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use llvm::link::TOOLCHAIN_FOLDER;
 use machine::Machine;

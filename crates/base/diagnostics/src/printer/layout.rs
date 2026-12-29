@@ -4,16 +4,11 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use source::SourceFile;
-use source::SourceMap;
-use source::Span;
+use source::{SourceFile, SourceMap, Span};
 
 use crate::Diagnostic;
-use crate::printer::Mark;
-use crate::printer::MarkedLine;
-use crate::printer::Snippet;
-use crate::printer::Stroke;
 use crate::printer::cell_width;
+use crate::printer::{Mark, MarkedLine, Snippet, Stroke};
 
 /// Arranges the labels of `d` by file: the primary label's file first, then the
 /// others by name; lines in order; on a line, marks from left to right with the

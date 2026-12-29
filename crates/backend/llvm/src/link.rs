@@ -5,21 +5,17 @@
 
 use std::io;
 use std::num::NonZero;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-use machine::Machine;
-use machine::Os;
+use machine::{Machine, Os};
 
-use crate::BuildMode;
-use crate::Module;
 use crate::clang_flag;
 use crate::runtime::library;
+use crate::{BuildMode, Module};
 
 /// Compiles each of `modules` that has a function for `target`, several at
 /// once, optimized in a release `mode`, and links the objects with the

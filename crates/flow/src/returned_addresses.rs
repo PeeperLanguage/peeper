@@ -30,18 +30,16 @@
 //! itself, so an uncalled generic, whose body is never lowered, is refused
 //! too.
 
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use mir::InstructionKind;
-use mir::Operand;
-use mir::Place;
-use mir::Root;
-use mir::Step;
+use mir::{InstructionKind, Operand, Place, Root, Step};
 use source::Span;
+
+use crate::dataflow;
+use crate::slot_name;
 
 /// A byte of the function's storage: a slot and an offset into it.
 type Spot = (Id<mir::Slot>, u64);
@@ -86,7 +84,7 @@ pub fn report_returned_addresses(
         return;
     }
     let instructions = |block: Id<mir::Block>| body.lists.items(body.blocks[block].instructions);
-    let starts = crate::dataflow(
+    let starts = dataflow(
         body.blocks.len(),
         [(Id::from_index(0), Facts::default())],
         |block| body.blocks[block].terminator.targets(),
@@ -130,7 +128,7 @@ pub fn report_returned_addresses(
     }
     let owner = body.declaration;
     for (slot, span) in returned {
-        let name = crate::slot_name(body, slot);
+        let name = slot_name(body, slot);
         let message =
             format!("returns a pointer to {name}, which is gone once the function returns");
         let error =

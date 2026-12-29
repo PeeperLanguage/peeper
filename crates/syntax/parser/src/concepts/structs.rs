@@ -12,9 +12,7 @@ use token::TokenKind;
 use tree::ast;
 use tree::operators;
 
-use crate::ListSite;
-use crate::Parser;
-use crate::Rules;
+use crate::{ListSite, Parser, Rules};
 
 /// Adds the rules that read struct types, declarations and literals
 /// to `rules`.

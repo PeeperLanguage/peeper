@@ -1,9 +1,6 @@
 //! Structs: the type a struct declaration makes, and its fields.
 
-use super::Members;
-use super::Type;
-use super::TypeId;
-use super::Types;
+use super::{Members, Type, TypeId, Types};
 use crate::layout;
 
 impl Types {

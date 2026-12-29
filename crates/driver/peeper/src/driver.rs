@@ -4,8 +4,7 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use compile::Report;
 use diagnostics::Diagnostic;
@@ -15,8 +14,7 @@ use eval::interpreter::program::Stream;
 use llvm::BuildMode;
 use machine::Machine;
 
-use crate::dump::Dump;
-use crate::dump::Dumps;
+use crate::dump::{Dump, Dumps};
 
 /// What a command does with the program it loads.
 pub enum Goal {
@@ -315,11 +313,9 @@ pub fn installation_dir() -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
-    use super::Command;
-    use super::Goal;
+    use super::{Command, Goal};
     use llvm::BuildMode;
     use machine::Machine;
     use project::path_text;

@@ -10,8 +10,7 @@ pub mod runtime;
 mod text;
 pub mod write;
 
-use std::collections::BTreeMap;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -22,8 +21,6 @@ use rustc_hash::FxHashMap;
 use source::SourceFile;
 
 use crate::debug_info::Metadata;
-use crate::text::global;
-use crate::text::quoted;
 
 /// What a program is built for: debugging, with debug info, or release,
 /// without it.
@@ -93,7 +90,7 @@ impl<'p> Module<'p> {
     /// symbol is `main`: it gives `main`'s result as the exit code when
     /// `exit_code`, else 0.
     pub fn add_entry_point(&mut self, main: &str, exit_code: bool) {
-        let main = global(main);
+        let main = text::global(main);
         let call = if exit_code {
             format!("  %code = call i32 {main}()\n  ret i32 %code")
         } else {
@@ -113,7 +110,7 @@ impl<'p> Module<'p> {
     pub fn text(&self) -> String {
         let path = &self.file.path;
         let mut out = String::new();
-        _ = writeln!(out, "source_filename = {}\n", quoted(path.as_bytes()));
+        _ = writeln!(out, "source_filename = {}\n", text::quoted(path.as_bytes()));
         out.push_str(&self.strings);
         if !self.strings.is_empty() {
             out.push('\n');
@@ -158,7 +155,7 @@ impl<'p> Module<'p> {
                     self.strings,
                     "@.str.{count} = private unnamed_addr constant [{} x i8] c{}",
                     bytes.len(),
-                    quoted(bytes)
+                    text::quoted(bytes)
                 );
                 count
             });

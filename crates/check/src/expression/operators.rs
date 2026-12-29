@@ -8,27 +8,17 @@ use bigint::Limbs;
 use diagnostics::Diagnostic;
 use mir::constant;
 use model::editor_facts::FactKind;
-use model::semantic_types::Conversion;
-use model::semantic_types::Float;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
-use model::semantic_types::Types;
-use model::thir::Expr;
-use model::thir::ExprKind;
+use model::semantic_types::{Conversion, Float, Type, TypeId, Types};
+use model::thir::{Expr, ExprKind};
 use source::Span;
 use tree::ast;
-use tree::operators::BinaryOp;
-use tree::operators::UnaryOp;
+use tree::operators::{BinaryOp, UnaryOp};
 
+use super::expected::{CandidateTypes, Expected, PartialType, Target};
 use crate::builder;
-use crate::expression::expected::CandidateTypes;
-use crate::expression::expected::Expected;
-use crate::expression::expected::PartialType;
-use crate::expression::expected::Target;
-use crate::expression::unsuffixed_literal;
-use crate::expression::value_source;
-use crate::fold::conversions::exact_integer;
-use crate::fold::operators::known_trap;
+use crate::fold::conversions;
+use crate::fold::operators;
+use crate::statement;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// The number literal at `number`, or its negation written at `negated`
@@ -207,7 +197,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         let kind = match checked.kind {
             ExprKind::Constant(constant) if result != TypeId::UNDECIDED => {
-                ExprKind::Constant(crate::fold::operators::unary(op, ty, &constant))
+                ExprKind::Constant(operators::unary(op, ty, &constant))
             }
             _ => ExprKind::Unary {
                 op,
@@ -308,7 +298,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             Err(right) => (right, TypeId::INVALID),
             Ok(right) if comparison => (right, TypeId::BOOL),
             Ok(right) if stop.is_some() => {
-                let ty = crate::statement::choice_type(left.ty, right.ty);
+                let ty = statement::choice_type(left.ty, right.ty);
                 (right, ty)
             }
             Ok(right) if open && !op.shifts() => {
@@ -397,14 +387,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut divisors = choices.divisors.borrow_mut();
         let mut common = None;
         for &ty in &choices.types {
-            let value = crate::fold::operators::integer_at(
-                types,
-                &self.body.exprs,
-                expr,
-                ty,
-                &mut divisors,
-            )?;
-            let value = exact_integer(&value, &types[ty], &types[TypeId::I32])?;
+            let value = operators::integer_at(types, &self.body.exprs, expr, ty, &mut divisors)?;
+            let value = conversions::exact_integer(&value, &types[ty], &types[TypeId::I32])?;
             if common.as_ref().is_some_and(|prior| *prior != value) {
                 return None;
             }
@@ -429,7 +413,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         {
             return None;
         }
-        let value = crate::fold::operators::binary(op, &types[left.ty], a, &types[right.ty], b)
+        let value = operators::binary(op, &types[left.ty], a, &types[right.ty], b)
             .expect("known traps were reported before folding");
         Some(ExprKind::Constant(value))
     }
@@ -546,7 +530,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     let checker = &self.checker;
                     let tree = &checker.module().ast;
                     if inferred
-                        && unsuffixed_literal(tree, left_operand).is_some_and(|literal| {
+                        && super::unsuffixed_literal(tree, left_operand).is_some_and(|literal| {
                             PartialType::number(literal)
                                 .takes_type(checker.tables.types.identity(found))
                         })
@@ -680,7 +664,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return None;
         };
         let types = &self.checker.tables.types;
-        let trap = |ty| known_trap(op, &types[ty], &types[right.ty], || value);
+        let trap = |ty| operators::known_trap(op, &types[ty], &types[right.ty], || value);
         match hint {
             Expected::Exact(ty) => trap(ty),
             _ if op.shifts() => hint
@@ -770,7 +754,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
             _ => None,
         };
         let safe = |ty: TypeId| {
-            value.is_none_or(|v| known_trap(op, &types[left], &types[ty], || v).is_none())
+            value
+                .is_none_or(|v| operators::known_trap(op, &types[left], &types[ty], || v).is_none())
         };
         if op.shifts() {
             return unsupported_part(types, op, right.ty).is_none() && safe(right.ty);
@@ -788,8 +773,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
             | Conversion::Undecided => return false,
         };
         value.is_none_or(|v| {
-            known_trap(op, &types[left], &types[target], || {
-                crate::fold::conversions::convert(cast, &types[right.ty], &types[target], v)
+            operators::known_trap(op, &types[left], &types[target], || {
+                conversions::convert(cast, &types[right.ty], &types[target], v)
             })
             .is_none()
         })
@@ -806,7 +791,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             } => (value, true),
             _ => (written, false),
         };
-        let Some(literal) = unsuffixed_literal(tree, number) else {
+        let Some(literal) = super::unsuffixed_literal(tree, number) else {
             return false;
         };
         let types = &self.checker.tables.types;
@@ -968,7 +953,8 @@ impl<'a> Target<'a> {
             }
             let tree = &builder.checker.module().ast;
             if !op.shifts()
-                && let Some(literal) = unsuffixed_literal(tree, value_source(tree, left))
+                && let Some(literal) =
+                    super::unsuffixed_literal(tree, super::value_source(tree, left))
                 && builder.leading_number(right).is_none()
             {
                 let number = PartialType::number(literal);
@@ -991,13 +977,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// its requirements, but a shift count never constrains the result.
     pub(super) fn leading_number(&self, written: Id<ast::Expr>) -> Option<PartialType> {
         let tree = &self.checker.module().ast;
-        let id = value_source(tree, written);
+        let id = super::value_source(tree, written);
         let (input, child) = match tree.exprs[id] {
             ast::Expr::Unary { op, value } if op != UnaryOp::LogicalNot => {
                 (PartialType::Unary(op), value)
             }
             ast::Expr::Binary { op, left, .. } if !op.compares() => (PartialType::Binary(op), left),
-            _ => return unsuffixed_literal(tree, id).map(PartialType::number),
+            _ => return super::unsuffixed_literal(tree, id).map(PartialType::number),
         };
         if let Some(number) = self.leading_numbers.borrow().get(&id.index()) {
             return *number;

@@ -2,9 +2,7 @@
 
 use mir::constant;
 
-use super::Type;
-use super::TypeId;
-use super::Types;
+use super::{Type, TypeId, Types};
 use crate::layout;
 
 impl Types {

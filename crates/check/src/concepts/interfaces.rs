@@ -5,8 +5,7 @@
 //! wherever they are checked.
 
 use crate::functions;
-use ids::ConstArguments;
-use ids::DefId;
+use ids::{ConstArguments, DefId};
 use model::semantic_types;
 use source::Span;
 use tree::ast;

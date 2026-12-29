@@ -8,31 +8,22 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use arena::Id;
-use check::Checker;
-use check::Checking;
-use check::ConstEvaluator;
-use check::Tables;
+use check::{Checker, Checking, ConstEvaluator, Tables};
 use diagnostics::Diagnostic;
 use eval::interpreter;
 use flow::loans;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
-use ids::ModuleId;
+use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use lower::TableDebugTypes;
 use mir::constant;
-use model::entries::EntryKind;
-use model::entries::Runs;
+use model::entries::{EntryKind, Runs};
 use model::layout;
 use model::program;
 use model::semantic_types;
 use model::thir;
-use rustc_hash::FxHashMap;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use source::Span;
 
-use crate::CheckedFunction;
-use crate::Output;
+use crate::{CheckedFunction, Output};
 
 /// What the phases after checking made of a compile's bodies.
 pub struct Session<'p> {

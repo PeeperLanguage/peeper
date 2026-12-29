@@ -8,8 +8,7 @@ use std::slice;
 
 use rustc_hash::FxHashSet;
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use diagnostics::Diagnostic;
 use mir::constant;
 use model::semantic_types;

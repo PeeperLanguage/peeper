@@ -7,9 +7,7 @@ use model::semantic_types::TypeId;
 use model::thir;
 use source::Span;
 
-use crate::Loop;
-use crate::Lowering;
-use crate::Value;
+use crate::{Loop, Lowering, Value};
 
 impl Lowering<'_> {
     /// Lowers the statements of `block`, whose slots start at `start` in

@@ -1,10 +1,6 @@
 //! `[N]T`: arrays, and the arrays in arrays they can be.
 
-use super::CheckedConstant;
-use super::Constant;
-use super::Type;
-use super::TypeId;
-use super::Types;
+use super::{CheckedConstant, Constant, Type, TypeId, Types};
 use mir::constant;
 
 impl Types {

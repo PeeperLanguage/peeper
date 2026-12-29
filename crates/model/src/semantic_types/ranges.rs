@@ -1,9 +1,6 @@
 //! `range[T]`: its type and the fields of its values.
 
-use super::Integer;
-use super::Type;
-use super::TypeId;
-use super::Types;
+use super::{Integer, Type, TypeId, Types};
 
 /// Where each field of a range value is in `range_fields`.
 pub mod field {

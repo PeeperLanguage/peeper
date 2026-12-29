@@ -6,8 +6,7 @@ use token::TokenKind;
 use tree::ast;
 use tree::operators;
 
-use crate::Parser;
-use crate::Rules;
+use crate::{Parser, Rules};
 
 /// Adds the rules that read raw pointer types and `@place` to `rules`.
 pub(crate) const fn rows(rules: &mut Rules) {

@@ -29,19 +29,14 @@ use std::sync::Arc;
 use arena::Id;
 use eval::interpreter;
 use generics::uses::GenericUse;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
-use ids::ModuleId;
+use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::editor_facts::Fact;
-use model::semantic_types::TypeId;
-use model::semantic_types::Types;
+use model::semantic_types::{TypeId, Types};
 use model::thir;
 use reporting::Diagnostics;
 use results::Declaration;
 use rustc_hash::FxHashMap;
-use source::SourceFile;
-use source::Span;
+use source::{SourceFile, Span};
 use stack::Frame;
 
 /// The tables a compile's checks fill: what each declaration's check

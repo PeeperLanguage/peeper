@@ -17,17 +17,14 @@
 //! run at once.
 
 use std::path::Path;
-use std::process::Command;
-use std::process::Output;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use llvm::link::TOOLCHAIN_FOLDER;
 use machine::Machine;
 use project::canonical_path;
 use project::path_text;
-use test_programs::Mode;
-use test_programs::TestProgram;
+use test_programs::{Mode, TestProgram};
 
 /// Bundles the compiler cargo built as peeper expects to be installed: in
 /// <root>/bin, beside <root>/libs, <root>/runtime and <root>/toolchains/native,

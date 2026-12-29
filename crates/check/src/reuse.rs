@@ -3,35 +3,22 @@
 //! read each other is reused while its texts and the reads leaving it are
 //! as they were, else checked again (docs/reuse-per-declaration.md, 3.2).
 
-use std::hash::DefaultHasher;
-use std::hash::Hash;
-use std::hash::Hasher;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
-use ids::ModuleId;
-use model::program::Import;
-use model::program::Module;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
+use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
+use model::program::{Import, Module};
+use model::semantic_types::{Type, TypeId};
 use model::thir::Symbol;
-use rustc_hash::FxHashMap;
-use rustc_hash::FxHashSet;
-use source::Origin;
-use source::Owner;
-use source::Span;
+use rustc_hash::{FxHashMap, FxHashSet};
+use source::{Origin, Owner, Span};
 use tree::ast;
 
-use crate::Checker;
-use crate::Checking;
-use crate::ModuleChecks;
-use crate::Tables;
 use crate::results::Declaration;
 use crate::scope;
+use crate::{Checker, Checking, ModuleChecks, Tables};
 
 /// Reads collected until the module finishes and can fingerprint each result.
 #[derive(Default)]

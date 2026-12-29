@@ -5,12 +5,10 @@
 //! in `expression/places.rs` decides which values have fields.
 
 use crate::builder;
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use diagnostics::Diagnostic;
 use diagnostics::suggest::nearest_name;
-use ids::DeclarationCopy;
-use ids::DefId;
+use ids::{DeclarationCopy, DefId};
 use model::editor_facts;
 
 use model::layout;

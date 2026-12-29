@@ -5,8 +5,8 @@ use std::process::Command;
 use machine::Machine;
 use mir::Class;
 
-use crate::link::call_tool;
-use crate::link::run_tool;
+use crate::body;
+use crate::link;
 
 /// The LLVM text of the module `app:main` holding `text`, for the target
 /// named `target` (`program_ll`).
@@ -410,7 +410,7 @@ fn scope(line: &str) -> &str {
 /// as signed, a float as its value's `f64` bits, a NaN with its payload.
 #[test]
 fn constants_from_bits() {
-    let constant = |class, bits| crate::body::constant_text(class, bits).to_string();
+    let constant = |class, bits| body::constant_text(class, bits).to_string();
     assert_eq!(constant(Class::I8, [0xff, 0]), "-1");
     assert_eq!(constant(Class::I8, [u64::MAX, 0]), "-1");
     assert_eq!(constant(Class::I32, [4, 0]), "4");
@@ -434,7 +434,7 @@ fn constants_from_bits() {
 #[test]
 fn a_failing_tool_is_named_with_what_it_printed() {
     let missing = Command::new("peeper-no-such-tool");
-    let error = call_tool(missing, "link the program").unwrap_err();
+    let error = link::call_tool(missing, "link the program").unwrap_err();
     assert!(
         error.starts_with("cannot link the program: cannot run peeper-no-such-tool: "),
         "{error}"
@@ -442,11 +442,11 @@ fn a_failing_tool_is_named_with_what_it_printed() {
     if cfg!(unix) {
         let mut failing = Command::new("sh");
         failing.args(["-c", "echo kept; echo broken >&2; exit 3"]);
-        let error = run_tool(&mut failing).unwrap_err();
+        let error = link::run_tool(&mut failing).unwrap_err();
         assert_eq!(error, "sh failed (exit status: 3)\nbroken");
         let mut working = Command::new("sh");
         working.args(["-c", "echo kept"]);
-        assert_eq!(run_tool(&mut working), Ok(b"kept\n".to_vec()));
+        assert_eq!(link::run_tool(&mut working), Ok(b"kept\n".to_vec()));
     }
 }
 

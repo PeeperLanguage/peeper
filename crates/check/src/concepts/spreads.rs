@@ -5,18 +5,13 @@ use std::ops::ControlFlow;
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use model::semantic_types::CheckedConstant;
-use model::semantic_types::Collection;
-use model::semantic_types::Conversion;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
-use model::thir::Expr;
-use model::thir::ExprKind;
-use model::thir::Stmt;
+use model::semantic_types::{CheckedConstant, Collection, Conversion, Type, TypeId};
+use model::thir::{Expr, ExprKind, Stmt};
 use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
 
+use crate::Checker;
 use crate::builder;
 use crate::concepts::ranges;
 use crate::expression::entries::EntryCount;
@@ -37,7 +32,7 @@ pub(crate) struct SpreadPeers {
 }
 
 impl SpreadPeers {
-    pub(crate) fn finish(self, checker: &mut crate::Checker<'_, '_>) {
+    pub(crate) fn finish(self, checker: &mut Checker<'_, '_>) {
         if let (Some(range), Some((values, ty))) = (self.range, self.non_integer)
             && !self.mismatch_reported
         {

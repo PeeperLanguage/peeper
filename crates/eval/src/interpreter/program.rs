@@ -10,10 +10,7 @@ use std::sync::Arc;
 use arena::Id;
 use ids::DeclarationCopy;
 use machine::Machine;
-use mir::Body;
-use mir::Instruction;
-use mir::Operand;
-use mir::Passing;
+use mir::{Body, Instruction, Operand, Passing};
 use runtime_abi::abi::STDERR;
 use runtime_abi::abi::STDIN;
 use runtime_abi::abi::STDOUT;
@@ -31,12 +28,9 @@ use runtime_abi::symbols::READ;
 use runtime_abi::symbols::REALLOC;
 use runtime_abi::symbols::WRITE;
 
-use super::Failure;
-use super::Halt;
 use super::INVALID_ACCESS;
-use super::Interpreter;
-use super::MirOf;
 use super::memory::Memory;
+use super::{Failure, Halt, Interpreter, MirOf};
 use crate::operations::mask;
 
 /// How many bytes a program may print, so one that prints forever stops

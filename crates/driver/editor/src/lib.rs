@@ -19,23 +19,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use arena::Id;
-use check::Checker;
-use check::Tables;
+use check::{Checker, Tables};
 use compile::session::Session;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
-use ids::ModuleId;
+use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use machine::Machine;
 use model::editor_facts;
 use model::entries::EntryKind;
-use model::program::ImportId;
-use model::program::Module;
-use model::program::Program;
+use model::program::{ImportId, Module, Program};
 use model::semantic_types;
 use model::thir;
-use source::SourceFile;
-use source::Span;
+use source::{SourceFile, Span};
 use token::TokenKind;
 use tree::ast;
 

@@ -2,12 +2,7 @@
 //! place by the pair of types: whether it converts, with `as` or without,
 //! and for a number, a `bool` or a raw pointer, the cast that does it.
 
-use super::Conversion;
-use super::Float;
-use super::Integer;
-use super::Type;
-use super::TypeId;
-use super::Types;
+use super::{Conversion, Float, Integer, Type, TypeId, Types};
 
 impl Conversion {
     pub fn is_implicit(self) -> bool {

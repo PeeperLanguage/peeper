@@ -2,12 +2,9 @@
 //! a type declaration's type and a constant's type and value. A function's
 //! type is `functions`'s.
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use diagnostics::Diagnostic;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
+use ids::{ConstArguments, DeclarationCopy, DefId};
 use model::editor_facts::FactKind;
 use model::entries::BUILTIN_ATTRIBUTE;
 use model::entries::EXTERN_ATTRIBUTE;
@@ -15,21 +12,21 @@ use model::entries::EntryKind;
 use model::layout::depends_on_copy;
 use model::layout::layout;
 use model::semantic_types;
-use model::semantic_types::CheckedConstant;
-use model::semantic_types::ConstArgument;
-use model::semantic_types::Constant;
-use model::semantic_types::Integer;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
-use model::thir::Body;
-use model::thir::Symbol;
+use model::semantic_types::{CheckedConstant, ConstArgument, Constant, Integer, Type, TypeId};
+use model::thir::{Body, Symbol};
 use source::Span;
 use tree::ast;
 
-use crate::Checker;
-use crate::Checking;
 use crate::builder;
+use crate::concepts::arrays;
+use crate::concepts::enums;
+use crate::concepts::interfaces;
+use crate::concepts::optionals;
+use crate::concepts::raw_pointers;
+use crate::concepts::structs;
+use crate::concepts::tuples;
 use crate::scope;
+use crate::{Checker, Checking};
 
 /// The most references and slices a struct or an array holds, however deep.
 // shortcut: the loan check keeps each one apart, so a struct that holds the
@@ -155,13 +152,11 @@ impl Checker<'_, '_> {
         }
         match self.module().ast.types[written.ty] {
             ast::Type::Enum { variants } => {
-                crate::concepts::enums::declare_enum_type(self, variants, definition, written)
+                enums::declare_enum_type(self, variants, definition, written)
             }
-            ast::Type::Interface { .. } => {
-                crate::concepts::interfaces::declare_interface_type(self, definition)
-            }
+            ast::Type::Interface { .. } => interfaces::declare_interface_type(self, definition),
             ast::Type::Struct { fields } => {
-                crate::concepts::structs::declare_struct_type(self, fields, definition, written)
+                structs::declare_struct_type(self, fields, definition, written)
             }
             ast::Type::Name
             | ast::Type::Path(_)
@@ -718,7 +713,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         }
                         return ArgumentRole::Type(TypeId::INVALID);
                     }
-                    crate::concepts::tuples::tuple_type(self.checker, fields.into(), span)
+                    tuples::tuple_type(self.checker, fields.into(), span)
                 }
                 ast::Expr::Reference { mutable, value } => {
                     let target = tree.exprs.span(value);
@@ -794,30 +789,28 @@ impl Checker<'_, '_> {
             let span = tree.types.span(ty);
             let what = match tree.types[ty] {
                 ast::Type::Array { length, element } => {
-                    return crate::concepts::arrays::resolve_array_type(
-                        self, length, element, span,
-                    );
+                    return arrays::resolve_array_type(self, length, element, span);
                 }
                 ast::Type::Enum { .. } => {
-                    return crate::concepts::enums::resolve_enum_type(self, span);
+                    return enums::resolve_enum_type(self, span);
                 }
                 ast::Type::Interface { .. } => {
-                    return crate::concepts::interfaces::resolve_interface_type(self, span);
+                    return interfaces::resolve_interface_type(self, span);
                 }
                 ast::Type::Optional(value) => {
-                    return crate::concepts::optionals::resolve_optional_type(self, value, span);
+                    return optionals::resolve_optional_type(self, value, span);
                 }
                 ast::Type::Pointer { target } => {
-                    return crate::concepts::raw_pointers::resolve_pointer_type(self, target, span);
+                    return raw_pointers::resolve_pointer_type(self, target, span);
                 }
                 ast::Type::Struct { .. } => {
-                    return crate::concepts::structs::resolve_struct_type(self, span);
+                    return structs::resolve_struct_type(self, span);
                 }
                 ast::Type::Tuple(parts) => {
                     let parts = (tree.children.lists.items(parts))
                         .map(|part| self.resolve_value_type(part))
                         .collect();
-                    return crate::concepts::tuples::tuple_type(self, parts, span);
+                    return tuples::tuple_type(self, parts, span);
                 }
                 // `self`'s type: the owner of the function being checked, which
                 // has one (`check_function`). An owner that is not a struct

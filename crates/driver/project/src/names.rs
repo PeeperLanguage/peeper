@@ -86,6 +86,7 @@ mod tests {
     use tree::ast::Tree;
 
     use super::module_names;
+    use crate::entries;
 
     /// `text` parsed, with no syntax error.
     fn parsed(text: &str) -> Tree {
@@ -104,7 +105,7 @@ mod tests {
             fn Point::length(&self) -> i32 { return 0; }\n\
             fn Point::origin() -> Point { return .{ x = 0 }; }\n",
         );
-        let entries = crate::entries::module_entries(&tree);
+        let entries = entries::module_entries(&tree);
         let declarations = model::entries::Declarations::new(entries, &tree.file, None);
         let (names, errors) = module_names(&tree, &declarations);
         assert!(errors.is_empty());
@@ -133,7 +134,7 @@ mod tests {
     #[test]
     fn a_name_declared_twice_keeps_its_first_meaning() {
         let tree = parsed("const A: i32 = 1;\nfn A() {}\n");
-        let entries = crate::entries::module_entries(&tree);
+        let entries = entries::module_entries(&tree);
         let declarations = model::entries::Declarations::new(entries, &tree.file, None);
         let (names, errors) = module_names(&tree, &declarations);
         assert_eq!(names.declarations.get("A"), Some(&0));
@@ -153,7 +154,7 @@ mod tests {
         let text = "iface I {\n    fn (&self),\n}\nfn I::() {}\n";
         let (tree, errors) = parser::parse(&Arc::new(SourceFile::new("main.peep", text)));
         assert_eq!(errors.len(), 2, "{errors:?}");
-        let entries = crate::entries::module_entries(&tree);
+        let entries = entries::module_entries(&tree);
         let declarations = model::entries::Declarations::new(entries, &tree.file, None);
         let (names, errors) = module_names(&tree, &declarations);
         assert!(errors.is_empty(), "{errors:?}");
@@ -170,7 +171,7 @@ mod tests {
             const Limit: i32 = 1;\nfn Limit::b() {}\nfn Missing::c() {}\n\
             type Other = Point;\nfn Other::d() {}\nfn i32::e() {}\nfn a() {}\n",
         );
-        let entries = crate::entries::module_entries(&tree);
+        let entries = entries::module_entries(&tree);
         let declarations = model::entries::Declarations::new(entries, &tree.file, None);
         let (names, errors) = module_names(&tree, &declarations);
         assert_eq!(names.functions[&1].get("a"), Some(&0));
@@ -202,7 +203,7 @@ mod tests {
             fn Shape::area(&self) -> i32 { return 1; }\n\
             fn Color::Green() {}\n",
         );
-        let entries = crate::entries::module_entries(&tree);
+        let entries = entries::module_entries(&tree);
         let declarations = model::entries::Declarations::new(entries, &tree.file, None);
         let (names, errors) = module_names(&tree, &declarations);
         let point = &names.functions[&0];

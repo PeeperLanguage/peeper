@@ -2,32 +2,19 @@
 //! imports, and what every phase asks of its declarations. `project` loads
 //! one; nothing here reads a disk.
 
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use diagnostics::Diagnostic;
-use source::SourceFile;
-use source::SourceMap;
-use source::Span;
+use source::{SourceFile, SourceMap, Span};
 
-use crate::entries::Declarations;
-use crate::entries::Entry;
-use crate::entries::Names;
-use crate::semantic_types::CheckedConstant;
-use crate::semantic_types::ConstArgument;
-use crate::semantic_types::Constant;
-use crate::semantic_types::Naming;
-use crate::semantic_types::TypeId;
-use crate::semantic_types::Types;
-use ids::DeclarationCopy;
-use ids::DefId;
-use ids::ModuleId;
+use crate::entries::{Declarations, Entry, Names};
+use crate::semantic_types::{CheckedConstant, ConstArgument, Constant, Naming, TypeId, Types};
+use ids::{DeclarationCopy, DefId, ModuleId};
 use mir::constant;
 use tree::ast;
-use tree::ast::Ident;
-use tree::ast::Tree;
+use tree::ast::{Ident, Tree};
 
 /// One source file, read and parsed. Its source file is `ast.file`. What
 /// `load` read never changes; what a compile finds, its scope included, is

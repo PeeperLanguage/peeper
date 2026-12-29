@@ -4,15 +4,8 @@ use std::fmt::Display;
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use super::CheckedConstant;
-use super::ConstArgument;
-use super::Naming;
-use super::Type;
-use super::TypeId;
-use super::Types;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
+use super::{CheckedConstant, ConstArgument, Naming, Type, TypeId, Types};
+use ids::{ConstArguments, DeclarationCopy, DefId};
 
 impl Types {
     pub fn alias(&mut self, definition: DefId, target: TypeId) -> TypeId {

@@ -5,15 +5,13 @@ use std::num;
 use tree::ast;
 use tree::operators;
 
-use arena::Id;
-use arena::List;
+use arena::{Id, List};
 use diagnostics::Diagnostic;
 use token::TokenKind;
 
-use crate::Parser;
-use crate::Rules;
 use crate::pattern;
 use crate::statement;
+use crate::{Parser, Rules};
 
 /// Adds the rules that read `match` to `rules`.
 pub(crate) const fn rows(rules: &mut Rules) {

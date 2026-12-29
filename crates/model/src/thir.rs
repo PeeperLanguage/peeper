@@ -3,33 +3,23 @@
 //! are explicit nodes, and constant expressions are folded to their values.
 //! Its nodes live in typed arenas, as the syntax tree's do.
 
-use std::fmt::Display;
-use std::fmt::Write;
+use std::fmt::{Display, Write};
 
 use crate::Callee;
 use crate::entries::EntryKind;
 use crate::layout;
 use crate::program;
 use crate::program::ImportId;
-use crate::semantic_types::CheckedConstant;
-use crate::semantic_types::Conversion;
-use crate::semantic_types::ImplementationId;
-use crate::semantic_types::Naming;
-use crate::semantic_types::Type;
-use crate::semantic_types::TypeId;
-use crate::semantic_types::Types;
 use crate::semantic_types::value_text;
-use arena::Arena;
-use arena::Id;
-use arena::List;
-use arena::Lists;
-use arena::Node;
+use crate::semantic_types::{
+    CheckedConstant, Conversion, ImplementationId, Naming, Type, TypeId, Types,
+};
 use arena::nodes;
+use arena::{Arena, Id, List, Lists, Node};
 use ids::DefId;
 use mir::constant;
 use source::Span;
-use tree::operators::BinaryOp;
-use tree::operators::UnaryOp;
+use tree::operators::{BinaryOp, UnaryOp};
 
 nodes! {
     Body;

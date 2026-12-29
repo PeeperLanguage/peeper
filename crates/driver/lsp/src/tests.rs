@@ -1,43 +1,24 @@
-use std::collections::HashMap;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use diagnostics::Diagnostic;
-use lsp_server::Connection;
-use lsp_server::Message;
-use lsp_server::Notification;
-use lsp_server::Request;
-use lsp_server::RequestId;
-use lsp_server::Response;
-use lsp_types::CompletionItem;
-use lsp_types::CompletionTextEdit;
-use lsp_types::DiagnosticSeverity;
-use lsp_types::NumberOrString;
-use lsp_types::Position;
-use lsp_types::PublishDiagnosticsParams;
-use lsp_types::Url;
+use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
+use lsp_types::{
+    CompletionItem, CompletionTextEdit, DiagnosticSeverity, NumberOrString, Position,
+    PublishDiagnosticsParams, Url,
+};
 use machine::Machine;
 use serde_json::json;
-use source::SourceFile;
-use source::SourceMap;
-use source::Span;
-use test_programs::Asked;
-use test_programs::Mark;
-use test_programs::Mode;
-use test_programs::Question;
-use test_programs::TestProgram;
+use source::{SourceFile, SourceMap, Span};
+use test_programs::{Asked, Mark, Mode, Question, TestProgram};
 use token::TokenKind;
 use tree::ast;
 
 use crate::DEBOUNCE;
-use crate::convert::TOKEN_TYPES;
-use crate::convert::file_diagnostics;
-use crate::convert::position;
-use crate::convert::quick_fixes;
+use crate::convert;
 use crate::serve_connection;
 use crate::server::Server;
 
@@ -55,7 +36,7 @@ fn place(uri: &Url, text: &str, needle: &str, nth: usize) -> serde_json::Value {
         .nth(nth)
         .unwrap_or_else(|| panic!("no {nth} {found:?}"))
         .0;
-    let position = position(&SourceFile::new("t.peep", text), start + underlined);
+    let position = convert::position(&SourceFile::new("t.peep", text), start + underlined);
     json!({ "textDocument": { "uri": uri }, "position": position })
 }
 
@@ -70,8 +51,8 @@ const MAIN_FILE: &str = "C:/app/main.peep";
 #[test]
 fn positions_count_from_zero() {
     let file = SourceFile::new("t.peep", "a\nçd𝄞x");
-    assert_eq!(position(&file, 0), Position::new(0, 0));
-    assert_eq!(position(&file, 9), Position::new(1, 4));
+    assert_eq!(convert::position(&file, 0), Position::new(0, 0));
+    assert_eq!(convert::position(&file, 9), Position::new(1, 4));
 }
 
 #[test]
@@ -94,7 +75,7 @@ fn shared_hint_links_to_each_error() {
     ];
     let map = SourceMap::new(Vec::new());
     let uri = Url::from_file_path(MAIN_FILE).unwrap();
-    let shown = file_diagnostics(&uri, &map, errors.iter().map(|error| (error, None)));
+    let shown = convert::file_diagnostics(&uri, &map, errors.iter().map(|error| (error, None)));
     let (primary, hints) = shown.split_at(errors.len());
     assert_eq!(hints.len(), 4, "share only the same code, range and text");
     let links = |hint: &lsp_types::Diagnostic| {
@@ -124,9 +105,9 @@ fn converts_labels_and_notes() {
         .note("a note")
         .help("a help line", Vec::new());
     let map = SourceMap::new(Vec::new());
-    assert!(quick_fixes(&diagnostic, &map, &HashMap::new(), true).is_empty());
+    assert!(convert::quick_fixes(&diagnostic, &map, &HashMap::new(), true).is_empty());
     let uri = Url::from_file_path(MAIN_FILE).unwrap();
-    let converted = file_diagnostics(&uri, &map, [(&diagnostic, None)]);
+    let converted = convert::file_diagnostics(&uri, &map, [(&diagnostic, None)]);
     let [converted, hint] = converted.as_slice() else {
         panic!("one diagnostic and one hint: {converted:?}");
     };
@@ -1785,7 +1766,7 @@ fn editor_answer(server: &Server, folder: &Path, question: &Question) -> String 
                 if place.0 + 1 != question.line as u32 {
                     continue;
                 }
-                let token_type = &TOKEN_TYPES[token.token_type as usize];
+                let token_type = &convert::TOKEN_TYPES[token.token_type as usize];
                 let readonly = if token.token_modifiers_bitset == 1 {
                     " readonly"
                 } else {

@@ -8,8 +8,7 @@ use model::thir::Variable;
 use tree::ast;
 
 use crate::builder;
-use crate::builder::Binding;
-use crate::builder::BindingSite;
+use crate::builder::{Binding, BindingSite};
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `let mut name: ty = value;`. The variable is declared after its value is

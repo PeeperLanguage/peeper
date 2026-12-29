@@ -8,8 +8,7 @@
 //! it starts, is a block of new memory, so an address from before cannot reach
 //! anything newer.
 
-use std::collections::BTreeMap;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use arena::Id;

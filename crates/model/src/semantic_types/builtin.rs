@@ -1,12 +1,8 @@
 //! The built-in types, one table: each with its name and doc, and the
 //! editor docs worked out from it.
 
-use super::Float;
-use super::Integer;
-use super::Type;
-use super::TypeId;
-use super::Types;
 use super::integers;
+use super::{Float, Integer, Type, TypeId, Types};
 
 /// Declares the built-in types, one row each. First the types with fixed
 /// ids: `FIXED`, the types in id order (they need no lookup); a `TypeId`

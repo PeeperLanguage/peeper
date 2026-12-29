@@ -3,26 +3,16 @@
 
 mod names;
 
-use ids::ConstArguments;
-use ids::DeclarationCopy;
-use ids::DefId;
-use ids::ModuleId;
-use model::editor_facts::Fact;
-use model::editor_facts::FactKind;
-use model::program::ImportId;
-use model::program::Module;
+use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
+use model::editor_facts::{Fact, FactKind};
+use model::program::{ImportId, Module};
 use model::semantic_types;
-use model::thir::Body;
-use model::thir::Local;
-use model::thir::Symbol;
+use model::thir::{Body, Local, Symbol};
 use source::Span;
 
-use crate::Checker;
-use crate::Checking;
-use crate::ModuleChecks;
-use crate::Tables;
 use crate::builder;
 use crate::scope;
+use crate::{Checker, Checking, ModuleChecks, Tables};
 
 pub(super) enum Capture {
     Disabled,

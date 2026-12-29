@@ -4,29 +4,17 @@
 mod requests;
 mod sync;
 
-use std::collections::HashMap;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use lsp_server::Message;
-use lsp_server::Request;
-use lsp_server::Response;
-use lsp_types::CodeActionKind;
-use lsp_types::CodeActionOptions;
-use lsp_types::CodeActionProviderCapability;
-use lsp_types::CompletionOptions;
-use lsp_types::HoverProviderCapability;
-use lsp_types::InitializeResult;
-use lsp_types::OneOf;
-use lsp_types::SemanticTokensFullOptions;
-use lsp_types::SemanticTokensLegend;
-use lsp_types::SemanticTokensOptions;
-use lsp_types::SemanticTokensServerCapabilities;
-use lsp_types::ServerCapabilities;
-use lsp_types::TextDocumentSyncCapability;
-use lsp_types::TextDocumentSyncKind;
-use lsp_types::Url;
+use lsp_server::{Message, Request, Response};
+use lsp_types::{
+    CodeActionKind, CodeActionOptions, CodeActionProviderCapability, CompletionOptions,
+    HoverProviderCapability, InitializeResult, OneOf, SemanticTokensFullOptions,
+    SemanticTokensLegend, SemanticTokensOptions, SemanticTokensServerCapabilities,
+    ServerCapabilities, TextDocumentSyncCapability, TextDocumentSyncKind, Url,
+};
 use machine::Machine;
 
 use crate::HeldText;

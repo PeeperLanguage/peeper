@@ -8,12 +8,13 @@ use model::editor_facts;
 use model::semantic_types;
 use model::thir;
 use source::Span;
-use token::Token;
-use token::TokenKind;
+use token::{Token, TokenKind};
 use tree::ast;
 
 use crate::Found;
+use crate::binding;
 use crate::markdown;
+use crate::one_line;
 
 /// What `...` does in a parameter's type.
 const VARIADIC_PARAMETER: &str = "\
@@ -183,7 +184,7 @@ impl Found<'_> {
             (Some(ty), _) => self.known_type(ty),
             (None, Some(parameter)) => {
                 let written = tree.types.span(params[parameter].ty);
-                Some(crate::one_line(&tree.file, written))
+                Some(one_line(&tree.file, written))
             }
             (None, None) => None,
         };
@@ -279,7 +280,7 @@ impl Found<'_> {
                 };
                 let written = tree.exprs.span(values);
                 let ty = self.checked_type(written);
-                let shown = ty.map(|ty| format!("{}: {ty}", crate::one_line(&tree.file, written)));
+                let shown = ty.map(|ty| format!("{}: {ty}", one_line(&tree.file, written)));
                 (shown, SPREAD_ENTRY)
             }
         } else {
@@ -306,8 +307,8 @@ impl Found<'_> {
             _ => return None,
         };
         let ty = self.known_type(ty);
-        let binding = crate::binding(mutable, name.text(&tree.file), ty.as_deref());
-        Some(format!("let {binding}"))
+        let shown = binding(mutable, name.text(&tree.file), ty.as_deref());
+        Some(format!("let {shown}"))
     }
 
     /// The `...` parameter of the call written at `call`, as the call's

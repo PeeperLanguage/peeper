@@ -1,7 +1,6 @@
 //! The command line: what the arguments ask `peeper` to do.
 
-use std::io::IsTerminal;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 
 use crate::args;

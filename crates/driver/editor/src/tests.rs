@@ -1,12 +1,12 @@
 use std::collections::HashMap;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ids::ModuleId;
 use machine::Machine;
 use model::program::Program;
 
 use super::Found;
+use crate::markdown;
 
 /// The file of the module `app:main` in `load`'s program.
 const MAIN: &str = "/peeper-editor-test/src/main.peep";
@@ -512,25 +512,27 @@ fn main() { let a = Twice(1); let b = Twice(a); }";
 /// item takes no `,`, and parts a line only when the line has no list.
 #[test]
 fn a_long_hover_line_parts_at_its_outermost_lists() {
-    let block = crate::markdown::peeper_block;
     let nested = "let nested: Pair<Pair<Pair<i64, i64>, Pair<bool, bool>>, Pair<u8, u16>>";
     assert_eq!(
-        block(nested),
+        markdown::peeper_block(nested),
         "```peeper\nlet nested: Pair<\n    Pair<Pair<i64, i64>, Pair<bool, bool>>,\n    \
          Pair<u8, u16>,\n>\n```\n"
     );
     let compared = "1 > 0 && 2 > 1 && (3 > 2 || 4 < 5) && 6 >= 5 && 7 <= 9 && 10 > 2";
     assert_eq!(
-        block(compared),
+        markdown::peeper_block(compared),
         "```peeper\n1 > 0 && 2 > 1 && (\n    3 > 2 || 4 < 5\n) && 6 >= 5 && 7 <= 9 && 10 > 2\n```\n"
     );
     let kept = "fn Keep<T>(kept: &T, rest: ...i32) -> &T in kept { /* ... */ }";
     assert_eq!(
-        block(kept),
+        markdown::peeper_block(kept),
         "```peeper\nfn Keep<T>(\n    kept: &T,\n    rest: ...i32,\n) -> &T in kept { /* ... */ }\n```\n"
     );
     let short = "let pair: (i32, bool)";
-    assert_eq!(block(short), format!("```peeper\n{short}\n```\n"));
+    assert_eq!(
+        markdown::peeper_block(short),
+        format!("```peeper\n{short}\n```\n")
+    );
 }
 
 /// A hover on the `...` of a pattern that does not fit its value gives one
