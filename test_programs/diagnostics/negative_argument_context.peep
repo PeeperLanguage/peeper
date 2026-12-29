@@ -77,4 +77,27 @@ fn paths(n: i32, m: bool, opt: ?i32, p: *i32) {
     //~ error[T0004]: this expression has no value to pass
 }
 
+fn floats(a: f32, b: f64) {}
+fn slots(a: ?u8, b: u16, c: u32) {}
+fn shaped<T>(a: [2]T, b: u16) {}
+
+fn branches(b: bool) {
+    widths(if b { none } else { 1 }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `widths` takes `none`
+    widths(match b { true => 1, false => none }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `widths` takes `none`
+    slots(1u8, if b { none } else { 1u16 }); //~ error[T0006]: `slots` takes 3 arguments, but 2 were given
+    //~ error[T0001]: no parameter of `slots` accepts all branches of this argument
+    widths(if b { 1 / 0 } else { none }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+    //~ error[T0004]: division by zero
+    //~ error[T0001]: no parameter of `widths` takes `none`
+    floats(if b { 1 << 1 } else { 1 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected a floating-point value, found `i32`
+    either(if b { none } else { 1 }); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    //~ error[T0001]: mismatched types: expected `i32`, found `none`
+    optional(b, if b { none } else { 1 });
+    shaped(if b { none } else { none }); //~ error[T0006]: `shaped` takes 2 arguments, but 1 was given
+    //~ error[T0001]: no parameter of `shaped` takes `none`
+}
+
 fn main() {}

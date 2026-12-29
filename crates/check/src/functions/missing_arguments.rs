@@ -475,16 +475,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let target = call.target(self.checker, placed.then_some(&arg), choices);
         let (kind, hint, _) = target;
         let constant = kind == ParameterKind::Constant;
-        // Only describe a single offending type when every branch agrees.
-        let misfit = (in_order && arg.misfit && arg.first != arg.last).then(|| {
-            let mut inputs = arg.inputs();
-            let first = inputs.next().unwrap_or(arg.input);
-            if inputs.all(|other| other == first) {
-                first
-            } else {
-                arg.input
-            }
-        });
         if !arg.branches.is_empty() || matches!(arg.input, PartialType::Call(..)) {
             let mut finish = |builder: &mut Self| {
                 if let PartialType::Call(callee, signature, owner) = arg.input {
@@ -513,8 +503,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 self.defer_calls(arg.calls);
             }
         }
-        if let Some(input) = misfit {
-            *early = Some(self.check_misfit(call, place, input, early.take()));
+        if in_order && arg.misfit && arg.first != arg.last {
+            // An exact target already checked each branch at its own location.
+            if arg.branches.is_empty() || !matches!(hint, Expected::Exact(_)) {
+                *early =
+                    Some(self.check_misfit(call, written, arg.input, &arg.branches, early.take()));
+            }
             return (ParameterKind::Value, Expected::Unknown, None);
         }
         target
@@ -523,32 +517,57 @@ impl builder::ThirBuilder<'_, '_, '_> {
     fn check_misfit(
         &mut self,
         call: &ShortCall<'_>,
-        place: usize,
+        written: Id<ast::Expr>,
         input: PartialType,
+        branches: &[DeferredStep],
         early: Option<thir::Expr>,
     ) -> thir::Expr {
         let tree = &self.checker.module().ast;
-        let written = call.arguments[place];
-        let form = match input {
+        let name = tree.file.slice(call.callee);
+        let form = |part| match part {
             PartialType::None => Some("`none`"),
             PartialType::Struct => Some("a struct literal"),
             _ => None,
         };
-        let unknown = form.map(|_| TypeId::INVALID);
-        let value = early.unwrap_or_else(|| self.inferred_argument(written, unknown));
-        let found = match input {
-            PartialType::Typed(ty) if !self.checker.tables.types.is_open(ty) => ty,
-            _ => value.ty,
-        };
-        let found = match form {
-            Some(form) => form.to_owned(),
-            None if found == TypeId::INVALID => return value,
-            None => format!("`{}`", self.checker.type_text(found)),
-        };
-        let message = format!(
-            "no parameter of `{}` takes {found}",
-            tree.file.slice(call.callee)
-        );
+        let value = early.unwrap_or_else(|| {
+            self.inferred_argument(written, form(input).map(|_| TypeId::INVALID))
+        });
+
+        let mut inputs = DeferredStep::inputs(branches);
+        let first = inputs.next().unwrap_or((written, input));
+        let mut others = inputs.filter(|(_, part)| *part != first.1).peekable();
+        let mixed = others.peek().is_some();
+        let mut rejected = false;
+        for (at, part) in std::iter::once(first).chain(others) {
+            // Even an occupied parameter may accept this branch, e.g. `none` for `?u8`.
+            if mixed
+                && call
+                    .parameters
+                    .iter()
+                    .any(|&(_, ty)| ty.is_some_and(|ty| part.fits(self.checker, ty)))
+            {
+                continue;
+            }
+            rejected = true;
+            let found = match part {
+                PartialType::Typed(ty) if !self.checker.tables.types.is_open(ty) => ty,
+                _ => value.ty,
+            };
+            let found = match form(part) {
+                Some(form) => form.to_owned(),
+                None if found == TypeId::INVALID => continue,
+                None => format!("`{}`", self.checker.type_text(found)),
+            };
+            let message = format!("no parameter of `{name}` takes {found}");
+            let span = tree.exprs.span(if mixed { at } else { written });
+            self.checker
+                .error(diagnostics::TYPE_MISMATCH, message, span);
+            return thir::Expr::INVALID;
+        }
+        if rejected {
+            return value;
+        }
+        let message = format!("no parameter of `{name}` accepts all branches of this argument");
         self.checker.error(
             diagnostics::TYPE_MISMATCH,
             message,

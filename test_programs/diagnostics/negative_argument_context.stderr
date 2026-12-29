@@ -533,4 +533,136 @@
 76 |     need(if m { n } else {}); //~ error[T0006]: `need` takes 2 arguments, but 1 was given
    |          ^^^^^^^^^^^^^^^^^^
 
-Compilation failed with 43 error(s)
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:85:5
+   |
+ 2 | fn either(value: i32, const count: i32) {} //~ label: an argument may be missing here
+ 3 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+84 | fn branches(b: bool) {
+85 |     widths(if b { none } else { 1 }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `widths` takes `none`
+   --> src/main.peep:85:19
+   |
+84 | fn branches(b: bool) {
+85 |     widths(if b { none } else { 1 }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                   ^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:87:5
+   |
+ 2 | fn either(value: i32, const count: i32) {} //~ label: an argument may be missing here
+ 3 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+86 |     //~ error[T0001]: no parameter of `widths` takes `none`
+87 |     widths(match b { true => 1, false => none }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `widths` takes `none`
+   --> src/main.peep:87:42
+   |
+86 |     //~ error[T0001]: no parameter of `widths` takes `none`
+87 |     widths(match b { true => 1, false => none }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                                          ^^^^
+
+[T0006]: `slots` takes 3 arguments, but 2 were given
+   --> src/main.peep:89:5
+   |
+80 | fn floats(a: f32, b: f64) {}
+81 | fn slots(a: ?u8, b: u16, c: u32) {}
+   |          ---------------------- an argument may be missing here
+...
+88 |     //~ error[T0001]: no parameter of `widths` takes `none`
+89 |     slots(1u8, if b { none } else { 1u16 }); //~ error[T0006]: `slots` takes 3 arguments, but 2 were given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `slots` accepts all branches of this argument
+   --> src/main.peep:89:16
+   |
+88 |     //~ error[T0001]: no parameter of `widths` takes `none`
+89 |     slots(1u8, if b { none } else { 1u16 }); //~ error[T0006]: `slots` takes 3 arguments, but 2 were given
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `widths` takes 2 arguments, but 1 was given
+   --> src/main.peep:91:5
+   |
+ 2 | fn either(value: i32, const count: i32) {} //~ label: an argument may be missing here
+ 3 | fn widths(a: u8, b: i64) {} //~ label: an argument may be missing here
+   |           ------------- an argument may be missing here
+...
+90 |     //~ error[T0001]: no parameter of `slots` accepts all branches of this argument
+91 |     widths(if b { 1 / 0 } else { none }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:91:23
+   |
+90 |     //~ error[T0001]: no parameter of `slots` accepts all branches of this argument
+91 |     widths(if b { 1 / 0 } else { none }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                       ^
+
+[T0001]: no parameter of `widths` takes `none`
+   --> src/main.peep:91:34
+   |
+90 |     //~ error[T0001]: no parameter of `slots` accepts all branches of this argument
+91 |     widths(if b { 1 / 0 } else { none }); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
+   |                                  ^^^^
+
+[T0006]: `floats` takes 2 arguments, but 1 was given
+   --> src/main.peep:94:5
+   |
+80 | fn floats(a: f32, b: f64) {}
+   |           -------------- an argument may be missing here
+...
+93 |     //~ error[T0001]: no parameter of `widths` takes `none`
+94 |     floats(if b { 1 << 1 } else { 1 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected a floating-point value, found `i32`
+   --> src/main.peep:94:19
+   |
+93 |     //~ error[T0001]: no parameter of `widths` takes `none`
+94 |     floats(if b { 1 << 1 } else { 1 }); //~ error[T0006]: `floats` takes 2 arguments, but 1 was given
+   |                   ^^^^^^
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+   --> src/main.peep:96:5
+   |
+ 1 | fn need(flag: bool, const count: i32) {}
+ 2 | fn either(value: i32, const count: i32) {} //~ label: an argument may be missing here
+   |           ---------------------------- an argument may be missing here
+...
+95 |     //~ error[T0001]: mismatched types: expected a floating-point value, found `i32`
+96 |     either(if b { none } else { 1 }); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `none`
+   --> src/main.peep:96:19
+   |
+95 |     //~ error[T0001]: mismatched types: expected a floating-point value, found `i32`
+96 |     either(if b { none } else { 1 }); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+   |                   ^^^^
+
+[T0006]: `shaped` takes 2 arguments, but 1 was given
+   --> src/main.peep:99:5
+   |
+81 | fn slots(a: ?u8, b: u16, c: u32) {}
+82 | fn shaped<T>(a: [2]T, b: u16) {}
+   |              --------------- an argument may be missing here
+...
+98 |     optional(b, if b { none } else { 1 });
+99 |     shaped(if b { none } else { none }); //~ error[T0006]: `shaped` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `shaped` takes `none`
+   --> src/main.peep:99:12
+   |
+98 |     optional(b, if b { none } else { 1 });
+99 |     shaped(if b { none } else { none }); //~ error[T0006]: `shaped` takes 2 arguments, but 1 was given
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 58 error(s)

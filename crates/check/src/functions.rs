@@ -588,6 +588,27 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_argument_does_not_hide_a_rejected_branch() {
+        for choice in [
+            "if b { none } else { 1 }",
+            "if b { 1 } else { none }",
+            "if b { 1.0 } else { none }",
+            "match b { true => none, false => 1 }",
+        ] {
+            let (_, errors) = testing::bodies(&format!(
+                "fn take(a: u8, b: u16) {{}} fn f(b: bool) {{ take({choice}); }}"
+            ));
+            assert_eq!(errors.len(), 2, "{choice}: {errors:?}");
+            assert!(errors.iter().any(|(code, _, _)| *code == "T0006"));
+            assert!(
+                errors
+                    .iter()
+                    .any(|(code, _, at)| *code == "T0001" && at == "none")
+            );
+        }
+    }
+
+    #[test]
     fn function_types() {
         let (found, reported) = declared_types(
             "fn add(a: i32, b: i32) -> i32 { return a; }\nfn main() {}\nfn take(s: &cstr) {}\n",
