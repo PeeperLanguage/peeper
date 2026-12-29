@@ -20,6 +20,7 @@ use tree::operators::Precedence;
 use crate::builder;
 use crate::concepts::ranges;
 use crate::expression::entries::EntryCount;
+use crate::expression::expected::Expected;
 
 /// A lone spread of either type goes through the parameter's normal borrow check.
 fn by_reference(source: &Type) -> bool {
@@ -36,11 +37,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
         infer_length: bool,
         lend_to: Option<TypeId>,
     ) -> ControlFlow<Expr, Option<(Id<Expr>, EntryCount)>> {
-        // Only an integer element has ranges, whose ends then take its type.
-        let hint = element.and_then(|element| match element {
-            TypeId::INVALID => Some(element),
-            _ => self.checker.tables.types.range(element),
-        });
+        // An unknown destination leaves the width open, even for two literal bounds.
+        let width = match *element {
+            Some(TypeId::INVALID) => Some(TypeId::UNDECIDED),
+            other => other,
+        };
+        let hint = Expected::Infer(width.and_then(|ty| self.checker.tables.types.range(ty)));
         let span = self.checker.module().ast.exprs.span(values);
         let operand = if infer_length {
             self.check_for_evaluation(|builder| builder.check_expr(values, hint))
@@ -84,7 +86,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     )
             })
         {
-            element.get_or_insert(from);
+            if element.is_none() || (*element == Some(TypeId::INVALID) && !types.is_open(from)) {
+                *element = Some(from);
+            }
             return match collection {
                 Collection::Fixed(length) => Some(
                     length

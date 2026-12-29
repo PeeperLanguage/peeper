@@ -101,6 +101,7 @@ fn main() {
     println(sum(a..., a...));
     println(sum((1..=4)...));
     println(sum(1..=4...));
+    println(sum((if a[0] == 1 { a } else { [4, 5, 6] })...));
     println("4. a lone array is copied, like `c = a`:");
     let mut b: [3]i32 = [1, 2, 3];
     bump(b...);

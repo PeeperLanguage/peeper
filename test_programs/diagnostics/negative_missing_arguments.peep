@@ -143,15 +143,15 @@ fn test(shape: &Shape, wide: i64) {
     ranges((-2)..(-small)); //~ error[T0006]: `ranges` takes 2 arguments, but 1 was given
 
     // A spread is checked as in a call with every argument.
-    rest([true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
+    rest([true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
     //~ error[T0001]: `...` here spreads a range, an array or a slice of `i64`, found `[1]bool`
-    rest((0..5000000000)...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
-    rest([1, true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
+    rest((4999999999..5000000000)...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
+    rest([1, true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
     //~ error[T0001]: `...` here spreads a range, an array or a slice of `i64`, found `[2]i32`
     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
-    rests([1, true]...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given
+    rests([1, true]...); //~ error[T0006]: `rests` takes at least 2 arguments, but 0 were given before the spread
     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
-    rests((0..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given
+    rests((4999999999..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 0 were given before the spread
 
     // A constant must be known, whatever else is missing.
     let run: i32 = 1;
@@ -169,6 +169,30 @@ fn test(shape: &Shape, wide: i64) {
         //~ fixed: /* i32 */, /* bool */, "Player", /* i32 */,
     );
     configure(42, true, "Player", 3);
+
+    // The spread cannot fill a fixed parameter, even with more values after it.
+    many(1, true, [1]...);
+    many(true, [1]...); //~ error[T0006]: `many` takes at least 2 arguments, but 1 was given before the spread
+    //~ fixed: many(/* i32 */, true, [1]...);
+    many(true, [true]..., 2); //~ error[T0006]: `many` takes at least 2 arguments, but 1 was given before the spread
+    //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[1]bool`
+    rests::<i32>(true, [1]...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+}
+
+fn mixed_spreads(n: i32, xs: &[]i32, ints: [1]i32, flags: [1]bool, big: [1]i64) {
+    rests(n, true, xs...);
+    rests(n, true, ({ ints })...);
+    rests(n, ({ ints })...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    rests(n, (if n == 0 { ints } else { [1] })...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    rests(n, xs...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    rests(n, [1]..., xs..., 1); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+    rests(n, ints..., flags...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[1]bool`
+    rests(n, ints..., false); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    rests(1i64, true, (4999999999..5000000000)..., big...);
+    rests(1i64, (4999999999..5000000000)..., big...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
 }
 
 fn main() {}

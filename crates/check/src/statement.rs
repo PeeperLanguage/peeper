@@ -325,7 +325,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         if otherwise.is_none() {
             target = match target.result() {
                 Some(ty) if !ty.gives_no_value() && ty != TypeId::INVALID => {
-                    Target::Known(Expected::Infer)
+                    Target::Known(Expected::Infer(None))
                 }
                 _ => Target::Known(Expected::Exact(TypeId::VOID)),
             };
@@ -403,12 +403,12 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         if checked.ty.gives_no_value() {
             return checked;
         }
-        match *expected {
-            Expected::Infer => {
+        match expected.target() {
+            None => {
                 *expected = Expected::Exact(checked.ty);
                 checked
             }
-            Expected::Exact(ty) if ty != TypeId::INVALID => self.require(checked, value, ty),
+            Some(ty) if ty != TypeId::INVALID => self.require(checked, value, ty),
             _ => Expr {
                 ty: TypeId::INVALID,
                 ..checked

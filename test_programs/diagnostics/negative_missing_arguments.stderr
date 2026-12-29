@@ -865,10 +865,10 @@
     --> src/main.peep:146:10
     |
 145 |     // A spread is checked as in a call with every argument.
-146 |     rest([true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
+146 |     rest([true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
     |          ^^^^^^
 
-[T0006]: `rest` takes at least 2 arguments, but 1 was given
+[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
     --> src/main.peep:146:10
     |
  34 | fn lists(a: [2]u8, b: [2]i64) {}
@@ -878,15 +878,15 @@
     |         missing argument
 ...
 145 |     // A spread is checked as in a call with every argument.
-146 |     rest([true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
+146 |     rest([true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
     |          ^^^^^^^^^
     |
     = help: provide the missing arguments
     |
-146 |     rest(/* i32 */, /* bool */, [true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
+146 |     rest(/* i32 */, /* bool */, [true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
     |          ++ +++ +++ ++ ++++ +++
 
-[T0006]: `rest` takes at least 2 arguments, but 1 was given
+[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
     --> src/main.peep:148:10
     |
  34 | fn lists(a: [2]u8, b: [2]i64) {}
@@ -896,22 +896,22 @@
     |         missing argument
 ...
 147 |     //~ error[T0001]: `...` here spreads a range, an array or a slice of `i64`, found `[1]bool`
-148 |     rest((0..5000000000)...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
-    |          ^^^^^^^^^^^^^^^^^^
+148 |     rest((4999999999..5000000000)...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
     |
     = help: provide the missing arguments
     |
-148 |     rest(/* i32 */, /* bool */, (0..5000000000)...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
+148 |     rest(/* i32 */, /* bool */, (4999999999..5000000000)...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
     |          ++ +++ +++ ++ ++++ +++
 
 [T0001]: `...` here spreads a range, an array or a slice of `i64`, found `[2]i32`
     --> src/main.peep:149:10
     |
-148 |     rest((0..5000000000)...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
-149 |     rest([1, true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
+148 |     rest((4999999999..5000000000)...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
+149 |     rest([1, true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
     |          ^^^^^^^^^
 
-[T0006]: `rest` takes at least 2 arguments, but 1 was given
+[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
     --> src/main.peep:149:10
     |
  34 | fn lists(a: [2]u8, b: [2]i64) {}
@@ -920,28 +920,28 @@
     |         |
     |         missing argument
 ...
-148 |     rest((0..5000000000)...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
-149 |     rest([1, true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
+148 |     rest((4999999999..5000000000)...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
+149 |     rest([1, true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
     |          ^^^^^^^^^^^^
     |
     = help: provide the missing arguments
     |
-149 |     rest(/* i32 */, /* bool */, [1, true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
+149 |     rest(/* i32 */, /* bool */, [1, true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
     |          ++ +++ +++ ++ ++++ +++
 
 [T0001]: mismatched types: expected `i32`, found `bool`
     --> src/main.peep:149:14
     |
-148 |     rest((0..5000000000)...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
-149 |     rest([1, true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
+148 |     rest((4999999999..5000000000)...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
+149 |     rest([1, true]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
     |              ^^^^
     |
     = help: add `as i32` to convert, which can change the value
     |
-149 |     rest([1, true as i32]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 1 was given
+149 |     rest([1, true as i32]...); //~ error[T0006]: `rest` takes at least 2 arguments, but 0 were given before the spread
     |                   ++ +++
 
-[T0006]: `rests` takes at least 2 arguments, but 1 was given
+[T0006]: `rests` takes at least 2 arguments, but 0 were given before the spread
     --> src/main.peep:152:11
     |
  35 | fn rest(a: i32, b: bool, rest: ...i64) {}
@@ -951,24 +951,27 @@
     |             missing argument
 ...
 151 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
-152 |     rests([1, true]...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given
+152 |     rests([1, true]...); //~ error[T0006]: `rests` takes at least 2 arguments, but 0 were given before the spread
     |           ^^^^^^^^^^^^
     |
     = help: provide the missing arguments
     |
-152 |     rests(/* T */, /* bool */, [1, true]...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given
+152 |     rests(/* T */, /* bool */, [1, true]...); //~ error[T0006]: `rests` takes at least 2 arguments, but 0 were given before the spread
     |           ++ + +++ ++ ++++ +++
 
 [T0001]: mismatched types: expected `i32`, found `bool`
     --> src/main.peep:152:15
     |
 151 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
-152 |     rests([1, true]...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given
-    |            -  ^^^^
-    |            |
-    |            element type inferred here
+152 |     rests([1, true]...); //~ error[T0006]: `rests` takes at least 2 arguments, but 0 were given before the spread
+    |               ^^^^
+    |
+    = help: add `as i32` to convert, which can change the value
+    |
+152 |     rests([1, true as i32]...); //~ error[T0006]: `rests` takes at least 2 arguments, but 0 were given before the spread
+    |                    ++ +++
 
-[T0006]: `rests` takes at least 2 arguments, but 1 was given
+[T0006]: `rests` takes at least 2 arguments, but 0 were given before the spread
     --> src/main.peep:154:11
     |
  35 | fn rest(a: i32, b: bool, rest: ...i64) {}
@@ -978,12 +981,12 @@
     |             missing argument
 ...
 153 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
-154 |     rests((0..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given
-    |           ^^^^^^^^^^^^^^^^^^
+154 |     rests((4999999999..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 0 were given before the spread
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
     |
     = help: provide the missing arguments
     |
-154 |     rests(/* T */, /* bool */, (0..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given
+154 |     rests(/* T */, /* bool */, (4999999999..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 0 were given before the spread
     |           ++ + +++ ++ ++++ +++
 
 [T0006]: `fixed` takes 2 arguments, but 1 was given
@@ -1093,4 +1096,176 @@
 168 |         /* i32 */, /* bool */, "Player", /* i32 */, //~ error[T0006]: `configure` takes 4 arguments, but 1 was given
     |         ++ +++ +++ ++ ++++ +++         + ++ +++ ++
 
-Compilation failed with 91 error(s)
+[T0006]: `many` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:175:10
+    |
+ 15 | fn sized(const n: i32, flag: bool, name: &str) {}
+ 16 | fn many(a: i32, b: bool, rest: ...i32) {}
+    |         ------ missing argument
+...
+174 |     many(1, true, [1]...);
+175 |     many(true, [1]...); //~ error[T0006]: `many` takes at least 2 arguments, but 1 was given before the spread
+    |          ^^^^
+    |
+    = help: provide the missing argument
+    |
+175 |     many(/* i32 */, true, [1]...); //~ error[T0006]: `many` takes at least 2 arguments, but 1 was given before the spread
+    |          ++ +++ +++
+
+[T0006]: `many` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:177:10
+    |
+ 15 | fn sized(const n: i32, flag: bool, name: &str) {}
+ 16 | fn many(a: i32, b: bool, rest: ...i32) {}
+    |         ------ missing argument
+...
+176 |     //~ fixed: many(/* i32 */, true, [1]...);
+177 |     many(true, [true]..., 2); //~ error[T0006]: `many` takes at least 2 arguments, but 1 was given before the spread
+    |          ^^^^
+    |
+    = help: provide the missing argument
+    |
+177 |     many(/* i32 */, true, [true]..., 2); //~ error[T0006]: `many` takes at least 2 arguments, but 1 was given before the spread
+    |          ++ +++ +++
+
+[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[1]bool`
+    --> src/main.peep:177:16
+    |
+176 |     //~ fixed: many(/* i32 */, true, [1]...);
+177 |     many(true, [true]..., 2); //~ error[T0006]: `many` takes at least 2 arguments, but 1 was given before the spread
+    |                ^^^^^^
+
+[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:179:18
+    |
+ 35 | fn rest(a: i32, b: bool, rest: ...i64) {}
+ 36 | fn rests<T>(a: T, b: bool, rest: ...T) {}
+    |             ---- missing argument
+...
+178 |     //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[1]bool`
+179 |     rests::<i32>(true, [1]...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |                  ^^^^
+    |
+    = help: provide the missing argument
+    |
+179 |     rests::<i32>(/* i32 */, true, [1]...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |                  ++ +++ +++
+
+[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:185:14
+    |
+ 35 | fn rest(a: i32, b: bool, rest: ...i64) {}
+ 36 | fn rests<T>(a: T, b: bool, rest: ...T) {}
+    |             ----  ------- missing argument
+    |             |
+    |             an argument may be missing here
+...
+184 |     rests(n, true, ({ ints })...);
+185 |     rests(n, ({ ints })...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |              ^^^^^^^^^^^^^
+
+[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:186:14
+    |
+ 35 | fn rest(a: i32, b: bool, rest: ...i64) {}
+ 36 | fn rests<T>(a: T, b: bool, rest: ...T) {}
+    |             ----  ------- missing argument
+    |             |
+    |             an argument may be missing here
+...
+185 |     rests(n, ({ ints })...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+186 |     rests(n, (if n == 0 { ints } else { [1] })...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:187:14
+    |
+ 35 | fn rest(a: i32, b: bool, rest: ...i64) {}
+ 36 | fn rests<T>(a: T, b: bool, rest: ...T) {}
+    |             ----  ------- missing argument
+    |             |
+    |             an argument may be missing here
+...
+186 |     rests(n, (if n == 0 { ints } else { [1] })...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+187 |     rests(n, xs...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |              ^^^^^
+
+[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:188:14
+    |
+ 35 | fn rest(a: i32, b: bool, rest: ...i64) {}
+ 36 | fn rests<T>(a: T, b: bool, rest: ...T) {}
+    |             ----  ------- missing argument
+    |             |
+    |             an argument may be missing here
+...
+187 |     rests(n, xs...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+188 |     rests(n, [1]..., xs..., 1); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |              ^^^^^^
+
+[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+    --> src/main.peep:188:22
+    |
+187 |     rests(n, xs...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+188 |     rests(n, [1]..., xs..., 1); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |                      ^^^^^
+
+[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:190:14
+    |
+ 35 | fn rest(a: i32, b: bool, rest: ...i64) {}
+ 36 | fn rests<T>(a: T, b: bool, rest: ...T) {}
+    |             ----  ------- missing argument
+    |             |
+    |             an argument may be missing here
+...
+189 |     //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+190 |     rests(n, ints..., flags...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |              ^^^^^^^
+
+[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[1]bool`
+    --> src/main.peep:190:23
+    |
+189 |     //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+190 |     rests(n, ints..., flags...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |                       ^^^^^
+
+[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:192:14
+    |
+ 35 | fn rest(a: i32, b: bool, rest: ...i64) {}
+ 36 | fn rests<T>(a: T, b: bool, rest: ...T) {}
+    |             ----  ------- missing argument
+    |             |
+    |             an argument may be missing here
+...
+191 |     //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[1]bool`
+192 |     rests(n, ints..., false); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |              ^^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+    --> src/main.peep:192:23
+    |
+191 |     //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[1]bool`
+192 |     rests(n, ints..., false); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |                       ^^^^^
+    |
+    = help: add `as i32` to convert, which can change the value
+    |
+192 |     rests(n, ints..., false as i32); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |                             ++ +++
+
+[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:195:17
+    |
+ 35 | fn rest(a: i32, b: bool, rest: ...i64) {}
+ 36 | fn rests<T>(a: T, b: bool, rest: ...T) {}
+    |             ----  ------- missing argument
+    |             |
+    |             an argument may be missing here
+...
+194 |     rests(1i64, true, (4999999999..5000000000)..., big...);
+195 |     rests(1i64, (4999999999..5000000000)..., big...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 105 error(s)

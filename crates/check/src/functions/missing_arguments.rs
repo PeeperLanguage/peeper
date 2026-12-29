@@ -296,7 +296,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         mut early: Option<&mut [Option<thir::Expr>]>,
     ) -> bool {
         let variadic = call.parameters.len() > required;
-        let gaps = required - call.arguments.len();
+        let gaps = required - given.len();
         let mut next = 0;
         let mut earliest = 0;
         let mut in_order = true;
@@ -461,7 +461,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         message: String,
     ) -> (Vec<Placement>, bool, TypeId) {
         let mut given = Vec::new();
-        given.resize_with(call.arguments.len(), || Placement {
+        given.resize_with(tail, || Placement {
             input: PartialType::Typed(TypeId::UNDECIDED),
             branches: Vec::new(),
             operators: Vec::new(),
@@ -472,7 +472,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         });
         early.resize(given.len(), None);
         let (in_order, resolved) =
-            self.match_signature(call, required, &mut given[..tail], signature, early);
+            self.match_signature(call, required, &mut given, signature, early);
         if in_order {
             self.report_missing(call, &given, required, message);
             tail = given.partition_point(|arg| arg.first < required);
@@ -609,7 +609,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let tree = &self.checker.module().ast;
         let report = Diagnostic::new(diagnostics::WRONG_ARGUMENT_COUNT, message);
         let owner = self.checker.current_declaration();
-        let shifted = (0..given.len()).find(|&i| given[i].first != i);
+        let shifted =
+            (0..call.arguments.len()).find(|&i| given.get(i).is_none_or(|arg| arg.first != i));
         let at = shifted.map_or(call.span, |i| tree.exprs.span(call.arguments[i]));
         let mut report = report.label(owner, at, "");
         let mut missing = Vec::new();

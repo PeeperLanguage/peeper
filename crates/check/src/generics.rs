@@ -444,7 +444,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             // still demand a constant checked with the argument's own type.
             let ty = match hint {
                 Expected::Exact(ty) => ty,
-                Expected::Infer
+                Expected::Infer(_)
                 | Expected::Unknown
                 | Expected::Pending(_)
                 | Expected::Candidates(_) => match &checked_early {

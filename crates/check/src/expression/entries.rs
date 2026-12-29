@@ -66,7 +66,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn check_entries(
         &mut self,
         entries: impl ExactSizeIterator<Item = (Id<ast::Expr>, Option<Expr>)>,
-        mut element: Option<TypeId>,
+        expected: Option<TypeId>,
         target: EntryTarget,
         span: Span,
     ) -> (Expr, Span) {
@@ -77,7 +77,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let destination = length.map(|(ty, _)| ty).or(lend_to);
         let infer_length = length.is_none();
         let tree = &self.checker.module().ast;
-        let unknown = element == Some(TypeId::INVALID);
+        let mut element = expected;
         let mut peer = None;
         let mut parts: Vec<NonZeroU32> = if lend_to.is_some() {
             Vec::new()
@@ -112,16 +112,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         continue;
                     }
                 }
-            } else if unknown {
+            } else if element == Some(TypeId::INVALID) {
                 (
                     self.check_unknown_entry(entry, early, &mut peer),
                     EntryCount::known(1),
                 )
             } else {
-                let hint = element.filter(|&ty| ty != TypeId::INVALID);
                 let value = match early {
                     Some(value) => self.body.add(value, tree.exprs.span(entry)),
-                    None => self.add_expr(entry, hint),
+                    None => self.add_expr(entry, element),
                 };
                 // The first value decides the element type: it must be one.
                 if element.is_none() && self.reports_no_value(value, "hold") {
@@ -131,7 +130,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
                 let found = self.body.exprs[value].ty;
                 let element = *element.get_or_insert(found);
-                if hint.is_some() && found != element {
+                if found != element {
                     let checked = self.body.exprs[value].clone();
                     let coerced = self
                         .coerce(checked, entry, element)
@@ -149,7 +148,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
             total = total.map(|total| total.plus(count));
             parts.push(part.into());
         }
-        let value = self.finish_entries(&parts, element, target, total, span);
+        // A spread can constrain its neighbors without resolving the caller's type.
+        let value = self.finish_entries(&parts, expected.or(element), target, total, span);
         (value, span)
     }
 
@@ -167,15 +167,17 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.checker.error(diagnostics::MISSING_TYPE, message, span);
             return Expr::INVALID;
         };
-        let length = match target {
-            EntryTarget::Array(length) => length,
-            EntryTarget::Variadic(_) => None,
+        // An unknown array target may still supply a length. A packed
+        // variadic argument always needs a count, even with an open type.
+        let (length, needs_count) = match target {
+            EntryTarget::Array(length) => (length, length.is_none() && element != TypeId::INVALID),
+            EntryTarget::Variadic(_) => (None, true),
         };
         let built = match count {
             Some(EntryCount {
                 later: Some((spread, reason)),
                 ..
-            }) if length.is_none() && element != TypeId::INVALID => {
+            }) if needs_count => {
                 let message = match target {
                     EntryTarget::Array(_) => {
                         format!("{reason}; give the array a type with its length")

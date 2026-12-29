@@ -146,9 +146,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         });
         let expected = match hint {
             Expected::Exact(ty) if types[ty].is_number() && !input.fits(self.checker, ty) => {
-                Expected::Infer
+                Expected::Infer(None)
             }
-            _ if needs_float => Expected::Infer,
+            _ if needs_float => Expected::Infer(None),
             _ => hint,
         };
         let value =
@@ -251,14 +251,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return self.check_binary(op, op_span, right_operand, left_operand, expected, placing);
         }
         let expected = if comparison {
-            Expected::Infer
+            Expected::Infer(None)
         } else {
             expected
         };
         let left = self.check_numeric_operand(left_operand, expected);
         let open = self.provisional_width(left_operand, &left, expected);
         // A deferred block can fix its peer's type without being ready for evaluation.
-        let right_hint = (open || matches!(expected, Expected::Infer))
+        let right_hint = (open || matches!(expected, Expected::Infer(_)))
             .then_some(expected)
             .filter(|hint| {
                 !left.is_invalid()
@@ -485,7 +485,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Result<Expr, Expr> {
         // Only an inferred result can change type with a suffix on the left.
         // A required type (`let x: f32 = 1 + n`) needs the right operand converted.
-        let inferred = matches!(hint, Some(Expected::Infer));
+        let inferred = matches!(hint, Some(Expected::Infer(_)));
         let open = if inferred { None } else { hint };
         let left_span = self.checker.module().ast.exprs.span(left_operand);
         let shift = op.shifts();
@@ -515,7 +515,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let hint = if left == TypeId::INVALID {
                 open.unwrap_or(Expected::Exact(TypeId::INVALID))
             } else {
-                Expected::Infer
+                Expected::Infer(None)
             };
             self.check_expr(right_operand, hint)
         } else if op.short_circuit_value().is_some() {

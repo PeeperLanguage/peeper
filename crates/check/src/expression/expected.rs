@@ -29,7 +29,9 @@ use crate::fold::conversions::exact_integer;
 /// argument leaves several types possible, choosing one could invent an error.
 #[derive(Clone, Copy)]
 pub(crate) enum Expected<'a> {
-    Infer,
+    /// For `sum(values: ...i64)`, `sum((1..3)...)` hints `range[i64]`.
+    /// In `sum(({ a })...)` the same hint still lets `a` be an array.
+    Infer(Option<TypeId>),
     Exact(TypeId),
     /// At least two viable types, all known. Never pick one to infer a type.
     Candidates(&'a CandidateTypes),
@@ -126,7 +128,7 @@ impl<'a> Expected<'a> {
 
     pub(crate) fn target(self) -> Option<TypeId> {
         match self {
-            Self::Infer => None,
+            Self::Infer(_) => None,
             Self::Exact(ty) => Some(ty),
             Self::Candidates(_) | Self::Pending(_) | Self::Unknown => Some(TypeId::INVALID),
         }
@@ -150,7 +152,7 @@ impl<'a> Expected<'a> {
 
 impl From<Option<TypeId>> for Expected<'_> {
     fn from(target: Option<TypeId>) -> Self {
-        target.map_or(Self::Infer, Self::Exact)
+        target.map_or(Self::Infer(None), Self::Exact)
     }
 }
 
@@ -197,7 +199,9 @@ impl<'a> Target<'a> {
     /// to its branches, so `none` still sees the optional.
     pub(super) fn literal_hint(&self, types: &Types) -> Option<Expected<'a>> {
         match self.hint() {
-            Some(Expected::Exact(ty)) => Some(Expected::Exact(literals::literal_target(types, ty))),
+            Some(Expected::Exact(ty) | Expected::Infer(Some(ty))) => {
+                Some(Expected::Exact(literals::literal_target(types, ty)))
+            }
             other => other,
         }
     }

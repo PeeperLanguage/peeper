@@ -4,12 +4,12 @@ fn mixed(a: i32, b: f64) {}
 fn widths(a: i32, b: i64) {}
 
 fn check(xs: &[]i64, n: i64) {
-    tail(n, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+    tail(n, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 1 was given before the spread
     //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
-    tail(xs..., n); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+    tail(xs..., n); //~ error[T0006]: `tail` takes at least 3 arguments, but 0 were given before the spread
     //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
-    tail(true, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
-    generic(true, xs...); //~ error[T0006]: `generic` takes at least 3 arguments, but 2 were given
+    tail(true, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 1 was given before the spread
+    generic(true, xs...); //~ error[T0006]: `generic` takes at least 3 arguments, but 1 was given before the spread
     generic(n, true, true, xs...);
     tail(true, true, true, xs...);
     tail(true, true, true, n, [n]...);
@@ -75,8 +75,8 @@ fn alternatives(o: ?i32, n: i32) -> i32 {
     rows([&x, &y], [&[1], &[2]]);
     rows([&x, &y]); //~ error[T0006]: `rows` takes 2 arguments, but 1 was given
     spread(i32, true, [1]...);
-    spread([1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
-    spread([true]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+    spread([1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 0 were given before the spread
+    spread([true]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 0 were given before the spread
     //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[1]bool`
 
     wide(true, -(if true { 5000000000 } else { 1 }));

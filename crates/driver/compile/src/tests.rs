@@ -1835,6 +1835,28 @@ fn call_labels_follow_names_inside_an_imported_signature() {
 }
 
 #[test]
+fn a_spread_cannot_fill_a_missing_fixed_argument() {
+    let source = |args: &str| {
+        format!("fn take(a: i32, b: bool, rest: ...i32) {{}} fn main() {{ take({args}); }}")
+    };
+    let short = source("true, [1]...");
+    let full = source("1, true, [1]...");
+    let edits = messages_kept_as_fresh(&[
+        &[("app:main", &short)],
+        &[("app:main", &full)],
+        &[("app:main", &source("true, [1]..., 2, [3]..."))],
+        &[("app:main", &short)],
+    ]);
+    assert_eq!(
+        edits[0],
+        ["`take` takes at least 2 arguments, but 1 was given before the spread"]
+    );
+    assert!(edits[1].is_empty(), "{edits:?}");
+    assert_eq!(edits[2], edits[0]);
+    assert_eq!(edits[3], edits[0]);
+}
+
+#[test]
 fn missing_arguments_are_examples_only_and_follow_the_call() {
     let lib = ("app:lib", "fn Take(a: i32, b: bool, c: i32) {}");
     let mut results = Results::reusable();

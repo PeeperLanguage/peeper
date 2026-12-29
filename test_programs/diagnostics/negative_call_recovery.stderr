@@ -1,4 +1,4 @@
-[T0006]: `tail` takes at least 3 arguments, but 2 were given
+[T0006]: `tail` takes at least 3 arguments, but 1 was given before the spread
   --> src/main.peep:7:10
   |
 1 | fn tail(a: bool, b: bool, c: bool, rest: ...i64) {}
@@ -8,29 +8,29 @@
   |         missing argument
 ...
 6 | fn check(xs: &[]i64, n: i64) {
-7 |     tail(n, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+7 |     tail(n, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 1 was given before the spread
   |          ^
   |
   = help: provide the missing arguments
   |
-7 |     tail(/* bool */, /* bool */, /* bool */, n, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+7 |     tail(/* bool */, /* bool */, /* bool */, n, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 1 was given before the spread
   |          ++ ++++ +++ ++ ++++ +++ ++ ++++ +++
 
 [T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
   --> src/main.peep:7:13
   |
 6 | fn check(xs: &[]i64, n: i64) {
-7 |     tail(n, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+7 |     tail(n, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 1 was given before the spread
   |             ^^^^^
 
 [T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
   --> src/main.peep:9:10
   |
 8 |     //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
-9 |     tail(xs..., n); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+9 |     tail(xs..., n); //~ error[T0006]: `tail` takes at least 3 arguments, but 0 were given before the spread
   |          ^^^^^
 
-[T0006]: `tail` takes at least 3 arguments, but 2 were given
+[T0006]: `tail` takes at least 3 arguments, but 0 were given before the spread
   --> src/main.peep:9:10
   |
 1 | fn tail(a: bool, b: bool, c: bool, rest: ...i64) {}
@@ -40,33 +40,33 @@
   |         missing argument
 ...
 8 |     //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
-9 |     tail(xs..., n); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+9 |     tail(xs..., n); //~ error[T0006]: `tail` takes at least 3 arguments, but 0 were given before the spread
   |          ^^^^^
   |
   = help: provide the missing arguments
   |
-9 |     tail(/* bool */, /* bool */, /* bool */, xs..., n); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+9 |     tail(/* bool */, /* bool */, /* bool */, xs..., n); //~ error[T0006]: `tail` takes at least 3 arguments, but 0 were given before the spread
   |          ++ ++++ +++ ++ ++++ +++ ++ ++++ +++
 
-[T0006]: `tail` takes at least 3 arguments, but 2 were given
+[T0006]: `tail` takes at least 3 arguments, but 1 was given before the spread
    --> src/main.peep:11:16
    |
  1 | fn tail(a: bool, b: bool, c: bool, rest: ...i64) {}
    |         ------------------------- an argument may be missing here
 ...
 10 |     //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
-11 |     tail(true, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
+11 |     tail(true, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 1 was given before the spread
    |                ^^^^^
 
-[T0006]: `generic` takes at least 3 arguments, but 2 were given
+[T0006]: `generic` takes at least 3 arguments, but 1 was given before the spread
    --> src/main.peep:12:19
    |
  1 | fn tail(a: bool, b: bool, c: bool, rest: ...i64) {}
  2 | fn generic<T>(a: T, b: bool, c: bool, rest: ...T) {}
    |               ---------------------- an argument may be missing here
 ...
-11 |     tail(true, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 2 were given
-12 |     generic(true, xs...); //~ error[T0006]: `generic` takes at least 3 arguments, but 2 were given
+11 |     tail(true, xs...); //~ error[T0006]: `tail` takes at least 3 arguments, but 1 was given before the spread
+12 |     generic(true, xs...); //~ error[T0006]: `generic` takes at least 3 arguments, but 1 was given before the spread
    |                   ^^^^^
 
 [T0006]: `mixed` takes 2 arguments, but 1 was given
@@ -302,7 +302,7 @@
 76 |     rows([&x, &y]); //~ error[T0006]: `rows` takes 2 arguments, but 1 was given
    |     ^^^^^^^^^^^^^^
 
-[T0006]: `spread` takes at least 2 arguments, but 1 was given
+[T0006]: `spread` takes at least 2 arguments, but 0 were given before the spread
    --> src/main.peep:78:12
    |
 66 | fn rows(a: [2]&[]i32, b: [2]&[]i64) {}
@@ -312,22 +312,22 @@
    |              missing argument
 ...
 77 |     spread(i32, true, [1]...);
-78 |     spread([1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+78 |     spread([1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 0 were given before the spread
    |            ^^^^^^
    |
    = help: provide the missing arguments
    |
-78 |     spread(/* type */, /* bool */, [1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+78 |     spread(/* type */, /* bool */, [1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 0 were given before the spread
    |            ++ ++++ +++ ++ ++++ +++
 
 [T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[1]bool`
    --> src/main.peep:79:12
    |
-78 |     spread([1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
-79 |     spread([true]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+78 |     spread([1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 0 were given before the spread
+79 |     spread([true]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 0 were given before the spread
    |            ^^^^^^
 
-[T0006]: `spread` takes at least 2 arguments, but 1 was given
+[T0006]: `spread` takes at least 2 arguments, but 0 were given before the spread
    --> src/main.peep:79:12
    |
 66 | fn rows(a: [2]&[]i32, b: [2]&[]i64) {}
@@ -336,13 +336,13 @@
    |              |
    |              missing argument
 ...
-78 |     spread([1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
-79 |     spread([true]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+78 |     spread([1]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 0 were given before the spread
+79 |     spread([true]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 0 were given before the spread
    |            ^^^^^^^^^
    |
    = help: provide the missing arguments
    |
-79 |     spread(/* type */, /* bool */, [true]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 1 was given
+79 |     spread(/* type */, /* bool */, [true]...); //~ error[T0006]: `spread` takes at least 2 arguments, but 0 were given before the spread
    |            ++ ++++ +++ ++ ++++ +++
 
 [T0006]: `wide` takes 2 arguments, but 1 was given

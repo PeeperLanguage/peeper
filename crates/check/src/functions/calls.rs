@@ -230,17 +230,18 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
             _ => (arguments.len(), false), // recover_call checks each argument
         };
-        let (mut fixed, mut rest) = arguments.split_at(required.min(arguments.len()));
-        let short = fixed.len() < required;
-        // A spread cannot bind a positional type, even when earlier arguments are missing.
-        if short
-            && variadic
-            && let Some(at) = fixed
+        // A spread starts the variadic tail even when a fixed argument is missing.
+        let spread = if variadic {
+            arguments
                 .iter()
+                .take(required)
                 .position(|&id| matches!(tree.exprs[id], ast::Expr::Spread(_)))
-        {
-            fixed = &fixed[..at];
-        }
+        } else {
+            None
+        };
+        let supplied = spread.unwrap_or(arguments.len());
+        let (mut fixed, mut rest) = arguments.split_at(required.min(supplied));
+        let short = supplied < required;
         let mut checked_early = Vec::new();
         let mut folded_uses = Vec::new();
         let mut missing_type = None;
@@ -285,7 +286,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
         };
         let count_error = || {
-            reporting::argument_count_message(text, "argument", required, variadic, arguments.len())
+            let mut message =
+                reporting::argument_count_message(text, "argument", required, variadic, supplied);
+            if spread.is_some() {
+                message.push_str(" before the spread");
+            }
+            message
         };
         let mut recovered = if short {
             let mut call = ShortCall {
