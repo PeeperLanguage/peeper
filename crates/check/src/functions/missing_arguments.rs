@@ -97,12 +97,12 @@ impl ShortCall<'_> {
         }
     }
 
-    /// A match for the first type also fits its repetitions. A different
-    /// type in between can still fail, as in (i32, bool, i32) given 1.
+    /// Both ends fit, as do repetitions of either type. A different type
+    /// in between can still fail, as in (i32, bool, i32) given 1.
     fn possible(&self, checker: &Checker<'_, '_>, arg: &Placement, at: usize) -> bool {
         let to = self.parameters[at].1;
-        at == arg.last
-            || to == self.parameters[arg.first].1
+        to == self.parameters[arg.first].1
+            || to == self.parameters[arg.last].1
             || (arg.misfit && to.is_some())
             || self.fits(checker, arg, at)
     }
@@ -138,7 +138,7 @@ impl ShortCall<'_> {
             };
             kind = common_role(kind, other);
             broken |= ty == TypeId::INVALID;
-            if broken || !all_known || ty == first {
+            if broken || !all_known || ty == first || choices.last() == Some(&ty) {
                 continue;
             }
             if choices.is_empty() {
@@ -155,7 +155,7 @@ impl ShortCall<'_> {
             _ if broken => Expected::Exact(TypeId::INVALID),
             (false, _) => Expected::Unknown,
             (true, []) => Expected::Exact(first),
-            (true, _) => Expected::Candidates(candidates),
+            (true, _) => candidates.for_literals(types),
         };
         (kind, hint, position)
     }

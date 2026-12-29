@@ -389,7 +389,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         let types = &self.checker.tables.types;
         let mut common = None;
-        for ty in hint.literal_candidates(types)? {
+        for &ty in &choices.types {
             let value = self.integer_at(expr, ty, choices)?;
             let value = exact_integer(&value, &types[ty], &types[TypeId::I32])?;
             if common.as_ref().is_some_and(|prior| *prior != value) {
@@ -639,7 +639,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let widths = match hint {
             Expected::Exact(ty) => {
                 single.types.push(ty);
-                Expected::Candidates(&single)
+                single.for_literals(&self.checker.tables.types)
             }
             Expected::Candidates(_) => hint,
             _ => return,
@@ -969,12 +969,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
 
 impl Expected<'_> {
     fn all_integers(self, types: &Types) -> bool {
-        self.literal_candidates(types)
+        self.literal_candidates()
             .is_some_and(|mut choices| choices.all(|ty| matches!(types[ty], Type::Integer(_))))
     }
 
     fn all_numbers(self, types: &Types, mut test: impl FnMut(TypeId) -> bool) -> bool {
-        self.literal_candidates(types)
+        self.literal_candidates()
             .is_some_and(|mut choices| choices.all(|ty| types[ty].is_number() && test(ty)))
     }
 }

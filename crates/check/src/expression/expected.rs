@@ -33,7 +33,7 @@ pub(crate) enum Expected<'a> {
     /// In `sum(({ a })...)` the same hint still lets `a` be an array.
     Infer(Option<TypeId>),
     Exact(TypeId),
-    /// At least two viable types, all known. Never pick one to infer a type.
+    /// Several positions may share a literal type without agreeing on a parameter.
     Candidates(&'a CandidateTypes),
     /// The width will arrive after placement. Keep only operations that need it.
     Pending(&'a PendingOperators<'a>),
@@ -59,6 +59,17 @@ impl CandidateTypes {
         self.divisors.get_mut().clear();
         self.types.clear();
         &mut self.types
+    }
+
+    /// In `(u8, ?u8, u16, u16)` all four positions matter for placement,
+    /// but a divisor only needs evaluation at u8 and u16.
+    pub(crate) fn for_literals(&mut self, types: &Types) -> Expected<'_> {
+        for ty in &mut self.types {
+            *ty = types.real(literals::literal_target(types, *ty));
+        }
+        self.types.sort_unstable();
+        self.types.dedup();
+        Expected::Candidates(self)
     }
 
     pub(super) fn divisor(
@@ -134,19 +145,11 @@ impl<'a> Expected<'a> {
         }
     }
 
-    pub(crate) fn literal_candidates(
-        self,
-        types: &'a Types,
-    ) -> Option<impl Iterator<Item = TypeId> + 'a> {
+    pub(crate) fn literal_candidates(self) -> Option<impl Iterator<Item = TypeId> + 'a> {
         let Self::Candidates(choices) = self else {
             return None;
         };
-        Some(
-            choices
-                .types
-                .iter()
-                .map(|&ty| literals::literal_target(types, ty)),
-        )
+        Some(choices.types.iter().copied())
     }
 }
 

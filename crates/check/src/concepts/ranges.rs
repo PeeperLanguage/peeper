@@ -109,12 +109,12 @@ pub(crate) fn check_range(
     // i32 end in an incomplete expression cannot establish a u32 step.
     let mut widths = CandidateTypes::default();
     let elements = expected
-        .literal_candidates(types)
+        .literal_candidates()
         .and_then(|choices| choices.map(element_of).collect::<Option<Vec<_>>>());
     let hint = match elements {
         Some(elements) => {
             widths.types = elements;
-            Expected::Candidates(&widths)
+            widths.for_literals(types)
         }
         None if matches!(expected, Expected::Unknown) => Expected::Unknown,
         None => expected
@@ -138,7 +138,7 @@ pub(crate) fn check_range(
             }
             match widths.types.as_slice() {
                 [first, rest @ ..] if rest.iter().all(|ty| ty == first) => Expected::Exact(*first),
-                _ => Expected::Candidates(&widths),
+                _ => widths.for_literals(types),
             }
         }
         semantic_types::Type::Range { .. } => Expected::Exact(semantic_types::TypeId::UNDECIDED),
