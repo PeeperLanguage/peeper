@@ -566,7 +566,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     let (result, hint) =
                         context.binary_target(self, expression, op, left, right)?;
                     self.check_operator(context, result, hint, span, |builder, expected| {
-                        builder.check_binary(op, op_span, left, right, expected, placing)
+                        builder.check_binary(
+                            expression,
+                            op,
+                            op_span,
+                            (left, right),
+                            expected,
+                            placing,
+                        )
                     })?
                 }
                 ast::Expr::Invalid => Expr::INVALID, // the parser reported it

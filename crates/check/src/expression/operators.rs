@@ -225,18 +225,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// left one's.
     pub(super) fn check_binary(
         &mut self,
+        written: Id<ast::Expr>,
         op: BinaryOp,
         op_span: Span,
-        left_operand: Id<ast::Expr>,
-        right_operand: Id<ast::Expr>,
+        operands: (Id<ast::Expr>, Id<ast::Expr>),
         expected: Expected<'_>,
         placing: bool,
     ) -> Expr {
         let tree = &self.checker.module().ast;
-        let (left_span, right_span) = (
-            tree.exprs.span(left_operand),
-            tree.exprs.span(right_operand),
-        );
+        let (mut left_operand, mut right_operand) = operands;
         let comparison = op.compares();
         let equality = op.tests_equality();
         // `none` takes its type from the other operand, so `none == p` is
@@ -245,8 +242,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
             && matches!(tree.exprs[left_operand], ast::Expr::None)
             && !matches!(tree.exprs[right_operand], ast::Expr::None)
         {
-            return self.check_binary(op, op_span, right_operand, left_operand, expected, placing);
+            std::mem::swap(&mut left_operand, &mut right_operand);
         }
+        let left_span = tree.exprs.span(left_operand);
+        let right_span = tree.exprs.span(right_operand);
         let expected = if comparison {
             Expected::Infer(None)
         } else {
@@ -299,7 +298,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             right_operand,
             op_span,
             None,
-            right_hint,
+            right_hint.map(|hint| (written, hint)),
         );
         if let Some(outer) = outer {
             self.evaluation = outer;
@@ -451,18 +450,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
         right_operand: Id<ast::Expr>,
         op_span: Span,
         write_path: Option<bool>,
-        hint: Option<Expected<'_>>,
+        operation: Option<(Id<ast::Expr>, Expected<'_>)>,
     ) -> Result<Expr, Expr> {
         // Only an inferred result can change type with a suffix on the left.
         // A required type (`let x: f32 = 1 + n`) needs the right operand converted.
+        let hint = operation.map(|(_, hint)| hint);
         let inferred = matches!(hint, Some(Expected::Infer(_)));
         let open = if inferred { None } else { hint };
         let left_span = self.checker.module().ast.exprs.span(left_operand);
         let shift = op.shifts();
         let types = &self.checker.tables.types;
-        // An unresolved left operand cannot choose a width. All choices can
-        // still require an integer on the right, including a nonzero divisor.
-        if left == TypeId::INVALID && open.is_some_and(|hint| shift || hint.all_integers(types)) {
+        // An error on the left can leave the width open but still require a number on the right.
+        if left == TypeId::INVALID && open.is_some_and(|hint| shift || hint.requires_number(types))
+        {
             left = TypeId::UNDECIDED;
         }
         let mut problem = unsupported_part(types, op, left);
@@ -502,9 +502,26 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 } else {
                     self.check_numeric_operand(right_operand, hint)
                 };
-                if self.rejects_number(right_operand, &checked, hint) {
+                let Some(input) = self.accepted_number(right_operand, &checked, hint) else {
                     let span = self.checker.module().ast.exprs.span(right_operand);
                     self.rejected_operand(op, checked.ty, span);
+                    return Err(checked);
+                };
+                if let Some((written, Expected::Candidates(_))) = operation
+                    && !self.shared_number(
+                        written,
+                        (left_operand, right_operand),
+                        left,
+                        input,
+                        hint,
+                    )
+                {
+                    let message = format!(
+                        "no matching type accepts both operands of `{}`",
+                        op.symbol()
+                    );
+                    self.checker
+                        .error(diagnostics::TYPE_MISMATCH, message, op_span);
                     return Err(checked);
                 }
                 let (checked, shared) = self.check_peer(left_operand, left, right_operand, checked);
@@ -670,24 +687,59 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 
     /// A typed operand must convert. An unsuffixed number can take the target type directly.
-    pub(crate) fn rejects_number(
+    pub(crate) fn accepted_number(
         &self,
         written: Id<ast::Expr>,
         checked: &Expr,
         hint: Expected<'_>,
-    ) -> bool {
-        // A missing width cannot turn a bool into a number. A generic copy might resolve T.
-        let ty = &self.checker.tables.types[checked.ty];
-        if !ty.can_be_number() {
-            return checked.ty != TypeId::INVALID;
+    ) -> Option<PartialType> {
+        let typed = PartialType::Typed(checked.ty);
+        if checked.ty == TypeId::INVALID {
+            return Some(typed);
+        }
+        if !self.checker.tables.types[checked.ty].can_be_number() {
+            return None;
         }
         if !matches!(hint, Expected::Candidates(_)) {
-            return false;
+            return Some(typed);
         }
-        let input = self
-            .leading_number(written)
-            .unwrap_or(PartialType::Typed(checked.ty));
-        self.rejects_width(input, hint)
+        let input = self.leading_number(written).unwrap_or(typed);
+        (!self.rejects_width(input, hint)).then_some(input)
+    }
+
+    /// In `(1 + 1u8) + x` the inner sum still needs an integer even when
+    /// we cannot choose its width yet. Never fold at this minimum.
+    fn shared_number(
+        &mut self,
+        written: Id<ast::Expr>,
+        (left, other): (Id<ast::Expr>, Id<ast::Expr>),
+        ty: TypeId,
+        right: PartialType,
+        hint: Expected<'_>,
+    ) -> bool {
+        let Some(first) = self.leading_number(left) else {
+            return true;
+        };
+        if let Some(common) = first.common(self.checker, right) {
+            if !matches!(
+                common,
+                PartialType::Number {
+                    integer: true,
+                    float: true
+                }
+            ) {
+                self.leading_numbers
+                    .get_mut()
+                    .insert(written.index(), Some(common));
+            }
+            return true;
+        }
+        // Leave a fixed pair to ordinary conversion. Otherwise both sides
+        // may still widen to a third type, e.g. u16 and i16 to i32.
+        first == PartialType::Typed(ty) && self.leading_number(other).is_none()
+            || !hint.all_numbers(&self.checker.tables.types, |ty| {
+                !first.fits(self.checker, ty) || !right.fits(self.checker, ty)
+            })
     }
 
     fn rejects_width(&self, input: PartialType, hint: Expected<'_>) -> bool {
@@ -925,8 +977,8 @@ impl<'a> Target<'a> {
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
-    /// Only the first operand supplies a width. A comparison gives bool
-    /// and a shift count has its own type.
+    /// Start with the leading literal. Checking a binary operation can narrow
+    /// its requirements, but a shift count never constrains the result.
     pub(super) fn leading_number(&self, written: Id<ast::Expr>) -> Option<PartialType> {
         let tree = &self.checker.module().ast;
         let id = value_source(tree, written);
@@ -1063,6 +1115,11 @@ mod tests {
             ("u8", "u16", "(1 + 2) + if ok { 1 } else { true }", "true"),
             ("u8", "u8", "{x} + 1 + 2", "{x} + 1 + 2"),
             ("u8", "f32", "(1 + u) + x", "x"),
+            ("u8", "f32", "(1 + 1u8) + x", "+"),
+            ("u8", "f32", "(1 + u) + (1 + 1.0)", "+"),
+            ("f32", "u8", "(1 + (1 + 1u8)) + x", "+"),
+            ("u8", "f32", "(1 + (0xab + 1)) + x", "+"),
+            ("f32", "u8", "(1 + 1.0) + u", "+"),
             ("f32", "f64", "1 + 2 + (0xab + 1)", "(0xab + 1)"),
             ("f32", "f64", "1 + 2 + {0xab + 1}", "{0xab + 1}"),
         ] {

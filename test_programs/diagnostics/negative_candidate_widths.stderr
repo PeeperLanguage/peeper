@@ -1775,4 +1775,113 @@
 263 |     widths((if ok { 1 } else { 2 }) + 1 + 2); //~ error[T0006]: `widths` takes 2 arguments, but 1 was given
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Compilation failed with 187 error(s)
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:270:5
+    |
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+120 | fn either(a: u8, b: f32) {}
+    |           ------------- an argument may be missing here
+...
+269 | fn sums(x: f32, u: u8, n: i16, count: u64) {
+270 |     either((1 + 1u8) + x); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts both operands of `+`
+    --> src/main.peep:270:22
+    |
+269 | fn sums(x: f32, u: u8, n: i16, count: u64) {
+270 |     either((1 + 1u8) + x); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |                      ^
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:272:5
+    |
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+120 | fn either(a: u8, b: f32) {}
+    |           ------------- an argument may be missing here
+...
+271 |     //~ error[T0001]: no matching type accepts both operands of `+`
+272 |     either((1 + 1.0) + u); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts both operands of `+`
+    --> src/main.peep:272:22
+    |
+271 |     //~ error[T0001]: no matching type accepts both operands of `+`
+272 |     either((1 + 1.0) + u); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |                      ^
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:274:5
+    |
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+120 | fn either(a: u8, b: f32) {}
+    |           ------------- an argument may be missing here
+...
+273 |     //~ error[T0001]: no matching type accepts both operands of `+`
+274 |     either((1 + u) + (1 + 1.0)); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts both operands of `+`
+    --> src/main.peep:274:20
+    |
+273 |     //~ error[T0001]: no matching type accepts both operands of `+`
+274 |     either((1 + u) + (1 + 1.0)); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |                    ^
+
+[T0006]: `either` takes 2 arguments, but 1 was given
+    --> src/main.peep:276:5
+    |
+119 | fn ordered(a: u8, b: f32, c: bool) {}
+120 | fn either(a: u8, b: f32) {}
+    |           ------------- an argument may be missing here
+...
+275 |     //~ error[T0001]: no matching type accepts both operands of `+`
+276 |     either((1 + 1u8) + x + true); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts both operands of `+`
+    --> src/main.peep:276:22
+    |
+275 |     //~ error[T0001]: no matching type accepts both operands of `+`
+276 |     either((1 + 1u8) + x + true); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |                      ^
+
+[T0001]: no matching type accepts `bool` as the right operand of `+`
+    --> src/main.peep:276:28
+    |
+275 |     //~ error[T0001]: no matching type accepts both operands of `+`
+276 |     either((1 + 1u8) + x + true); //~ error[T0006]: `either` takes 2 arguments, but 1 was given
+    |                            ^^^^
+
+[T0006]: `wider` takes 2 arguments, but 1 was given
+    --> src/main.peep:279:5
+    |
+267 | fn wider(a: u8, b: i32) {}
+    |          ------------- an argument may be missing here
+...
+278 |     //~ error[T0001]: no matching type accepts `bool` as the right operand of `+`
+279 |     wider((1 + 1u16) + n); //~ error[T0006]: `wider` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `wider` takes 2 arguments, but 1 was given
+    --> src/main.peep:280:5
+    |
+267 | fn wider(a: u8, b: i32) {}
+    |          ------------- an argument may be missing here
+...
+279 |     wider((1 + 1u16) + n); //~ error[T0006]: `wider` takes 2 arguments, but 1 was given
+280 |     wider((1 + 1u8) + (1 << count)); //~ error[T0006]: `wider` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `wider` takes 2 arguments, but 1 was given
+    --> src/main.peep:281:5
+    |
+267 | fn wider(a: u8, b: i32) {}
+    |          ------------- an argument may be missing here
+...
+280 |     wider((1 + 1u8) + (1 << count)); //~ error[T0006]: `wider` takes 2 arguments, but 1 was given
+281 |     wider(1 / (255 + 1u8)); //~ error[T0006]: `wider` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 199 error(s)

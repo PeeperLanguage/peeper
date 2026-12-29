@@ -88,7 +88,7 @@ impl PendingOperators<'_> {
 }
 
 impl<'a> Expected<'a> {
-    fn requires_number(self, types: &Types) -> bool {
+    pub(super) fn requires_number(self, types: &Types) -> bool {
         match self {
             Self::Pending(pending) => pending.slots.iter().all(|&(_, ty)| {
                 ty.is_some_and(|ty| types[literals::literal_target(types, ty)].is_number())
@@ -565,7 +565,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         self.body.failed_expr(width, &[result.into()])
     }
 
-    /// A suffix or a typed operand can settle a width even in an incomplete expression.
+    /// Given `fn take(a: u8, b: u16)`, `take(255 + 1)` leaves the width open.
+    /// Wait to evaluate the sum because it wraps to `0` for `a` but gives `256` for `b`.
     pub(crate) fn provisional_width(
         &self,
         written: Id<ast::Expr>,

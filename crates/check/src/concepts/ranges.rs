@@ -52,7 +52,9 @@ fn check_range_step(
             let span = builder.checker.module().ast.exprs.span(step);
             let checked = builder.body.add(value, span);
             if builder.require_integer(checked, "a range's step").is_some()
-                && builder.rejects_number(step, &builder.body.exprs[checked], step_type)
+                && builder
+                    .accepted_number(step, &builder.body.exprs[checked], step_type)
+                    .is_none()
             {
                 let name = builder.checker.type_text(builder.body.exprs[checked].ty);
                 let message = format!("no matching range accepts a step of type `{name}`");
