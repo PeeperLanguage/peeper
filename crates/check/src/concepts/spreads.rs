@@ -27,6 +27,33 @@ fn by_reference(source: &Type) -> bool {
     matches!(source, Type::Slice { .. } | Type::Reference { .. })
 }
 
+/// When two concrete spreads disagree, they explain the problem better
+/// than a range whose width is still unknown.
+#[derive(Default)]
+pub(crate) struct SpreadPeers {
+    range: Option<Span>,
+    non_integer: Option<(Span, TypeId)>,
+    mismatch_reported: bool,
+}
+
+impl SpreadPeers {
+    pub(crate) fn finish(self, checker: &mut crate::Checker<'_, '_>) {
+        if let (Some(range), Some((values, ty))) = (self.range, self.non_integer)
+            && !self.mismatch_reported
+        {
+            let owner = checker.current_declaration();
+            let found = checker.type_text(ty);
+            let error = Diagnostic::new(
+                diagnostics::TYPE_MISMATCH,
+                format!("a range supplies integers, but this spread supplies `{found}`"),
+            )
+            .label(owner, values, "")
+            .label(owner, range, "both spreads must supply the same type");
+            checker.report(error);
+        }
+    }
+}
+
 impl builder::ThirBuilder<'_, '_, '_> {
     /// A lone loan completes the argument list without packing an array.
     pub(crate) fn check_spread(
@@ -34,15 +61,18 @@ impl builder::ThirBuilder<'_, '_, '_> {
         values: Id<ast::Expr>,
         entry: Span,
         element: &mut Option<TypeId>,
+        peers: Option<&mut SpreadPeers>,
         infer_length: bool,
         lend_to: Option<TypeId>,
     ) -> ControlFlow<Expr, Option<(Id<Expr>, EntryCount)>> {
-        // An unknown destination leaves the width open, even for two literal bounds.
-        let width = match *element {
-            Some(TypeId::INVALID) => Some(TypeId::UNDECIDED),
+        // A conflicting peer (e.g. [1]bool) cannot choose the width of 0..3.
+        let types = &mut self.checker.tables.types;
+        let hint = Expected::Infer(match element.and_then(|ty| types.range(ty)) {
+            None if *element == Some(TypeId::INVALID) || peers.is_some() => {
+                types.range(TypeId::UNDECIDED)
+            }
             other => other,
-        };
-        let hint = Expected::Infer(width.and_then(|ty| self.checker.tables.types.range(ty)));
+        });
         let span = self.checker.module().ast.exprs.span(values);
         let operand = if infer_length {
             self.check_for_evaluation(|builder| builder.check_expr(values, hint))
@@ -60,36 +90,44 @@ impl builder::ThirBuilder<'_, '_, '_> {
         {
             return ControlFlow::Break(self.require(operand, values, parameter));
         }
+        let ty = operand.ty;
         let spread = self.body.add(operand, span);
-        let count = self.count_spread(spread, element, entry, infer_length);
-        ControlFlow::Continue(count.map(|count| (spread, count)))
-    }
-
-    /// The first spread can supply the element type. Later spreads must
-    /// supply the same type, unless a generic copy still has to decide.
-    fn count_spread(
-        &mut self,
-        spread: Id<Expr>,
-        element: &mut Option<TypeId>,
-        entry: Span,
-        infer_length: bool,
-    ) -> Option<EntryCount> {
-        let ty = self.body.exprs[spread].ty;
         let types = &self.checker.tables.types;
         let source = &types[ty];
-        if let Some((from, collection)) = source.collection()
-            && element.is_none_or(|to| {
-                to == TypeId::INVALID
-                    || matches!(
-                        types.direct_conversion(from, to),
-                        Conversion::Same | Conversion::Undecided
-                    )
-            })
-        {
-            if element.is_none() || (*element == Some(TypeId::INVALID) && !types.is_open(from)) {
-                *element = Some(from);
+        let Some((from, collection)) = source.collection() else {
+            let target = *element.get_or_insert(TypeId::INVALID);
+            if source.is_decided_per_copy() {
+                return ControlFlow::Continue(Some((spread, EntryCount::per_copy())));
             }
-            return match collection {
+            if !matches!(source, Type::Invalid) {
+                self.report_bad_spread(ty, target, span);
+            }
+            return ControlFlow::Continue(None);
+        };
+
+        let mismatch = element.filter(|&to| {
+            to != TypeId::INVALID
+                && !matches!(
+                    types.direct_conversion(from, to),
+                    Conversion::Same | Conversion::Undecided
+                )
+        });
+        if element.is_none() || (*element == Some(TypeId::INVALID) && !types.is_open(from)) {
+            *element = Some(from);
+        }
+        let needs_count = mismatch.is_none() || peers.is_some();
+        if let Some(peers) = peers {
+            peers.mismatch_reported |= mismatch.is_some();
+            if matches!(collection, Collection::Range) {
+                peers.range.get_or_insert(span);
+            } else if from != TypeId::INVALID && !types[from].can_be_integer() {
+                peers.non_integer.get_or_insert((span, from));
+            }
+        }
+
+        // A bad element type in an incomplete call can still supply a length.
+        let count = if needs_count {
+            match collection {
                 Collection::Fixed(length) => Some(
                     length
                         .known_length()
@@ -99,15 +137,17 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     self.check_slice_spread(spread, from, mutable, entry, infer_length)
                 }
                 Collection::Range => self.count_range_spread(spread, from, entry, infer_length),
-            };
+            }
+        } else {
+            None
+        };
+        if let Some(target) = mismatch {
+            self.report_bad_spread(ty, target, span);
         }
-        let element = *element.get_or_insert(TypeId::INVALID);
-        if matches!(source, Type::Invalid) {
-            return None;
-        }
-        if source.is_decided_per_copy() {
-            return Some(EntryCount::per_copy());
-        }
+        ControlFlow::Continue(count.map(|count| (spread, count)))
+    }
+
+    fn report_bad_spread(&mut self, ty: TypeId, element: TypeId, span: Span) {
         let message = if element == TypeId::INVALID {
             let found = self.checker.type_text(ty);
             format!("`...` here spreads a range, an array or a slice, found `{found}`")
@@ -118,10 +158,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                  found `{found}`"
             )
         };
-        let span = self.body.exprs.span(spread);
         self.checker
             .error(diagnostics::TYPE_MISMATCH, message, span);
-        None
     }
 
     /// A spread copies elements out of a slice. It cannot move them.

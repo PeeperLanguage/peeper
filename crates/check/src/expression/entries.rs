@@ -12,6 +12,7 @@ use source::Span;
 use tree::ast;
 
 use crate::builder;
+use crate::concepts::spreads::SpreadPeers;
 use crate::expression::expected::Expected;
 
 pub(crate) enum EntryTarget {
@@ -78,7 +79,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let infer_length = length.is_none();
         let tree = &self.checker.module().ast;
         let mut element = expected;
-        let mut peer = None;
+        let mut scalar_peer = None;
+        let mut peers = (expected == Some(TypeId::INVALID)).then(SpreadPeers::default);
         let mut parts: Vec<NonZeroU32> = if lend_to.is_some() {
             Vec::new()
         } else {
@@ -93,6 +95,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         values,
                         tree.exprs.span(entry),
                         &mut element,
+                        peers.as_mut(),
                         infer_length,
                         lend_to,
                     )
@@ -114,7 +117,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
             } else if element == Some(TypeId::INVALID) {
                 (
-                    self.check_unknown_entry(entry, early, &mut peer),
+                    self.check_unknown_entry(entry, early, &mut scalar_peer),
                     EntryCount::known(1),
                 )
             } else {
@@ -147,6 +150,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             // Each count fits a `usize`, so their sum fits a `u128`.
             total = total.map(|total| total.plus(count));
             parts.push(part.into());
+        }
+        if let Some(peers) = peers {
+            peers.finish(self.checker);
         }
         // A spread can constrain its neighbors without resolving the caller's type.
         let value = self.finish_entries(&parts, expected.or(element), target, total, span);

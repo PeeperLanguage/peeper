@@ -1857,6 +1857,37 @@ fn a_spread_cannot_fill_a_missing_fixed_argument() {
 }
 
 #[test]
+fn swapping_spreads_keeps_the_range_constraint_until_the_call_is_complete() {
+    let source = |args: &str| {
+        format!(
+            "fn take<T>(a: T, b: bool, rest: ...T) {{}} \
+             fn test(n: i64, flags: [1]bool) {{ take(n, {args}); }}"
+        )
+    };
+    let first = source("(0..3)..., flags...");
+    let mut edits = messages_kept_as_fresh(&[
+        &[("app:main", &first)],
+        &[("app:main", &source("flags..., (0..3)..."))],
+        &[("app:main", &source("true, [n]..., (0..3)..."))],
+        &[("app:main", &first)],
+    ]);
+    // The label on flags moves across the missing argument.
+    for messages in &mut edits {
+        messages.sort_unstable();
+    }
+    assert_eq!(
+        edits[0],
+        [
+            "`take` takes at least 2 arguments, but 1 was given before the spread",
+            "a range supplies integers, but this spread supplies `bool`",
+        ]
+    );
+    assert_eq!(edits[1], edits[0]);
+    assert!(edits[2].is_empty(), "{edits:?}");
+    assert_eq!(edits[3], edits[0]);
+}
+
+#[test]
 fn missing_arguments_are_examples_only_and_follow_the_call() {
     let lib = ("app:lib", "fn Take(a: i32, b: bool, c: i32) {}");
     let mut results = Results::reusable();

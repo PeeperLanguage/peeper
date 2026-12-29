@@ -1268,4 +1268,113 @@
 195 |     rests(1i64, (4999999999..5000000000)..., big...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Compilation failed with 105 error(s)
+[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:199:14
+    |
+ 35 | fn rest(a: i32, b: bool, rest: ...i64) {}
+ 36 | fn rests<T>(a: T, b: bool, rest: ...T) {}
+    |             ----  ------- missing argument
+    |             |
+    |             an argument may be missing here
+...
+198 | fn range_spreads(n: i64, flags: [1]bool, view: &[]bool, big: [1]i64) {
+199 |     rests(n, (0..3)..., flags...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |              ^^^^^^^^^
+
+[T0001]: a range supplies integers, but this spread supplies `bool`
+    --> src/main.peep:199:25
+    |
+198 | fn range_spreads(n: i64, flags: [1]bool, view: &[]bool, big: [1]i64) {
+199 |     rests(n, (0..3)..., flags...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |               ----      ^^^^^
+    |               |
+    |               both spreads must supply the same type
+
+[T0001]: a range supplies integers, but this spread supplies `bool`
+    --> src/main.peep:201:14
+    |
+200 |     //~ error[T0001]: a range supplies integers, but this spread supplies `bool`
+201 |     rests(n, flags..., (4999999999..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |              ^^^^^      ---------------------- both spreads must supply the same type
+
+[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:201:14
+    |
+ 35 | fn rest(a: i32, b: bool, rest: ...i64) {}
+ 36 | fn rests<T>(a: T, b: bool, rest: ...T) {}
+    |             ----  ------- missing argument
+    |             |
+    |             an argument may be missing here
+...
+200 |     //~ error[T0001]: a range supplies integers, but this spread supplies `bool`
+201 |     rests(n, flags..., (4999999999..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |              ^^^^^^^^
+
+[T0001]: a range supplies integers, but this spread supplies `bool`
+    --> src/main.peep:203:14
+    |
+202 |     //~ error[T0001]: a range supplies integers, but this spread supplies `bool`
+203 |     rests(n, view..., ({ 0..3 })...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |              ^^^^      -------- both spreads must supply the same type
+
+[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+    --> src/main.peep:203:14
+    |
+202 |     //~ error[T0001]: a range supplies integers, but this spread supplies `bool`
+203 |     rests(n, view..., ({ 0..3 })...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |              ^^^^^^^
+
+[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:203:14
+    |
+ 35 | fn rest(a: i32, b: bool, rest: ...i64) {}
+ 36 | fn rests<T>(a: T, b: bool, rest: ...T) {}
+    |             ----  ------- missing argument
+    |             |
+    |             an argument may be missing here
+...
+202 |     //~ error[T0001]: a range supplies integers, but this spread supplies `bool`
+203 |     rests(n, view..., ({ 0..3 })...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |              ^^^^^^^
+
+[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:206:14
+    |
+ 35 | fn rest(a: i32, b: bool, rest: ...i64) {}
+ 36 | fn rests<T>(a: T, b: bool, rest: ...T) {}
+    |             ----  ------- missing argument
+    |             |
+    |             an argument may be missing here
+...
+205 |     //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+206 |     rests(n, big..., (4999999999..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |              ^^^^^^
+
+[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    --> src/main.peep:207:14
+    |
+ 35 | fn rest(a: i32, b: bool, rest: ...i64) {}
+ 36 | fn rests<T>(a: T, b: bool, rest: ...T) {}
+    |             ----  ------- missing argument
+    |             |
+    |             an argument may be missing here
+...
+206 |     rests(n, big..., (4999999999..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+207 |     rests(n, big..., (0..3)..., view...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |              ^^^^^^
+
+[T0001]: `...` here spreads a range, an array or a slice of `i64`, found `&[]bool`
+    --> src/main.peep:207:33
+    |
+206 |     rests(n, big..., (4999999999..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+207 |     rests(n, big..., (0..3)..., view...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |                                 ^^^^
+
+[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+    --> src/main.peep:207:33
+    |
+206 |     rests(n, big..., (4999999999..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+207 |     rests(n, big..., (0..3)..., view...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    |                                 ^^^^^^^
+
+Compilation failed with 116 error(s)

@@ -195,4 +195,20 @@ fn mixed_spreads(n: i32, xs: &[]i32, ints: [1]i32, flags: [1]bool, big: [1]i64) 
     rests(1i64, (4999999999..5000000000)..., big...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
 }
 
+fn range_spreads(n: i64, flags: [1]bool, view: &[]bool, big: [1]i64) {
+    rests(n, (0..3)..., flags...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    //~ error[T0001]: a range supplies integers, but this spread supplies `bool`
+    rests(n, flags..., (4999999999..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    //~ error[T0001]: a range supplies integers, but this spread supplies `bool`
+    rests(n, view..., ({ 0..3 })...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    //~ error[T0001]: a range supplies integers, but this spread supplies `bool`
+    //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+    rests(n, big..., (4999999999..5000000000)...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    rests(n, big..., (0..3)..., view...); //~ error[T0006]: `rests` takes at least 2 arguments, but 1 was given before the spread
+    //~ error[T0001]: `...` here spreads a range, an array or a slice of `i64`, found `&[]bool`
+    //~ error[T0001]: a slice's type does not specify its length, so a call cannot build an array around it; pass a slice as the only argument for `...`
+    rests(n, true, big..., (4999999999..5000000000)...);
+    rests(n, true, (4999999999..5000000000)..., big...);
+}
+
 fn main() {}
