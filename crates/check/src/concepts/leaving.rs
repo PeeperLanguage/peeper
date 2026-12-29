@@ -288,7 +288,7 @@ fn block_result(body: &thir::Body, block: Id<thir::Block>) -> Option<Id<thir::Ex
 }
 
 /// The first statement that necessarily leaves `block`, before its tail.
-pub(crate) fn block_exit(body: &thir::Body, block: Id<thir::Block>) -> Option<Id<thir::Expr>> {
+fn block_exit(body: &thir::Body, block: Id<thir::Block>) -> Option<Id<thir::Expr>> {
     body.children
         .lists
         .items(body.blocks[block].statements)

@@ -24,6 +24,7 @@ use crate::destructure;
 use crate::expression::borrows::Storage;
 use crate::expression::expected::Expected;
 use crate::expression::expected::Target;
+use crate::statement::Paths;
 
 const LOOP_INDEX: Binding = Binding::ReadOnly("loop index");
 const LOOP_VALUE: Binding = Binding::ReadOnly("loop value");
@@ -43,7 +44,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             written,
             enclosing,
             first,
-            &mut Target::Known(Expected::Exact(TypeId::VOID)),
+            &mut Paths::new(Target::Known(Expected::Exact(TypeId::VOID))),
         );
         self.leave_targets.pop();
         body

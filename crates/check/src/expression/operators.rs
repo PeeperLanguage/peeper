@@ -308,7 +308,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             Err(right) => (right, TypeId::INVALID),
             Ok(right) if comparison => (right, TypeId::BOOL),
             Ok(right) if stop.is_some() => {
-                let ty = self.choice_type([left.ty, right.ty], Some(left.ty));
+                let ty = crate::statement::choice_type(left.ty, right.ty);
                 (right, ty)
             }
             Ok(right) if open && !op.shifts() => {

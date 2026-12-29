@@ -20,8 +20,8 @@ use tree::ast;
 use crate::Checker;
 use crate::builder;
 use crate::destructure;
-use crate::expression::expected::Target;
 use crate::pattern;
+use crate::statement::Paths;
 
 /// The pattern every value matches, for a part a pattern does not test.
 const EVERY: &pattern::Matches = &pattern::Matches::Every;
@@ -186,9 +186,6 @@ struct Arm {
 ///   if subject is A { let x = subject.A; value } else if ... else { value } }
 /// ```
 ///
-/// Its value is the arms' (`ThirBuilder::check_way`), checked against
-/// `target`.
-///
 /// `destructure::subject` prepares one subject for all tests and bindings.
 /// `match &x` and `match &mut x` give each name a reference into the
 /// value. The subject may be of any type. Every value must be matched: by a
@@ -200,9 +197,9 @@ pub(crate) fn check_match(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     subject: Id<ast::Expr>,
     arms: List<ast::MatchArm>,
-    target: &mut Target<'_>,
+    paths: &mut Paths<'_>,
     span: Span,
-) -> thir::Expr {
+) -> thir::ExprKind {
     let checked = builder.add_expr(subject, None);
     let subject_span = builder.body.exprs.span(checked);
     let ty = builder.body.exprs[checked].ty;
@@ -212,9 +209,7 @@ pub(crate) fn check_match(
     let subject = destructure::subject(builder, checked, &mut statements);
     // An invalid one was reported.
     let subject = (ty != semantic_types::TypeId::INVALID).then_some(subject);
-    let checked_arms = check_arms(builder, subject, subject_span, arms, target);
-    let ways = checked_arms.iter().map(|arm| builder.block_type(arm.block));
-    let ty = builder.choice_type(ways, target.result());
+    let checked_arms = check_arms(builder, subject, subject_span, arms, paths);
     // From the last arm to the first, each `else` the arms after it.
     let mut otherwise: Option<Id<thir::Expr>> = None;
     for arm in checked_arms.into_iter().rev() {
@@ -227,31 +222,25 @@ pub(crate) fn check_match(
             },
             None => thir::ExprKind::Block(arm.block),
         };
-        let step = builder.body.add(thir::Expr { ty, kind }, block_span);
-        target.join(step);
-        otherwise = Some(step);
+        otherwise = Some(paths.add_joined(builder.body, kind, block_span));
     }
     builder.block = outer;
     builder.body.blocks[holder].statements = builder.body.children.lists.add(&statements);
     builder.body.blocks[holder].tail = otherwise;
-    thir::Expr {
-        ty,
-        kind: thir::ExprKind::Block(holder),
-    }
+    thir::ExprKind::Block(holder)
 }
 
 /// The arms `arms` of a `match` of `subject`, written at `subject_span`,
 /// checked in order, with what they match reported: an arm that matches
 /// nothing new, and the cases no arm matches, unless an arm's pattern has
 /// an error, as what it would match is not known. After an error in the
-/// subject, the arms' values are still checked. Each arm's value is
-/// checked against `target` (`ThirBuilder::check_way`).
+/// subject, the arms' values are still checked.
 fn check_arms(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     subject: Option<destructure::Subject>,
     subject_span: Span,
     arms: List<ast::MatchArm>,
-    target: &mut Target<'_>,
+    paths: &mut Paths<'_>,
 ) -> Vec<Arm> {
     let tree = &builder.checker.module().ast;
     let mut reachable = Vec::with_capacity(arms.len());
@@ -277,7 +266,7 @@ fn check_arms(
         let visible_from = builder.body.blocks.span(builder.block).start;
         let Some(subject) = subject else {
             pattern::declare_unknown_arm_names(builder, pattern, visible_from);
-            let block = builder.close_block(written, enclosing, &[], target);
+            let block = builder.close_block(written, enclosing, &[], paths);
             checked.push(Arm { test: None, block });
             continue;
         };
@@ -312,7 +301,7 @@ fn check_arms(
             }
             None => (None, Vec::new()),
         };
-        let block = builder.close_block(written, enclosing, &bindings, target);
+        let block = builder.close_block(written, enclosing, &bindings, paths);
         checked.push(Arm { test, block });
     }
     let Some(subject) = coverage.filter(|_| !pattern_failed) else {

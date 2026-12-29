@@ -501,47 +501,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// Record leaf values in a flat list, even in a long chain of else-if blocks.
-    pub(crate) fn add_way(&mut self, written: Id<ast::Expr>, target: &mut Target<'_>) -> Id<Expr> {
-        let span = self.checker.module().ast.exprs.span(written);
-        let (width, steps, saved_names) = match target {
-            Target::Known(hint) => {
-                let value = self.check_way(written, hint);
-                return self.body.add(value, span);
-            }
-            Target::Unplaced {
-                width,
-                steps,
-                saved_names,
-                ..
-            } => (*width, steps, saved_names),
-            Target::Resolved(..) => unreachable!("only calls resume with a resolved callee"),
-        };
-        let start = steps.len();
-        let (input, value) = self.check_partial(written, width, None, false, steps, saved_names);
-        let pending_in_unsafe = value.is_none().then_some(self.in_unsafe);
-        let result = self.body.add(value.unwrap_or(Expr::UNDECIDED), span);
-        if self.body.exprs[result].ty.gives_no_value() {
-            return result;
-        }
-        if steps.len() != start {
-            target.join(result);
-            return result;
-        }
-        if pending_in_unsafe.is_some() && **saved_names < self.names.len() {
-            steps.push(DeferredStep::Enter(self.names[**saved_names..].to_vec()));
-            **saved_names = self.names.len();
-        }
-        steps.push(DeferredStep::Value {
-            written,
-            result,
-            input,
-            block: self.block,
-            pending_in_unsafe,
-        });
-        result
-    }
-
     /// With no width yet, let the ordinary branch checker keep the types
     /// established by the operand itself. That is a lower bound for placement,
     /// never a width at which it is safe to evaluate the operation.

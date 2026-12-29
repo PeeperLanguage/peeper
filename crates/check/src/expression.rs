@@ -386,7 +386,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Result<Expr, PartialType> {
         // A long chain of operators, calls or parentheses is a deep recursion.
         let checked = source::grow_stack(|| {
-            let mut context = context.into();
+            let context = context.into();
             let tree = &self.checker.module().ast;
             let span = tree.exprs.span(expression);
             let accepts_type = context.accepts_type();
@@ -428,20 +428,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ast::Expr::Continue => {
                     crate::concepts::leaving::check_jump(self, ExprKind::Continue, span)
                 }
-                ast::Expr::Block(written) => {
-                    let block = self.check_block(written, &mut context);
-                    Expr {
-                        ty: self.block_type(block),
-                        kind: ExprKind::Block(block),
-                    }
-                }
+                ast::Expr::Block(written) => self.check_block(written, context),
                 ast::Expr::If {
                     condition,
                     then,
                     otherwise,
                 } => self.check_if(condition, then, otherwise, context, span)?,
                 ast::Expr::Match { subject, arms } => {
-                    crate::concepts::matching::check_match(self, subject, arms, &mut context, span)
+                    self.check_choice(context, |builder, paths| {
+                        crate::concepts::matching::check_match(builder, subject, arms, paths, span)
+                    })
                 }
                 ast::Expr::Assign {
                     target,

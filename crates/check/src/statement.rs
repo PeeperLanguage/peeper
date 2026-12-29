@@ -41,6 +41,50 @@ use crate::expression::expected::Target;
 use crate::functions::Signature;
 use crate::results::Declaration;
 
+/// One choice shares a target while checking its paths. Even with a known
+/// target, `if b { return } else { return }` has type `never`.
+pub(crate) struct Paths<'a> {
+    target: Target<'a>,
+    ty: TypeId,
+}
+
+impl<'a> Paths<'a> {
+    fn new(target: Target<'a>) -> Self {
+        Self {
+            target,
+            ty: TypeId::NEVER,
+        }
+    }
+
+    fn expression(&self, kind: ExprKind) -> Expr {
+        let ty = if self.ty.gives_no_value() {
+            self.ty
+        } else {
+            self.target
+                .result()
+                .expect("a value establishes the target")
+        };
+        Expr { ty, kind }
+    }
+
+    /// The tests in a chain share its result, even if placement decides it later.
+    pub(crate) fn add_joined(&mut self, body: &mut Body, kind: ExprKind, span: Span) -> Id<Expr> {
+        let id = body.add(self.expression(kind), span);
+        self.target.join(id);
+        id
+    }
+}
+
+/// A path that exits contributes nothing. A path that continues without a
+/// value makes the whole choice void. Otherwise keep the first value's type.
+pub(crate) fn choice_type(first: TypeId, next: TypeId) -> TypeId {
+    if first == TypeId::NEVER || next == TypeId::VOID {
+        next
+    } else {
+        first
+    }
+}
+
 impl Checker<'_, '_> {
     /// Check `copy` with its current signature and return that signature
     /// for lowering. Without a body or usable parameter types, leave
@@ -277,30 +321,84 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         self.body.add(Stmt::Expression(value), span)
     }
 
-    /// The reachable tail's type; without one, `never` when a statement
-    /// always leaves, otherwise `void`.
-    pub(crate) fn block_type(&self, block: Id<Block>) -> TypeId {
-        if let Some(tail) = self.body.blocks[block].tail {
-            return self.body.exprs[tail].ty;
-        }
-        if leaving::block_exit(self.body, block).is_some() {
-            TypeId::NEVER
-        } else {
-            TypeId::VOID
+    /// A block on its own keeps the actual tail type, including a failed check.
+    pub(crate) fn check_block(&mut self, block: Id<ast::Block>, target: Target<'_>) -> Expr {
+        let mut paths = Paths::new(target);
+        let checked = self.block_path(block, &mut paths);
+        Expr {
+            ty: paths.ty,
+            kind: ExprKind::Block(checked),
         }
     }
 
-    /// The THIR of `block`; the names it declares end with it. It is added
-    /// before the blocks inside it. Its value is checked as `check_way`
-    /// does, against `target`.
-    pub(crate) fn check_block(
-        &mut self,
-        block: Id<ast::Block>,
-        target: &mut Target<'_>,
-    ) -> Id<Block> {
+    fn block_path(&mut self, block: Id<ast::Block>, paths: &mut Paths<'_>) -> Id<Block> {
         let tree = &self.checker.module().ast;
         let enclosing = self.open_block(tree.blocks.span(block));
-        self.close_block(tree.blocks[block], enclosing, &[], target)
+        self.close_block(tree.blocks[block], enclosing, &[], paths)
+    }
+
+    /// A feature supplies the tests and bodies. Each path contributes its
+    /// result as it is checked, before its local names go out of scope.
+    pub(crate) fn check_choice(
+        &mut self,
+        target: Target<'_>,
+        build: impl FnOnce(&mut Self, &mut Paths<'_>) -> ExprKind,
+    ) -> Expr {
+        let mut paths = Paths::new(target);
+        let kind = build(self, &mut paths);
+        paths.expression(kind)
+    }
+
+    fn add_path(
+        &mut self,
+        value: Option<Id<ast::Expr>>,
+        paths: &mut Paths<'_>,
+    ) -> Option<Id<Expr>> {
+        let checked = value.map(|value| self.add_path_value(value, &mut paths.target));
+        let ty = checked.map_or(TypeId::VOID, |id| self.body.exprs[id].ty);
+        paths.ty = choice_type(paths.ty, ty);
+        checked
+    }
+
+    /// Record leaf values in a flat list, even in a long chain of else-if blocks.
+    fn add_path_value(&mut self, written: Id<ast::Expr>, target: &mut Target<'_>) -> Id<Expr> {
+        let span = self.checker.module().ast.exprs.span(written);
+        let (width, steps, saved_names) = match target {
+            Target::Known(hint) => {
+                let value = self.check_way(written, hint);
+                return self.body.add(value, span);
+            }
+            Target::Unplaced {
+                width,
+                steps,
+                saved_names,
+                ..
+            } => (*width, steps, saved_names),
+            Target::Resolved(..) => unreachable!("only calls resume with a resolved callee"),
+        };
+        let start = steps.len();
+        let (input, value) = self.check_partial(written, width, None, false, steps, saved_names);
+        let pending_in_unsafe = value.is_none().then_some(self.in_unsafe);
+        let result = self.body.add(value.unwrap_or(Expr::UNDECIDED), span);
+        if self.body.exprs[result].ty.gives_no_value() {
+            return result;
+        }
+        if steps.len() != start {
+            target.join(result);
+            return result;
+        }
+        if pending_in_unsafe.is_some() && **saved_names < self.names.len() {
+            steps.push(DeferredStep::Enter(self.names[**saved_names..].to_vec()));
+            **saved_names = self.names.len();
+        }
+        steps.push(DeferredStep::Value {
+            written,
+            result,
+            input,
+            block: self.block,
+            pending_in_unsafe,
+        });
+        result
     }
 
     /// `if condition { } else ...`: the value of its branches
@@ -334,17 +432,13 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         {
             return Ok(match (taken, otherwise) {
                 (true, _) => {
-                    let then = self.check_block(then, &mut target);
-                    let ty = self.block_type(then);
+                    let mut value = self.check_block(then, target);
                     // Without `else`, it gives no value; it leaves when the
                     // way it takes does, as the way past it is not taken.
-                    Expr {
-                        ty: match otherwise {
-                            None if ty != TypeId::NEVER => TypeId::VOID,
-                            _ => ty,
-                        },
-                        kind: ExprKind::Block(then),
+                    if otherwise.is_none() && value.ty != TypeId::NEVER {
+                        value.ty = TypeId::VOID;
                     }
+                    value
                 }
                 (false, Some(otherwise)) => {
                     let Target::Known(mut hint) = target else {
@@ -358,41 +452,11 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 },
             });
         }
-        let then = self.check_block(then, &mut target);
-        let then_type = self.block_type(then);
-        let otherwise = otherwise.map(|otherwise| self.add_way(otherwise, &mut target));
-        // Without `else`, the way past the `if` gives nothing.
-        let otherwise_type =
-            otherwise.map_or(TypeId::VOID, |otherwise| self.body.exprs[otherwise].ty);
-        Ok(Expr {
-            ty: self.choice_type([then_type, otherwise_type], target.result()),
-            kind: ExprKind::If {
-                condition,
-                then,
-                otherwise,
-            },
-        })
-    }
-
-    /// The type of a choice whose ways give `ways`, checked against
-    /// `target` (`check_way`): `never` when none arrives, `void` when one
-    /// gives nothing, so the choice gives no value, else `target`.
-    pub(crate) fn choice_type(
-        &self,
-        ways: impl IntoIterator<Item = TypeId>,
-        target: Option<TypeId>,
-    ) -> TypeId {
-        let mut arrives = false;
-        for way in ways {
-            if way == TypeId::VOID {
-                return TypeId::VOID;
-            }
-            arrives |= way != TypeId::NEVER;
-        }
-        match target {
-            Some(ty) if arrives => ty,
-            _ => TypeId::NEVER,
-        }
+        Ok(self.check_choice(target, |builder, paths| ExprKind::If {
+            condition,
+            then: builder.block_path(then, paths),
+            otherwise: builder.add_path(otherwise, paths),
+        }))
     }
 
     /// The first branch that produces a value sets the inferred type.
@@ -442,28 +506,29 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     }
 
     /// Checks the statements of `written`, opened by `open_block`, after
-    /// `first` (`check_statements`), then its tail against `target`
-    /// (`check_way`), and makes `enclosing` the current block again.
-    /// A block without a reachable tail does not constrain `target`.
+    /// `first` (`check_statements`), then its reachable tail against the shared
+    /// target, and makes `enclosing` the current block again.
     pub(crate) fn close_block(
         &mut self,
         written: ast::Block,
         enclosing: (Id<Block>, usize),
         first: &[Id<Stmt>],
-        target: &mut Target<'_>,
+        paths: &mut Paths<'_>,
     ) -> Id<Block> {
-        let (mut statements, mut tail, reaches_tail) = self.check_statements(first, written);
-        if !reaches_tail && let Some(tail) = tail.take() {
+        let (mut statements, tail, reaches_tail) = self.check_statements(first, written);
+        if !reaches_tail && let Some(tail) = tail {
             let span = self.checker.module().ast.exprs.span(tail);
             let value = self.check_may_leave(tail, None);
             let value = self.body.add(value, span);
             statements.push(self.body.add(Stmt::Expression(value), span).into());
         }
         self.body.blocks[self.block].statements = self.body.children.lists.add(&statements);
-        self.body.blocks[self.block].tail = tail.map(|tail| self.add_way(tail, target));
+        if reaches_tail {
+            self.body.blocks[self.block].tail = self.add_path(tail, paths);
+        }
         if let Target::Unplaced {
             steps, saved_names, ..
-        } = target
+        } = &mut paths.target
             && **saved_names > self.block_start
         {
             steps.push(DeferredStep::Leave(self.block_start));

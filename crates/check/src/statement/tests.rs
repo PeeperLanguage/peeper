@@ -754,6 +754,22 @@ fn code_after_a_return_does_not_determine_the_choice_type() {
 }
 
 #[test]
+fn nested_paths_keep_arm_names_only_until_their_value_is_checked() {
+    let (_, errors) = bodies(
+        "fn take(flag: bool, pair: (u8, ?u8)) {}
+         fn f(b: bool, opt: ?u8) {
+             let n = false;
+             take(if b {
+                 match opt { ?n => (n, none), none => return }
+             } else { (1, none) });
+             if n { return; }
+         }",
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].0, "T0006");
+}
+
+#[test]
 fn choices_treat_no_value_alike_in_calls_and_blocks() {
     let (_, found) = bodies(
         "fn Log() {}
