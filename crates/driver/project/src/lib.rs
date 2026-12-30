@@ -25,6 +25,7 @@ use packages::file_name_error;
 use packages::file_of;
 use packages::import_path_of;
 use packages::is_source_file;
+use source::path_text;
 
 use crate::loading::Job;
 use crate::loading::load_module;
@@ -83,14 +84,6 @@ pub fn canonical_path(path: &Path) -> std::io::Result<PathBuf> {
         }
     }
     Ok(canonical)
-}
-
-/// The text a source file's `path`, one `canonical_path` gives, is shown and
-/// told apart by: its parts joined with `/` on every system, which Windows
-/// reads too, so messages, panics and debug info read the same on each.
-pub fn path_text(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace(std::path::MAIN_SEPARATOR, "/")
 }
 
 /// The project at `path`: a folder holding peeper.toml, whose program starts
@@ -374,24 +367,23 @@ pub fn load(
     // Each module of the load before, by file, and whether its tree may be
     // taken. A file that gave a diagnostic is parsed again, which gives it
     // again; an unreadable file's has no place, but its tree is not complete.
-    let previous_modules: HashMap<&str, (&model::program::Module, bool)> =
+    let previous_modules: HashMap<&Path, (&model::program::Module, bool)> =
         previous.map_or_else(HashMap::new, |previous| {
             let labels = previous
                 .diagnostics
                 .iter()
                 .flat_map(|diagnostic| &diagnostic.labels);
-            let reported: HashSet<&str> = (labels.map(|label| match &label.at.owner {
-                Owner::File(file) => file.path.as_str(),
+            let reported: HashSet<&Path> = (labels.map(|label| match &label.at.owner {
+                Owner::File(file) => file.disk_path(),
                 Owner::Declaration(definition) => previous.modules[definition.module.index()]
                     .ast
                     .file
-                    .path
-                    .as_str(),
+                    .disk_path(),
             }))
             .collect();
             (previous.modules.iter())
                 .map(|module| {
-                    let path = module.ast.file.path.as_str();
+                    let path = module.ast.file.disk_path();
                     (
                         path,
                         (module, module.ast.complete && !reported.contains(path)),

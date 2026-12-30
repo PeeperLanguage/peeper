@@ -206,10 +206,10 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Report 
     fn places<'a>(
         map: &'a SourceMap,
         diagnostic: &'a Diagnostic,
-    ) -> impl Iterator<Item = (&'a str, u32, u32)> {
+    ) -> impl Iterator<Item = (&'a std::ffi::OsStr, u32, u32)> {
         diagnostic.labels.iter().map(|label| {
             let (file, span) = map.locate(&label.at);
-            (file.path.as_str(), span.start, span.end)
+            (file.disk_path().as_os_str(), span.start, span.end)
         })
     }
     let order = |a: &Diagnostic, b: &Diagnostic| {

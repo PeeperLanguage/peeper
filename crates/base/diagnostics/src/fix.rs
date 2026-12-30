@@ -95,14 +95,14 @@ fn first_edit(diagnostic: &Diagnostic) -> Option<usize> {
 }
 
 fn selection<'a>(root: &'a Path, map: &'a SourceMap) -> impl FnMut(&'a [Fix]) -> bool {
-    let mut taken: BTreeMap<&str, BTreeMap<u32, u32>> = BTreeMap::new();
+    let mut taken: BTreeMap<&Path, BTreeMap<u32, u32>> = BTreeMap::new();
     move |fixes| {
         let fits = fixes.iter().all(|fix| {
             let (file, span) = map.locate(&fix.at);
-            if !Path::new(&file.path).starts_with(root) {
+            if !file.disk_path().starts_with(root) {
                 return false;
             }
-            let Some(spans) = taken.get(file.path.as_str()) else {
+            let Some(spans) = taken.get(file.disk_path()) else {
                 return true;
             };
             // Taken spans are disjoint, so only the neighbors can overlap.
@@ -117,7 +117,7 @@ fn selection<'a>(root: &'a Path, map: &'a SourceMap) -> impl FnMut(&'a [Fix]) ->
         for fix in fixes {
             let (file, span) = map.locate(&fix.at);
             taken
-                .entry(&file.path)
+                .entry(file.disk_path())
                 .or_default()
                 .insert(span.start, span.end);
         }
@@ -148,10 +148,10 @@ pub fn write(
         })
         .collect();
     fixes.sort_by(|(a, a_span, ..), (b, b_span, ..)| {
-        let by_file = a.path.cmp(&b.path);
+        let by_file = a.disk_path().cmp(b.disk_path());
         by_file.then(b_span.start.cmp(&a_span.start))
     });
-    for in_file in fixes.chunk_by(|(a, ..), (b, ..)| a.path == b.path) {
+    for in_file in fixes.chunk_by(|(a, ..), (b, ..)| a.disk_path() == b.disk_path()) {
         let file = in_file[0].0;
         let text = edited(
             &file.text,
@@ -159,7 +159,7 @@ pub fn write(
                 .iter()
                 .map(|&(_, span, fix, _)| (span, fix.new_text.as_str())),
         );
-        replace_file(Path::new(&file.path), &text).map_err(|error| {
+        replace_file(file.disk_path(), &text).map_err(|error| {
             std::io::Error::new(error.kind(), format!("{}: {error}", file.path))
         })?;
         for (_, span, _, help) in in_file.iter().rev() {

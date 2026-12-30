@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use llvm::link::TOOLCHAIN_FOLDER;
 use machine::Machine;
 use project::canonical_path;
-use project::path_text;
+use source::path_text;
 use test_programs::{Mode, TestProgram};
 
 /// Bundles the compiler cargo built as peeper expects to be installed: in

@@ -1713,14 +1713,14 @@ fn versioned_edits() -> serde_json::Value {
 fn test_programs_in_the_editor() {
     let projects = std::env::temp_dir().join(format!("peeper-lsp-marked-{}", std::process::id()));
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_builtin_library");
-    let libraries_text = project::path_text(&project::canonical_path(&libraries).unwrap());
+    let libraries_text = source::path_text(&project::canonical_path(&libraries).unwrap());
     let mut failures = Vec::new();
     let mut compared = 0;
     for program in test_programs::all() {
         let folder = projects.join(&program.name);
         program.write_project(&folder);
         let (server, sent) = opened(&program, &folder, &libraries);
-        let folder_text = project::path_text(&project::canonical_path(&folder).unwrap());
+        let folder_text = source::path_text(&project::canonical_path(&folder).unwrap());
         // As the command line writes paths: from the project's folder.
         let shown = |text: &str| {
             text.replace(&format!("{folder_text}/"), "")
@@ -1739,7 +1739,7 @@ fn test_programs_in_the_editor() {
         if program.mode == Mode::Check && program.target.is_none() {
             let check_hints = program.marks.iter().any(Mark::is_hint);
             let reported = published.iter().flat_map(|(uri, diagnostics)| {
-                let path = shown(&project::path_text(&uri.to_file_path().unwrap()));
+                let path = shown(&source::path_text(&uri.to_file_path().unwrap()));
                 let file = path.strip_prefix("src/").unwrap_or(&path).to_string();
                 (diagnostics.iter())
                     .filter(|diagnostic| {
@@ -1821,7 +1821,7 @@ fn editor_answer(server: &Server, folder: &Path, question: &Question) -> String 
         }
         Asked::Definition => {
             let path = Url::parse(result["uri"].as_str().expect("a definition is a place"));
-            let path = project::path_text(&path.unwrap().to_file_path().unwrap());
+            let path = source::path_text(&path.unwrap().to_file_path().unwrap());
             let start = &result["range"]["start"];
             let line = start["line"].as_u64().unwrap() + 1;
             let column = start["character"].as_u64().unwrap() + 1;
@@ -1849,7 +1849,7 @@ fn editor_answer(server: &Server, folder: &Path, question: &Question) -> String 
                     match place["uri"].as_str() {
                         Some(uri) => {
                             let path = Url::parse(uri).unwrap().to_file_path().unwrap();
-                            format!("{}:{line}:{column}\n", project::path_text(&path))
+                            format!("{}:{line}:{column}\n", source::path_text(&path))
                         }
                         None => format!("{line}:{column}\n"),
                     }
@@ -1895,7 +1895,7 @@ fn editor_answer(server: &Server, folder: &Path, question: &Question) -> String 
             let mut places: Vec<(String, u32, u32)> = (documents.into_iter())
                 .flat_map(|document| {
                     let uri = document.text_document.uri;
-                    let path = project::path_text(&uri.to_file_path().unwrap());
+                    let path = source::path_text(&uri.to_file_path().unwrap());
                     (document.edits.into_iter()).map(move |edit| {
                         let lsp_types::OneOf::Left(edit) = edit else {
                             panic!("a rename edit is plain");

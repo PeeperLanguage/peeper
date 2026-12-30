@@ -119,7 +119,7 @@ impl Results {
                 continue;
             };
             let file = &modules[index].ast.file;
-            if saved.checks.file.path != file.path
+            if saved.checks.file.disk_path() != file.disk_path()
                 || saved.snapshot.resolution_changed(
                     &saved.checks,
                     modules,

@@ -22,7 +22,7 @@ use crate::entries::module_entries;
 use crate::names;
 use crate::packages;
 use crate::packages::InvalidImport;
-use crate::path_text;
+use source::path_text;
 
 /// A module being loaded: its imports are known by path until every module
 /// has its place in the program's order.
@@ -63,14 +63,14 @@ impl<'m> Job<'m> {
         file: PathBuf,
         standalone: bool,
         open_files: &HashMap<PathBuf, impl AsRef<str>>,
-        previous: &HashMap<&str, (&'m Module, bool)>,
+        previous: &HashMap<&Path, (&'m Module, bool)>,
     ) -> Job<'m> {
         let stamp = if open_files.contains_key(&file) {
             None
         } else {
             stamp_of(&file)
         };
-        let (previous, may_keep) = match previous.get(path_text(&file).as_str()) {
+        let (previous, may_keep) = match previous.get(file.as_path()) {
             Some(&(module, may_keep)) => (Some(module), may_keep),
             None => (None, false),
         };
@@ -116,7 +116,6 @@ pub(crate) fn load_module(
     with_prelude: bool,
     verify_disk: bool,
 ) -> Loaded {
-    let path = path_text(&job.file);
     let same_on_disk = job.same_on_disk(verify_disk);
     let text = same_on_disk.is_none().then(|| -> std::io::Result<_> {
         if let Some(text) = open_files.get(&job.file).map(AsRef::as_ref) {
@@ -140,12 +139,12 @@ pub(crate) fn load_module(
         {
             keep(module)
         }
-        Some(Ok(Ok(text))) => parse(SourceFile::new(path, text), job.previous),
+        Some(Ok(Ok(text))) => parse(SourceFile::new(&job.file, text), job.previous),
         Some(Ok(Err(error))) => {
             // The text up to the bad byte is kept as is, so the error points at it.
             let at = error.utf8_error().valid_up_to();
             let text = String::from_utf8_lossy(error.as_bytes()).into_owned();
-            let file = Arc::new(SourceFile::new(path, text));
+            let file = Arc::new(SourceFile::new(&job.file, text));
             let bad = Span::new(at, at + char::REPLACEMENT_CHARACTER.len_utf8());
             let error =
                 Diagnostic::new(diagnostics::UNEXPECTED_CHARACTER, "file is not valid UTF-8")
@@ -155,8 +154,8 @@ pub(crate) fn load_module(
             (tree, Arc::default(), Arc::default(), vec![error])
         }
         Some(Err(error)) => {
-            let message = format!("read module: {path}: {error}");
-            let file = Arc::new(SourceFile::new(path, ""));
+            let file = Arc::new(SourceFile::new(&job.file, ""));
+            let message = format!("read module: {}: {error}", file.path);
             let error = Diagnostic::new(diagnostics::MODULE_NOT_FOUND, message);
             let tree = Arc::new(Tree::new(file));
             (tree, Arc::default(), Arc::default(), vec![error])
@@ -214,7 +213,7 @@ fn parse(
 /// Try expression edits on the open text without reloading dependencies.
 pub fn with_edits(module: &Module, text: String) -> Option<Module> {
     check_size(text.len()).ok()?;
-    let file = SourceFile::new(&module.ast.file.path, text);
+    let file = SourceFile::new(module.ast.file.disk_path(), text);
     let (ast, declarations, names, errors) = parse(file, Some(module));
     fn imports(tree: &Tree) -> impl Iterator<Item = &str> {
         tree.imports

@@ -1,6 +1,7 @@
 //! Source files, byte spans of their text, where a span is (`Origin`), and
 //! the stack guard of the walks that recurse as deep as that text nests.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use ids::DefId;
@@ -48,26 +49,41 @@ impl Span {
     }
 }
 
+/// Use the same separators in diagnostics, panics and debug info on every host.
+pub fn path_text(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/")
+}
+
 /// One source file. It records where each line starts, so a byte offset becomes
 /// a line and column only when a message needs them.
 #[derive(Debug)]
 pub struct SourceFile {
-    pub path: String, // where the file was read from, shown in messages
+    pub path: String,          // for display only
+    native: Option<Box<Path>>, // only when the displayed path loses information
     pub text: String,
     lines: Vec<u32>, // byte offset where each line starts
 }
 
 impl SourceFile {
-    pub fn new(path: impl Into<String>, text: impl Into<String>) -> SourceFile {
+    pub fn new(path: impl AsRef<Path>, text: impl Into<String>) -> SourceFile {
+        let path = path.as_ref();
         let text = text.into();
         let mut lines = Vec::with_capacity(text.bytes().filter(|&b| b == b'\n').count() + 1);
         lines.push(0);
         lines.extend(text.match_indices('\n').map(|(i, _)| Span::at(i + 1).start));
         SourceFile {
-            path: path.into(),
+            path: path_text(path),
+            native: path.to_str().is_none().then(|| path.into()),
             text,
             lines,
         }
+    }
+
+    pub fn disk_path(&self) -> &Path {
+        self.native
+            .as_deref()
+            .unwrap_or_else(|| Path::new(&self.path))
     }
 
     /// The text of `span`.
@@ -165,7 +181,7 @@ pub enum Owner {
 impl PartialEq for Owner {
     fn eq(&self, other: &Owner) -> bool {
         match (self, other) {
-            (Owner::File(a), Owner::File(b)) => a.path == b.path,
+            (Owner::File(a), Owner::File(b)) => a.disk_path() == b.disk_path(),
             (Owner::Declaration(a), Owner::Declaration(b)) => a == b,
             _ => false,
         }

@@ -443,7 +443,7 @@ mod tests {
     use super::{Command, Goal};
     use llvm::BuildMode;
     use machine::Machine;
-    use project::path_text;
+    use source::path_text;
 
     #[test]
     fn interpreted_output_errors_override_program_status() {
@@ -536,6 +536,29 @@ mod tests {
         };
         let code = command.execute(&check);
         (code, String::from_utf8(command.out).unwrap())
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn fixes_use_native_paths_not_display_names() {
+        let root = temp_dir("native-fix");
+        let native = root.join(crate::non_unicode_name());
+        std::fs::create_dir(&native).unwrap();
+        for file in [native.with_extension("peep"), native.join("main.peep")] {
+            let other = PathBuf::from(file.to_string_lossy().into_owned());
+            assert_ne!(file, other);
+            std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+            std::fs::write(&other, "keep").unwrap();
+            std::fs::write(&file, "fn main() { let a = 1\n}\n").unwrap();
+            let (code, out) = checked(&file, Path::new(""), true);
+            assert_eq!(std::fs::read_to_string(other).unwrap(), "keep", "{out}");
+            assert_eq!(
+                std::fs::read_to_string(file).unwrap(),
+                "fn main() { let a = 1;\n}\n",
+                "{out}"
+            );
+            assert_eq!(code, 0, "{out}");
+        }
     }
 
     /// `peeper fix` writes the suggested fixes, lists them top down, and

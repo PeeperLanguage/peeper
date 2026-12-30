@@ -261,16 +261,7 @@ mod tests {
     #[cfg(any(unix, windows))]
     #[test]
     fn native_arguments() {
-        #[cfg(unix)]
-        let native = {
-            use std::os::unix::ffi::OsStringExt;
-            OsString::from_vec(vec![0xff])
-        };
-        #[cfg(windows)]
-        let native = {
-            use std::os::windows::ffi::OsStringExt;
-            OsString::from_wide(&[0xd800])
-        };
+        let native = crate::non_unicode_name();
         let mut flag = OsString::from("-");
         flag.push(&native);
         let mut destination = OsString::from("out-");
