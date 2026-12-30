@@ -100,9 +100,6 @@ fn named(by: Checking, fact: &editor_facts::Fact) -> Option<Named> {
             | thir::Symbol::Type(definition)
             | thir::Symbol::Constant(definition),
         ) => Some(Named::Declaration(definition)),
-        editor_facts::FactKind::Copy { function, .. } => {
-            Some(Named::Declaration(function.definition))
-        }
         editor_facts::FactKind::Member { owner, place } => Some(Named::Member { owner, place }),
         // Only a generic's own check records facts. Its type parameter is
         // interned by declaration and position, independent of source offsets.
@@ -345,7 +342,6 @@ pub fn name_classes(
                 | thir::Symbol::Constant(definition)
                 | thir::Symbol::Type(definition),
             ) => declared_class(definition),
-            editor_facts::FactKind::Copy { function, .. } => declared_class(function.definition),
             editor_facts::FactKind::Name(thir::Symbol::Builtin(_)) => NameClass::Type,
             editor_facts::FactKind::Name(thir::Symbol::TypeArgument { .. }) => {
                 NameClass::TypeParameter
@@ -377,7 +373,8 @@ pub fn name_classes(
             | editor_facts::FactKind::BoundParameter(thir::Local::Variable(_)) => {
                 NameClass::Parameter
             }
-            editor_facts::FactKind::Literal(_)
+            editor_facts::FactKind::Copy { .. }
+            | editor_facts::FactKind::Literal(_)
             | editor_facts::FactKind::PathType(_)
             | editor_facts::FactKind::Part { .. }
             | editor_facts::FactKind::MemberOf(_)

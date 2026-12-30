@@ -181,8 +181,8 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Keep the arguments and signature as written at this call.
-    /// Only editor facts need a separate id for a signature with aliases.
+    /// Hover needs the caller's aliases. The program index only needs
+    /// the function's declaration, already recorded at name resolution.
     pub(crate) fn record_copy(
         &mut self,
         name_end: u32,
@@ -195,11 +195,15 @@ impl Checker<'_, '_> {
             return;
         }
         let by = frame.result;
-        let Some(capture) = &mut self.tables.editor else {
+        let Some(Capture {
+            request: Request::Query { .. },
+            current,
+            ..
+        }) = self.tables.editor.as_deref_mut()
+        else {
             return;
         };
-        let Some(facts) = capture.current.modules[by.definition().module.index()].get_mut(&by)
-        else {
+        let Some(facts) = current.modules[by.definition().module.index()].get_mut(&by) else {
             return; // none are recorded
         };
         if self.tables.types.signature_failed(signature) {
@@ -285,4 +289,32 @@ fn Keep(const n: i32) -> i32 where n: Above(Limit) { n }";
     let limit = text.rfind("Limit").unwrap() as u32;
     let index = tables.take_index().unwrap();
     assert!(index.facts(None).any(|(_, fact)| fact.span.start == limit));
+}
+
+#[test]
+fn program_facts_name_the_same_function_across_generic_calls() {
+    use crate::testing;
+
+    let text = "type Length = i32;
+fn Id<T>(x: T) -> T { return x; }
+fn main() { Id::<Length>(Id(1)); }";
+    let ((), errors) = testing::with_functions(text, |checker, functions| {
+        checker.tables.record(Request::Program(Index::default()));
+        let (definition, span) = functions[1];
+        let main = DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        };
+        checker
+            .check_body(main, span, &mut Body::default())
+            .unwrap();
+        let index = checker.tables.take_index().unwrap();
+        let calls = index.facts(None).filter_map(|(_, fact)| match fact.kind {
+            FactKind::Name(Symbol::Function(id)) => Some(id),
+            FactKind::Copy { .. } => panic!("program index kept a call signature"),
+            _ => None,
+        });
+        assert!(calls.eq([functions[0].0; 2]));
+    });
+    assert!(errors.is_empty(), "{errors:?}");
 }
