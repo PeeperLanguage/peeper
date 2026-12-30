@@ -580,7 +580,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     } = tree.types[ty]
                         && let ast::Type::Name = tree.types[target]
                         && let name = tree.file.slice(tree.types.span(target))
-                        && self.innermost.contains_key(name)
+                        && self.local_binding(name).is_some()
                     {
                         let help = format!("write `{name}.*` to use the value `{name}` points to");
                         diagnostic = diagnostic.help(help, Vec::new());

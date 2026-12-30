@@ -41,8 +41,8 @@ pub(crate) fn check_pipe(
             && let local = tree.unparenthesized(before)
             && matches!(tree.exprs[local], ast::Expr::Name { .. })
             && builder
-                .innermost
-                .contains_key(tree.file.slice(tree.exprs.span(local)))
+                .local_binding(tree.file.slice(tree.exprs.span(local)))
+                .is_some()
         {
             builder.add_member_owner(before, field);
         }

@@ -44,13 +44,21 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         // A declaration without an initializer has no expression to flag.
         self.body.has_errors |= ty == semantic_types::TypeId::INVALID;
-        let text = name.text(&self.checker.module().ast.file);
-        if let Some(&position) = self.innermost.get(text)
-            && position < self.block_start
-            && let thir::Local::Variable(outer) = self.names[position].local
+        let variable = self.add_named_variable(name, ty, mutable, initialized);
+        if let Some(value) = value {
+            self.body.keep_temporaries(value, variable);
+        }
+        let hidden = self.bind(
+            thir::Local::Variable(variable),
+            BindingSite::Block,
+            visible_from,
+            None,
+        );
+        if let Some(thir::Local::Variable(outer)) = hidden
             && self.body.variables[outer].mutable
         {
             // Likely meant as `x = ...`: the outer local stays unchanged.
+            let text = name.text(&self.checker.module().ast.file);
             let owner = self.checker.current_declaration();
             self.checker.report(
                 Diagnostic::new(
@@ -73,16 +81,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ),
             );
         }
-        let variable = self.add_named_variable(name, ty, mutable, initialized);
-        if let Some(value) = value {
-            self.body.keep_temporaries(value, variable);
-        }
-        self.bind(
-            thir::Local::Variable(variable),
-            BindingSite::Block,
-            visible_from,
-            None,
-        );
         thir::Stmt::Let { variable, value }
     }
 

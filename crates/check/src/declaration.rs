@@ -738,7 +738,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     // A value named `range` can itself be indexed.
                     let name = semantic_types::builtin::RANGE;
                     let required = required
-                        || (!self.innermost.contains_key(name)
+                        || (self.local_binding(name).is_none()
                             && self.checker.resolve_global(name).is_none());
                     let element = match self.expression_type(index, required) {
                         ArgumentRole::Type(ty) => {
@@ -777,7 +777,7 @@ impl Checker<'_, '_> {
     /// recorded (`record`). A named type stays a name (`Type::Named`) until
     /// its declaration is checked; a value's type is `resolve_value_type`. A
     /// local never names a type
-    /// (`ThirBuilder::declare`), so only top-level names are looked up.
+    /// (`ThirBuilder::bind`), so only top-level names are looked up.
     #[deny(
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants

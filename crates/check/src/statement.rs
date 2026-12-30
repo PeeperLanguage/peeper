@@ -152,7 +152,7 @@ impl Checker<'_, '_> {
     }
 }
 
-impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// Bind value parameters in the current block. A `const` parameter
     /// gets its value from the active copy. The original declaration knows
     /// only its type. Type parameters resolve as types (`resolve_global`).
@@ -531,16 +531,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         for step in steps {
             let (written, result, block, pending, input) = match step {
                 DeferredStep::Enter(names) => {
-                    for declared in names {
-                        let span = self.body.declared_at(declared.local);
-                        let name = self.checker.module().ast.file.slice(span);
-                        self.push_name(
-                            name,
-                            declared.local,
-                            declared.site,
-                            declared.read_only_kind,
-                        );
-                    }
+                    self.restore_names(names);
                     continue;
                 }
                 &DeferredStep::Leave(start) => {
@@ -585,79 +576,6 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             value.ty = if valid { ty } else { TypeId::INVALID };
         }
         (value, minimum.filter(|_| valid))
-    }
-
-    fn pop_names(&mut self, start: usize) {
-        let file = &self.checker.module().ast.file;
-        for declared in self.names.drain(start..).rev() {
-            let name = file.slice(self.body.declared_at(declared.local));
-            match declared.hides {
-                Some(outer) => self.innermost.insert(name, outer),
-                None => self.innermost.remove(name),
-            };
-        }
-    }
-
-    /// Restoring a name for a deferred expression must not redeclare it or emit editor facts twice.
-    fn push_name(
-        &mut self,
-        text: &'p str,
-        local: Local,
-        site: BindingSite,
-        read_only_kind: Option<&'static str>,
-    ) {
-        let hides = self.innermost.insert(text, self.names.len());
-        self.names.push(builder::Declared {
-            local,
-            site,
-            read_only_kind,
-            hides,
-        });
-    }
-
-    /// Binds `local` in a block or the enclosing parameter list.
-    /// On success `local` is visible from
-    /// `visible_from` (`Variable::visible_from`). It may shadow a name of an
-    /// outer scope until the scope ends. A name the scope already declares is
-    /// reported and keeps its first meaning. A type's name, built-in or
-    /// declared, is reported and stays the type's: a value never hides a
-    /// type.
-    fn bind(
-        &mut self,
-        local: Local,
-        site: BindingSite,
-        visible_from: Option<u32>,
-        read_only_kind: Option<&'static str>,
-    ) {
-        let span = self.body.declared_at(local);
-        let text = self.checker.module().ast.file.slice(span);
-        if text.is_empty() {
-            return; // missing after a syntax error
-        }
-        if let Some(&position) = self.innermost.get(text)
-            && position >= self.block_start
-        {
-            let first = self.body.declared_at(self.names[position].local);
-            let place = match site {
-                BindingSite::Parameter => "parameter list",
-                BindingSite::Block => "block",
-            };
-            let owner = self.checker.current_declaration();
-            self.checker
-                .report(Diagnostic::redeclared(owner, text, place, span, first));
-            return;
-        }
-        // No local holds a type's name, so only top-level names can clash.
-        let symbol = self.checker.resolve_global(text);
-        if self.checker.report_type_name_taken(span, symbol, "a value") {
-            return;
-        }
-        self.push_name(text, local, site, read_only_kind);
-        match local {
-            Local::Variable(id) => self.body.variables[id].visible_from = visible_from,
-            Local::Constant(id) => self.body.constants[id].visible_from = visible_from,
-        }
-        self.checker.record(span, FactKind::Binding { local, site });
     }
 
     /// What the name written at `span` stands for: a name of the current

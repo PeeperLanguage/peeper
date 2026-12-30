@@ -2,8 +2,11 @@
 //! statement and expression checks are methods of.
 
 use std::cell::RefCell;
+use std::collections::hash_map::Entry;
 
 use arena::Id;
+use diagnostics::Diagnostic;
+use model::editor_facts::FactKind;
 use model::semantic_types::TypeId;
 use model::thir::{BindingSite, Block, Body, Local, Variable};
 use rustc_hash::FxHashMap;
@@ -29,7 +32,7 @@ pub(crate) struct Declared {
     pub(crate) read_only_kind: Option<&'static str>,
     /// Where in `names` the declaration it hides is, which `innermost` names
     /// again when this one's block ends.
-    pub(crate) hides: Option<usize>,
+    hides: Option<usize>,
 }
 
 /// What a `return`, `break` or `continue` can leave: the code being
@@ -62,7 +65,7 @@ pub(crate) struct ThirBuilder<'a, 'c, 'p> {
     pub(crate) names: Vec<Declared>,
     /// Where in `names` each name's innermost declaration is, so a lookup
     /// costs the same however many names a long body declares.
-    pub(crate) innermost: FxHashMap<&'p str, usize>,
+    innermost: FxHashMap<&'p str, usize>,
     /// Where in `names` the current block's names start.
     pub(crate) block_start: usize,
     /// The current block, for the variables it declares.
@@ -136,5 +139,78 @@ impl<'a, 'c, 'p> ThirBuilder<'a, 'c, 'p> {
 
     pub(crate) fn local_binding(&self, name: &str) -> Option<&Declared> {
         self.innermost.get(name).map(|&index| &self.names[index])
+    }
+
+    /// Bind `local` and return the outer local it hides, if any. A duplicate
+    /// in the same scope or a clash with a type leaves the first meaning intact.
+    pub(crate) fn bind(
+        &mut self,
+        local: Local,
+        site: BindingSite,
+        visible_from: Option<u32>,
+        read_only_kind: Option<&'static str>,
+    ) -> Option<Local> {
+        let span = self.body.declared_at(local);
+        let text = self.checker.module().ast.file.slice(span);
+        if text.is_empty() {
+            return None; // missing after a syntax error
+        }
+        let entry = self.innermost.entry(text);
+        let hides = match &entry {
+            Entry::Occupied(previous) => Some(*previous.get()),
+            Entry::Vacant(_) => None,
+        };
+        if let Some(position) = hides
+            && position >= self.block_start
+        {
+            let first = self.body.declared_at(self.names[position].local);
+            let place = match site {
+                BindingSite::Parameter => "parameter list",
+                BindingSite::Block => "block",
+            };
+            let owner = self.checker.current_declaration();
+            self.checker
+                .report(Diagnostic::redeclared(owner, text, place, span, first));
+            return None;
+        }
+        // No local holds a type's name, so only top-level names can clash.
+        let symbol = self.checker.resolve_global(text);
+        if self.checker.report_type_name_taken(span, symbol, "a value") {
+            return None;
+        }
+        entry.insert_entry(self.names.len());
+        self.names.push(Declared {
+            local,
+            site,
+            read_only_kind,
+            hides,
+        });
+        match local {
+            Local::Variable(id) => self.body.variables[id].visible_from = visible_from,
+            Local::Constant(id) => self.body.constants[id].visible_from = visible_from,
+        }
+        self.checker.record(span, FactKind::Binding { local, site });
+        hides.map(|index| self.names[index].local)
+    }
+
+    /// A deferred expression needs its names back without redeclaring them or recording facts twice.
+    pub(crate) fn restore_names(&mut self, names: &[Declared]) {
+        let file = &self.checker.module().ast.file;
+        for declared in names {
+            let name = file.slice(self.body.declared_at(declared.local));
+            let hides = self.innermost.insert(name, self.names.len());
+            self.names.push(Declared { hides, ..*declared });
+        }
+    }
+
+    pub(crate) fn pop_names(&mut self, start: usize) {
+        let file = &self.checker.module().ast.file;
+        for declared in self.names.drain(start..).rev() {
+            let name = file.slice(self.body.declared_at(declared.local));
+            match declared.hides {
+                Some(outer) => self.innermost.insert(name, outer),
+                None => self.innermost.remove(name),
+            };
+        }
     }
 }
