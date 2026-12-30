@@ -159,26 +159,33 @@ impl Tables {
 }
 
 impl Checker<'_, '_> {
-    /// Declaration queries also need information for incomplete expressions.
-    pub(crate) fn record_queried(&mut self, span: Span, kind: FactKind) {
-        if let Some(capture) = &self.tables.editor
-            && matches!(capture.request, Request::Query { .. })
-        {
-            self.record(span, kind);
-        }
-    }
-
     /// Only the declaration's own check publishes facts for its text.
     pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
-        if let Some(capture) = &mut self.tables.editor
-            && let Some(frame) = self.tables.stack.last()
-            && frame.is_original()
-        {
-            capture.current.modules[frame.result.definition().module.index()]
-                .entry(frame.result)
-                .or_default()
-                .push(Fact { span, kind });
+        let Some(capture) = &mut self.tables.editor else {
+            return;
+        };
+        let Some(frame) = self.tables.stack.last().filter(|frame| frame.is_original()) else {
+            return;
+        };
+        let query = matches!(capture.request, Request::Query { .. });
+        if !query && !kind.is_name() {
+            return;
         }
+        // The body owns parameter bindings, not `where`. Cursor queries
+        // already have the ordinary parameters from the signature.
+        if let FactKind::Binding {
+            local,
+            site: BindingSite::Parameter,
+        } = kind
+            && (!matches!(frame.result, Checking::Body(_))
+                || query && matches!(local, Local::Variable(_)))
+        {
+            return;
+        }
+        capture.current.modules[frame.result.definition().module.index()]
+            .entry(frame.result)
+            .or_default()
+            .push(Fact { span, kind });
     }
 
     /// Hover needs the caller's aliases. The program index only needs
@@ -238,26 +245,6 @@ impl Checker<'_, '_> {
             *kept = Some(Box::new(body));
         }
     }
-
-    /// References need the binding accepted by this body, even when its
-    /// signature was reused. Cursor queries already have ordinary parameters
-    /// in the signature. Neither publishes a second binding from `where`.
-    pub(crate) fn record_binding(&mut self, span: Span, local: Local, site: BindingSite) {
-        let Some(capture) = &self.tables.editor else {
-            return;
-        };
-        if matches!(site, BindingSite::Parameter) {
-            if !matches!(self.frame().result, Checking::Body(_)) {
-                return;
-            }
-            if matches!(capture.request, Request::Query { .. })
-                && matches!(local, Local::Variable(_))
-            {
-                return;
-            }
-        }
-        self.record(span, FactKind::Binding { local, site });
-    }
 }
 
 #[test]
@@ -297,7 +284,7 @@ fn program_facts_name_the_same_function_across_generic_calls() {
 
     let text = "type Length = i32;
 fn Id<T>(x: T) -> T { return x; }
-fn main() { Id::<Length>(Id(1)); }";
+fn main() { let pair = (1, 2); Id::<Length>(Id(pair.0)); }";
     let ((), errors) = testing::with_functions(text, |checker, functions| {
         checker.tables.record(Request::Program(Index::default()));
         let (definition, span) = functions[1];
@@ -311,7 +298,12 @@ fn main() { Id::<Length>(Id(1)); }";
         let index = checker.tables.take_index().unwrap();
         let calls = index.facts(None).filter_map(|(_, fact)| match fact.kind {
             FactKind::Name(Symbol::Function(id)) => Some(id),
-            FactKind::Copy { .. } => panic!("program index kept a call signature"),
+            FactKind::Copy { .. }
+            | FactKind::Literal(_)
+            | FactKind::MemberOf(_)
+            | FactKind::Part { .. } => {
+                panic!("program index kept cursor detail {fact:?}")
+            }
             _ => None,
         });
         assert!(calls.eq([functions[0].0; 2]));

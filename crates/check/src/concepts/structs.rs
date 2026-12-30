@@ -122,7 +122,9 @@ pub(crate) fn check_struct_literal(
     });
     for field in tree.children.lists.items(fields) {
         let ast::FieldValue { name, value } = tree.children.field_values[field];
-        (builder.checker).record_queried(name.span, editor_facts::FactKind::MemberOf(ty));
+        builder
+            .checker
+            .record(name.span, editor_facts::FactKind::MemberOf(ty));
         let Some((index, field_type)) =
             field_index(builder, ty, name, None, |n| written.contains(n))
         else {
@@ -206,7 +208,9 @@ pub(crate) fn struct_parts(
                 continue;
             }
         };
-        (builder.checker).record_queried(field.span, editor_facts::FactKind::MemberOf(ty));
+        builder
+            .checker
+            .record(field.span, editor_facts::FactKind::MemberOf(ty));
         let target = inner.unwrap_or(item);
         let found = field_index(builder, ty, field, Some(target), |n| written.contains(n));
         let part = found.and_then(|(index, field_type)| {

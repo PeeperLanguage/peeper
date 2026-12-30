@@ -1,4 +1,4 @@
-//! Semantic facts recorded for hover, definition and completion.
+//! Names indexed across a program and details for a single cursor query.
 
 use crate::semantic_types::TypeId;
 use crate::thir::{BindingSite, Local, Symbol};
@@ -55,6 +55,23 @@ pub enum FactKind {
 }
 
 impl FactKind {
+    /// In `pair.0`, `pair` is a name. Hover on `0` needs the first part's type.
+    pub fn is_name(self) -> bool {
+        match self {
+            Self::Name(_)
+            | Self::Copy { .. }
+            | Self::Member { .. }
+            | Self::Parameter { .. }
+            | Self::Binding { .. }
+            | Self::BoundParameter(_) => true,
+            Self::Literal(_)
+            | Self::PathType(_)
+            | Self::Part { .. }
+            | Self::MemberOf(_)
+            | Self::Matched(_) => false,
+        }
+    }
+
     /// The fact of a name that stands for `symbol`: a case is a member of
     /// its enum, as a field is of its struct.
     pub fn named(symbol: Symbol) -> FactKind {

@@ -177,9 +177,14 @@ Each part keeps every test passing and stops for review.
 
 - `Checker::record` reads the owning result from the active frame.
   Only a declaration's own check records facts for its source text.
-  The optional index owns each module's facts separately from semantic
-  results. Reuse moves the accepted facts into the new index. Finishing
-  a module releases its rejected facts.
+  The program index keeps names for references, rename and semantic tokens.
+  `Checker::record` and `Found::name_holding` use `FactKind::is_name` to tell
+  names from literal types, path types, tuple positions, member owners and
+  pattern types. Only cursor queries keep these details. For a generic call,
+  `record_copy` also enriches the name with the signature and aliases seen
+  by the caller.
+  Reuse moves accepted facts into the new index. Finishing a module
+  releases rejected facts.
 - `editor::references` finds what the name at the cursor stands for (a
   declaration, a member, or a local of one checked body) and every kept fact
   naming it, a declaration's own name too; the language server answers

@@ -185,8 +185,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn add_member_owner(&mut self, value: Id<ast::Expr>, field: Ident) -> Id<Expr> {
         let value = self.add_expr(value, None);
         let ty = self.body.exprs[value].ty;
-        self.checker
-            .record_queried(field.span, FactKind::MemberOf(ty));
+        self.checker.record(field.span, FactKind::MemberOf(ty));
         value
     }
 

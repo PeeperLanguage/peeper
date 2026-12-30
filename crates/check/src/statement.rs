@@ -666,7 +666,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             Local::Variable(id) => self.body.variables[id].visible_from = visible_from,
             Local::Constant(id) => self.body.constants[id].visible_from = visible_from,
         }
-        self.checker.record_binding(span, local, site);
+        self.checker.record(span, FactKind::Binding { local, site });
     }
 
     /// What the name written at `span` stands for: a name of the current

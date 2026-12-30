@@ -746,17 +746,11 @@ impl<'p> Found<'p> {
     /// use giving the local where it is declared; else the name of one of
     /// the module's declarations.
     fn name_holding(&self, holds: impl Fn(Span) -> bool) -> Option<editor_facts::Fact> {
-        let mut names = (self.facts.iter()).filter(|fact| {
-            !matches!(
-                fact.kind,
-                editor_facts::FactKind::Literal(_)
-                    | editor_facts::FactKind::PathType(_)
-                    | editor_facts::FactKind::Part { .. }
-                    | editor_facts::FactKind::MemberOf(_)
-                    | editor_facts::FactKind::Matched(_)
-            ) && holds(fact.span)
-        });
-        if let Some(name) = names.next() {
+        if let Some(name) = self
+            .facts
+            .iter()
+            .find(|fact| fact.kind.is_name() && holds(fact.span))
+        {
             let span = match name.kind {
                 editor_facts::FactKind::Name(thir::Symbol::Local(local))
                 | editor_facts::FactKind::BoundParameter(local) => self.body.declared_at(local),

@@ -117,7 +117,9 @@ pub(crate) fn record_matched(
     value: Id<thir::Expr>,
 ) {
     let ty = builder.body.exprs[value].ty;
-    (builder.checker).record_queried(pattern, editor_facts::FactKind::Matched(ty));
+    builder
+        .checker
+        .record(pattern, editor_facts::FactKind::Matched(ty));
 }
 
 /// What `shape`, a struct, array or tuple pattern, names of `value`, a
