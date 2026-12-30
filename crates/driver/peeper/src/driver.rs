@@ -153,16 +153,7 @@ impl<W: Write> Command<W> {
         if !self.print(&report) {
             return 1;
         }
-        let output = output.map_or_else(
-            || {
-                PathBuf::from(format!(
-                    "{}{}",
-                    project.name,
-                    self.target.executable_suffix()
-                ))
-            },
-            Path::to_path_buf,
-        );
+        let output = output.map_or_else(|| default_output(project, self.target), Path::to_path_buf);
         if !self.link(&ll, mode, &output) {
             return 1;
         }
@@ -281,6 +272,18 @@ fn compile<'p>(
         (Vec::new(), results)
     };
     (compile::reported(program, &results), ll, dumped)
+}
+
+fn default_output(project: &project::Project, target: &Machine) -> PathBuf {
+    // Only a standalone file has its containing directory as the project root.
+    let mut name = match project.entry.as_deref() {
+        Some(file) if file.parent() == Some(&project.root) => {
+            file.file_stem().unwrap_or_default().to_os_string()
+        }
+        _ => OsString::from(&project.name),
+    };
+    name.push(target.executable_suffix());
+    PathBuf::from(name)
 }
 
 fn print_interpreted<'a>(
@@ -722,6 +725,34 @@ fn main() { let mut /* keep */ x = 1; get(S::{ x = x }); }
             out,
             format!("fixed {path}:1:17: {help}\nfixed {path}:2:17: {help}\n")
         );
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn default_output_preserves_standalone_names() {
+        let root = temp_dir("native-output");
+        let name = crate::non_unicode_name();
+        let file = root.join(&name).with_extension("peep");
+        std::fs::write(&file, "fn main() {}").unwrap();
+        write(&root, &[("peeper.toml", b"name = \"myapp\"")]);
+        let find = |path: &Path| project::find(path, &root.join("libs")).unwrap().unwrap();
+        let standalone = find(&file);
+        let package = find(&root);
+        for target in [
+            Machine::host().unwrap(),
+            Machine::named("i686-linux").unwrap(),
+        ] {
+            let mut expected = name.clone();
+            expected.push(target.executable_suffix());
+            assert_eq!(
+                super::default_output(&standalone, target),
+                PathBuf::from(expected)
+            );
+            assert_eq!(
+                super::default_output(&package, target),
+                PathBuf::from(format!("myapp{}", target.executable_suffix()))
+            );
+        }
     }
 
     #[test]

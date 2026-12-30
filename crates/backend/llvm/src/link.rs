@@ -3,6 +3,7 @@
 //! with the runtime library. Clang is the installation's own (`tool`), never
 //! one on the PATH.
 
+use std::ffi::OsString;
 use std::io;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
@@ -60,8 +61,10 @@ fn link(
     runtime: &Path,
     output: &Path,
 ) -> Result<(), String> {
-    let name = output.file_name().unwrap_or_default().to_string_lossy();
-    let staged = output.with_file_name(format!(".{name}-link-{}", std::process::id()));
+    let mut name = OsString::from(".");
+    name.push(output.file_name().unwrap_or_default());
+    name.push(format!("-link-{}", std::process::id()));
+    let staged = output.with_file_name(name);
     let mut linker = Command::new(clang);
     // The toolchain's own linker; without this clang runs the `ld` on the PATH.
     linker.arg("-fuse-ld=lld");
