@@ -65,7 +65,7 @@ impl Tables {
     }
 
     /// Only results approved for reuse can take facts from the previous index.
-    pub fn record(&mut self, request: Request) {
+    pub fn record_facts(&mut self, request: Request) {
         self.editor = Some(Box::new(Capture {
             current: Index {
                 modules: self
@@ -302,8 +302,9 @@ fn Keep(const n: i32) -> i32 where n: Above(Limit) { n }";
     let modules = [testing::module("app:main", text, Vec::new())];
     let target = machine::Machine::named("x86_64-linux").unwrap();
     let types = semantic_types::Types::new(target);
-    let mut tables = Tables::new(&modules, types, true);
-    tables.record(Request::Program(Index::default()));
+    let mut tables = Tables::new(&modules, types);
+    tables.track_dependencies();
+    tables.record_facts(Request::Program(Index::default()));
     let mut no_runs = testing::NoRuns;
     let mut checker = Checker::new(&modules, &mut tables, &mut no_runs);
     let main = ModuleId::from_index(0);
@@ -329,7 +330,9 @@ fn result_origins_name_the_body_parameters_in_written_order() {
 
     let text = "fn Pick<T>(a: &T, b: &T) -> &T in (b, a) { return a; }";
     let ((), errors) = testing::with_functions(text, |checker, functions| {
-        checker.tables.record(Request::Program(Index::default()));
+        checker
+            .tables
+            .record_facts(Request::Program(Index::default()));
         let (definition, span) = functions[0];
         let copy = DeclarationCopy {
             definition,
@@ -359,7 +362,9 @@ fn program_facts_name_the_same_function_across_generic_calls() {
 fn Id<T>(x: T) -> T { return x; }
 fn main() { let pair = (1, 2); Id::<Length>(Id(pair.0)); }";
     let ((), errors) = testing::with_functions(text, |checker, functions| {
-        checker.tables.record(Request::Program(Index::default()));
+        checker
+            .tables
+            .record_facts(Request::Program(Index::default()));
         let (definition, span) = functions[1];
         let main = DeclarationCopy {
             definition,

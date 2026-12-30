@@ -149,6 +149,15 @@ impl Snapshot {
 }
 
 impl Tables {
+    /// Enable dependency collection before checking the first module.
+    pub fn track_dependencies(&mut self) {
+        self.dependencies = self
+            .module_checks
+            .iter()
+            .map(|_| Dependencies::default())
+            .collect();
+    }
+
     /// Whether the compile keeps dependencies for the next edit.
     pub fn records_reads(&self) -> bool {
         !self.dependencies.is_empty()

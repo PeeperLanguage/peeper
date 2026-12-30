@@ -40,7 +40,7 @@ fn lower_main(text: &str, target: &str, debug_info: bool) -> (String, mir::Body,
     }];
     let target = Machine::named(target).unwrap();
     let types = model::semantic_types::Types::new(target);
-    let mut tables = check::Tables::new(&modules, types, false);
+    let mut tables = check::Tables::new(&modules, types);
     let mut no_runs = NoRuns;
     let mut checker = Checker::new(&modules, &mut tables, &mut no_runs);
     let tree = &modules[0].ast;

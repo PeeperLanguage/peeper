@@ -144,21 +144,16 @@ pub struct ModuleChecks {
 }
 
 impl Tables {
-    /// Nothing checked yet of `modules`, in the type table `types`, for its
-    /// target: a new one, or the one an earlier compile of the program kept,
-    /// whose results this compile may reuse. A reusable compile records
-    /// each result's reads. Source observations are opt-in.
-    pub fn new(modules: &[model::program::Module], types: Types, reusable: bool) -> Tables {
-        let module_checks = (0..modules.len())
-            .map(|index| {
-                let declarations = modules[index].declarations.slots();
-                ModuleChecks {
-                    file: modules[index].ast.file.clone(),
-                    declarations: vec![None; declarations],
-                    diagnostics: Diagnostics::default(),
-                    generic_uses: FxHashMap::default(),
-                    copies: FxHashMap::default(),
-                }
+    /// Start a check with a fresh type table or the table from the previous build.
+    pub fn new(modules: &[model::program::Module], types: Types) -> Tables {
+        let module_checks = modules
+            .iter()
+            .map(|module| ModuleChecks {
+                file: module.ast.file.clone(),
+                declarations: vec![None; module.declarations.slots()],
+                diagnostics: Diagnostics::default(),
+                generic_uses: FxHashMap::default(),
+                copies: FxHashMap::default(),
             })
             .collect();
         Tables {
@@ -166,14 +161,7 @@ impl Tables {
             types,
             forward_arguments: FxHashMap::default(),
             compiling: ModuleId::from_index(0),
-            dependencies: if reusable {
-                modules
-                    .iter()
-                    .map(|_| reuse::Dependencies::default())
-                    .collect()
-            } else {
-                Box::default()
-            },
+            dependencies: Box::default(),
             pending_readers: FxHashMap::default(),
             copies: FxHashMap::default(),
             expansions: generics::copies::GenericExpansions::default(),

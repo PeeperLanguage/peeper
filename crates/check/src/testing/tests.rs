@@ -290,7 +290,7 @@ import \"app:utils\";";
     ];
     let target = machine::Machine::named("x86_64-linux").unwrap();
     let types = semantic_types::Types::new(target);
-    let mut tables = Tables::new(&modules, types, false);
+    let mut tables = Tables::new(&modules, types);
     let mut no_runs = super::NoRuns;
     let mut checker = Checker::new(&modules, &mut tables, &mut no_runs);
     let main = ModuleId::from_index(1);

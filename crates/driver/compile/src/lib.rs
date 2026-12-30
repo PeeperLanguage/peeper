@@ -280,7 +280,7 @@ fn checked_edits(
         };
         trial[id.index()] = edited;
     }
-    let mut tables = Tables::new(&trial, Types::new(target), false);
+    let mut tables = Tables::new(&trial, Types::new(target));
     let mut session = Session::new(&trial, false, None);
     for &id in &program.order {
         let mut checker = Checker::new(&trial, &mut tables, &mut session);
@@ -333,9 +333,12 @@ pub fn run<'p>(
         }
         None => Types::new(target),
     };
-    let mut tables = Tables::new(modules, types, kept.is_some());
+    let mut tables = Tables::new(modules, types);
+    if kept.is_some() {
+        tables.track_dependencies();
+    }
     if let Some(index) = previous.editor {
-        tables.record(Request::Program(index));
+        tables.record_facts(Request::Program(index));
     }
     let mut session = Session::new(modules, debug_info, output);
     // One THIR body for every function, so its memory is reused.

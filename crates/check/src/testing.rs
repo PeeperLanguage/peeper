@@ -84,7 +84,7 @@ pub(crate) fn with_checker<T>(
     let file = modules[1].ast.file.clone();
     let target = machine::Machine::named("x86_64-linux").unwrap();
     let types = semantic_types::Types::new(target);
-    let mut tables = Tables::new(&modules, types, false);
+    let mut tables = Tables::new(&modules, types);
     let mut no_runs = NoRuns;
     let mut checker = Checker::new(&modules, &mut tables, &mut no_runs);
     checker.begin_module(main_id);
@@ -136,7 +136,7 @@ pub(crate) fn with_functions<T>(
         .collect();
     let target = machine::Machine::named("x86_64-linux").unwrap();
     let types = semantic_types::Types::new(target);
-    let mut tables = Tables::new(&modules, types, false);
+    let mut tables = Tables::new(&modules, types);
     let result = work(
         &mut Checker::new(&modules, &mut tables, &mut NoRuns),
         &functions,

@@ -244,7 +244,7 @@ pub fn rename<'p>(
         (None, Named::Local { owner, .. }) => {
             semantic_types::builtin::names_a_builtin_type(new_name) || {
                 let types = semantic_types::Types::new(machine);
-                let mut tables = Tables::new(modules, types, false);
+                let mut tables = Tables::new(modules, types);
                 let mut session = Session::new(modules, false, None);
                 let mut checker = Checker::new(modules, &mut tables, &mut session);
                 let definition = owner.definition();
@@ -634,7 +634,7 @@ impl<'p> Found<'p> {
             module,
             offset,
             declaration,
-            tables: Tables::new(modules, types, false),
+            tables: Tables::new(modules, types),
             session: Session::new(modules, false, None),
             body: thir::Body::default(),
             facts: Vec::new(),
@@ -659,7 +659,7 @@ impl<'p> Found<'p> {
             }
             None => Request::Program(Default::default()),
         };
-        found.tables.record(request);
+        found.tables.record_facts(request);
         found.checker().declare_types(module);
         let own = declared.and_then(|(definition, id)| {
             let copy = DeclarationCopy {
