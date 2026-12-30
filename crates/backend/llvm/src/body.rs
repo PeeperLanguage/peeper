@@ -1232,26 +1232,25 @@ fn jump_targets(body: &mir::Body) -> Vec<Id<mir::Block>> {
 /// `Branch`'s condition or a `Check`'s, which read a comparison's `i1`
 /// (`Writer::write_truth`).
 fn values_read(body: &mir::Body) -> Vec<bool> {
-    let mut operands = Vec::new();
+    let mut read = vec![false; body.instructions.len()];
+    let mut mark_read = |operand| {
+        if let mir::Operand::Value(id) = operand {
+            read[id.index()] = true;
+        }
+    };
     for id in body.instructions.ids() {
         let kind = &body.instructions[id].kind;
         if !matches!(kind, mir::InstructionKind::Check { .. }) {
-            kind.operands(|operand| operands.push(operand));
+            kind.operands(&mut mark_read);
         }
-        kind.accesses(|access| operands.extend(access.place.operands()));
+        kind.accesses(|access| access.place.operands().for_each(&mut mark_read));
     }
     for block in body.blocks.ids() {
         if let mir::Terminator::Return {
             value: Some(value), ..
         } = body.blocks[block].terminator
         {
-            operands.push(value);
-        }
-    }
-    let mut read = vec![false; body.instructions.len()];
-    for operand in operands {
-        if let mir::Operand::Value(id) = operand {
-            read[id.index()] = true;
+            mark_read(value);
         }
     }
     read
