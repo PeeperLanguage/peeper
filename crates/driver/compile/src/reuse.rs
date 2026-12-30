@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use arena::graphs;
-use check::{Checker, Checking, Tables};
+use check::reuse::Snapshot;
+use check::{Checker, Checking, ModuleChecks, Tables};
 use flow::loans;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use machine::Machine;
@@ -13,9 +14,34 @@ use model::program;
 use model::program::Module;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::session::Session;
-use crate::session::has_body;
-use crate::{ModuleResults, Results, ReuseMode};
+use crate::Results;
+use crate::session::{Built, Session, has_body};
+
+/// A module keeps its slot when an edit removes its last import.
+/// Only incremental builds carry bodies and loan summaries forward.
+pub(super) enum Modules {
+    Fresh(Vec<Option<ModuleChecks>>),
+    Declarations(Cache),
+    WholeProgram(Cache),
+}
+
+impl Default for Modules {
+    fn default() -> Self {
+        Self::Fresh(Vec::new())
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Cache {
+    pub(super) modules: Vec<Option<ModuleResults>>,
+    pub(super) loans: loans::Analysis,
+}
+
+pub(super) struct ModuleResults {
+    pub(super) checks: ModuleChecks,
+    pub(super) snapshot: Snapshot,
+    pub(super) bodies: FxHashMap<DeclarationCopy, Built>,
+}
 
 /// A reader reaches its declaration in source order. Once its checker
 /// inputs hold, its calls can wait in dependency order for loan summaries.
@@ -31,43 +57,86 @@ pub(super) enum GroupDecision {
 }
 
 impl Results {
-    /// The loader keeps the same source object only with its tree and
-    /// declaration slots. A closed file can keep its slot without a check.
-    pub(super) fn reuse_for(
-        &self,
+    /// Forget stale data on a failed load or when a new consumer needs
+    /// facts the previous build did not record.
+    pub(super) fn empty(&self) -> Results {
+        let mut result = match self.modules {
+            Modules::Fresh(_) => Results::default(),
+            Modules::Declarations(_) | Modules::WholeProgram(_) => Results::reusable(),
+        };
+        result.editor = self.editor.as_ref().map(|_| Default::default());
+        result
+    }
+
+    pub(super) fn checks(&self, module: ModuleId) -> &ModuleChecks {
+        let slot = module.index();
+        let checks = match &self.modules {
+            Modules::Fresh(checks) => checks[slot].as_ref(),
+            Modules::Declarations(cache) | Modules::WholeProgram(cache) => {
+                cache.modules[slot].as_ref().map(|result| &result.checks)
+            }
+        };
+        checks.expect("the compile reached this module")
+    }
+
+    /// Lets callers verify which checks were skipped across edits.
+    pub fn reused(&self) -> impl Iterator<Item = DefId> + '_ {
+        let (saved, all) = match &self.modules {
+            Modules::Fresh(_) => (&[][..], false),
+            Modules::Declarations(cache) => (cache.modules.as_slice(), false),
+            Modules::WholeProgram(cache) => (cache.modules.as_slice(), true),
+        };
+        saved
+            .iter()
+            .flatten()
+            .flat_map(|module| module.snapshot.reuse_status())
+            .filter_map(move |(id, reused)| (all || reused).then_some(id))
+    }
+
+    /// A source object keeps its identity only with its tree and declaration slots.
+    /// An edited program must revalidate the inputs of each declaration.
+    pub(super) fn prepare(
+        mut self,
         modules: &[Module],
         target: &Machine,
         reached: &[bool],
-    ) -> ReuseMode {
-        let Some(types) = &self.types else {
-            return ReuseMode::Disabled;
+    ) -> Self {
+        let (Modules::Declarations(cache) | Modules::WholeProgram(cache)) = &self.modules else {
+            return self.empty();
         };
-        if self.reuse == ReuseMode::Disabled
-            || types.target != target
-            || self.modules.len() > modules.len()
+        if self
+            .types
+            .as_ref()
+            .is_none_or(|types| types.target != target)
+            || cache.modules.len() > modules.len()
         {
-            return ReuseMode::Disabled;
+            return self.empty();
         }
-        let mut unchanged = self.modules.len() == modules.len();
-        for (index, cached) in self.modules.iter().enumerate() {
-            let Some(cached) = cached else {
+        let mut unchanged = cache.modules.len() == modules.len();
+        for (index, saved) in cache.modules.iter().enumerate() {
+            let Some(saved) = saved else {
                 unchanged &= !reached[index];
                 continue;
             };
-            let checks = &cached.checks;
             let file = &modules[index].ast.file;
-            if checks.file.path != file.path
-                || checks.resolution_changed(modules, ModuleId::from_index(index))
+            if saved.checks.file.path != file.path
+                || saved.snapshot.resolution_changed(
+                    &saved.checks,
+                    modules,
+                    ModuleId::from_index(index),
+                )
             {
-                return ReuseMode::Disabled;
+                return self.empty();
             }
-            unchanged &= reached[index] && Arc::ptr_eq(&checks.file, file);
+            unchanged &= reached[index] && Arc::ptr_eq(&saved.checks.file, file);
         }
-        if unchanged {
-            ReuseMode::WholeProgram
-        } else {
-            ReuseMode::Declarations
-        }
+        self.modules = match self.modules {
+            Modules::Declarations(cache) if unchanged => Modules::WholeProgram(cache),
+            Modules::WholeProgram(cache) if !unchanged => Modules::Declarations(cache),
+            current => current,
+        };
+        self.entry_error = None;
+        self
     }
 }
 
@@ -87,7 +156,7 @@ impl ModuleResults {
         session: &mut Session<'_>,
         previous: &loans::Analysis,
     ) -> FxHashMap<DefId, Vec<Reader>> {
-        let mut kept: Vec<_> = self.checks.kept_results().collect();
+        let mut kept: Vec<_> = self.snapshot.kept_results().collect();
         kept.sort_by_key(|(result, _)| {
             (
                 result.definition().index,
@@ -168,7 +237,11 @@ impl ModuleResults {
     ) -> GroupDecision {
         let modules = session.modules();
         let members: FxHashSet<_> = group.iter().copied().collect();
-        if !Checker::new(modules, tables, session).group_holds(&self.checks, &members) {
+        if !Checker::new(modules, tables, session).group_holds(
+            &self.checks,
+            &self.snapshot,
+            &members,
+        ) {
             return GroupDecision::Rebuild;
         }
         self.restore(
@@ -233,7 +306,11 @@ impl ModuleResults {
             }
         }
         for &result in group {
-            Checker::new(modules, tables, session).reuse_result(&self.checks, result);
+            Checker::new(modules, tables, session).reuse_result(
+                &self.checks,
+                &self.snapshot,
+                result,
+            );
             if let Checking::Body(function) = result {
                 if let Some(mut built) = self.bodies.remove(&function) {
                     built.pending = None;

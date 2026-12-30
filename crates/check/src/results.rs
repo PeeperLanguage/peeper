@@ -13,6 +13,7 @@ use model::thir::Symbol;
 use source::Span;
 
 use crate::functions::Signature;
+use crate::reuse::Snapshot;
 use crate::{Checker, Checking, ModuleChecks, Tables};
 
 /// One checked result per occupied declaration slot. A failed constant is
@@ -276,11 +277,17 @@ impl Tables {
         checks.diagnostics.discard(by);
     }
 
-    /// What checking each module found, by module id, and the compile's
-    /// type table their results are in, which a compile that reuses them
-    /// starts from (`Checker::group_holds`).
-    pub fn into_checks_and_types(self) -> (Vec<ModuleChecks>, semantic_types::Types) {
+    /// A one-off compile has no snapshots. Release the scratch reads as
+    /// the driver pairs each saved module with its compiled bodies.
+    pub fn into_results(
+        self,
+    ) -> (
+        Vec<ModuleChecks>,
+        semantic_types::Types,
+        impl Iterator<Item = Snapshot>,
+    ) {
         debug_assert!(self.pending_readers.is_empty());
-        (self.module_checks, self.types)
+        let snapshots = self.dependencies.into_iter().map(|module| module.snapshot);
+        (self.module_checks, self.types, snapshots)
     }
 }

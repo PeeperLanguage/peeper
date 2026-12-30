@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::reported;
 use super::run;
@@ -4462,6 +4463,12 @@ fn a_module_no_longer_imported_keeps_its_id() {
     let second = load_after(&[alone], project::Load::Reuse(&first));
     assert_eq!((second.modules.len(), second.order.len()), (2, 1));
     assert_eq!(second.module_id(file), None);
+    // The loader reserves the old slot. A standalone check must not keep its source.
+    let removed = &second.modules[id.index()].ast.file;
+    let owners = Arc::strong_count(removed);
+    let (plain, _) = checked_modules(&second, Results::default());
+    assert_eq!(Arc::strong_count(removed), owners);
+    assert!(messages(&second, &plain).is_empty());
     let (results, _) = checked_modules(&second, results);
     assert!(results.facts(None).next().is_some());
     assert!(results.facts(Some(id)).next().is_none());

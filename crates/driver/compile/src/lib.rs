@@ -25,7 +25,7 @@ use model::editor_facts::Fact;
 use model::entries::{Entry, EntryKind, Runs};
 use model::semantic_types::{Type, TypeId, Types};
 use model::thir;
-use reuse::GroupDecision;
+use reuse::{Cache, GroupDecision, ModuleResults, Modules};
 use runtime_abi::abi::PANIC_EXIT_CODE;
 use runtime_abi::messages::panic_text;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -35,29 +35,15 @@ use source::{Origin, Owner, SourceMap, Span};
 mod reuse;
 pub mod session;
 
-/// What a compile found, kept for the next compile of the same program.
+/// Semantic results, with optional editor and incremental data.
 #[derive(Default)]
 pub struct Results {
-    /// By module id; `None` for a module the compile did not reach.
-    modules: Vec<Option<ModuleResults>>,
-    /// One result per concrete function, shared across module boundaries.
-    loans: loans::Analysis,
+    modules: Modules,
     /// The type table the results are in; `None` before a compile.
     types: Option<Types>,
     /// A startup error from `run_hosted`, outside the reusable modules.
     entry_error: Option<Diagnostic>,
-    reuse: ReuseMode,
     editor: Option<Index>,
-}
-
-/// A one-off build records no reads. An editor can reuse individual
-/// declarations after an edit or keep the whole check on an unchanged save.
-#[derive(Default, PartialEq, Eq)]
-enum ReuseMode {
-    #[default]
-    Disabled,
-    Declarations,
-    WholeProgram,
 }
 
 impl Results {
@@ -66,7 +52,7 @@ impl Results {
     /// can reuse what it did not change.
     pub fn reusable() -> Results {
         Results {
-            reuse: ReuseMode::Declarations,
+            modules: Modules::Declarations(Cache::default()),
             ..Results::default()
         }
     }
@@ -79,8 +65,7 @@ impl Results {
         }
         Results {
             editor: Some(Index::default()),
-            reuse: self.reuse,
-            ..Results::default()
+            ..self.empty()
         }
     }
 
@@ -89,32 +74,6 @@ impl Results {
     pub fn facts(&self, only: Option<ModuleId>) -> impl Iterator<Item = (Checking, &Fact)> {
         self.editor.iter().flat_map(move |index| index.facts(only))
     }
-
-    /// The declarations with a result this compile reused instead of
-    /// checking it again. Only tests read it: it is how a test outside this
-    /// crate sees that an edit leaves what it does not touch unchecked.
-    pub fn reused(&self) -> impl Iterator<Item = DefId> + '_ {
-        let all = self.reuse == ReuseMode::WholeProgram;
-        self.modules
-            .iter()
-            .flatten()
-            .flat_map(|module| module.checks.reuse_status())
-            .filter_map(move |(id, reused)| (all || reused).then_some(id))
-    }
-
-    /// What the compile found of `module`, one it reached.
-    fn checks(&self, module: ModuleId) -> &ModuleChecks {
-        &(self.modules[module.index()].as_ref())
-            .expect("the compile checked each module of its order")
-            .checks
-    }
-}
-
-/// What a compile found of one module.
-struct ModuleResults {
-    checks: ModuleChecks,
-    /// The bodies it built and the functions they name, kept only when `reusable`.
-    bodies: FxHashMap<DeclarationCopy, session::Built>,
 }
 
 /// What a consumer needs after a function passes through flow.
@@ -351,83 +310,73 @@ pub fn run<'p>(
     debug_info: bool,
     output: Option<Output<'p>>,
 ) -> Results {
-    let reusable = previous.reuse != ReuseMode::Disabled;
     if !program.checkable {
-        return Results {
-            editor: previous.editor.map(|_| Index::default()),
-            reuse: previous.reuse,
-            ..Results::default()
-        };
+        return previous.empty();
     }
     let modules = program.modules.as_slice();
     let mut reached = vec![false; modules.len()];
     for id in &program.order {
         reached[id.index()] = true;
     }
-    let reuse = previous.reuse_for(modules, target, &reached);
-    if reuse == ReuseMode::WholeProgram {
-        return Results {
-            entry_error: None,
-            reuse,
-            ..previous
-        };
-    }
-    let (types, mut kept) = match previous.types {
-        Some(mut types) if reuse == ReuseMode::Declarations => {
-            types.begin_reuse();
-            (types, previous.modules)
-        }
-        _ => (Types::new(target), Vec::new()),
+    let previous = previous.prepare(modules, target, &reached);
+    let mut kept = match previous.modules {
+        Modules::WholeProgram(_) => return previous,
+        Modules::Declarations(cache) => Some(cache),
+        Modules::Fresh(_) => None,
     };
-    let mut tables = Tables::new(modules, types, reusable);
+    let types = match previous.types {
+        Some(mut types) => {
+            types.begin_reuse();
+            types
+        }
+        None => Types::new(target),
+    };
+    let mut tables = Tables::new(modules, types, kept.is_some());
     if let Some(index) = previous.editor {
-        tables.record(Request::Program(if reuse == ReuseMode::Declarations {
-            index
-        } else {
-            Index::default()
-        }));
+        tables.record(Request::Program(index));
     }
     let mut session = Session::new(modules, debug_info, output);
     // One THIR body for every function, so its memory is reused.
     let mut thir = thir::Body::default();
     for &id in &program.order {
-        let cached = kept.get_mut(id.index()).and_then(Option::take);
+        let cached = kept.as_mut().and_then(|cache| {
+            let module = cache.modules.get_mut(id.index())?.take()?;
+            Some((module, &cache.loans))
+        });
         Checker::new(modules, &mut tables, &mut session).begin_module(id);
-        compile_module(
-            &mut tables,
-            &mut session,
-            id,
-            cached,
-            &previous.loans,
-            &mut thir,
-        );
+        compile_module(&mut tables, &mut session, id, cached, &mut thir);
         Checker::new(modules, &mut tables, &mut session).finish_module(id);
     }
     let editor = tables.take_index();
-    let (checks, types) = tables.into_checks_and_types();
-    // A compile no other follows keeps no bodies.
-    let bodies = session
-        .bodies
+    let (checks, types, snapshots) = tables.into_results();
+    // A disconnected file keeps its module id but no results.
+    let checked = checks
         .into_iter()
-        .map(|bodies| if reusable { bodies } else { Default::default() });
-    let found = (checks.into_iter().zip(bodies)).zip(reached);
+        .zip(reached)
+        .map(|(checks, reached)| reached.then_some(checks));
+    let modules = if kept.is_some() {
+        let modules = checked
+            .zip(snapshots.zip(session.bodies))
+            .map(|(checks, (snapshot, bodies))| {
+                Some(ModuleResults {
+                    checks: checks?,
+                    snapshot,
+                    bodies,
+                })
+            })
+            .collect();
+        Modules::Declarations(Cache {
+            modules,
+            loans: session.loans,
+        })
+    } else {
+        Modules::Fresh(checked.collect())
+    };
     Results {
-        modules: found
-            .map(|((checks, bodies), reached)| reached.then_some(ModuleResults { checks, bodies }))
-            .collect(),
-        loans: if reusable {
-            session.loans
-        } else {
-            loans::Analysis::default()
-        },
+        modules,
         types: Some(types),
         entry_error: None,
         editor,
-        reuse: if reusable {
-            ReuseMode::Declarations
-        } else {
-            ReuseMode::Disabled
-        },
     }
 }
 
@@ -448,11 +397,10 @@ pub fn run_hosted<'p>(
 
 fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Option<(DefId, bool)> {
     let entry = program.entry?;
-    let checked = results
-        .modules
+    let checked = program
+        .order
         .iter()
-        .flatten()
-        .flat_map(|module| module.checks.emitted_diagnostics());
+        .flat_map(|&id| results.checks(id).emitted_diagnostics());
     if !program.checkable
         || program
             .diagnostics
@@ -511,8 +459,7 @@ fn compile_module<'p>(
     tables: &mut Tables,
     session: &mut Session<'p>,
     module: ModuleId,
-    mut cached: Option<ModuleResults>,
-    previous: &loans::Analysis,
+    mut cached: Option<(ModuleResults, &loans::Analysis)>,
     thir: &mut thir::Body,
 ) {
     let modules = session.modules();
@@ -520,13 +467,13 @@ fn compile_module<'p>(
     // Restore proven groups early, but start new checks only in source order.
     let mut waiting = cached
         .as_mut()
-        .map(|old| old.restore_unaffected(tables, session, previous))
+        .map(|(old, previous)| old.restore_unaffected(tables, session, previous))
         .unwrap_or_default();
     Checker::new(modules, tables, session).declare_types(module);
     let mut dependency_order = Vec::new();
     'declarations: for (index, entry) in modules[module.index()].declarations.in_order() {
         let definition = DefId { module, index };
-        if let Some(cached) = &mut cached
+        if let Some((cached, previous)) = &mut cached
             && let Some(groups) = waiting.remove(&definition)
         {
             // Earlier checks can give a caller the same signature and loans.
@@ -544,7 +491,7 @@ fn compile_module<'p>(
         compile_declaration(tables, session, definition, entry, thir);
     }
     build_pending_copies(tables, session, thir);
-    if let Some(cached) = &mut cached
+    if let Some((cached, previous)) = &mut cached
         && !dependency_order.is_empty()
     {
         cached.restore_callers(dependency_order, tables, session, previous);

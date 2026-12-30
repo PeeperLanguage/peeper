@@ -431,11 +431,21 @@ Each part keeps every test passing and stops for review.
 
 ## 9. What was built
 
-[Dependency tracking](../crates/check/src/reuse.rs) allocates per-module
-read sets only for `Results::reusable()`. Tracking readers of unfinished
-constants is separate. Even a fresh compile must revisit those readers if
-the value fails validation. [Editor facts](editor-facts-kept.md) can be
-enabled independently with `with_editor()`.
+A standalone compile keeps the declarations, diagnostics and generic uses
+in each [module check](../crates/check/src/lib.rs). It tracks readers of
+unfinished constants because a failed value can invalidate other results
+during the same compile.
+
+`Results::reusable()` also collects [dependencies](../crates/check/src/reuse.rs).
+At handoff, the [driver](../crates/driver/compile/src/reuse.rs) pairs each
+reached module's checks with its dependency snapshot and built functions.
+Loan summaries are shared across modules. An unchanged program can return
+immediately. An edit requires validating each affected group. A module
+the program no longer reaches keeps its ID and drops its results.
+
+[Editor facts](editor-facts-kept.md) can be enabled independently with
+`with_editor()`. A first request for facts needs a new check when the
+previous compile did not collect them.
 
 ### Part 2 (results per declaration)
 

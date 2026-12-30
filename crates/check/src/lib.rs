@@ -16,7 +16,7 @@ mod generics;
 mod pattern;
 mod reporting;
 mod results;
-mod reuse;
+pub mod reuse;
 mod scope;
 mod stack;
 mod statement;
@@ -40,7 +40,7 @@ use stack::Frame;
 
 /// The tables a compile's checks fill: what each declaration's check
 /// found, by module, the one type table of every module, which a compile
-/// that reuses this one's results starts from (`into_checks_and_types`),
+/// that reuses this one's results starts from (`into_results`),
 /// and the active checks. The driver owns these tables. A `Checker`
 /// borrows them for each request.
 pub struct Tables {
@@ -127,22 +127,13 @@ impl Checking {
     }
 }
 
-/// What checking one module found, kept between compiles: each result
-/// with what it read, which a later compile reuses or checks again result
-/// by result.
+/// Semantic results for one module. The optional index and reuse
+/// snapshot follow the same module ids outside these checks.
 pub struct ModuleChecks {
-    /// Its file when checked, whose path names the module in the next
-    /// compile: an import list that resolves otherwise while the text is the
-    /// same drops every kept result (`resolution_changed`).
+    /// The source these declarations and diagnostics describe.
     pub file: Arc<SourceFile>,
-    /// Set when this check is finished for reuse.
-    resolution: Option<reuse::ModuleResolution>,
     /// A stable slot for each module declaration. Bodies are checked separately.
     declarations: Vec<Option<Declaration>>,
-    /// Each result checked or reused in the module.
-    results: FxHashMap<Checking, reuse::Kept>,
-    /// Checked fields or payloads without a layout, in declaration order.
-    open_parts: FxHashMap<u32, Arc<[Option<TypeId>]>>,
     diagnostics: Diagnostics,
     /// Calls and type applications required by each check, even when it succeeds.
     generic_uses: FxHashMap<Checking, Vec<GenericUse>>,
@@ -163,10 +154,7 @@ impl Tables {
                 let declarations = modules[index].declarations.slots();
                 ModuleChecks {
                     file: modules[index].ast.file.clone(),
-                    resolution: None,
                     declarations: vec![None; declarations],
-                    results: FxHashMap::default(),
-                    open_parts: FxHashMap::default(),
                     diagnostics: Diagnostics::default(),
                     generic_uses: FxHashMap::default(),
                     copies: FxHashMap::default(),

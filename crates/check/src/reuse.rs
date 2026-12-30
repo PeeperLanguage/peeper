@@ -23,13 +23,24 @@ use crate::{Checker, Checking, ModuleChecks, Tables};
 /// Reads collected until the module finishes and can fingerprint each result.
 #[derive(Default)]
 pub(super) struct Dependencies {
+    pub(super) snapshot: Snapshot,
     reads: FxHashMap<Checking, FxHashSet<Read>>,
     /// Each result walks a type's reachable declarations only once.
     read_types: FxHashSet<(Checking, TypeId)>,
 }
 
+/// Inputs needed to validate one module on the next edit. Pending
+/// reads belong to this compile and never enter the snapshot.
+#[derive(Default)]
+pub struct Snapshot {
+    resolution: Option<ModuleResolution>,
+    results: FxHashMap<Checking, Kept>,
+    /// Checked fields or payloads without a layout, in declaration order.
+    open_parts: FxHashMap<u32, Arc<[Option<TypeId>]>>,
+}
+
 /// What one result read, kept between compiles.
-pub(super) struct Kept {
+struct Kept {
     /// Its source and the signatures containing its other source positions.
     text: u64,
     /// Start of each declaration containing a diagnostic, generic use or
@@ -43,7 +54,7 @@ pub(super) struct Kept {
 }
 
 /// Stable identities of a module and the files its imports resolved to.
-pub(super) struct ModuleResolution {
+struct ModuleResolution {
     path: String,
     imports: Box<[String]>,
 }
@@ -91,12 +102,15 @@ fn signature_text(tree: &ast::Tree, declaration: Id<ast::Decl>) -> Option<&str> 
     Some(tree.file.slice(span))
 }
 
-impl ModuleChecks {
-    /// Whether the module `module` of `modules`, which this check of a
-    /// compile before is of, resolves its imports otherwise now while its
-    /// text is the same. Then no old check is reused: another module may
-    /// hold copies checked with the old resolution.
-    pub fn resolution_changed(&self, modules: &[Module], module: ModuleId) -> bool {
+impl Snapshot {
+    /// The same source can resolve imports differently after a project edit.
+    /// Even another module's saved copies may depend on those imports.
+    pub fn resolution_changed(
+        &self,
+        checks: &ModuleChecks,
+        modules: &[Module],
+        module: ModuleId,
+    ) -> bool {
         let resolution = self
             .resolution
             .as_ref()
@@ -108,7 +122,8 @@ impl ModuleChecks {
                 .iter()
                 .map(String::as_str)
                 .ne(resolved_imports(modules, module))
-                && (Arc::ptr_eq(&self.file, &new.ast.file) || self.file.text == new.ast.file.text))
+                && (Arc::ptr_eq(&checks.file, &new.ast.file)
+                    || checks.file.text == new.ast.file.text))
     }
 
     /// Which results the checker took from an earlier compile.
@@ -147,7 +162,8 @@ impl Tables {
         }
         let by = self.building().expect("checking a type declaration");
         let module = self.result_module(by).index();
-        self.module_checks[module]
+        self.dependencies[module]
+            .snapshot
             .open_parts
             .insert(by.definition().index, parts.collect());
     }
@@ -209,13 +225,8 @@ impl Tables {
         let Some(module) = self.instance_module(result.copy()) else {
             return false;
         };
-        self.module_checks[module.index()]
-            .results
-            .contains_key(&result)
-            || self
-                .dependencies
-                .get(module.index())
-                .is_some_and(|module| module.reads.contains_key(&result))
+        let tracking = &self.dependencies[module.index()];
+        tracking.snapshot.results.contains_key(&result) || tracking.reads.contains_key(&result)
     }
 
     /// Whether this compile restored the body with all its dependencies.
@@ -223,9 +234,9 @@ impl Tables {
         let Some(module) = self.instance_module(copy) else {
             return false;
         };
-        self.module_checks[module.index()]
-            .results
-            .get(&Checking::Body(copy))
+        self.dependencies
+            .get(module.index())
+            .and_then(|tracking| tracking.snapshot.results.get(&Checking::Body(copy)))
             .is_some_and(|kept| kept.reused)
     }
 
@@ -412,9 +423,12 @@ impl<'p> Checker<'_, 'p> {
                 reads,
                 reused: false,
             };
-            (self.tables.module_checks[module.index()].results).insert(result, kept);
+            self.tables.dependencies[module.index()]
+                .snapshot
+                .results
+                .insert(result, kept);
         }
-        self.tables.module_checks[module.index()].resolution = Some(ModuleResolution {
+        self.tables.dependencies[module.index()].snapshot.resolution = Some(ModuleResolution {
             path: self.modules[module.index()].path.clone(),
             imports: resolved_imports(self.modules, module)
                 .map(str::to_owned)
@@ -423,9 +437,14 @@ impl<'p> Checker<'_, 'p> {
     }
 
     /// Validate a whole group without starting new checks out of source order.
-    pub fn group_holds(&self, previous: &ModuleChecks, group: &FxHashSet<Checking>) -> bool {
+    pub fn group_holds(
+        &self,
+        previous: &ModuleChecks,
+        snapshot: &Snapshot,
+        group: &FxHashSet<Checking>,
+    ) -> bool {
         for &member in group {
-            let kept = &previous.results[&member];
+            let kept = &snapshot.results[&member];
             let cycle = previous
                 .diagnostics
                 .for_check(member)
@@ -445,7 +464,7 @@ impl<'p> Checker<'_, 'p> {
             }
         }
         for &member in group {
-            for (read, fingerprint) in &previous.results[&member].reads {
+            for (read, fingerprint) in &snapshot.results[&member].reads {
                 if matches!(read, Read::Projection(_)) {
                     continue; // Its inputs are checked in this same list.
                 }
@@ -475,7 +494,7 @@ impl<'p> Checker<'_, 'p> {
     /// Takes `result` from `previous` whole: its type or constant, what it
     /// found, each place moved as its declaration moved since, and what it
     /// read. Only a fresh check finds a place anew.
-    pub fn reuse_result(&mut self, previous: &ModuleChecks, result: Checking) {
+    pub fn reuse_result(&mut self, previous: &ModuleChecks, snapshot: &Snapshot, result: Checking) {
         // A kept copy joins this compile's table, kept by the module whose
         // results are settled, before anything asks for its module.
         if let Checking::Declaration(copy) = result {
@@ -485,7 +504,7 @@ impl<'p> Checker<'_, 'p> {
                 self.tables.reuse_copy(copy, compiling);
             }
         }
-        let kept = &previous.results[&result];
+        let kept = &snapshot.results[&result];
         let shifts: Vec<(DefId, i64)> = (kept.places.iter())
             .map(|&(definition, then)| {
                 let now = self.declaration_start(definition);
@@ -512,12 +531,13 @@ impl<'p> Checker<'_, 'p> {
             move_span(result.definition(), span, &shifts);
         });
         let checks = &mut self.tables.module_checks[module];
+        let current = &mut self.tables.dependencies[module].snapshot;
         match result {
             Checking::Declaration(copy) if copy.arguments == ConstArguments::NONE => {
                 let index = copy.definition.index as usize;
                 checks.declarations[index] = previous.declarations[index].clone();
-                if let Some(parts) = previous.open_parts.get(&copy.definition.index) {
-                    checks
+                if let Some(parts) = snapshot.open_parts.get(&copy.definition.index) {
+                    current
                         .open_parts
                         .insert(copy.definition.index, Arc::clone(parts));
                 }
@@ -538,7 +558,7 @@ impl<'p> Checker<'_, 'p> {
             }
             checks.generic_uses.insert(result, uses);
         }
-        checks.results.insert(result, kept);
+        current.results.insert(result, kept);
     }
 
     /// Where each declaration owning a source position in this result begins.
@@ -684,7 +704,8 @@ impl<'p> Checker<'_, 'p> {
         let checked = if copy.arguments == ConstArguments::NONE {
             let checks = &self.tables.module_checks[definition.module.index()];
             let declaration = checks.declarations[definition.index as usize].as_ref()?;
-            if let Some(parts) = checks.open_parts.get(&definition.index) {
+            let snapshot = &self.tables.dependencies[definition.module.index()].snapshot;
+            if let Some(parts) = snapshot.open_parts.get(&definition.index) {
                 parts.hash(&mut hasher);
             }
             if let Declaration::Constant(Some(constant)) = declaration {
