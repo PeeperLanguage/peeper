@@ -155,7 +155,7 @@ pub(crate) fn load_module(
         }
         Some(Err(error)) => {
             let file = Arc::new(SourceFile::new(&job.file, ""));
-            let message = format!("read module: {}: {error}", file.path);
+            let message = format!("read module: {}: {error}", path_text(file.disk_path()));
             let error = Diagnostic::new(diagnostics::MODULE_NOT_FOUND, message);
             let tree = Arc::new(Tree::new(file));
             (tree, Arc::default(), Arc::default(), vec![error])
@@ -172,7 +172,7 @@ pub(crate) fn load_module(
         diagnostics,
         stamp: job.stamp,
     };
-    if packages::dotted_name(&loaded.path) && packages::is_source_file(&job.file) {
+    if packages::dotted_name(&loaded.path) && crate::is_source_file(&job.file) {
         loaded.bad_names.push((loaded.path.clone(), None));
     }
     loaded.resolve_imports(packages, open_files, job.standalone, with_prelude);
@@ -263,8 +263,6 @@ impl Loaded {
         let file = self.ast.file.clone();
         let mut aliases = HashMap::new(); // alias -> import path
         for (index, import) in (0..).zip(&self.ast.imports) {
-            let written =
-                String::from_utf8_lossy(&literal::value(file.slice(import.path))).into_owned();
             let error = |code, message: String| {
                 Diagnostic::new(code, message).label(&file, import.span, "")
             };
@@ -294,7 +292,15 @@ impl Loaded {
                 self.imports_complete = false;
                 continue;
             }
-            let (path, imported_file) = match packages::resolve(packages, &written) {
+            let bytes = literal::value(file.slice(import.path));
+            let Ok(written) = str::from_utf8(&bytes) else {
+                let message = "import path must be valid UTF-8";
+                self.diagnostics
+                    .push(error(diagnostics::INVALID_IMPORT_PATH, message.to_string()));
+                self.imports_complete = false;
+                continue;
+            };
+            let (path, imported_file) = match packages::resolve(packages, written) {
                 Ok(resolved) => resolved,
                 Err(reason) => {
                     match reason {
@@ -393,6 +399,10 @@ fn nearest_module(
         .map(|entry| entry.file_name())
         .chain(open.filter_map(|open| open.file_name()).map(OsString::from))
         .filter_map(|name| {
+            #[cfg(windows)]
+            if crate::reserved_device(&name) {
+                return None;
+            }
             let name = name.into_string().ok()?;
             let stem = name.strip_suffix(packages::SOURCE_EXTENSION)?;
             (!packages::dotted_name(stem)).then(|| stem.to_string())

@@ -74,7 +74,7 @@ pub(crate) fn snippets<'d>(d: &'d Diagnostic, map: &'d SourceMap) -> Vec<Snippet
         }
     }
     if snippets.len() > 1 {
-        snippets[1..].sort_by(|a, b| a.file.path.cmp(&b.file.path));
+        snippets[1..].sort_by_key(|s| s.file.disk_path().as_os_str());
     }
     snippets
 }

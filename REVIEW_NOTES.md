@@ -5,10 +5,10 @@ are resolved. This was not a full repository audit.
 
 ## Temporary executables
 
-`RunDirectory` reserves a fresh directory atomically before linking and
-cleans it up after link or launch failure. A cleanup failure no longer hides
-an earlier launch error. Tests cover collisions, concurrent directory creation,
-partial output and simultaneous launch and cleanup errors.
+`run` and the linker reserve fresh directories atomically. The linker stages
+objects and the executable beside the output and renames the executable
+only after a successful link. Cleanup failures are reported unless linking
+or launching already failed.
 
 ## Project initialization
 
@@ -22,17 +22,21 @@ it does not provide crash recovery.
 ## Native paths and arguments
 
 The CLI validates textual options separately from OS-native paths and forwarded
-arguments. `SourceFile::disk_path` keeps fix selection and writes distinct even
-when two filenames display identically. Standalone output names and linker
-staging names preserve native encoding. `build` rejects an output resolving
-to the entry file and suggests choosing a different path with `-o`.
+arguments. `SourceFile::disk_path` keeps module lookup, dumps, editor edits
+and fixes distinct even when two filenames display identically. Panic
+locations are made relative to the project before formatting.
+
+`build` reserves names ending in `.peep` for sources, including when the
+file does not exist yet. It also rejects outputs that resolve to a loaded
+source or the project manifest. Use `-o` to choose another output.
 
 On Windows, `SourceFile` retains verbatim paths for disk access. Project
 entry normalization keeps the verbatim drive or UNC prefix when a component
 ends in a dot or space. Ordinary paths retain their shared comparison key.
 Reserved DOS device names (even with extensions), device shares and other
-namespaces such as volume GUID paths are unsupported project inputs. Tests
-check their rejection lexically, without opening devices. CLI tests exercise
+namespaces such as volume GUID paths are unsupported project inputs.
+Imports and directory scans check reserved components before opening them.
+Tests check their rejection lexically, without opening devices. CLI tests exercise
 `check` and `fix` on distinct dotted and undotted siblings and a path over
 300 UTF-16 units.
 

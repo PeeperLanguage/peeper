@@ -90,6 +90,37 @@ fn libraries_must_be_a_directory() {
     });
 }
 
+#[cfg(unix)]
+#[test]
+fn dumps_preserve_native_file_names() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    installation("dumps", "bin", |root, compiler| {
+        fs::create_dir(root.join("libs")).unwrap();
+        let names = [OsStr::from_bytes(b"\xff.peep"), OsStr::new("�.peep")];
+        for (value, name) in names.iter().enumerate() {
+            let text = format!("fn main() -> i32 {{ return {value}; }}");
+            fs::write(root.join(name), text).unwrap();
+            let output = Command::new(compiler)
+                .current_dir(root)
+                .args(["check", "-dump", "mir"])
+                .arg(name)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+        }
+        let dumps = names.map(|name| {
+            let file = root
+                .join("build/debug/dumps")
+                .join(name)
+                .with_extension("mir");
+            fs::read_to_string(file).unwrap()
+        });
+        assert_ne!(dumps[0], dumps[1]);
+    });
+}
+
 #[cfg(windows)]
 #[test]
 fn verbatim_entry_reads_and_fixes_only_the_dotted_file() {
@@ -157,6 +188,61 @@ fn build_rejects_output_that_would_replace_the_input() {
             assert_eq!(fs::read_to_string(&input).unwrap(), text);
         }
         let error = run(compiler, root, &["build", "-o", "other", "app"], 1);
+        assert!(error.contains("runtime library is missing"), "{error}");
+        let error = run(compiler, root, &["build", "-o", "main.peep", "app"], 1);
+        assert!(error.contains("a source file"), "{error}");
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn build_keeps_a_source_file_with_the_default_output_name() {
+    installation("output-sibling", "bin", |root, compiler| {
+        fs::create_dir(root.join("libs")).unwrap();
+        fs::write(root.join("app.peep."), "fn main() {}").unwrap();
+        let error = run(compiler, root, &["build", "app.peep."], 1);
+        assert!(error.contains("a source file"), "{error}");
+        assert!(!root.join("app.peep").exists());
+        fs::write(root.join("app.peep"), "fn Other() {}").unwrap();
+        let error = run(compiler, root, &["build", "app.peep."], 1);
+        assert!(error.contains("is reserved for a source file"), "{error}");
+        assert_eq!(
+            fs::read_to_string(root.join("app.peep")).unwrap(),
+            "fn Other() {}"
+        );
+    });
+}
+
+#[test]
+fn build_protects_project_inputs_and_allows_replacing_a_binary() {
+    installation("output-project", "bin", |root, compiler| {
+        fs::create_dir(root.join("libs")).unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("peeper.toml"), "name = \"app\"").unwrap();
+        fs::write(
+            root.join("src/main.peep"),
+            "import \"app:util\";\nfn main() {}",
+        )
+        .unwrap();
+        fs::write(root.join("src/util.peep"), "fn Util() {}").unwrap();
+        #[cfg(unix)]
+        {
+            fs::rename(root.join("src/util.peep"), root.join("source-data")).unwrap();
+            std::os::unix::fs::symlink("../source-data", root.join("src/util.peep")).unwrap();
+        }
+        for path in [
+            "src/util.peep",
+            "peeper.toml",
+            #[cfg(unix)]
+            "source-data",
+        ] {
+            let before = fs::read(root.join(path)).unwrap();
+            let error = run(compiler, root, &["build", "-o", path, "."], 1);
+            assert!(error.contains("would overwrite"), "{error}");
+            assert_eq!(fs::read(root.join(path)).unwrap(), before);
+        }
+        fs::write(root.join("app"), "previous build").unwrap();
+        let error = run(compiler, root, &["build", "-o", "app", "."], 1);
         assert!(error.contains("runtime library is missing"), "{error}");
     });
 }

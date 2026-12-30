@@ -18,7 +18,7 @@ use unicode_general_category::get_general_category;
 use crate::colors;
 use crate::colors::RESET;
 use crate::fix::Fix;
-use crate::{Diagnostic, Label, NoteKind, Severity};
+use crate::{Diagnostic, NoteKind, Severity};
 
 const TAB_WIDTH: usize = 4;
 
@@ -56,13 +56,10 @@ pub fn print(
         .iter()
         .filter(|d| d.code.severity != Severity::Hint)
         .collect();
-    let place = |label: &Label| {
+    ordered.sort_by_key(|diagnostic| {
+        let label = diagnostic.labels.first()?;
         let (file, span) = map.locate(&label.at);
-        (file.path.clone(), span.start)
-    };
-    ordered.sort_by(|a, b| match (a.labels.first(), b.labels.first()) {
-        (Some(a), Some(b)) => place(a).cmp(&place(b)),
-        (a, b) => a.is_some().cmp(&b.is_some()),
+        Some((file.disk_path().as_os_str(), span.start))
     });
     let mut p = Printer {
         map,
@@ -187,7 +184,10 @@ impl Printer<'_> {
                 colors::BLUE,
                 format_args!(
                     "{:pad$}--> {}:{}:{}",
-                    "", snippet.file.path, snippet.line, snippet.column
+                    "",
+                    source::path_text(snippet.file.disk_path()),
+                    snippet.line,
+                    snippet.column
                 ),
             );
             self.out.push('\n');

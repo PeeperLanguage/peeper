@@ -1,6 +1,7 @@
 //! Debug info: a module's numbered metadata nodes, the debug type of each
 //! type its functions name, and each function's subprogram and scopes.
 
+use std::ffi::OsString;
 use std::fmt;
 use std::fmt::Write;
 use std::path::Path;
@@ -17,13 +18,13 @@ use crate::text;
 pub(crate) struct Metadata {
     pub(crate) text: String, // each node's line, `!N = ...`; a reserved one comes later
     pub(crate) count: usize, // the nodes so far; the next one's number
-    files: FxHashMap<String, usize>, // the DIFile of each source file, by path
+    files: FxHashMap<OsString, usize>, // the DIFile of each source file, by path
     pub(crate) unit: usize,  // the DICompileUnit, the scope of every function
     debug_types: FxHashMap<DebugTypeId, usize>, // each debug type's node
 }
 impl Metadata {
     /// The debug info of a module in the file `path`, with no function yet.
-    pub(crate) fn new(path: &str) -> Metadata {
+    pub(crate) fn new(path: &Path) -> Metadata {
         let mut metadata = Metadata {
             text: String::new(),
             count: 0,
@@ -41,20 +42,18 @@ impl Metadata {
 
     /// The DIFile of the source file at `path`, added the first time: the
     /// module's own, or that of a copy of another module's function.
-    pub(crate) fn file_node(&mut self, path: &str) -> usize {
-        if let Some(&id) = self.files.get(path) {
+    pub(crate) fn file_node(&mut self, path: &Path) -> usize {
+        if let Some(&id) = self.files.get(path.as_os_str()) {
             return id;
         }
-        let key = path.to_string();
-        let path = Path::new(path);
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let folder = path.parent().unwrap_or(Path::new("")).to_string_lossy();
+        let name = Path::new(path.file_name().unwrap_or_default());
+        let folder = path.parent().unwrap_or(Path::new(""));
         let id = self.add(format_args!(
             "!DIFile(filename: {}, directory: {})",
-            text::quoted(name.as_bytes()),
-            text::quoted(folder.as_bytes())
+            text::quoted_path(name),
+            text::quoted_path(folder)
         ));
-        self.files.insert(key, id);
+        self.files.insert(path.as_os_str().to_owned(), id);
         id
     }
 
@@ -270,7 +269,7 @@ impl Module<'_> {
             "!DISubroutineType(types: !{{{}}})",
             signature.join(", ")
         ));
-        let (file, unit) = (metadata.file_node(&source.path), metadata.unit);
+        let (file, unit) = (metadata.file_node(source.disk_path()), metadata.unit);
         let subprogram = metadata.add(format_args!(
             "distinct !DISubprogram(name: {}, linkageName: {}, scope: !{file}, file: !{file}, \
              line: {line}, type: !{subroutine}, scopeLine: {line}, spFlags: DISPFlagDefinition, \

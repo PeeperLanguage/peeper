@@ -1,7 +1,7 @@
 //! Turning the compiler's diagnostics, fixes and spans into LSP values.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use diagnostics::Severity;
 use diagnostics::fix::Fix;
@@ -70,7 +70,8 @@ pub(crate) fn workspace_edit<'f>(
 ) -> Option<WorkspaceEdit> {
     let mut documents: Vec<TextDocumentEdit> = Vec::new();
     for (file, span, new_text) in edits {
-        let uri = Url::from_file_path(&file.path).ok()?;
+        let path = file.disk_path();
+        let uri = Url::from_file_path(path).ok()?;
         let edit = OneOf::Left(TextEdit {
             range: range(file, span),
             new_text: new_text.to_owned(),
@@ -81,7 +82,7 @@ pub(crate) fn workspace_edit<'f>(
         {
             document.edits.push(edit);
         } else {
-            let held = texts.get(Path::new(&file.path));
+            let held = texts.get(path);
             let text_document = OptionalVersionedTextDocumentIdentifier {
                 uri,
                 version: held.and_then(|held| held.version), // none: not open
@@ -178,7 +179,7 @@ fn lsp_diagnostic(
     let mut related: Vec<DiagnosticRelatedInformation> = Vec::new();
     for label in diagnostic.labels.iter().skip(1) {
         let (file, span) = map.locate(&label.at);
-        let Ok(uri) = Url::from_file_path(&file.path) else {
+        let Ok(uri) = Url::from_file_path(file.disk_path()) else {
             continue;
         };
         let location = Location {

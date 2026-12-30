@@ -25,7 +25,6 @@ use packages::SOURCE_EXTENSION;
 use packages::file_name_error;
 use packages::file_of;
 use packages::import_path_of;
-use packages::is_source_file;
 use source::path_text;
 
 use crate::loading::Job;
@@ -42,6 +41,13 @@ pub const LIBRARIES_FOLDER: &str = "libs";
 /// The folder of a package that holds its source files.
 const SOURCE_FOLDER: &str = "src";
 
+/// Whether `file` is a Peeper source file, by its name.
+pub fn is_source_file(file: &Path) -> bool {
+    file.as_os_str()
+        .as_encoded_bytes()
+        .ends_with(SOURCE_EXTENSION.as_bytes())
+}
+
 /// What `load` needs to check a project folder or a single file.
 pub struct Project {
     /// Each package's name mapped to the folder holding its source files: the
@@ -56,7 +62,20 @@ pub struct Project {
     pub name: String,  // the project's package name, or the file's name without `.peep`
 }
 
+impl Project {
+    /// The package and native path within its source folder, if any.
+    pub fn package_file<'p>(&self, file: &'p Path) -> Option<(&str, &'p Path)> {
+        self.packages.iter().find_map(|(name, dir)| {
+            let relative = file.strip_prefix(dir).ok()?;
+            Some((name.as_str(), relative))
+        })
+    }
+}
+
 #[cfg(windows)]
+const RESERVED_DEVICE: &str = "reserved Windows device name";
+
+#[cfg(any(windows, test))]
 fn reserved_device(name: &std::ffi::OsStr) -> bool {
     // Windows recognizes devices even with spaces before a file extension.
     let stem = name
@@ -140,7 +159,7 @@ pub fn canonical_path(path: &Path) -> std::io::Result<PathBuf> {
             Component::Normal(name) if reserved_device(name) => {
                 return Err(std::io::Error::new(
                     ErrorKind::InvalidInput,
-                    "reserved Windows device name",
+                    RESERVED_DEVICE,
                 ));
             }
             Component::CurDir => {}
@@ -316,6 +335,16 @@ impl<'a> Initialization<'a> {
     }
 }
 
+/// Check the new component before following a link, descending into a folder
+/// or opening a source file. The parent was checked before listing it.
+fn checked_entry_path(path: PathBuf) -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    if path.file_name().is_some_and(reserved_device) {
+        return Err(format!("{}: {RESERVED_DEVICE}", path_text(&path)));
+    }
+    Ok(path)
+}
+
 /// Maps the name of each library in `libraries` to its src folder: each
 /// folder in it is a library (`library_packages`). No libraries folder
 /// means no bundled libraries.
@@ -330,10 +359,11 @@ pub fn bundled_libraries(libraries: &Path) -> Result<HashMap<String, PathBuf>, S
     let mut folders = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| format!("{}: {error}", libraries.display()))?;
+        let path = checked_entry_path(entry.path())?;
         // A file beside the libraries, such as a README, is none; a link to
         // a library's folder is one.
-        if entry.path().is_dir() {
-            folders.push(entry.path());
+        if path.is_dir() {
+            folders.push(path);
         }
     }
     library_packages(folders.into_iter().map(|folder| {
@@ -410,27 +440,27 @@ pub fn load(
     };
 
     let mut starts = Vec::new();
+    let mut invalid_files = Vec::new();
     // Why a library has no files to load.
     let unlisted_library = if let Some(entry) = &project.entry {
         starts.push(entry.clone());
         None
     } else {
         let source = &project.packages[&project.name];
-        let listed = add_source_files(source, &mut starts);
+        let listed = add_source_files(source, &mut starts, &mut invalid_files);
         // A page's or an editor's files need no disk.
         let open = (open_files.keys()).any(|file| file.starts_with(source) && is_source_file(file));
         let message = match listed {
             _ if open => None,
             Err(error) => Some(format!("read library: {error}")),
-            Ok(()) if starts.is_empty() => {
+            Ok(()) if starts.is_empty() && invalid_files.is_empty() => {
                 Some(format!("no source files in {}", path_text(source)))
             }
             Ok(()) => None,
         };
         message.map(|message| Diagnostic::new(diagnostics::MODULE_NOT_FOUND, message))
     };
-    let entry_path =
-        (project.entry.as_ref()).map(|entry| import_path_of(&project.packages, entry).0);
+    let mut entry_path = None;
     // Each module of the load before, by file, and whether its tree may be
     // taken. A file that gave a diagnostic is parsed again, which gives it
     // again; an unreadable file's has no place, but its tree is not complete.
@@ -498,7 +528,10 @@ pub fn load(
         // The jobs found and not yet given out.
         let mut found = Vec::new();
         for file in starts {
-            let (path, in_package) = import_path_of(&project.packages, &file);
+            let (path, in_package) = import_path_of(project, &file);
+            if project.entry.as_ref() == Some(&file) {
+                entry_path = Some(path.clone());
+            }
             if seen.insert(path.clone()) {
                 found.push(Job::new(
                     path,
@@ -512,7 +545,7 @@ pub fn load(
         // A module of the project that an editor has open is checked even
         // when no import reaches it from the entry.
         for file in open_files.keys().filter(|file| is_source_file(file)) {
-            let (path, in_package) = import_path_of(&project.packages, file);
+            let (path, in_package) = import_path_of(project, file);
             if in_package && seen.insert(path.clone()) {
                 found.push(Job::new(
                     path,
@@ -589,6 +622,7 @@ pub fn load(
     let mut diagnostics = cycles;
     diagnostics.extend(unlisted_library);
     let mut checkable = !diagnostics.iter().any(Diagnostic::is_error);
+    diagnostics.extend(invalid_files);
     let mut bad_names = BTreeMap::new();
     let mut by_id: Vec<Option<model::program::Module>> = ids.values().map(|_| None).collect();
     // The order holds every module: the sort visits each.
@@ -639,15 +673,25 @@ pub fn load(
 
 /// Adds each source file in `folder` and the folders in it to `files`. The
 /// error names the folder that could not be read.
-fn add_source_files(folder: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+fn add_source_files(
+    folder: &Path,
+    files: &mut Vec<PathBuf>,
+    invalid_files: &mut Vec<Diagnostic>,
+) -> Result<(), String> {
     let unread = |error: std::io::Error| format!("{}: {error}", path_text(folder));
     // A link to a folder is not followed: one back up would load the same
     // files again on each way round.
     for entry in std::fs::read_dir(folder).map_err(unread)? {
         let entry = entry.map_err(unread)?;
-        let path = entry.path();
+        let path = match checked_entry_path(entry.path()) {
+            Ok(path) => path,
+            Err(message) => {
+                invalid_files.push(Diagnostic::new(diagnostics::INVALID_IMPORT_PATH, message));
+                continue;
+            }
+        };
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            add_source_files(&path, files)?;
+            add_source_files(&path, files, invalid_files)?;
         } else if is_source_file(&path) {
             files.push(path);
         }

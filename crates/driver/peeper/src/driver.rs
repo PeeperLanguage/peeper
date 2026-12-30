@@ -116,8 +116,7 @@ impl<W: Write> Command<W> {
         let (report, ll, dumped) = compile(program, dumps, mode, self.target, false);
         // Dumps are written only for a program without errors.
         if !report.diagnostics.iter().any(Diagnostic::is_error)
-            && let Err(error) =
-                dumped.write(&project.root.join("build/debug/dumps"), &ll, &mut self.out)
+            && let Err(error) = dumped.write(project, &ll, &mut self.out)
         {
             _ = writeln!(self.out, "peeper: cannot write a dump: {error}");
             return 1;
@@ -154,13 +153,10 @@ impl<W: Write> Command<W> {
             return 1;
         }
         let output = output.map_or_else(|| default_output(project, self.target), Path::to_path_buf);
-        if let Some(entry) = &project.entry
-            && let Ok(destination) = output.canonicalize()
-            && entry.canonicalize().is_ok_and(|path| path == destination)
-        {
+        if let Some(reason) = output_conflict(program, &output) {
             _ = writeln!(
                 self.out,
-                "peeper: {} would overwrite the entry file; use -o to choose another output",
+                "peeper: {} {reason}; use -o to choose another output",
                 output.display()
             );
             return 1;
@@ -297,6 +293,29 @@ fn default_output(project: &project::Project, target: &Machine) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// A source can also be reached through a link. Reserve source names even
+/// on the first build so a rebuild cannot mistake an executable for input.
+fn output_conflict(program: &model::program::Program, output: &Path) -> Option<&'static str> {
+    if let Ok(destination) = output.canonicalize() {
+        let matches = |input: &Path| input.canonicalize().is_ok_and(|path| path == destination);
+        if let Some(&id) = program
+            .order
+            .iter()
+            .find(|id| matches(program.modules[id.index()].ast.file.disk_path()))
+        {
+            return Some(if Some(id) == program.entry {
+                "would overwrite the entry file"
+            } else {
+                "would overwrite a source file"
+            });
+        }
+        if matches(&program.root.join(project::manifest::FILE_NAME)) {
+            return Some("would overwrite the project file");
+        }
+    }
+    project::is_source_file(output).then_some("is reserved for a source file")
+}
+
 fn print_interpreted<'a>(
     ran: &compile::Interpreted,
     stdout: &'a mut dyn Write,
@@ -373,36 +392,11 @@ struct RunDirectory {
 
 impl RunDirectory {
     fn create() -> std::io::Result<Self> {
-        use std::sync::atomic::AtomicU64;
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        Self::create_in(&std::env::temp_dir(), &NEXT)
-    }
-    fn create_in(parent: &Path, next: &std::sync::atomic::AtomicU64) -> std::io::Result<Self> {
-        use std::sync::atomic::Ordering;
-        for _ in 0..1024 {
-            let path = parent.join(format!(
-                "peeper-run-{}-{}",
-                std::process::id(),
-                next.fetch_add(1, Ordering::Relaxed)
-            ));
-            let builder = std::fs::DirBuilder::new();
-            #[cfg(unix)]
-            let mut builder = builder;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            match builder.create(&path) {
-                Ok(()) => return Ok(Self { path, armed: true }),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "cannot create a unique run directory",
-        ))
+        use std::sync::atomic::AtomicUsize;
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path =
+            llvm::link::temporary_directory(&std::env::temp_dir().join("peeper-run"), &NEXT)?;
+        Ok(Self { path, armed: true })
     }
     fn link_or_close(
         self,
@@ -964,22 +958,20 @@ mod run_directory_tests {
     }
     #[test]
     fn skips_preexisting_entries_without_modifying_them() {
-        use std::sync::atomic::AtomicU64;
+        use std::sync::atomic::AtomicUsize;
         let parent = RunDirectory::create().unwrap();
         let pid = std::process::id();
-        let file = parent.path.join(format!("peeper-run-{pid}-0"));
-        let dir = parent.path.join(format!("peeper-run-{pid}-1"));
+        let file = parent.path.join(format!(".peeper-run-{pid}-0"));
+        let dir = parent.path.join(format!(".peeper-run-{pid}-1"));
         std::fs::write(&file, b"keep").unwrap();
         std::fs::create_dir(&dir).unwrap();
         let marker = dir.join("keep");
         std::fs::write(&marker, b"keep").unwrap();
-        let next = AtomicU64::new(0);
-        let created = RunDirectory::create_in(&parent.path, &next).unwrap();
-        assert_eq!(
-            created.path,
-            parent.path.join(format!("peeper-run-{pid}-2"))
-        );
-        created.close().unwrap();
+        let next = AtomicUsize::new(0);
+        let base = parent.path.join("peeper-run");
+        let created = llvm::link::temporary_directory(&base, &next).unwrap();
+        assert_eq!(created, parent.path.join(format!(".peeper-run-{pid}-2")));
+        std::fs::remove_dir(created).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"keep");
         assert_eq!(std::fs::read(&marker).unwrap(), b"keep");
     }

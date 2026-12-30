@@ -4,6 +4,7 @@
 //! as they were, else checked again (docs/reuse-per-declaration.md, 3.2).
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arena::Id;
@@ -56,7 +57,7 @@ struct Kept {
 /// Stable identities of a module and the files its imports resolved to.
 struct ModuleResolution {
     path: String,
-    imports: Box<[String]>,
+    imports: Box<[PathBuf]>,
 }
 
 /// What a result reads, by a key that outlives a compile.
@@ -82,11 +83,11 @@ pub(super) struct OpenParts {
     reads: FxHashSet<Read>,
 }
 
-fn resolved_imports(modules: &[Module], module: ModuleId) -> impl Iterator<Item = &str> {
+fn resolved_imports(modules: &[Module], module: ModuleId) -> impl Iterator<Item = &Path> {
     modules[module.index()]
         .imports
         .iter()
-        .map(|import| modules[import.module.index()].ast.file.path.as_str())
+        .map(|import| modules[import.module.index()].ast.file.disk_path())
 }
 
 /// The signature check needs to know whether a body exists. Include its
@@ -120,7 +121,7 @@ impl Snapshot {
             || (resolution
                 .imports
                 .iter()
-                .map(String::as_str)
+                .map(PathBuf::as_path)
                 .ne(resolved_imports(modules, module))
                 && (Arc::ptr_eq(&checks.file, &new.ast.file)
                     || checks.file.text == new.ast.file.text))
@@ -467,7 +468,7 @@ impl<'p> Checker<'_, 'p> {
         self.tables.dependencies[module.index()].snapshot.resolution = Some(ModuleResolution {
             path: self.modules[module.index()].path.clone(),
             imports: resolved_imports(self.modules, module)
-                .map(str::to_owned)
+                .map(Path::to_owned)
                 .collect(),
         });
     }

@@ -2,6 +2,17 @@
 
 use std::fmt;
 use std::fmt::{Display, Write};
+use std::path::Path;
+
+/// LLVM accepts native bytes on Unix. Windows dumps use the forward
+/// slashes of the compiler's diagnostics.
+pub(crate) fn quoted_path(path: &Path) -> String {
+    if cfg!(windows) {
+        quoted(source::path_text(path).as_bytes())
+    } else {
+        quoted(path.as_os_str().as_encoded_bytes())
+    }
+}
 
 /// `bytes` in double quotes, as LLVM reads a string: a quote, a backslash
 /// and each byte outside printable ASCII as `\XX`.

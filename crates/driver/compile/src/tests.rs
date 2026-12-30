@@ -1230,7 +1230,7 @@ fn reused_files(results: &Results) -> Vec<String> {
     modules.sort_by_key(|module| module.index());
     modules.dedup();
     (modules.iter())
-        .map(|&module| results.checks(module).file.path.clone())
+        .map(|&module| source::path_text(results.checks(module).file.disk_path()))
         .collect()
 }
 
@@ -2213,7 +2213,7 @@ fn described(program: &model::program::Program, results: &Results) -> Vec<String
         format!(
             "`{}` at {}:{}: {}",
             file.slice(span),
-            file.path,
+            source::path_text(file.disk_path()),
             span.start,
             label.message
         )
@@ -4246,7 +4246,7 @@ fn a_label_in_another_file_follows_its_edit() {
         .flat_map(|diagnostic| &diagnostic.labels)
         .map(|label| {
             let (file, span) = report.sources.locate(&label.at);
-            (file.path.clone(), span.start)
+            (source::path_text(file.disk_path()), span.start)
         })
         .collect();
     let declared = (
@@ -4870,7 +4870,7 @@ fn a_false_constraint_is_reported_at_each_call() {
         .map(|diagnostic| {
             let labels = diagnostic.labels.iter().map(|label| {
                 let (file, span) = report.sources.locate(&label.at);
-                let module = file.path.rsplit('/').next().unwrap_or_default();
+                let module = file.disk_path().file_name().unwrap().to_string_lossy();
                 format!("{module}: {} {}", file.slice(span), label.message)
             });
             (diagnostic.message.clone(), labels.collect())
@@ -5535,7 +5535,7 @@ fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
             let places: Vec<String> = labels
                 .map(|label| {
                     let (file, span) = report.sources.locate(&label.at);
-                    format!("{}:{span:?}", file.path)
+                    format!("{}:{span:?}", source::path_text(file.disk_path()))
                 })
                 .collect();
             let message = diagnostic.full_message();
@@ -5554,9 +5554,7 @@ fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
         let first = project::load(&project, &none, project::Load::Fresh);
         for (file, _) in &program.sources {
             let path = project::canonical_path(&folder.join("src").join(file)).unwrap();
-            let Some(module) =
-                (first.modules.iter()).find(|module| Path::new(&module.ast.file.path) == path)
-            else {
+            let Some(module) = first.module_of(&path) else {
                 continue; // a file no module loads
             };
             let tree = &module.ast;

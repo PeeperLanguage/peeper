@@ -436,7 +436,7 @@ fn completion_word(
 ) -> Option<(Span, Option<Token>, Vec<Token>)> {
     // Only the declaration's text is scanned, as it starts with a token
     // and holds the place: a long file is not scanned for each request.
-    let part = Arc::new(SourceFile::new(file.path.as_str(), file.slice(declared)));
+    let part = Arc::new(SourceFile::new(file.disk_path(), file.slice(declared)));
     let (mut tokens, _) = lexer::scan(&part);
     tokens.retain(|token| token.kind != TokenKind::Eof);
     for token in &mut tokens {

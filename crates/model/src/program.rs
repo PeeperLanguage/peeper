@@ -290,7 +290,7 @@ impl Program {
         self.order
             .iter()
             .copied()
-            .find(|id| Path::new(&self.modules[id.index()].ast.file.path) == file)
+            .find(|id| self.modules[id.index()].ast.file.disk_path() == file)
     }
 
     /// The module read from `file`.

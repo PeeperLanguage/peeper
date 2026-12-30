@@ -159,13 +159,13 @@ pub fn write(
                 .iter()
                 .map(|&(_, span, fix, _)| (span, fix.new_text.as_str())),
         );
-        replace_file(file.disk_path(), &text).map_err(|error| {
-            std::io::Error::new(error.kind(), format!("{}: {error}", file.path))
-        })?;
+        let path = source::path_text(file.disk_path());
+        replace_file(file.disk_path(), &text)
+            .map_err(|error| std::io::Error::new(error.kind(), format!("{path}: {error}")))?;
         for (_, span, _, help) in in_file.iter().rev() {
             let Some(help) = help else { continue };
             let (line, column) = file.position(span.start as usize);
-            writeln!(out, "fixed {}:{line}:{column}: {help}", file.path)?;
+            writeln!(out, "fixed {path}:{line}:{column}: {help}")?;
         }
     }
     Ok(())
@@ -179,11 +179,13 @@ fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".fix{}", std::process::id()));
     let temporary = path.with_file_name(name);
-    let written = std::fs::write(&temporary, text)
-        .and_then(|()| {
-            std::fs::set_permissions(&temporary, std::fs::metadata(&path)?.permissions())
-        })
-        .and_then(|()| std::fs::rename(&temporary, &path));
+    // Cleanup must never remove a file that was already there.
+    let mut file = std::fs::File::create_new(&temporary)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.set_permissions(std::fs::metadata(&path)?.permissions()));
+    drop(file);
+    let written = written.and_then(|()| std::fs::rename(&temporary, &path));
     if written.is_err() {
         _ = std::fs::remove_file(&temporary);
     }
@@ -255,12 +257,19 @@ mod tests {
     #[test]
     fn replaces_whole_file() {
         let folder = std::env::temp_dir().join(format!("peeper-fix-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir(&folder).unwrap();
         let file = folder.join("a.peep");
         std::fs::write(&file, "old").unwrap();
         super::replace_file(&file, "new text").unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "new text");
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        let sibling = folder.join(format!("a.peep.fix{}", std::process::id()));
+        std::fs::write(&sibling, "keep").unwrap();
+        let error = super::replace_file(&file, "another edit").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&sibling).unwrap(), "keep");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new text");
+        std::fs::remove_file(sibling).unwrap();
         let missing = folder.join("b.peep");
         assert!(super::replace_file(&missing, "x").is_err());
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);

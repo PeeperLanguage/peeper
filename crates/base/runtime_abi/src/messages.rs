@@ -13,9 +13,9 @@ pub fn panic_text(root: &Path, file: &SourceFile, message: &[u8], span: Span) ->
     let (line, column) = file.position(span.start as usize);
     let mut text = PANIC_PREFIX.to_vec();
     text.extend_from_slice(message);
-    let path = Path::new(&file.path);
+    let path = file.disk_path();
     let path = path.strip_prefix(root).unwrap_or(path);
-    let place = format!("\n  - at {}:{line}:{column}\n", path.display());
+    let place = format!("\n  - at {}:{line}:{column}\n", source::path_text(path));
     text.extend_from_slice(place.as_bytes());
     text
 }
@@ -47,4 +47,23 @@ pub const RANGE_STEP_MESSAGE: &str = "range step is zero";
 /// What array parts that do not give `length` elements stop a program with.
 pub fn array_parts_message(length: u64) -> String {
     format!("array literal needs exactly {length} values")
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    use super::*;
+
+    #[test]
+    fn panic_locations_are_relative_even_under_a_non_unicode_root() {
+        let root = Path::new(OsStr::from_bytes(b"/work/\xff"));
+        let file = SourceFile::new(root.join("src/main.peep"), "fn main() {}");
+        let message = panic_text(root, &file, b"boom", Span::at(3));
+        assert_eq!(
+            message,
+            [PANIC_PREFIX, b"boom\n  - at src/main.peep:1:4\n"].concat()
+        );
+    }
 }

@@ -83,7 +83,7 @@ impl Server {
             if !highlight {
                 let locations: Vec<Location> = (places.into_iter())
                     .filter_map(|(written, span)| {
-                        let uri = Url::from_file_path(&written.path).ok()?;
+                        let uri = Url::from_file_path(written.disk_path()).ok()?;
                         Some(Location {
                             uri,
                             range: convert::range(written, span),
@@ -128,7 +128,7 @@ impl Server {
         if method == "textDocument/definition" {
             let location = editor::definition(&modules, line, column, self.target).and_then(
                 |(file, declared)| {
-                    let uri = Url::from_file_path(&file.path).ok()?;
+                    let uri = Url::from_file_path(file.disk_path()).ok()?;
                     let range = convert::range(file, declared);
                     serde_json::to_value(Location { uri, range }).ok()
                 },
@@ -157,7 +157,7 @@ impl Server {
     /// editor has for it, or the editor has it closed: else its places
     /// are not the editor's.
     fn is_editor_text(&self, written: &SourceFile) -> bool {
-        let held = self.texts.get(Path::new(&written.path));
+        let held = self.texts.get(written.disk_path());
         held.is_none_or(|held| held.text == written.text)
     }
 

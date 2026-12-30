@@ -141,10 +141,7 @@ fn converts_labels_and_notes() {
     assert_eq!(related[0].location.uri, uri);
 }
 
-fn published_diagnostics(
-    server: &mut Server,
-    notification: Notification,
-) -> Vec<lsp_types::Diagnostic> {
+fn publication(server: &mut Server, notification: Notification) -> PublishDiagnosticsParams {
     let messages = server.receive(notification.into());
     let [Message::Notification(message)]: [Message; 1] =
         messages.try_into().expect("one publication")
@@ -152,8 +149,7 @@ fn published_diagnostics(
         panic!("expected a notification");
     };
     assert_eq!(message.method, "textDocument/publishDiagnostics");
-    let params: PublishDiagnosticsParams = serde_json::from_value(message.params).unwrap();
-    params.diagnostics
+    serde_json::from_value(message.params).unwrap()
 }
 
 #[test]
@@ -172,7 +168,7 @@ struct Point { count: i32 }
     for (versioned, capabilities) in [(false, json!({})), (true, versioned_edits())] {
         let mut server = started(Path::new("no-libraries"), capabilities);
         let notification = Notification::new("textDocument/didOpen".into(), open.clone());
-        let diagnostics = published_diagnostics(&mut server, notification);
+        let diagnostics = publication(&mut server, notification).diagnostics;
         let [typo, plain, shorthand] = diagnostics.as_slice() else {
             panic!("expected two unknown names and a field: {diagnostics:?}");
         };
@@ -310,7 +306,7 @@ fn fixes_all_sure_problems() {
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 3, "text": text });
     let open = json!({ "textDocument": document });
     let open = Notification::new("textDocument/didOpen".to_string(), open);
-    let diagnostics = published_diagnostics(&mut server, open);
+    let diagnostics = publication(&mut server, open).diagnostics;
     assert_eq!(diagnostics.len(), 3, "two `;` and `cout`");
     let params = json!({
         "textDocument": { "uri": uri },
@@ -334,6 +330,40 @@ fn fixes_all_sure_problems() {
         .map(|edit| &edit["newText"])
         .collect();
     assert_eq!(inserted, [";", ";"], "the two `;`, not `count`");
+}
+
+#[cfg(unix)]
+#[test]
+fn diagnostics_and_fixes_keep_the_native_path() {
+    let uri = Url::parse("file:///app/%FF/main.peep").unwrap();
+    let sibling = Url::parse("file:///app/%EF%BF%BD/main.peep").unwrap();
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
+    let open = json!({ "textDocument": {
+        "uri": uri, "languageId": "peeper", "version": 2, "text": "fn main() { let n = 1\n}\n",
+    }});
+    let notification = Notification::new("textDocument/didOpen".into(), open);
+    let published = publication(&mut server, notification);
+    assert_eq!(published.uri, uri);
+    let actions = |file: &Url| {
+        let params = json!({
+            "textDocument": { "uri": file }, "range": published.diagnostics[0].range,
+            "context": { "diagnostics": published.diagnostics },
+        });
+        server
+            .answer_code_actions(RequestId::from(1), params)
+            .result
+            .unwrap()
+    };
+    assert_eq!(actions(&sibling), json!([]));
+    let fixes = actions(&uri);
+    assert_eq!(fixes[0]["kind"], "quickfix");
+    assert_eq!(fixes[1]["kind"], "source.fixAll");
+    for fix in fixes.as_array().unwrap() {
+        let document = &fix["edit"]["documentChanges"][0];
+        assert_eq!(document["textDocument"]["uri"], uri.as_str());
+        assert_eq!(document["textDocument"]["version"], 2);
+        assert_eq!(document["edits"][0]["newText"], ";");
+    }
 }
 
 #[test]
@@ -372,7 +402,7 @@ fn main() {
                 json!({ "textDocument": { "uri": uri } }),
             )
         };
-        let diagnostics = published_diagnostics(&mut server, notification);
+        let diagnostics = publication(&mut server, notification).diagnostics;
         let [problem] = diagnostics.as_slice() else {
             panic!("{diagnostics:?}")
         };
@@ -418,7 +448,7 @@ fn fixes_wait_for_a_pending_dependency() {
         "text": "fn Bump(values: ...mut i32) {}",
     }});
     let notification = Notification::new("textDocument/didOpen".into(), open);
-    let diagnostics = published_diagnostics(&mut server, notification);
+    let diagnostics = publication(&mut server, notification).diagnostics;
     let params = json!({
         "textDocument": { "uri": Url::from_file_path(main).unwrap() },
         "range": diagnostics[0].range,
@@ -458,7 +488,7 @@ fn a_pending_sibling_keeps_standalone_parser_fixes() {
     server.receive(open(&sibling, "fn main() {}").into());
     // A standalone file cannot import, but the parser can still add the semicolon.
     let text = "import \"app:absent\";\nfn main() { let n = 1\n}";
-    let diagnostics = published_diagnostics(&mut server, open(&uri, text));
+    let diagnostics = publication(&mut server, open(&uri, text)).diagnostics;
     let change = json!({
         "textDocument": { "uri": sibling, "version": 2 },
         "contentChanges": [{ "text": "fn main() { let n = 2; }" }],
@@ -494,7 +524,7 @@ fn only_current_fixes_survive_a_save() {
         let save = json!({ "textDocument": { "uri": uri } });
         let cast = |server: &mut Server, method: &str, params| {
             let diagnostics =
-                published_diagnostics(server, Notification::new(method.into(), params));
+                publication(server, Notification::new(method.into(), params)).diagnostics;
             let [fix] = diagnostics.try_into().expect("one cast diagnostic");
             fix
         };
@@ -825,7 +855,7 @@ const NAME: &str = \"Ada\";
     let program = checked.program.as_ref().unwrap();
     let utils_reused = (checked.results.reused()).any(|definition| {
         let file = &program.modules[definition.module.index()].ast.file;
-        file.path.ends_with("utils.peep")
+        file.disk_path().ends_with("utils.peep")
     });
     assert!(utils_reused);
     assert_eq!(hover(&server, "Limit", 0), json!(limit));
@@ -1546,7 +1576,7 @@ fn answers_only_from_the_current_text() {
         let program = checked.program.as_ref().unwrap();
         assert!(checked.results.reused().any(|definition| {
             let file = &program.modules[definition.module.index()].ast.file;
-            Path::new(&file.path) == caller
+            file.disk_path() == caller
         }));
     }
     let cleared: Vec<_> = published(sent).collect();

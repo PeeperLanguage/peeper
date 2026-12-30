@@ -463,7 +463,7 @@ impl Writer<'_, '_, '_> {
             let (file, declared) = self
                 .map
                 .locate_in_declaration(body.declaration, body.slots.span(slot));
-            let file_metadata = metadata.file_node(&file.path);
+            let file_metadata = metadata.file_node(file.disk_path());
             let (line, _) = file.position(declared.start as usize);
             let argument = if index < body.signature.parameters.len() {
                 format!("arg: {}, ", index + 1)

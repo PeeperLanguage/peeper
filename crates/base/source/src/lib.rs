@@ -59,36 +59,27 @@ pub fn path_text(path: &Path) -> String {
 /// a line and column only when a message needs them.
 #[derive(Debug)]
 pub struct SourceFile {
-    pub path: String,          // for display only
-    native: Option<Box<Path>>, // only when the displayed path loses information
+    path: Box<Path>,
     pub text: String,
     lines: Vec<u32>, // byte offset where each line starts
 }
 
 impl SourceFile {
     pub fn new(path: impl AsRef<Path>, text: impl Into<String>) -> SourceFile {
-        let path = path.as_ref();
-        // Replacing backslashes in a verbatim path can redirect I/O to a different file.
-        let verbatim = matches!(
-            path.components().next(),
-            Some(std::path::Component::Prefix(prefix)) if prefix.kind().is_verbatim()
-        );
         let text = text.into();
         let mut lines = Vec::with_capacity(text.bytes().filter(|&b| b == b'\n').count() + 1);
         lines.push(0);
         lines.extend(text.match_indices('\n').map(|(i, _)| Span::at(i + 1).start));
         SourceFile {
-            path: path_text(path),
-            native: (verbatim || path.to_str().is_none()).then(|| path.into()),
+            path: path.as_ref().into(),
             text,
             lines,
         }
     }
 
+    /// Keep the native path until display. Two different files can print alike.
     pub fn disk_path(&self) -> &Path {
-        self.native
-            .as_deref()
-            .unwrap_or_else(|| Path::new(&self.path))
+        &self.path
     }
 
     /// The text of `span`.
@@ -251,7 +242,7 @@ mod tests {
         ] {
             let path = Path::new(path);
             let file = SourceFile::new(path, "");
-            assert_eq!(file.path, path_text(path));
+            assert!(!path_text(file.disk_path()).contains('\\'));
             assert_eq!(file.disk_path(), path);
             assert!(file.disk_path().starts_with(path.parent().unwrap()));
         }

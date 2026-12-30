@@ -58,7 +58,7 @@ fn label_file(label: &diagnostics::Label) -> &SourceFile {
 
 fn messages(program: &Program) -> Vec<String> {
     let module = |d: &Diagnostic| {
-        let file = Path::new(&label_file(d.labels.first()?).path);
+        let file = label_file(d.labels.first()?).disk_path();
         Some(program.module_of(file)?.path.as_str())
     };
     let mut out: Vec<String> = program
@@ -109,6 +109,35 @@ fn path_texts() {
     #[cfg(unix)]
     let (path, want) = (r"/a/b\c.peep", r"/a/b\c.peep");
     assert_eq!(path_text(Path::new(path)), want);
+}
+
+#[test]
+fn windows_device_imports() {
+    // Exercise resolution without ever passing a device name to the filesystem.
+    let packages = HashMap::from([("demo".to_string(), PathBuf::from("src"))]);
+    assert!(reserved_device("Lpt² .txt".as_ref()));
+    assert!(!reserved_device("COM12.peep".as_ref()));
+    assert_eq!(
+        checked_entry_path(PathBuf::from("src/NUL.peep")).is_err(),
+        cfg!(windows)
+    );
+    assert!(checked_entry_path(PathBuf::from("src/null.peep")).is_ok());
+    for path in ["demo:NUL", "demo:dir/conin$.peep", "demo:Lpt² .txt/x"] {
+        let result = packages::resolve(&packages, path);
+        if cfg!(windows) {
+            assert!(
+                matches!(
+                    result,
+                    Err(packages::InvalidImport::Path(message, None))
+                        if message.contains("reserved Windows device name")
+                ),
+                "{path}"
+            );
+        } else {
+            assert!(result.is_ok(), "{path}");
+        }
+    }
+    assert!(packages::resolve(&packages, "demo:auxiliary/COM12").is_ok());
 }
 
 /// Editor and filesystem paths share a key unless stripping the verbatim
@@ -237,6 +266,36 @@ fn a_library_loads_each_of_its_files() {
     assert_eq!(messages(&program), Vec::<String>::new());
     assert_eq!(order(&program), ["tools:a", "tools:deep/b"]);
     assert_eq!(program.entry, None);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn library_keeps_native_names_distinct() {
+    #[cfg(unix)]
+    use std::os::unix::ffi::OsStrExt;
+    #[cfg(windows)]
+    use std::os::windows::ffi::OsStringExt;
+
+    let mut project = write("native", &[("src/�.peep", "fn A() {}")]);
+    project.entry = None;
+    let source = &project.packages["myapp"];
+    #[cfg(unix)]
+    let native = source.join(std::ffi::OsStr::from_bytes(b"\xff.peep"));
+    #[cfg(windows)]
+    let native = source
+        .join(OsString::from_wide(&[0xd800]))
+        .with_extension("peep");
+    let text = "import \"myapp:�\" as other;\nfn B() { other::A(); }";
+    std::fs::write(&native, text).unwrap();
+
+    let program = load(&project, &HashMap::<PathBuf, String>::new(), Load::Fresh);
+    assert_eq!(program.order.len(), 2);
+    assert_eq!(messages(&program), Vec::<String>::new());
+    let module = program.module_of(&native).unwrap();
+    assert_eq!(module.ast.file.text, text);
+    assert_eq!(imports(&program, module), ["other=myapp:�"]);
+    let unicode = program.module_of(&source.join("�.peep")).unwrap();
+    assert_eq!(unicode.ast.file.text, "fn A() {}");
 }
 
 /// A library with no files to load is an error, not a clean check: its
@@ -424,7 +483,7 @@ fn rejects_a_dot_in_an_imported_file_name() {
     assert_eq!(messages(&both), messages(&program));
     let labels = &both.diagnostics[0].labels;
     assert_eq!(labels.len(), 2);
-    assert_eq!(label_file(&labels[1]).path, path_text(&file));
+    assert_eq!(label_file(&labels[1]).disk_path(), file);
 
     open.insert(project.root.join("src/main.peep"), "fn main() {}");
     let edited = load(&project, &open, Load::Reuse(&both));
@@ -483,6 +542,8 @@ fn import_errors() {
         r#"import "other:x";"#,
         r#"import "x/y";"#,
         r#"import "myapp:x.txt";"#,
+        r#"import "myapp:\xff" as wrong;"#,
+        r#"import "myapp:\xef\xbf\xbd" as right;"#,
         r#"import "myapp:a";"#,
         r#"import "myapp:c" as a;"#,
         r#"import "myapp:a.peep";"#, // the same module as myapp:a under the same name: kept once
@@ -496,6 +557,7 @@ fn import_errors() {
             ("src/a.peep", ""),
             ("src/b.peep", "fn f( {"), // a syntax error belongs to b's own diagnostics
             ("src/c.peep", ""),
+            ("src/�.peep", ""),
         ],
     );
     let program = load(&project, &HashMap::<PathBuf, String>::new(), Load::Fresh);
@@ -508,6 +570,7 @@ fn import_errors() {
             "myapp:main: M0001 module not found: {}",
             path_text(&missing)
         ),
+        "myapp:main: M0003 import path must be valid UTF-8".to_string(),
         "myapp:main: M0003 import path needs a package, such as `myapp:utils/file`".to_string(),
         parts.clone(),
         parts.clone(),
@@ -573,7 +636,7 @@ fn cycle_steps(program: &Program) -> Vec<String> {
     let cycles = cycles.filter(|d| d.code == diagnostics::CYCLIC_IMPORT);
     let steps = |d: &Diagnostic| {
         let importer = |label: &diagnostics::Label| {
-            let file = Path::new(&label_file(label).path);
+            let file = label_file(label).disk_path();
             let path = &program.module_of(file).unwrap().path;
             format!("{path}: {}", label.message)
         };
@@ -970,12 +1033,12 @@ fn every_test_program_loads_the_same_twice() {
         };
         assert_eq!(full(&second), full(&first), "{}", program.name);
         assert_eq!(order(&second), order(&first), "{}", program.name);
-        let reported: HashSet<&str> = (first.diagnostics.iter())
+        let reported: HashSet<&Path> = (first.diagnostics.iter())
             .flat_map(|d| &d.labels)
-            .map(|label| label_file(label).path.as_str())
+            .map(|label| label_file(label).disk_path())
             .collect();
         for (old, new) in first.modules.iter().zip(&second.modules) {
-            if old.ast.complete && !reported.contains(old.ast.file.path.as_str()) {
+            if old.ast.complete && !reported.contains(old.ast.file.disk_path()) {
                 assert!(Arc::ptr_eq(&old.ast, &new.ast), "{}", old.path);
                 kept += 1;
             }
@@ -989,11 +1052,11 @@ fn every_test_program_loads_the_same_twice() {
 fn path_of_a_file() {
     let project = write("path", &[]);
     assert_eq!(
-        import_path_of(&project.packages, &project.root.join("src/deep/x.peep")),
+        import_path_of(&project, &project.root.join("src/deep/x.peep")),
         ("myapp:deep/x".to_string(), true)
     );
     assert_eq!(
-        import_path_of(&project.packages, &project.root.join("tool.peep")),
+        import_path_of(&project, &project.root.join("tool.peep")),
         ("tool".to_string(), false)
     );
     let (path, file) = packages::resolve(&project.packages, "myapp:v1.2/b.peep").unwrap();

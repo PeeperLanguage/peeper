@@ -229,11 +229,10 @@ impl Server {
     ) -> HashMap<PathBuf, Published> {
         let mut by_file: HashMap<PathBuf, Vec<&diagnostics::Diagnostic>> = HashMap::new();
         for diagnostic in &report.diagnostics {
-            let place = diagnostic.labels.first().map_or_else(
-                || changed.to_path_buf(),
-                |label| PathBuf::from(&report.sources.locate(&label.at).0.path),
-            );
-            by_file.entry(place).or_default().push(diagnostic);
+            let file = diagnostic.labels.first().map_or(changed, |label| {
+                report.sources.locate(&label.at).0.disk_path()
+            });
+            by_file.entry(file.into()).or_default().push(diagnostic);
         }
         for file in published.into_keys() {
             by_file.entry(file).or_default();

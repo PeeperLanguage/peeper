@@ -1,6 +1,7 @@
 // A missing module stops checking: its names would only be reported as
 // unknown at every use, and `answr` is not reported either.
 import "negative_missing_module_stops_check:gone"; //~ error[M0001]: module not found: src/gone.peep
+import "negative_missing_module_stops_check:\xff" as broken; //~ error[M0003]: import path must be valid UTF-8
 
 fn main() {
     let answer = gone::Value;

@@ -170,10 +170,10 @@ where
     let (source, span) = found.definition_of(fact).expect("Answer has a definition");
     assert_eq!(
         super::definition(&[main_module(&program)], 10, 8, target)
-            .map(|(file, span)| (&file.path, span)),
-        Some((&source.path, span))
+            .map(|(file, span)| (file.disk_path(), span)),
+        Some((source.disk_path(), span))
     );
-    assert_eq!(Path::new(&source.path), file);
+    assert_eq!(source.disk_path(), file);
     assert_eq!(source.utf16_position(span.start as usize), (1, 7));
     assert_eq!(source.slice(span), "Answer");
 }
@@ -533,6 +533,41 @@ fn shared_references_keep_the_first_programs_file() {
     for ((file, span), (start, _)) in places.iter().zip(text.match_indices('N')) {
         assert!(Arc::ptr_eq(file, first));
         assert_eq!(span.start as usize, start);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn references_keep_distinct_files_with_the_same_display_name() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let paths = [
+        Path::new(OsStr::from_bytes(b"/\xff.peep")),
+        Path::new("/�.peep"),
+    ];
+    let programs = paths.map(|file| {
+        let project = project::lone_file(file.to_owned(), HashMap::new());
+        let open = HashMap::from([(file.to_owned(), "const N: i32 = 1;")]);
+        project::load(&project, &open, project::Load::Fresh)
+    });
+    let checks = programs.each_ref().map(|program| {
+        compile::run(
+            program,
+            Machine::named("x86_64-linux").unwrap(),
+            compile::Results::default().with_editor(),
+            false,
+            None,
+        )
+    });
+    let modules = programs
+        .iter()
+        .zip(&checks)
+        .map(|(program, results)| (program, results, program.entry.unwrap()));
+    let places = super::references(modules, 1, 7, false, true);
+    assert_eq!(places.len(), 2);
+    for path in paths {
+        assert!(places.iter().any(|(file, _)| file.disk_path() == path));
     }
 }
 

@@ -9,14 +9,41 @@ use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
 use machine::{Machine, Os};
 
 use crate::clang_flag;
 use crate::runtime::library;
 use crate::{BuildMode, Module};
+
+/// Reserves a private folder beside `base`, distinct from `base` itself.
+/// `next` keeps concurrent calls from reusing a name during cleanup.
+pub fn temporary_directory(base: &Path, next: &AtomicUsize) -> io::Result<PathBuf> {
+    let builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    let mut builder = builder;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    for _ in 0..1024 {
+        let attempt = next.fetch_add(1, Ordering::Relaxed);
+        let mut name = OsString::from(".");
+        name.push(base.file_name().unwrap_or_default());
+        name.push(format!("-{}-{attempt}", std::process::id()));
+        let path = base.with_file_name(name);
+        match builder.create(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "cannot create a unique temporary directory",
+    ))
+}
 
 /// Compiles each of `modules` that has a function for `target`, several at
 /// once, optimized in a release `mode`, and links the objects with the
@@ -37,22 +64,25 @@ pub fn link_executable(
             runtime.display()
         ));
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |time| time.subsec_nanos());
-    let folder = std::env::temp_dir().join(format!("peeper-link-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&folder).map_err(|error| file_error("make", &folder, &error))?;
+    // Stage on the output filesystem so the final rename is atomic.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let folder =
+        temporary_directory(output, &NEXT).map_err(|error| file_error("stage", output, &error))?;
+    let staged = folder.join(format!("program{}", target.executable_suffix()));
     let clang = tool(installation, "clang");
     let linked = compile_modules(modules, mode, target, &clang, &folder)
-        .and_then(|objects| link(&objects, mode, target, &clang, &runtime, output));
-    _ = std::fs::remove_dir_all(&folder);
-    linked
+        .and_then(|objects| link(&objects, mode, target, &clang, &runtime, &staged))
+        .and_then(|()| {
+            std::fs::rename(&staged, output).map_err(|error| file_error("write", output, &error))
+        });
+    let cleaned =
+        std::fs::remove_dir_all(&folder).map_err(|error| file_error("remove", &folder, &error));
+    linked.and(cleaned)
 }
 
 /// Links `objects` with the runtime library `runtime` into the program
 /// `output` for `target`, with `clang`, dropping unused code, symbols and debug
-/// info in a release `mode`. The program is linked beside `output` and then
-/// renamed to it, so a failed link leaves no half-written program.
+/// info in a release `mode`.
 fn link(
     objects: &[PathBuf],
     mode: BuildMode,
@@ -61,10 +91,6 @@ fn link(
     runtime: &Path,
     output: &Path,
 ) -> Result<(), String> {
-    let mut name = OsString::from(".");
-    name.push(output.file_name().unwrap_or_default());
-    name.push(format!("-link-{}", std::process::id()));
-    let staged = output.with_file_name(name);
     let mut linker = Command::new(clang);
     // The toolchain's own linker; without this clang runs the `ld` on the PATH.
     linker.arg("-fuse-ld=lld");
@@ -85,12 +111,8 @@ fn link(
             "-Wl,--gc-sections,-s"
         });
     }
-    linker.arg("-o").arg(&staged);
-    let linked = call_tool(linker, "link the program").and_then(|()| {
-        std::fs::rename(&staged, output).map_err(|error| file_error("write", output, &error))
-    });
-    _ = std::fs::remove_file(&staged);
-    linked
+    linker.arg("-o").arg(output);
+    call_tool(linker, "link the program")
 }
 
 /// Compiles each of `modules` that has a function into an object file for
@@ -216,4 +238,26 @@ pub fn run_tool(command: &mut Command) -> Result<Vec<u8>, String> {
 /// The error of a file system `action` on `path` that failed.
 pub fn file_error(action: &str, path: &Path, error: &io::Error) -> String {
     format!("cannot {action} {}: {error}", path.display())
+}
+
+#[test]
+fn failed_link_preserves_existing_files_beside_the_output() {
+    use std::fs;
+
+    let pid = std::process::id();
+    let root = std::env::temp_dir().join(format!("peeper-test-link-{pid}"));
+    fs::create_dir(&root).unwrap();
+    let target = Machine::named("i686-linux").unwrap();
+    let runtime = library(target, &root);
+    fs::create_dir_all(runtime.parent().unwrap()).unwrap();
+    fs::write(&runtime, b"").unwrap();
+    let source = root.join(format!(".app-link-{pid}"));
+    let output = root.join("app");
+    fs::write(&source, b"fn main() {}").unwrap();
+    fs::write(&output, b"previous build").unwrap();
+    let error = link_executable(&[], BuildMode::Debug, target, &root, &output).unwrap_err();
+    assert!(error.contains("cannot link the program"), "{error}");
+    assert_eq!(fs::read(&source).unwrap(), b"fn main() {}");
+    assert_eq!(fs::read(&output).unwrap(), b"previous build");
+    fs::remove_dir_all(root).unwrap();
 }

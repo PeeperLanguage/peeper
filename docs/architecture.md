@@ -51,10 +51,10 @@ inside the rules set here. If the base is wrong, every later phase inherits it.
 
 ## The design
 
-### Identity: one string
+### Module keys and source files
 
-A module is one source file. Its identity is its **import path**, one string of
-the form `package:path`:
+A module is one source file. The import graph identifies a package module
+by its **import path** of the form `package:path`.
 
 - `myapp:utils/file`: a file of this project (`myapp` is the name in its
   `peeper.toml`; the path is under its `src/`, without the extension);
@@ -71,9 +71,14 @@ never reads `peeper.toml`. `peeper check` on a folder reads that folder's
 `peeper.toml` (folders above are not searched); `peeper check file.peep` checks
 the file on its own, with no project and no imports.
 
-This string is the module's name in the graph, in diagnostics and, later, in
-linking. The file path on disk is computed from it when the file is read, and is
-not stored as a second identity.
+An import must decode as UTF-8. A library scan can also discover a filename
+that has no UTF-8 spelling. The loader escapes that component in the graph
+key and marks it with an empty path component, which an import cannot contain.
+
+[`SourceFile`](../crates/base/source/src/lib.rs) keeps the native file path.
+Use `disk_path()` for file lookup, edits and editor locations. Format the
+path only for display. On Unix a filename containing byte `FF` and one
+containing the character `�` can look identical in a diagnostic.
 
 ### Loaded modules
 

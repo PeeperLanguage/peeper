@@ -196,7 +196,7 @@ pub fn rename<'p>(
             return Err(format!(
                 "`{}` is written in `{}`, outside this project",
                 file.slice(span),
-                file.path
+                source::path_text(file.disk_path())
             ));
         }
         places.push((file, span));
@@ -287,7 +287,9 @@ pub fn rename<'p>(
     if let Some((name, declared_in)) = path_name {
         let old = name.text(declared_in);
         if model::program::is_exported(old) != model::program::is_exported(new_name)
-            && places.iter().any(|(file, _)| file.path != declared_in.path)
+            && places
+                .iter()
+                .any(|(file, _)| file.disk_path() != declared_in.disk_path())
         {
             return Err(format!(
                 "another module uses `{old}`, and `{new_name}` would change whether it is exported"
@@ -500,8 +502,8 @@ fn places_of(
     (places, collision)
 }
 
-fn place_key(file: &SourceFile, span: Span) -> (&str, u32, u32) {
-    (&file.path, span.start, span.end)
+fn place_key(file: &SourceFile, span: Span) -> (&Path, u32, u32) {
+    (file.disk_path(), span.start, span.end)
 }
 
 /// Suggestions at one source position and the text they replace.
@@ -1199,7 +1201,7 @@ fn head(tree: &ast::Tree, declaration: Id<ast::Decl>) -> Span {
 /// where white space or a comment parts two, but none after `(` or before
 /// `)`; a `,` before `)` and a last `;` or `=` are left out.
 fn one_line(file: &SourceFile, span: Span) -> String {
-    let part = Arc::new(SourceFile::new(file.path.as_str(), file.slice(span)));
+    let part = Arc::new(SourceFile::new(file.disk_path(), file.slice(span)));
     let (mut tokens, _) = lexer::scan(&part);
     tokens.retain(|token| !matches!(token.kind, TokenKind::Eof | TokenKind::DocComment));
     let ending = tokens.last().map(|last| last.kind);

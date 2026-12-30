@@ -70,7 +70,7 @@ impl<'p> Module<'p> {
         mode: BuildMode,
     ) -> Module<'p> {
         let metadata = match mode {
-            BuildMode::Debug => Some(Metadata::new(&file.path)),
+            BuildMode::Debug => Some(Metadata::new(file.disk_path())),
             BuildMode::Release => None,
         };
         Module {
@@ -108,9 +108,12 @@ impl<'p> Module<'p> {
     }
 
     pub fn text(&self) -> String {
-        let path = &self.file.path;
         let mut out = String::new();
-        _ = writeln!(out, "source_filename = {}\n", text::quoted(path.as_bytes()));
+        _ = writeln!(
+            out,
+            "source_filename = {}\n",
+            text::quoted_path(self.file.disk_path())
+        );
         out.push_str(&self.strings);
         if !self.strings.is_empty() {
             out.push('\n');
