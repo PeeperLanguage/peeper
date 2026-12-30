@@ -326,7 +326,7 @@ fn main() -> i64 { let p = Point::{ x = 1, y = 2 }; return p.y; }",
 
 #[test]
 fn a_literal_uses_fresh_storage_but_an_assignment_reads_its_old_target() {
-    let text = lowered(
+    let (text, mir, _) = lower_main(
         "struct Pair { x: i32, y: i32 }
 struct Data { pair: Pair }
 fn main() -> i32 {
@@ -334,9 +334,25 @@ fn main() -> i32 {
     p = Data::{ pair = Pair::{ x = p.pair.y, y = p.pair.x } };
     return p.pair.y;
 }",
+        "x86_64-linux",
+        true,
     );
-    assert_eq!(text.matches("copy ").count(), 1, "{text}");
-    assert!(text.contains("copy 8 p.0, .1"), "{text}");
+    let mut copies = 0;
+    for id in mir.instructions.ids() {
+        let mir::InstructionKind::Copy { to, from, size, .. } = &mir.instructions[id].kind else {
+            continue;
+        };
+        copies += 1;
+        let [Some(target), Some(source)] =
+            [to, from].map(|place| place.as_place_ref().whole_slot())
+        else {
+            panic!("expected a copy between whole slots\n{text}");
+        };
+        assert_eq!(*size, 8, "{text}");
+        assert_eq!(mir.slots[target].name.as_deref(), Some("p"), "{text}");
+        assert!(mir.slots[source].name.is_none(), "{text}");
+    }
+    assert_eq!(copies, 1, "{text}");
 }
 
 #[test]
