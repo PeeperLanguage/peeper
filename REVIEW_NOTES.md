@@ -27,6 +27,15 @@ when two filenames display identically. Standalone output names and linker
 staging names preserve native encoding. `build` rejects an output resolving
 to the entry file and suggests choosing a different path with `-o`.
 
+On Windows, `SourceFile` retains verbatim paths for disk access. Project
+entry normalization keeps the verbatim drive or UNC prefix when a component
+ends in a dot or space. Ordinary paths retain their shared comparison key.
+Reserved DOS device names (even with extensions), device shares and other
+namespaces such as volume GUID paths are unsupported project inputs. Tests
+check their rejection lexically, without opening devices. CLI tests exercise
+`check` and `fix` on distinct dotted and undotted siblings and a path over
+300 UTF-16 units.
+
 ## Interpreted output
 
 `run -interpret` stops on a write or flush error and returns 1. Broken pipes
@@ -42,7 +51,7 @@ do not require the native backend.
 
 ## Validation
 
-On Windows, 401 tests passed across `source`, `diagnostics`, `project`,
+In the initial Windows review, 401 tests passed across `source`, `diagnostics`, `project`,
 `compile`, `lsp`, `llvm` and `peeper` (libraries, CLI and installation tests).
 Formatting and strict Clippy passed for those packages. Validation ran offline.
 The bundled native toolchain was absent, so native end-to-end linking was

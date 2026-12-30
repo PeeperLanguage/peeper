@@ -90,6 +90,57 @@ fn libraries_must_be_a_directory() {
     });
 }
 
+#[cfg(windows)]
+#[test]
+fn verbatim_entry_reads_and_fixes_only_the_dotted_file() {
+    installation("verbatim-entry", "bin", |root, compiler| {
+        fs::create_dir(root.join("libs")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let dotted = root.join("app.peep.");
+        let other = root.join("app.peep");
+        let sibling = "fn main() { let sibling = 2\n}\n";
+        fs::write(&other, sibling).unwrap();
+        fs::write(&dotted, "fn main() { let dotted = 1\n}\n").unwrap();
+        let path = dotted.to_str().unwrap();
+        let error = run(compiler, &root, &["check", path], 1);
+        run(compiler, &root, &["fix", path], 0);
+        assert_eq!(fs::read_to_string(other).unwrap(), sibling, "{error}");
+        assert!(error.contains("let dotted = 1"), "{error}");
+        assert_eq!(
+            fs::read_to_string(&dotted).unwrap(),
+            "fn main() { let dotted = 1;\n}\n"
+        );
+        run(compiler, &root, &["check", path], 0);
+        fs::remove_file(dotted).unwrap();
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn long_verbatim_entry_survives_check_and_fix() {
+    use std::os::windows::ffi::OsStrExt;
+
+    installation("long-entry", "bin", |root, compiler| {
+        fs::create_dir(root.join("libs")).unwrap();
+        let mut parent = root.canonicalize().unwrap();
+        while parent.as_os_str().encode_wide().count() < 300 {
+            parent.push("long-component");
+        }
+        fs::create_dir_all(&parent).unwrap();
+        let file = parent.join("long.peep");
+        fs::write(&file, "fn main() { let long = 1\n}\n").unwrap();
+        let path = file.to_str().unwrap();
+        let error = run(compiler, root, &["check", path], 1);
+        assert!(error.contains("let long = 1"), "{error}");
+        run(compiler, root, &["fix", path], 0);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "fn main() { let long = 1;\n}\n"
+        );
+        run(compiler, root, &["check", path], 0);
+    });
+}
+
 #[test]
 fn build_rejects_output_that_would_replace_the_input() {
     installation("output-conflict", "bin", |root, compiler| {

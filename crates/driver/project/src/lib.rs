@@ -10,10 +10,11 @@ mod order;
 mod packages;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+#[cfg(windows)]
 use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
 use std::panic::AssertUnwindSafe;
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::mpsc;
 
@@ -55,29 +56,93 @@ pub struct Project {
     pub name: String,  // the project's package name, or the file's name without `.peep`
 }
 
+#[cfg(windows)]
+fn reserved_device(name: &std::ffi::OsStr) -> bool {
+    // Windows recognizes devices even with spaces before a file extension.
+    let stem = name
+        .as_encoded_bytes()
+        .split(|&c| c == b'.' || c == b':')
+        .next()
+        .unwrap_or_default()
+        .trim_ascii_end();
+    let devices: &[&[u8]] = &[b"CON", b"PRN", b"AUX", b"NUL", b"CONIN$", b"CONOUT$"];
+    if devices
+        .iter()
+        .any(|device| stem.eq_ignore_ascii_case(device))
+    {
+        return true;
+    }
+    let Some((port, number)) = stem.split_at_checked(3) else {
+        return false;
+    };
+    (port.eq_ignore_ascii_case(b"COM") || port.eq_ignore_ascii_case(b"LPT"))
+        && (matches!(number, [b'1'..=b'9'])
+            || matches!(std::str::from_utf8(number), Ok("¹" | "²" | "³")))
+}
+
+#[cfg(windows)]
+fn windows_prefix(prefix: std::path::Prefix<'_>, absolute: &Path) -> std::io::Result<OsString> {
+    use std::path::Prefix;
+
+    let keep = prefix.is_verbatim()
+        && absolute.components().any(|part| match part {
+            Component::Normal(name) => matches!(name.as_encoded_bytes().last(), Some(b'.' | b' ')),
+            _ => false,
+        });
+    match prefix {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+            let start = if keep { r"\\?\" } else { "" };
+            Ok(OsString::from(format!(
+                "{start}{}:",
+                letter.to_ascii_uppercase() as char
+            )))
+        }
+        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+            if server == "."
+                || server == "?"
+                || share.as_encoded_bytes().eq_ignore_ascii_case(b"pipe")
+                || share.as_encoded_bytes().eq_ignore_ascii_case(b"mailslot")
+            {
+                return Err(std::io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "unsupported Windows device share",
+                ));
+            }
+            let mut unc = OsString::from(if keep { r"\\?\UNC\" } else { r"\\" });
+            unc.push(server);
+            unc.push(r"\");
+            unc.push(share);
+            Ok(unc)
+        }
+        Prefix::Verbatim(_) | Prefix::DeviceNS(_) => Err(std::io::Error::new(
+            ErrorKind::InvalidInput,
+            "unsupported Windows path namespace",
+        )),
+    }
+}
+
 /// The one spelling of `path` that files are found and compared by:
 /// absolute, without `.` and `..` parts, and on Windows with an upper case
-/// drive letter and no `\\?\` prefix. `..` is read as text, as Go's
+/// drive letter and no `\\?\` prefix unless a name needs it to keep a
+/// trailing dot or space. Windows device names and non-drive, non-UNC
+/// namespaces are rejected before filesystem access. `..` is read as text, as Go's
 /// `filepath.Clean` does: symbolic links are not followed. Every path from
 /// outside goes through it: the command line's, the libraries folder's and
 /// each file an editor names.
 pub fn canonical_path(path: &Path) -> std::io::Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
     let mut canonical = PathBuf::new();
-    for part in std::path::absolute(path)?.components() {
+    for part in absolute.components() {
         match part {
-            Component::Prefix(prefix) => canonical.push(match prefix.kind() {
-                Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
-                    OsString::from(format!("{}:", letter.to_ascii_uppercase() as char))
-                }
-                Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
-                    let mut unc = OsString::from(r"\\");
-                    unc.push(server);
-                    unc.push(r"\");
-                    unc.push(share);
-                    unc
-                }
-                _ => prefix.as_os_str().to_os_string(),
-            }),
+            #[cfg(windows)]
+            Component::Prefix(prefix) => canonical.push(windows_prefix(prefix.kind(), &absolute)?),
+            #[cfg(windows)]
+            Component::Normal(name) if reserved_device(name) => {
+                return Err(std::io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "reserved Windows device name",
+                ));
+            }
             Component::CurDir => {}
             Component::ParentDir => _ = canonical.pop(), // never past the root
             part => canonical.push(part),

@@ -111,8 +111,8 @@ fn path_texts() {
     assert_eq!(path_text(Path::new(path)), want);
 }
 
-/// On Windows a drive letter is upper case and a `\\?\` prefix is dropped,
-/// as an editor and `std::fs::canonicalize` spell the same file apart.
+/// Editor and filesystem paths share a key unless stripping the verbatim
+/// prefix would change the name Windows opens.
 #[cfg(windows)]
 #[test]
 fn canonical_windows_paths() {
@@ -121,12 +121,43 @@ fn canonical_windows_paths() {
         (r"\\?\C:\a\b", r"C:\a\b"),
         (r"C:/a/./b", r"C:\a\b"),
         (r"\\?\UNC\server\share\x", r"\\server\share\x"),
+        (r"\\?\c:\a\x.", r"\\?\C:\a\x."),
+        (r"\\?\C:\a \x", r"\\?\C:\a \x"),
+        (r"\\?\UNC\server\share\a.\x", r"\\?\UNC\server\share\a.\x"),
+        (r"\\?\UNC\server\share\x ", r"\\?\UNC\server\share\x "),
+        (r"\\?\C:\console\COM12.peep", r"C:\console\COM12.peep"),
+        (r"\\?\C:\auxiliary\null.peep", r"C:\auxiliary\null.peep"),
     ] {
         assert_eq!(
-            canonical_path(Path::new(path)).unwrap(),
-            PathBuf::from(want),
+            canonical_path(Path::new(path)).unwrap().as_os_str(),
+            std::ffi::OsStr::new(want),
             "{path}"
         );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn unsupported_windows_entries_stop_before_io() {
+    // Never pass these names to metadata, open or write, even on a regression.
+    for path in [
+        r"C:\src\PRN.peep",
+        r"\\?\C:\src\conout$.txt",
+        r"\\?\C:\src\COM9.peep",
+        r"\\?\C:\src\NUL.peep",
+        r"\\?\C:\src\con",
+        r"\\?\C:\src\Lpt1 .txt",
+        r"\\?\UNC\server\share\COM².peep",
+        r"\\?\C:\src\aux.foo.peep",
+        r"\\?\GLOBALROOT\Device\example",
+        r"\\?\Volume{00000000-0000-0000-0000-000000000000}\app.peep",
+        r"\\.\pipe\example",
+        r"\\?\UNC\localhost\pipe\example",
+        r"\\?\UNC\.\share\example",
+        r"\\?\UNC\?\share\example",
+    ] {
+        let error = canonical_path(Path::new(path)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{path}");
     }
 }
 
