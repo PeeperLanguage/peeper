@@ -9,7 +9,6 @@ use bigint::Limbs;
 use diagnostics::Diagnostic;
 use mir::constant;
 use model::editor_facts::FactKind;
-use model::entries::ParameterKind;
 use model::semantic_types::{Conversion, Float, Type, TypeId, Types};
 use model::thir::{Expr, ExprKind};
 use rustc_hash::FxHashMap;
@@ -25,11 +24,27 @@ use crate::fold::conversions;
 use crate::fold::operators;
 use crate::statement;
 
-/// The possible parameters are borrowed only while checking one unplaced argument.
 pub(crate) struct PendingOperators<'a> {
-    pub(crate) slots: &'a [(ParameterKind, Option<TypeId>)],
-    pub(crate) checks: &'a RefCell<Vec<(BinaryOp, Id<Expr>)>>,
-    pub(crate) outer: Option<&'a PartialType>,
+    types: &'a [Option<TypeId>],
+    checks: &'a RefCell<Vec<(BinaryOp, Id<Expr>)>>,
+    outer: Option<&'a PartialType>,
+}
+
+/// Collect width-dependent checks while the operand types are unsettled.
+pub(crate) fn with_pending<T>(
+    types: &[Option<TypeId>],
+    checks: &mut Vec<(BinaryOp, Id<Expr>)>,
+    check: impl FnOnce(TypeContext<'_>) -> T,
+) -> T {
+    let recorded = RefCell::new(std::mem::take(checks));
+    let pending = PendingOperators {
+        types,
+        checks: &recorded,
+        outer: None,
+    };
+    let result = check(TypeContext::Pending(&pending));
+    *checks = recorded.into_inner();
+    result
 }
 
 /// Scratch space for one incomplete argument. A nested divisor may have a
@@ -61,7 +76,7 @@ impl CandidateTypes {
 
 impl PendingOperators<'_> {
     fn types(&self) -> impl Iterator<Item = TypeId> {
-        self.slots.iter().filter_map(|&(_, ty)| ty)
+        self.types.iter().flatten().copied()
     }
 
     pub(super) fn common_width(&self, types: &Types) -> Option<TypeId> {
@@ -246,7 +261,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             value
         };
         if let Some(arg) = mixed
-            && arg.operand_scope(self.checker, input)?
+            && (arg.requires_constant)(self.checker, input).ok_or(input)?
         {
             return Ok(self.check_in_constant(check));
         }

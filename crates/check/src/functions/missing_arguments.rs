@@ -1,12 +1,12 @@
 //! Match arguments in source order. A parameter is missing only if no
 //! possible placement uses it. Calls with the right count skip this work.
 
-use std::cell::RefCell;
+use std::ops::RangeInclusive;
 
 use arena::Id;
 use diagnostics::Diagnostic;
 use ids::DefId;
-use model::entries::ParameterKind;
+use model::entries::{FunctionEntry, ParameterKind};
 use model::semantic_types::{ConstArgument, Type, TypeId};
 use model::thir;
 use source::Span;
@@ -17,15 +17,16 @@ use super::calls;
 use crate::Checker;
 use crate::builder;
 use crate::constants::DeferredCall;
-use crate::expression::expected::{DeferredStep, PartialType, TypeContext};
-use crate::expression::operators::{CandidateTypes, PendingOperators};
+use crate::expression::expected::{DeferredStep, OperandScope, PartialType, TypeContext};
+use crate::expression::operators::{self, CandidateTypes};
 
 /// The possible parameters can change as generic types become known.
 /// The call being matched stays the same.
 pub(super) struct ShortCall<'a> {
     pub(super) written: &'a calls::Call,
-    pub(super) source: (DefId, Option<u32>),
-    pub(super) parameters: Vec<(ParameterKind, Option<TypeId>)>,
+    pub(super) function: Option<&'a FunctionEntry>,
+    /// One position per written parameter. Type arguments have no value type.
+    pub(super) types: Vec<Option<TypeId>>,
 }
 
 pub(super) struct Placement {
@@ -42,53 +43,12 @@ pub(super) struct Placement {
     last: usize,
 }
 
-fn has_open_parameter(
-    checker: &Checker<'_, '_>,
-    slots: &[(ParameterKind, Option<TypeId>)],
-) -> bool {
-    slots
-        .iter()
-        .any(|(_, ty)| ty.is_some_and(|ty| checker.tables.types.is_open(ty)))
-}
-
 /// A constant is required only when every possible value slot requires it.
 fn common_role(left: ParameterKind, right: ParameterKind) -> ParameterKind {
     if left == right {
         left
     } else {
         ParameterKind::Value
-    }
-}
-
-/// Given `fn either(x: i32, const y: i32)`, the result of `read(n)` in
-/// `either(read(n))` fits both slots. Its arguments need the chosen scope.
-pub(crate) struct MixedArgument<'a> {
-    slots: &'a [(ParameterKind, Option<TypeId>)],
-    pub(super) call: &'a mut Option<Box<(calls::Call, bool)>>,
-}
-
-impl MixedArgument<'_> {
-    pub(super) fn requires_constant(&self, checker: &Checker<'_, '_>, input: PartialType) -> bool {
-        self.slots
-            .iter()
-            .filter_map(|&(kind, ty)| ty.is_some_and(|ty| input.fits(checker, ty)).then_some(kind))
-            .reduce(common_role)
-            == Some(ParameterKind::Constant)
-    }
-
-    /// An open parameter can still change which slots fit an operand.
-    pub(crate) fn operand_scope(
-        &self,
-        checker: &Checker<'_, '_>,
-        input: PartialType,
-    ) -> Result<bool, PartialType> {
-        if self.requires_constant(checker, input) {
-            Ok(true)
-        } else if has_open_parameter(checker, self.slots) {
-            Err(input)
-        } else {
-            Ok(false)
-        }
     }
 }
 
@@ -102,8 +62,16 @@ impl Placement {
 }
 
 impl ShortCall<'_> {
+    /// Interface methods take ordinary values. A function declares each role once,
+    /// even if its type arguments change the signature during matching.
+    fn kind(&self, at: usize) -> ParameterKind {
+        self.function.map_or(ParameterKind::Value, |f| {
+            f.parameters[self.written.first_parameter() + at]
+        })
+    }
+
     fn fits(&self, checker: &Checker<'_, '_>, arg: &Placement, at: usize) -> bool {
-        match self.parameters[at].1 {
+        match self.types[at] {
             None => matches!(
                 arg.input,
                 PartialType::TypeArgument(_) | PartialType::Unresolved(_)
@@ -115,9 +83,9 @@ impl ShortCall<'_> {
     /// Both ends fit, as do repetitions of either type. A different type
     /// in between can still fail, as in (i32, bool, i32) given 1.
     fn possible(&self, checker: &Checker<'_, '_>, arg: &Placement, at: usize) -> bool {
-        let to = self.parameters[at].1;
-        to == self.parameters[arg.first].1
-            || to == self.parameters[arg.last].1
+        let to = self.types[at];
+        to == self.types[arg.first]
+            || to == self.types[arg.last]
             || (arg.misfit && to.is_some())
             || self.fits(checker, arg, at)
     }
@@ -140,8 +108,8 @@ impl ShortCall<'_> {
         if matches!(input, PartialType::Unresolved(_)) {
             return (ParameterKind::Value, TypeContext::Unknown, None);
         }
-        let (mut kind, first) = self.parameters[arg.first];
-        let mut first = first.expect("a value fills a value parameter");
+        let mut kind = self.kind(arg.first);
+        let mut first = self.types[arg.first].expect("a value fills a value parameter");
         // Two parameters can agree on a type even if only one requires a constant.
         let types = &checker.tables.types;
         let mut broken = first == TypeId::INVALID;
@@ -149,10 +117,10 @@ impl ShortCall<'_> {
         let choices = candidates.reset();
         let others = (arg.first + 1..=arg.last).filter(|&at| self.possible(checker, arg, at));
         for at in others {
-            let (other, Some(ty)) = self.parameters[at] else {
+            let Some(ty) = self.types[at] else {
                 continue;
             };
-            kind = common_role(kind, other);
+            kind = common_role(kind, self.kind(at));
             broken |= ty == TypeId::INVALID;
             if broken || !all_known || ty == first || choices.last() == Some(&ty) {
                 continue;
@@ -182,15 +150,17 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// so it can still take the scope of the parameter selected later.
     fn check_unplaced(
         &mut self,
-        written: Id<ast::Expr>,
-        slots: &[(ParameterKind, Option<TypeId>)],
+        call: &ShortCall<'_>,
+        place: usize,
+        positions: RangeInclusive<usize>,
         arg: &mut Placement,
     ) -> Option<thir::Expr> {
+        let written = call.written.arguments[place];
         let mut accepts_type = false;
         let mut constant = false;
         let mut runtime = false;
-        for (kind, _) in slots {
-            match kind {
+        for at in positions.clone() {
+            match call.kind(at) {
                 ParameterKind::Type => accepts_type = true,
                 ParameterKind::Constant => constant = true,
                 ParameterKind::Value | ParameterKind::Variadic => runtime = true,
@@ -200,27 +170,40 @@ impl builder::ThirBuilder<'_, '_, '_> {
             arg.input = PartialType::TypeArgument(self.written_type_argument(written));
             return None;
         }
+        let scope = |checker: &Checker<'_, '_>, input: PartialType| {
+            let mut open = false;
+            let role = positions
+                .clone()
+                .filter_map(|at| {
+                    let ty = call.types[at]?;
+                    open |= checker.tables.types.is_open(ty);
+                    input.fits(checker, ty).then(|| call.kind(at))
+                })
+                .reduce(common_role);
+            match role {
+                Some(ParameterKind::Constant) => Some(true),
+                _ if open => None,
+                _ => Some(false),
+            }
+        };
+        let types = &call.types[positions.clone()];
         let mut deferred = false;
         let mut check = |builder: &mut Self| {
             let mut saved_names = builder.names.len();
-            let checks = RefCell::default();
-            let pending = PendingOperators {
-                slots,
-                checks: &checks,
-                outer: None,
-            };
-            let (input, value) = builder.check_partial(
-                written,
-                TypeContext::Pending(&pending),
-                (constant && runtime).then_some(MixedArgument {
-                    slots,
-                    call: &mut arg.pending_call,
-                }),
-                accepts_type,
-                &mut arg.branches,
-                &mut saved_names,
-            );
-            arg.operators = checks.into_inner();
+            let mixed = (constant && runtime).then_some(OperandScope {
+                requires_constant: &scope,
+                pending_call: &mut arg.pending_call,
+            });
+            let (input, value) = operators::with_pending(types, &mut arg.operators, |hint| {
+                builder.check_partial(
+                    written,
+                    hint,
+                    mixed,
+                    accepts_type,
+                    &mut arg.branches,
+                    &mut saved_names,
+                )
+            });
             arg.input = input;
             let Some(mut value) = value else {
                 deferred = true;
@@ -263,7 +246,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         given: &mut [Placement],
         mut early: Option<&mut [Option<thir::Expr>]>,
     ) -> bool {
-        let variadic = call.parameters.len() > required;
+        let variadic = call.types.len() > required;
         let gaps = required - given.len();
         let mut next = 0;
         let mut earliest = 0;
@@ -271,17 +254,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         for (place, arg) in given.iter_mut().enumerate() {
             let last = if variadic { required } else { place + gaps };
             if let Some(early) = &mut early {
-                early[place] = self.check_unplaced(
-                    call.written.arguments[place],
-                    &call.parameters[earliest..=last],
-                    arg,
-                );
+                early[place] = self.check_unplaced(call, place, earliest..=last, arg);
             }
             let input = arg.input;
             let mut first = (next..=last).find(|&at| call.fits(self.checker, arg, at));
             let misfit = first.is_none() && !matches!(input, PartialType::TypeArgument(_));
             if misfit {
-                first = (next..=last).find(|&at| call.parameters[at].1.is_some());
+                first = (next..=last).find(|&at| call.types[at].is_some());
             }
             let first = first.unwrap_or_else(|| {
                 in_order = false;
@@ -292,10 +271,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
             if early.is_some() && first > earliest {
                 if matches!(input, PartialType::TypeArgument(_)) {
                     earliest = (earliest..first)
-                        .find(|&at| call.parameters[at].1.is_none())
+                        .find(|&at| call.types[at].is_none())
                         .unwrap_or(first);
                 } else if earliest == next
-                    && !has_open_parameter(self.checker, &call.parameters[next..=first])
+                    && !call.types[next..=first]
+                        .iter()
+                        .flatten()
+                        .any(|&ty| self.checker.tables.types.is_open(ty))
                 {
                     earliest = first;
                 }
@@ -310,7 +292,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // From the right, the arguments after this one take their latest
         // possible slots. A variadic parameter can be used more than once.
         if in_order {
-            let mut end = call.parameters.len();
+            let mut end = call.types.len();
             for arg in given.iter_mut().rev() {
                 if let Some(last) =
                     (arg.first + 1..end).rfind(|&at| call.possible(self.checker, arg, at))
@@ -330,16 +312,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
     fn match_signature(
         &mut self,
         call: &mut ShortCall<'_>,
+        definition: DefId,
         required: usize,
         given: &mut [Placement],
         (initial, bindings): (TypeId, &mut [ConstArgument]),
         early: &mut [Option<thir::Expr>],
     ) -> (bool, TypeId) {
-        let (definition, method) = call.source;
         let first = call.written.first_parameter();
-        let function = method
-            .is_none()
-            .then(|| model::program::entry(self.checker.modules, definition).function());
         let mut signature = initial;
         let mut check = Some(early);
         loop {
@@ -351,14 +330,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
             else {
                 unreachable!("only a function can have missing arguments")
             };
-            call.parameters.clear();
-            call.parameters.extend(calls::fixed_parameters(
-                function, parameters, first, required,
-            ));
+            call.types.clear();
+            call.types.extend(
+                calls::fixed_parameters(call.function, parameters, first, required)
+                    .map(|(_, ty)| ty),
+            );
             if *variadic {
                 let slice = parameters.last().expect("a variadic parameter");
-                call.parameters
-                    .push((ParameterKind::Variadic, Some(self.variadic_element(*slice))));
+                call.types.push(Some(self.variadic_element(*slice)));
             }
 
             if !self.find_positions(call, required, given, check.take()) {
@@ -407,7 +386,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let reordered = given.iter().any(|arg| {
             arg.misfit
                 && (0..arg.first)
-                    .chain(arg.last + 1..call.parameters.len())
+                    .chain(arg.last + 1..call.types.len())
                     .any(|at| call.fits(self.checker, arg, at))
         });
         if reordered {
@@ -423,14 +402,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(super) fn place_arguments(
         &mut self,
         call: &mut ShortCall<'_>,
+        source: (DefId, Option<u32>),
         required: usize,
-        mut tail: usize,
         signature: (TypeId, &mut [ConstArgument]),
-        early: &mut Vec<Option<thir::Expr>>,
+        early: &mut [Option<thir::Expr>],
         message: String,
     ) -> (Vec<Placement>, bool, TypeId) {
         let mut given = Vec::new();
-        given.resize_with(tail, || Placement {
+        given.resize_with(early.len(), || Placement {
             input: PartialType::Typed(TypeId::UNDECIDED),
             branches: Vec::new(),
             pending_call: None,
@@ -440,15 +419,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
             first: required,
             last: required,
         });
-        early.resize(given.len(), None);
         let (in_order, resolved) =
-            self.match_signature(call, required, &mut given, signature, early);
-        if in_order {
-            self.report_missing(call, &given, required, message);
-            tail = given.partition_point(|arg| arg.first < required);
+            self.match_signature(call, source.0, required, &mut given, signature, early);
+        let tail = if in_order {
+            self.report_missing(call, source, &given, required, message);
+            given.partition_point(|arg| arg.first < required)
         } else {
-            self.report_argument_count(message, call.written.span, "", call.source);
-        }
+            self.report_argument_count(message, call.written.span, "", source);
+            given.len()
+        };
         // A call can move into the variadic tail. Finish its operands
         // before handing those values to the ordinary spread checker.
         for (i, arg) in given.drain(tail..).enumerate() {
@@ -479,7 +458,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if matches!(arg.input, PartialType::Unresolved(_))
             && in_order
             && (arg.first..=arg.last)
-                .all(|at| call.parameters[at].1.is_none() || !call.possible(self.checker, &arg, at))
+                .all(|at| call.types[at].is_none() || !call.possible(self.checker, &arg, at))
         {
             arg.input = PartialType::TypeArgument(self.written_type_argument(written));
         }
@@ -549,9 +528,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let rejected = self.rejected_value(written, input, &value, branches, |part| {
             branches.is_empty()
                 || !call
-                    .parameters
+                    .types
                     .iter()
-                    .any(|&(_, ty)| ty.is_some_and(|ty| part.fits(self.checker, ty)))
+                    .flatten()
+                    .any(|&ty| part.fits(self.checker, ty))
         });
         let Some((at, part, found)) = rejected else {
             let message = format!("no parameter of `{name}` accepts all branches of this argument");
@@ -577,6 +557,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     fn report_missing(
         &mut self,
         call: &ShortCall<'_>,
+        (definition, method): (DefId, Option<u32>),
         given: &[Placement],
         required: usize,
         message: String,
@@ -603,9 +584,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             if fits.is_some_and(|arg| arg.first == arg.last) {
                 continue;
             }
-            let place = self
-                .checker
-                .parameter_span(call.source.0, call.source.1, first + at);
+            let place = self.checker.parameter_span(definition, method, first + at);
             if fits.is_some() {
                 // Neighbors that could each be the missing one share a label.
                 let run = match unclear {
@@ -616,10 +595,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     _ => place,
                 };
                 unclear = Some((at, run));
-                report = report.label(call.source.0, run, "an argument may be missing here");
+                report = report.label(definition, run, "an argument may be missing here");
             } else {
                 missing.push(at);
-                report = report.label(call.source.0, place, "missing argument");
+                report = report.label(definition, place, "missing argument");
             }
         }
         let ordinary = call
@@ -648,7 +627,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let position = gap[0] - omitted;
             omitted += gap.len();
             let texts: Vec<_> = (gap.iter())
-                .map(|&at| match call.parameters[at].1 {
+                .map(|&at| match call.types[at] {
                     None => "/* type */".to_owned(),
                     Some(TypeId::INVALID) => "/* argument */".to_owned(),
                     Some(ty) => format!("/* {} */", self.checker.type_text(ty)),

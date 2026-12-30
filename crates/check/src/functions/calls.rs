@@ -193,10 +193,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
             };
             if let Some(arg) = mixed {
                 let input = PartialType::Typed(result);
-                if arg.requires_constant(self.checker, input) {
+                if (arg.requires_constant)(self.checker, input) == Some(true) {
                     return Ok(self.check_in_constant(|builder| check(builder, call)));
                 }
-                *arg.call = Some(Box::new((call, self.in_unsafe)));
+                *arg.pending_call = Some(Box::new((call, self.in_unsafe)));
                 return Err(input);
             }
             return Ok(check(self, call));
@@ -314,13 +314,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut recovered = if short {
             let mut short_call = ShortCall {
                 written: &call,
-                source: source(&self.checker.tables.types),
-                parameters: Vec::with_capacity(required + usize::from(variadic)),
+                function,
+                types: Vec::with_capacity(required + usize::from(variadic)),
             };
+            checked_early.resize(fixed.len(), None);
             let (given, in_order, resolved) = self.place_arguments(
                 &mut short_call,
+                source(&self.checker.tables.types),
                 required,
-                fixed.len(),
                 (signature, &mut bindings),
                 &mut checked_early,
                 count_error(),

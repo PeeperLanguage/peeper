@@ -13,7 +13,7 @@ use crate::Checker;
 use crate::builder;
 use crate::concepts::structs;
 use crate::fold::conversions;
-use crate::functions::missing_arguments::MixedArgument;
+use crate::functions::calls::Call;
 
 /// What the surrounding code tells us about a value's type. In `let n: u8 = 7`
 /// the literal must fit `u8`. In `let n = 7` we can infer its type. If a missing
@@ -58,13 +58,20 @@ impl From<Option<TypeId>> for TypeContext<'_> {
     }
 }
 
+/// An operand can require a constant, run normally or still need its context.
+/// In `either(read(n))`, the result of `read` may fit both kinds of input.
+pub(crate) struct OperandScope<'a> {
+    pub(crate) requires_constant: &'a dyn Fn(&Checker<'_, '_>, PartialType) -> Option<bool>,
+    pub(crate) pending_call: &'a mut Option<Box<(Call, bool)>>,
+}
+
 /// Given `fn take(a: u8, b: u16)`, `take(1, 2)` supplies both widths.
 /// In `take(1)` the literal could belong to either parameter.
 pub(crate) enum Target<'a> {
     Known(TypeContext<'a>),
     Unplaced {
         width: TypeContext<'a>,
-        mixed: Option<MixedArgument<'a>>,
+        mixed: Option<OperandScope<'a>>,
         accepts_type: bool,
         /// A type established without relying on the caller's control flow.
         /// It can locate even an argument whose evaluation failed.
@@ -320,7 +327,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         written: Id<ast::Expr>,
         width: TypeContext<'_>,
-        mixed: Option<MixedArgument<'_>>,
+        mixed: Option<OperandScope<'_>>,
         accepts_type: bool,
         steps: &mut Vec<DeferredStep>,
         saved_names: &mut usize,
