@@ -68,13 +68,18 @@ pub struct SourceFile {
 impl SourceFile {
     pub fn new(path: impl AsRef<Path>, text: impl Into<String>) -> SourceFile {
         let path = path.as_ref();
+        // Replacing backslashes in a verbatim path can redirect I/O to a different file.
+        let verbatim = matches!(
+            path.components().next(),
+            Some(std::path::Component::Prefix(prefix)) if prefix.kind().is_verbatim()
+        );
         let text = text.into();
         let mut lines = Vec::with_capacity(text.bytes().filter(|&b| b == b'\n').count() + 1);
         lines.push(0);
         lines.extend(text.match_indices('\n').map(|(i, _)| Span::at(i + 1).start));
         SourceFile {
             path: path_text(path),
-            native: path.to_str().is_none().then(|| path.into()),
+            native: (verbatim || path.to_str().is_none()).then(|| path.into()),
             text,
             lines,
         }
@@ -234,6 +239,45 @@ impl SourceMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_remain_under_their_native_root() {
+        for path in [
+            r"C:\src\café.peep",
+            r"\\server\share\café.peep",
+            r"\\?\C:\src\café.peep",
+            r"\\?\UNC\server\share\café.peep",
+        ] {
+            let path = Path::new(path);
+            let file = SourceFile::new(path, "");
+            assert_eq!(file.path, path_text(path));
+            assert_eq!(file.disk_path(), path);
+            assert!(file.disk_path().starts_with(path.parent().unwrap()));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verbatim_writes_leave_the_undotted_sibling_alone() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("peeper-verbatim-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let sibling = root.join("app.peep");
+        let dotted = root.join("app.peep.");
+        fs::write(&sibling, "keep").unwrap();
+        fs::write(&dotted, "before").unwrap();
+        let file = SourceFile::new(&dotted, "before");
+        let read = fs::read_to_string(file.disk_path()).unwrap();
+        fs::write(file.disk_path(), "after").unwrap();
+        let original = fs::read_to_string(dotted).unwrap();
+        let other = fs::read_to_string(sibling).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(read, "before");
+        assert_eq!(original, "after");
+        assert_eq!(other, "keep");
+    }
 
     /// Line 2 is "çd𝄞x": `ç` is 2 bytes and 1 unit, `𝄞` 4 bytes and 2 units.
     #[test]
