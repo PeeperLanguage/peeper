@@ -166,29 +166,31 @@ impl<'p> Checker<'_, 'p> {
     ) -> Option<(Symbol, Option<semantic_types::TypeId>, List<ast::Type>)> {
         let tree = &self.module().ast;
         let span = tree.types.span(path);
-        // A `Type::Generic` alone, as `Box<T>`, is one segment.
-        let segments: Vec<Id<ast::Type>> = match tree.types[path] {
-            ast::Type::Path(segments) => tree.children.lists.items(segments).collect(),
-            _ => vec![path],
-        };
-        // Each segment is a name, given type arguments or not: its name, its
-        // arguments, and where it is written.
-        let mut named = Vec::with_capacity(segments.len());
-        for segment in segments {
-            let written = tree.types.span(segment);
-            match tree.types[segment] {
-                ast::Type::Name => named.push((written, List::EMPTY, written)),
-                ast::Type::Generic { name, arguments } => {
-                    named.push((name.span, arguments, written));
-                }
+        // Validate the whole path before looking up or recording any name.
+        let mut segment = |id| {
+            let written = tree.types.span(id);
+            match tree.types[id] {
+                ast::Type::Name => Some((written, List::EMPTY, written)),
+                ast::Type::Generic { name, arguments } => Some((name.span, arguments, written)),
                 _ => {
                     self.not_supported(span, "paths with type arguments");
-                    return None;
+                    None
                 }
             }
-        }
-        let (&(mut head_span, mut arguments, mut written), rest) =
-            named.split_first().expect("a path has a name");
+        };
+        let mut members = Vec::new();
+        let (mut head_span, mut arguments, mut written) = match tree.types[path] {
+            ast::Type::Path(segments) => {
+                let mut ids = tree.children.lists.items(segments);
+                let first = segment(ids.next().expect("a path has a name"))?;
+                members.reserve_exact(ids.len());
+                for id in ids {
+                    members.push(segment(id)?);
+                }
+                first
+            }
+            _ => segment(path)?,
+        };
         let mut head = tree.file.slice(head_span);
         let Some(mut symbol) = self.resolve_global(head) else {
             self.report_unknown_name(head, head_span, std::iter::empty());
@@ -199,7 +201,7 @@ impl<'p> Checker<'_, 'p> {
         // names: a module's own names, or a type's functions, which the
         // module that declares the type holds under the type's id.
         let mut owner_type = None;
-        for &(member_span, member_arguments, member_written) in rest {
+        for (member_span, member_arguments, member_written) in members {
             // A type given arguments before its function: its copy's.
             let given_type = if arguments.is_empty() {
                 None
