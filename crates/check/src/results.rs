@@ -5,11 +5,9 @@
 
 use arena::graphs;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
-use model::editor_facts::FactKind;
 use model::entries;
 use model::semantic_types;
 use model::semantic_types::{Constant, TypeId};
-use model::thir::Symbol;
 use source::Span;
 
 use crate::functions::Signature;
@@ -127,22 +125,9 @@ impl Checker<'_, '_> {
     }
 
     fn check_slot(&mut self) -> Declaration {
-        let DeclarationCopy {
-            definition,
-            arguments,
-        } = self.frame().source;
-        // A type parameter's name where it is declared means what its uses
-        // do (`resolve_global`).
+        let definition = self.frame().source.definition;
         let entry = model::program::entry(self.modules, definition);
-        for (place, &declared) in entry.copy_parameters.iter().enumerate() {
-            if let Some(declared) = declared
-                && let semantic_types::ConstArgument::Type(ty) =
-                    self.tables.types.arguments(arguments)[place]
-            {
-                let symbol = Symbol::TypeArgument { ty, declared };
-                self.record(declared, FactKind::Name(symbol));
-            }
-        }
+        self.record_type_parameters(&entry.copy_parameters);
         self.check_attributes(definition);
         match entry.kind {
             entries::EntryKind::Constant => Declaration::Constant(self.check_constant(definition)),

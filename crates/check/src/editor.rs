@@ -3,6 +3,7 @@
 
 mod names;
 
+use arena::List;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::editor_facts::{Fact, FactKind};
 use model::program::Module;
@@ -10,8 +11,11 @@ use model::semantic_types;
 use model::thir::{BindingSite, Body, Local, Symbol};
 use rustc_hash::FxHashMap;
 use source::Span;
+use tree::ast;
 
+use crate::builder::ThirBuilder;
 use crate::scope;
+use crate::stack::Frame;
 use crate::{Checker, Checking, Tables};
 
 /// Facts for source queries, grouped by the check that can replace them.
@@ -53,6 +57,13 @@ pub enum Request {
 }
 
 impl Tables {
+    /// Only the declaration's own check publishes facts for its text.
+    fn capture(&mut self) -> Option<(&mut Capture, &Frame)> {
+        let capture = self.editor.as_deref_mut()?;
+        let frame = self.stack.last().filter(|frame| frame.is_original())?;
+        Some((capture, frame))
+    }
+
     /// Only results approved for reuse can take facts from the previous index.
     pub fn record(&mut self, request: Request) {
         self.editor = Some(Box::new(Capture {
@@ -158,13 +169,47 @@ impl Tables {
     }
 }
 
+impl ThirBuilder<'_, '_, '_> {
+    /// The `where` check has separate locals. Names after `in` refer to
+    /// the parameters accepted in the body.
+    pub(crate) fn record_origins(&mut self, origins: List<ast::Name>) {
+        if origins.is_empty() || self.checker.tables.capture().is_none() {
+            return;
+        }
+        let tree = &self.checker.module().ast;
+        for origin in tree.children.lists.items(origins) {
+            let span = tree.children.names.span(origin);
+            if let Some(binding) = self.local_binding(tree.file.slice(span)) {
+                self.checker
+                    .record(span, FactKind::BoundParameter(binding.local));
+            }
+        }
+    }
+}
+
 impl Checker<'_, '_> {
-    /// Only the declaration's own check publishes facts for its text.
-    pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
-        let Some(capture) = &mut self.tables.editor else {
+    /// A type parameter's declaration means what its uses do (`resolve_global`).
+    pub(crate) fn record_type_parameters(&mut self, parameters: &[Option<Span>]) {
+        if parameters.is_empty() {
+            return;
+        }
+        let Some((_, frame)) = self.tables.capture() else {
             return;
         };
-        let Some(frame) = self.tables.stack.last().filter(|frame| frame.is_original()) else {
+        let arguments = frame.source.arguments;
+        for (place, &declared) in parameters.iter().enumerate() {
+            if let Some(declared) = declared
+                && let semantic_types::ConstArgument::Type(ty) =
+                    self.tables.types.arguments(arguments)[place]
+            {
+                let symbol = Symbol::TypeArgument { ty, declared };
+                self.record(declared, FactKind::Name(symbol));
+            }
+        }
+    }
+
+    pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
+        let Some((capture, frame)) = self.tables.capture() else {
             return;
         };
         let query = matches!(capture.request, Request::Query { .. });
@@ -276,6 +321,34 @@ fn Keep(const n: i32) -> i32 where n: Above(Limit) { n }";
     let limit = text.rfind("Limit").unwrap() as u32;
     let index = tables.take_index().unwrap();
     assert!(index.facts(None).any(|(_, fact)| fact.span.start == limit));
+}
+
+#[test]
+fn result_origins_name_the_body_parameters_in_written_order() {
+    use crate::testing;
+
+    let text = "fn Pick<T>(a: &T, b: &T) -> &T in (b, a) { return a; }";
+    let ((), errors) = testing::with_functions(text, |checker, functions| {
+        checker.tables.record(Request::Program(Index::default()));
+        let (definition, span) = functions[0];
+        let copy = DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        };
+        let mut body = Body::default();
+        checker.check_body(copy, span, &mut body).unwrap();
+        let index = checker.tables.take_index().unwrap();
+        let file = &checker.modules[definition.module.index()].ast.file;
+        let names = index.facts(None).filter_map(|(by, fact)| {
+            let FactKind::BoundParameter(local) = fact.kind else {
+                return None;
+            };
+            assert_eq!(by, Checking::Body(copy));
+            Some((file.slice(fact.span), file.slice(body.declared_at(local))))
+        });
+        assert!(names.eq([("b", "b"), ("a", "a"), ("a", "a")]));
+    });
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 #[test]

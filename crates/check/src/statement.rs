@@ -125,16 +125,7 @@ impl Checker<'_, '_> {
             let mut builder =
                 builder::ThirBuilder::new(checker, body, outermost, tree.blocks.span(block));
             builder.declare_parameters(function.signature, &parameters);
-            // The `where` check has separate locals. Names after `in` in
-            // the body's facts must refer to the body's bindings.
-            for origin in tree.children.lists.items(function.signature.origins) {
-                let span = tree.children.names.span(origin);
-                if let Some(binding) = builder.local_binding(tree.file.slice(span)) {
-                    builder
-                        .checker
-                        .record(span, FactKind::BoundParameter(binding.local));
-                }
-            }
+            builder.record_origins(function.signature.origins);
             // The body's names are a scope inside the parameters' own, so a
             // `let` there may hide a parameter, as an inner block's may hide
             // an outer name.
