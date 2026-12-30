@@ -122,6 +122,19 @@ impl Tree {
         self.children.lists.items(self.top_level)
     }
 
+    /// The scope after `where`, from the first constraint to the last.
+    pub fn constraint_span(&self, constraints: List<Constraint>) -> Option<Span> {
+        if constraints.is_empty() {
+            return None;
+        }
+        let first = self.children.lists.get(constraints, 0);
+        let last = self.children.lists.get(constraints, constraints.len() - 1);
+        Some(Span {
+            start: self.children.constraints.span(first).start,
+            end: self.children.constraints.span(last).end,
+        })
+    }
+
     /// `expr` without the parentheses written around it, which only group.
     pub fn unparenthesized(&self, mut expr: Id<Expr>) -> Id<Expr> {
         while let Expr::Parentheses(inner) = self.exprs[expr] {

@@ -27,4 +27,5 @@ where n: Above({
     let unrelated = 1;
     return n + unrelated;
 //             ^ references
+//             ^ definition
 }

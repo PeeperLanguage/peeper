@@ -227,7 +227,7 @@ impl Checker<'_, '_> {
         let mut builder =
             builder::ThirBuilder::new(self, &mut body, builder::LeaveTarget::ConstantValue, span);
         let checked = builder.check_const_initializer(declaration);
-        self.record_declaration_body(span, body);
+        self.record_declaration_body(body);
         let (constant, _) = checked?;
         match constant {
             CheckedConstant::Known(constant) => Some(constant),

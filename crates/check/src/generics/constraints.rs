@@ -8,7 +8,6 @@ use diagnostics::Diagnostic;
 use mir::constant;
 use model::semantic_types;
 use model::thir;
-use source::Span;
 use tree::ast;
 
 use crate::Checker;
@@ -28,10 +27,10 @@ impl Checker<'_, '_> {
         signature: ast::Signature,
         parameters: &[semantic_types::TypeId],
     ) -> bool {
-        let constraints = signature.constraints;
-        if constraints.is_empty() {
+        let tree = &self.module().ast;
+        let Some(span) = tree.constraint_span(signature.constraints) else {
             return true;
-        }
+        };
         let frame = self.frame();
         if frame.call.is_some() {
             return true;
@@ -40,21 +39,13 @@ impl Checker<'_, '_> {
         let known = !frame.is_generic_declaration();
         let original = frame.is_original();
         let module = copy.definition.module.index();
-        let tree = &self.module().ast;
-        let lists = &tree.children.lists;
-        let first = lists.get(constraints, 0);
-        let last = lists.get(constraints, constraints.len() - 1);
-        let span = Span {
-            start: tree.children.constraints.span(first).start,
-            end: tree.children.constraints.span(last).end,
-        };
         let mut body = thir::Body::default();
         let mut builder =
             builder::ThirBuilder::new(self, &mut body, builder::LeaveTarget::ConstantValue, span);
         builder.declare_parameters(signature, parameters);
         let mut holds = true;
         let mut false_constraints = Vec::new();
-        for constraint in lists.items(constraints) {
+        for constraint in tree.children.lists.items(signature.constraints) {
             let before = builder.checker.tables.module_checks[module]
                 .emitted_diagnostics()
                 .len();
@@ -69,7 +60,7 @@ impl Checker<'_, '_> {
                 }
             }
         }
-        self.record_declaration_body(span, body);
+        self.record_declaration_body(body);
         holds &= false_constraints.is_empty();
         // Each concrete use reports its own failed constraints (`use_copy`).
         if !original {

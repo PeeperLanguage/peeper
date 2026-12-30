@@ -63,9 +63,11 @@ check               lib.rs defines Checker and Tables. builder, scope, stack,
                     expression, statement and declaration dispatch to the
                     feature modules in concepts/ and their own submodules.
                     statement/locals.rs checks local bindings. constants.rs
-                    checks compile-time expressions. editor.rs records facts
-                    and answers cursor queries. reuse.rs tracks reads and
+                    checks compile-time expressions. editor.rs records
+                    optional source facts. reuse.rs tracks reads and
                     validates saved results after edits.
+driver/editor       selects the cursor scope, requests its facts and
+                    answers queries for the language server and browser.
 model               loaded program and names, THIR, semantic types, layout,
                     editor facts and arithmetic. semantic_types.rs defines
                     the type table. Its submodules handle individual types

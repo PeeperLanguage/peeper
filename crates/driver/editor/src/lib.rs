@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use arena::Id;
 use check::editor::Request;
-use check::{Checker, Tables};
+use check::{Checker, Checking, Tables};
 use compile::session::Session;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use machine::Machine;
@@ -86,13 +86,13 @@ enum Named {
         ty: semantic_types::TypeId,
     },
     Local {
-        owner: check::Checking,
+        owner: Checking,
         local: thir::Local,
     },
 }
 
 /// What the fact `fact`, found by `by`, names, if a name.
-fn named(by: check::Checking, fact: &editor_facts::Fact) -> Option<Named> {
+fn named(by: Checking, fact: &editor_facts::Fact) -> Option<Named> {
     match fact.kind {
         editor_facts::FactKind::Name(
             thir::Symbol::Function(definition)
@@ -115,7 +115,7 @@ fn named(by: check::Checking, fact: &editor_facts::Fact) -> Option<Named> {
             Some(Named::Local { owner: by, local })
         }
         editor_facts::FactKind::BoundParameter(local) => Some(Named::Local {
-            owner: check::Checking::Declaration(by.copy()),
+            owner: Checking::Declaration(by.copy()),
             local,
         }),
         _ => None,
@@ -581,72 +581,108 @@ impl<'p> Found<'p> {
     ) -> Found<'p> {
         let modules = program.modules.as_slice();
         let tree = &modules[module.index()].ast;
-        let declarations = modules[module.index()].declarations.in_order();
-        let declared = declarations
-            .map(|(slot, entry)| (slot, entry.declaration))
-            .find(|&(_, declaration)| {
-                let span = tree.decls.span(declaration);
-                span.start <= offset && offset <= span.end
-            });
-        let declaration = declared.map(|(slot, _)| DefId {
-            module,
-            index: slot,
+        let holds = |span: Span| span.start <= offset && offset <= span.end;
+        let mut declarations = modules[module.index()].declarations.in_order();
+        let declared = declarations.find_map(|(index, entry)| {
+            holds(tree.decls.span(entry.declaration))
+                .then_some((DefId { module, index }, entry.declaration))
         });
+        let declaration = declared.map(|(definition, _)| definition);
         let types = semantic_types::Types::new(target);
-        let mut tables = Tables::new(modules, types, false);
-        tables.record(match declaration {
-            Some(definition) => Request::Cursor { definition, offset },
-            None => Request::Program(Default::default()),
-        });
-        let mut session = Session::new(modules, false, None);
-        let mut checker = Checker::new(modules, &mut tables, &mut session);
-        checker.begin_module(module);
-        if program.checkable {
-            checker.declare_types(module);
-        }
-        let mut body = thir::Body::default();
-        let facts = match declared.zip(declaration) {
-            _ if !program.checkable => Vec::new(),
-            Some(((_, declaration), definition)) => {
-                let name = tree.decls[declaration].name().span;
-                match tree.decls[declaration] {
-                    ast::Decl::Function(_) => {
-                        let function = DeclarationCopy {
-                            definition,
-                            arguments: ConstArguments::NONE,
-                        };
-                        // Without a checked body, no local its names stand
-                        // for is declared (`other_facts`).
-                        let checked = session.check_tree(&mut tables, function, name, &mut body);
-                        let mut checker = Checker::new(modules, &mut tables, &mut session);
-                        if checked {
-                            checker.declaration_facts(&mut body)
-                        } else {
-                            checker.other_facts(module)
-                        }
-                    }
-                    ast::Decl::Const { .. } => {
-                        checker.check_declaration(definition);
-                        checker.declaration_facts(&mut body)
-                    }
-                    ast::Decl::Type(_) | ast::Decl::Distinct(_) | ast::Decl::Alias(_) => {
-                        checker.check_declaration(definition);
-                        checker.other_facts(module)
-                    }
-                }
-            }
-            None => checker.other_facts(module),
-        };
-        Found {
+        let mut found = Found {
             program,
             module,
             offset,
             declaration,
-            tables,
-            session,
-            body,
-            facts,
+            tables: Tables::new(modules, types, false),
+            session: Session::new(modules, false, None),
+            body: thir::Body::default(),
+            facts: Vec::new(),
+        };
+        found.checker().begin_module(module);
+        if !program.checkable {
+            return found;
         }
+
+        let request = match declared {
+            Some((definition, id)) => {
+                let keep = match tree.decls[id] {
+                    ast::Decl::Const { .. } => true,
+                    ast::Decl::Function(function) => tree
+                        .constraint_span(function.signature.constraints)
+                        .is_some_and(holds),
+                    ast::Decl::Type(_) | ast::Decl::Distinct(_) | ast::Decl::Alias(_) => false,
+                };
+                Request::Query {
+                    keep_body_of: keep.then_some(definition),
+                }
+            }
+            None => Request::Program(Default::default()),
+        };
+        found.tables.record(request);
+        found.checker().declare_types(module);
+        let own = declared.and_then(|(definition, id)| {
+            let copy = DeclarationCopy {
+                definition,
+                arguments: ConstArguments::NONE,
+            };
+            if let ast::Decl::Function(function) = tree.decls[id] {
+                return found
+                    .session
+                    .check_tree(&mut found.tables, copy, function.name.span, &mut found.body)
+                    .then_some(copy);
+            }
+            found.checker().check_declaration(definition);
+            matches!(tree.decls[id], ast::Decl::Const { .. }).then_some(copy)
+        });
+        found.facts = found.query_facts(own);
+        found
+    }
+
+    /// A constant initializer or `where` clause has its own local IDs.
+    /// Use its body only when the cursor lies inside that scope.
+    fn query_facts(&mut self, own: Option<DeclarationCopy>) -> Vec<editor_facts::Fact> {
+        let (mut facts, declared) = self.tables.take_module_facts(self.module);
+        if let Some(copy) = own {
+            if let Some(declared) = declared {
+                self.body = *declared;
+            }
+            let mut found = facts
+                .remove(&Checking::Declaration(copy))
+                .unwrap_or_default();
+            found.extend(facts.remove(&Checking::Body(copy)).unwrap_or_default());
+            return found;
+        }
+
+        // Without a usable body no local IDs can be resolved. Keep each
+        // signature before its body, followed by the module's import aliases.
+        let mut rest: Vec<_> = facts.into_iter().collect();
+        rest.sort_unstable_by_key(|(by, _)| {
+            (by.definition().index, matches!(by, Checking::Body(_)))
+        });
+        let checked = self.module();
+        let aliases = (checked.imports.iter().enumerate()).filter_map(|(index, import)| {
+            let alias = import.kind.declaration(&checked.ast)?.alias?;
+            let resolved = ImportId {
+                importer: self.module,
+                index: index as u32,
+            };
+            Some(editor_facts::Fact {
+                span: alias.span,
+                kind: editor_facts::FactKind::Name(thir::Symbol::Module(resolved)),
+            })
+        });
+        (rest.into_iter())
+            .flat_map(|(_, facts)| facts)
+            .filter(|fact| {
+                !matches!(
+                    fact.kind,
+                    editor_facts::FactKind::Name(thir::Symbol::Local(_))
+                        | editor_facts::FactKind::BoundParameter(_)
+                )
+            })
+            .chain(aliases)
+            .collect()
     }
 
     /// A checker over this check's tables.
