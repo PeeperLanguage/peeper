@@ -59,6 +59,7 @@ pub(crate) struct Rules {
     infix: [Option<(Precedence, InfixRule)>; 256],
     binary: [Option<BinaryOp>; 256],
     statements: [Option<StatementRule>; 256],
+    block_expressions: [bool; 256],
     declarations: [Option<DeclarationRule>; 256],
     /// The type each token begins (`struct { ... }`, `[4]T`), read after the
     /// token; a declaration of one by its keyword (`struct Name { ... }`)
@@ -77,6 +78,7 @@ impl Rules {
             infix: [None; 256],
             binary: [None; 256],
             statements: [None; 256],
+            block_expressions: [false; 256],
             declarations: [None; 256],
             type_starts: [None; 256],
             only_types: [false; 256],

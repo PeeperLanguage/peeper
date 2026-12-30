@@ -8,6 +8,7 @@ use tree::operators::Precedence;
 
 use crate::RULES;
 use crate::declaration;
+use crate::expression::PrefixRule;
 use crate::pattern::PatternSite;
 use crate::starts_statement;
 use crate::{Parser, Rules};
@@ -15,8 +16,16 @@ use crate::{Parser, Rules};
 /// Reads the statement the current keyword begins.
 pub(crate) type StatementRule = fn(&mut Parser) -> Id<Stmt>;
 
-/// Adds the reader of each statement a keyword begins; any other token
-/// begins an expression statement.
+impl Rules {
+    /// A block can end the statement or match arm without a separator.
+    pub(crate) const fn block_expression(&mut self, kind: TokenKind, read: PrefixRule) {
+        self.prefix(kind, read);
+        self.statement(kind, block_ending_statement);
+        self.block_expressions[kind as usize] = true;
+    }
+}
+
+/// Adds the rules for statement keywords.
 pub(crate) const fn statement_rows(rules: &mut Rules) {
     rules.statement(TokenKind::Let, let_statement);
     rules.statement(TokenKind::Const, |p| {
@@ -24,15 +33,13 @@ pub(crate) const fn statement_rows(rules: &mut Rules) {
         let span = p.tree.decls.span(decl);
         p.tree.add(Stmt::Const(decl), span)
     });
-    rules.statement(TokenKind::If, block_ending_statement);
     rules.statement(TokenKind::For, for_statement);
-    rules.statement(TokenKind::LeftBrace, block_ending_statement);
     rules.statement(TokenKind::Unsafe, |p| {
         let subject = p.after_unsafe();
-        if ends_with_block(subject) {
+        if RULES.block_expressions[subject as usize] {
             return block_ending_statement(p);
         }
-        if !matches!(subject, TokenKind::Let | TokenKind::For | TokenKind::Const) {
+        if !is_statement_keyword(subject) {
             return p.expression_statement();
         }
         let start = p.unsafe_prefix();
@@ -43,7 +50,7 @@ pub(crate) const fn statement_rows(rules: &mut Rules) {
 
 /// Reads a statement starting with a block, `if` or `match`. An immediate
 /// `(` starts the next statement, as in `if c {} (p).* = 1;`.
-pub(crate) fn block_ending_statement(p: &mut Parser) -> Id<Stmt> {
+fn block_ending_statement(p: &mut Parser) -> Id<Stmt> {
     let start = p.tok().span.start;
     let block = p.expr(Precedence::Call);
     let value = if p.at(TokenKind::LeftParen) {
@@ -57,14 +64,7 @@ pub(crate) fn block_ending_statement(p: &mut Parser) -> Id<Stmt> {
     p.add(start, Stmt::Expression(value))
 }
 
-fn ends_with_block(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::If | TokenKind::Match | TokenKind::LeftBrace
-    )
-}
-
-/// Whether `kind` begins a statement other than an expression statement.
+/// Whether `kind` has its own statement rule.
 pub(crate) fn is_statement_keyword(kind: TokenKind) -> bool {
     RULES.statements[kind as usize].is_some()
 }
@@ -82,7 +82,7 @@ impl Parser {
     /// Whether the expression starting here ends with its block: `if`,
     /// `match` or `{ }`, after `unsafe` too.
     pub(crate) fn at_block_ending(&self) -> bool {
-        ends_with_block(self.after_unsafe())
+        RULES.block_expressions[self.after_unsafe() as usize]
     }
 
     fn after_unsafe(&self) -> TokenKind {

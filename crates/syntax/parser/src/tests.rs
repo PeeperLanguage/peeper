@@ -709,6 +709,8 @@ fn block_led_values_compose_without_consuming_the_next_item() {
         "fn f() { match c { _ => {} (a, b) => {} [a, b] => {} .{ a } => {} } }",
         "fn f() { unsafe unsafe { let x = 1; } let y = 2; }",
         "fn f() { unsafe unsafe let x = 1; let y = x; }",
+        "fn f() { unsafe match x { a => unsafe if c {} _ => {} } let y = 2; }",
+        "fn f() { unsafe for v in items {} unsafe const c = 1; }",
     ] {
         let errors = testing::messages(text);
         assert!(errors.is_empty(), "{text}: {errors:?}");

@@ -72,8 +72,8 @@ impl Rules {
 pub(crate) const fn expression_rows(rules: &mut Rules) {
     // values
     rules.prefix(TokenKind::Ident, name_or_path);
-    rules.prefix(TokenKind::LeftBrace, block_value);
-    rules.prefix(TokenKind::If, statement::if_expression);
+    rules.block_expression(TokenKind::LeftBrace, block_value);
+    rules.block_expression(TokenKind::If, statement::if_expression);
     rules.prefix(TokenKind::Unsafe, unsafe_value);
     rules.prefix(TokenKind::SelfValue, self_name);
     rules.prefix(TokenKind::Number, literals::number_literal);

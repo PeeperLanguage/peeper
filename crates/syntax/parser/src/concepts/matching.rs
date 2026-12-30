@@ -10,13 +10,11 @@ use diagnostics::Diagnostic;
 use token::TokenKind;
 
 use crate::pattern;
-use crate::statement;
 use crate::{Parser, Rules};
 
 /// Adds the rules that read `match` to `rules`.
 pub(crate) const fn rows(rules: &mut Rules) {
-    rules.prefix(TokenKind::Match, match_expression);
-    rules.statement(TokenKind::Match, statement::block_ending_statement);
+    rules.block_expression(TokenKind::Match, match_expression);
 }
 
 /// Reads `match subject { arms }`. An arm is a pattern (`_`, `Enum::Case`,
