@@ -6,8 +6,10 @@ struct Fixture(PathBuf);
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.0) {
-            eprintln!("cannot remove {}: {error}", self.0.display());
+        if let Err(error) = fs::remove_dir_all(&self.0)
+            && !std::thread::panicking()
+        {
+            panic!("cannot remove {}: {error}", self.0.display());
         }
     }
 }
