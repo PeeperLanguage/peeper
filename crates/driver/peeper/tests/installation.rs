@@ -1,17 +1,36 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
+struct Fixture(PathBuf);
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!("cannot remove {}: {error}", self.0.display());
+        }
+    }
+}
+
 fn installation(name: &str, folder: &str, test: impl FnOnce(&Path, &Path)) {
-    let root =
-        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+    let parent = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    fs::create_dir_all(parent).unwrap();
+    let mut attempt = 0;
+    let fixture = loop {
+        let path = parent.join(format!("{name}-{}-{attempt}", std::process::id()));
+        match fs::create_dir(&path) {
+            Ok(()) => break Fixture(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => attempt += 1,
+            Err(error) => panic!("{}: {error}", path.display()),
+        }
+    };
+    let root = &fixture.0;
     let bin = root.join(folder);
-    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir(&bin).unwrap();
     let compiler = bin.join(format!("peeper{}", std::env::consts::EXE_SUFFIX));
     fs::copy(env!("CARGO_BIN_EXE_peeper"), &compiler).unwrap();
     fs::write(root.join("main.peep"), "fn main() -> i32 { return 0; }\n").unwrap();
-    test(&root, &compiler);
-    fs::remove_dir_all(root).unwrap();
+    test(root, &compiler);
 }
 
 fn run(compiler: &Path, root: &Path, args: &[&str], code: i32) -> String {
@@ -21,17 +40,27 @@ fn run(compiler: &Path, root: &Path, args: &[&str], code: i32) -> String {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
-    String::from_utf8(output.stderr).unwrap()
+    String::from_utf8(if code == 0 {
+        output.stdout
+    } else {
+        output.stderr
+    })
+    .unwrap()
 }
 
 #[test]
 fn relocated_compiler_only_needs_its_installation_after_parsing() {
     installation("relocated", "other", |root, compiler| {
         fs::create_dir(root.join("libs")).unwrap();
-        run(compiler, root, &["-help"], 0);
+        assert!(run(compiler, root, &["-help"], 0).starts_with("usage: peeper"));
         assert!(run(compiler, root, &["-unknown"], 2).contains("usage: peeper"));
         let error = run(compiler, root, &["check", "main.peep"], 1);
-        assert!(error.contains("other") && error.contains("bin"), "{error}");
+        assert!(
+            error
+                .trim_end()
+                .ends_with(": not in a bin folder of an installation"),
+            "{error}"
+        );
     });
 }
 
