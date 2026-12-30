@@ -199,30 +199,12 @@ impl<W: Write> Command<W> {
             Ok(Some(dir)) => dir,
             Ok(None) => return 1,
             Err(error) => {
-                let _ = writeln!(
-                    self.out,
-                    "peeper: cannot remove temporary run directory: {error}"
-                );
+                _ = writeln!(self.out, "{error}");
                 return 1;
             }
         };
 
-        let _ = self.out.flush();
-        let status = std::process::Command::new(&output).args(arguments).status();
-        if let Err(error) = run_dir.close() {
-            let _ = writeln!(
-                self.out,
-                "peeper: cannot remove temporary run directory: {error}"
-            );
-            return 1;
-        }
-        match status {
-            Ok(status) => exit_code_of(status),
-            Err(error) => {
-                _ = writeln!(self.out, "peeper: cannot run the program: {error}");
-                1
-            }
-        }
+        run_dir.run(&output, arguments, &mut self.out)
     }
 
     /// `run -interpret`: runs the program on the interpreter, then prints what
@@ -399,7 +381,7 @@ impl RunDirectory {
             }
             match builder.create(&path) {
                 Ok(()) => return Ok(Self { path, armed: true }),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
         }
@@ -412,7 +394,7 @@ impl RunDirectory {
         self,
         output: &Path,
         link: impl FnOnce(&Path) -> bool,
-    ) -> std::io::Result<Option<Self>> {
+    ) -> Result<Option<Self>, String> {
         if link(output) {
             Ok(Some(self))
         } else {
@@ -420,9 +402,29 @@ impl RunDirectory {
             Ok(None)
         }
     }
-    fn close(mut self) -> std::io::Result<()> {
+    fn run(self, output: &Path, arguments: &[OsString], out: &mut impl Write) -> u8 {
+        _ = out.flush();
+        let code = match std::process::Command::new(output).args(arguments).status() {
+            Ok(status) => exit_code_of(status),
+            Err(error) => {
+                _ = writeln!(out, "peeper: cannot run the program: {error}");
+                1
+            }
+        };
+        if let Err(error) = self.close() {
+            _ = writeln!(out, "{error}");
+            return 1;
+        }
+        code
+    }
+    fn close(mut self) -> Result<(), String> {
         self.armed = false;
-        std::fs::remove_dir_all(&self.path)
+        std::fs::remove_dir_all(&self.path).map_err(|error| {
+            format!(
+                "peeper: cannot remove temporary run directory {}: {error}",
+                self.path.display()
+            )
+        })
     }
 }
 
@@ -851,6 +853,29 @@ mod run_directory_tests {
         std::fs::write(path.join("partial"), b"partial").unwrap();
         drop(dir);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn launch_failure_is_reported_even_when_cleanup_fails() {
+        for removed in [false, true] {
+            let dir = RunDirectory::create().unwrap();
+            let output = dir.path.join("missing");
+            if removed {
+                std::fs::remove_dir(&dir.path).unwrap();
+            }
+            let mut errors = Vec::new();
+            assert_eq!(dir.run(&output, &[], &mut errors), 1);
+            let errors = String::from_utf8(errors).unwrap();
+            assert!(
+                errors.starts_with("peeper: cannot run the program:"),
+                "{errors}"
+            );
+            assert_eq!(
+                errors.contains("cannot remove temporary run directory"),
+                removed
+            );
+            assert!(!output.parent().unwrap().exists());
+        }
     }
 
     #[test]
