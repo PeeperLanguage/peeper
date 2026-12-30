@@ -235,15 +235,7 @@ impl<W: Write> Command<W> {
         let ran = ran.expect("a program with no errors starts");
         // shortcut: output comes only when the run ends, as `Outcome` holds it;
         // the interpreter should write as it goes if this mode stays.
-        let mut stdout = std::io::stdout();
-        for written in &ran.output {
-            match written.stream {
-                // At once, as both streams may be one terminal.
-                Stream::Stdout => _ = stdout.write_all(&written.text).and(stdout.flush()),
-                Stream::Stderr => _ = self.out.write_all(&written.text),
-            }
-        }
-        ran.exit_code
+        print_interpreted(&ran, &mut std::io::stdout(), &mut self.out)
     }
 
     /// Prints the report with token colors on a terminal. The command can
@@ -307,6 +299,30 @@ fn compile<'p>(
         (Vec::new(), results)
     };
     (compile::reported(program, &results), ll, dumped)
+}
+
+fn print_interpreted<'a>(
+    ran: &compile::Interpreted,
+    stdout: &'a mut dyn Write,
+    stderr: &'a mut dyn Write,
+) -> u8 {
+    for written in &ran.output {
+        let (name, writer) = match written.stream {
+            Stream::Stdout => ("stdout", &mut *stdout),
+            Stream::Stderr => ("stderr", &mut *stderr),
+        };
+        // Both streams may share a terminal. Preserve the program's output order.
+        if let Err(error) = writer
+            .write_all(&written.text)
+            .and_then(|()| writer.flush())
+        {
+            if error.kind() != std::io::ErrorKind::BrokenPipe {
+                _ = writeln!(stderr, "peeper: cannot write {name}: {error}");
+            }
+            return 1;
+        }
+    }
+    ran.exit_code
 }
 
 /// The exit code a program ended with; one a signal stopped is 128 plus the
@@ -426,6 +442,65 @@ mod tests {
     use llvm::BuildMode;
     use machine::Machine;
     use project::path_text;
+
+    #[test]
+    fn interpreted_output_errors_override_program_status() {
+        use super::print_interpreted;
+        use compile::Interpreted;
+        use eval::interpreter::program::{Stream, Written};
+        use std::io::{self, ErrorKind, Write};
+
+        struct FailedFlush(ErrorKind);
+        impl Write for FailedFlush {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(self.0.into())
+            }
+        }
+
+        let ran = Interpreted {
+            output: vec![
+                Written {
+                    stream: Stream::Stdout,
+                    text: b"out".to_vec(),
+                },
+                Written {
+                    stream: Stream::Stderr,
+                    text: b"err".to_vec(),
+                },
+            ],
+            exit_code: 7,
+        };
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        assert_eq!(print_interpreted(&ran, &mut stdout, &mut stderr), 7);
+        assert_eq!(stdout, b"out");
+        assert_eq!(stderr, b"err");
+
+        let mut short = [0; 2];
+        stderr.clear();
+        assert_eq!(
+            print_interpreted(&ran, &mut short.as_mut_slice(), &mut stderr),
+            1
+        );
+        assert_eq!(&short, b"ou");
+        assert!(stderr.starts_with(b"peeper: cannot write stdout:"));
+        assert_eq!(
+            print_interpreted(&ran, &mut stdout, &mut short.as_mut_slice()),
+            1
+        );
+        assert_eq!(&short, b"er");
+        for kind in [ErrorKind::BrokenPipe, ErrorKind::Other] {
+            stderr.clear();
+            assert_eq!(
+                print_interpreted(&ran, &mut FailedFlush(kind), &mut stderr),
+                1
+            );
+            assert_eq!(stderr.is_empty(), kind == ErrorKind::BrokenPipe);
+        }
+    }
 
     fn temp_dir(test: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("peeper-check-{}-{test}", std::process::id()));
