@@ -154,10 +154,6 @@ impl<'p> Session<'p> {
                 Some(Pending::Mir) => {}
                 Some(Pending::WithThir(kept)) => *thir = *kept,
             }
-        } else if tables.is_settled(Checking::Body(function))
-            && function.arguments == ConstArguments::NONE
-        {
-            return; // reused from an earlier compile without a body
         } else {
             let used_at = program::declared_name(self.modules, function.definition)
                 .0
@@ -278,15 +274,10 @@ impl<'p> Session<'p> {
         used_at: Span,
         thir: &mut thir::Body,
     ) -> bool {
-        let module = builder(tables, function).index();
-        // Checking a reused body again would duplicate its diagnostics.
-        assert!(
-            !tables.is_settled(Checking::Body(function)),
-            "a body is built once a compile"
-        );
         let mut checker = Checker::new(self.modules, tables, self);
         let Some(signature) = checker.check_body(function, used_at, thir) else {
             self.loans.unavailable(function);
+            let module = builder(tables, function).index();
             self.bodies[module].insert(function, Built::default());
             return false;
         };

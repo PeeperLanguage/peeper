@@ -9,6 +9,7 @@ use check::{Checker, Checking, Tables};
 use flow::loans;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use machine::Machine;
+use model::program;
 use model::program::Module;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -193,7 +194,7 @@ impl ModuleResults {
         for (_, position) in dependency_order {
             let function = session.deferred[position];
             let body = Checking::Body(function);
-            if !tables.is_settled(body) {
+            if !session.bodies[tables.result_module(body).index()].contains_key(&function) {
                 self.restore(
                     &[body],
                     |callee| callee == function,
@@ -238,6 +239,14 @@ impl ModuleResults {
                     built.pending = None;
                     let module = tables.result_module(result).index();
                     session.bodies[module].insert(function, built);
+                } else {
+                    assert!(
+                        function.arguments == ConstArguments::NONE
+                            && !program::entry(modules, function.definition)
+                                .copy_parameters
+                                .is_empty(),
+                        "only an open generic has no build result"
+                    );
                 }
                 session.loans.restore(function, previous);
             }

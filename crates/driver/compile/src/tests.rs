@@ -1409,6 +1409,23 @@ fn a_body_edit_preserves_callers_in_either_order() {
 }
 
 #[test]
+fn a_constant_builds_a_waiting_caller_before_reuse_resumes() {
+    let source = "fn Width() -> i32 { return Count(); }
+                  const K = Width();
+                  fn Count() -> i32 { return 2; }
+                  fn main() { let xs: [2]i32 = [(0..K)...]; }";
+    let (before, _) = rechecked_functions(&[("app:main", source)], Results::reusable());
+    let edited = source.replace("return 2;", "return 3;");
+    let files = [("app:main", edited.as_str())];
+    let (after, checked) = rechecked_functions(&files, before);
+    assert_eq!(checked, ["Width", "Count", "main"]);
+    assert_eq!(
+        messages(&load(&files), &after),
+        ["`[2]i32` needs 2 values, found 3"]
+    );
+}
+
+#[test]
 fn earlier_callers_wait_for_the_new_store() {
     let original = "fn main() {
         let z = 0; let mut y = 2; let mut r = &z;
@@ -1568,9 +1585,6 @@ fn a_generic_body_edit_checks_its_copies_not_their_users() {
     );
 }
 
-/// A run at compile time of a function whose body result is reused uses its
-/// kept MIR: checking the body again would trip `Session::build`'s check,
-/// and the value is what a fresh compile works out.
 #[test]
 fn a_run_of_a_reused_body_checks_nothing_again() {
     let utils = ("app:utils", "fn Twice(n: i32) -> i32 { return n * 2; }");
