@@ -1016,6 +1016,19 @@ fn create_rolls_back_when_source_is_blocked() {
     assert_eq!(create(&root, "hello", &root.join("libs")), Ok(true));
 }
 
+#[test]
+fn create_rejects_a_directory_in_place_of_main() {
+    let root = write("create-blocked-main", &[("src/main.peep/keep", "keep")]).root;
+    let main = entry(&root.join(SOURCE_FOLDER));
+    let libraries = root.join("libs");
+    let error = create(&root, "hello", &libraries).unwrap_err();
+    assert!(error.contains(&main.display().to_string()), "{error}");
+    assert!(!root.join(manifest::FILE_NAME).exists());
+    assert_eq!(std::fs::read_to_string(main.join("keep")).unwrap(), "keep");
+    std::fs::rename(main, root.join("saved")).unwrap();
+    assert_eq!(create(&root, "hello", &libraries), Ok(true));
+}
+
 fn before_main<'a>(manifest: &'a Path, source: &'a Path) -> Initialization<'a> {
     use std::io::Write;
 
@@ -1037,8 +1050,20 @@ fn partial_write(file: &mut std::fs::File) -> std::io::Result<()> {
 
 #[test]
 fn create_rolls_back_partial_writes_and_allows_retry() {
-    for fail_at in [manifest::FILE_NAME, "src/main.peep"] {
-        let root = write("create-partial", &[("src/keep.peep", "keep")]).root;
+    for (fail_at, existing) in [
+        (manifest::FILE_NAME, true),
+        ("src/main.peep", true),
+        ("src/main.peep", false),
+    ] {
+        let root = write(
+            "create-partial",
+            if existing {
+                &[("src/keep.peep", "keep")]
+            } else {
+                &[]
+            },
+        )
+        .root;
         let manifest = root.join(manifest::FILE_NAME);
         let source = root.join(SOURCE_FOLDER);
         let failed = root.join(fail_at);
@@ -1054,10 +1079,14 @@ fn create_rolls_back_partial_writes_and_allows_retry() {
         );
         assert!(!manifest.exists());
         assert!(!entry(&source).exists());
-        assert_eq!(
-            std::fs::read_to_string(root.join("src/keep.peep")).unwrap(),
-            "keep"
-        );
+        if existing {
+            assert_eq!(
+                std::fs::read_to_string(source.join("keep.peep")).unwrap(),
+                "keep"
+            );
+        } else {
+            assert!(!source.exists());
+        }
         assert_eq!(create(&root, "hello", &root.join("libs")), Ok(true));
     }
 }

@@ -210,7 +210,9 @@ impl<'a> Initialization<'a> {
     ) -> Result<bool, String> {
         let mut file = match std::fs::File::create_new(path) {
             Ok(file) => file,
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(false),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists && path.is_file() => {
+                return Ok(false);
+            }
             Err(error) => return Err(self.rollback(path, error)),
         };
         self.created.push(Created::File(path));
