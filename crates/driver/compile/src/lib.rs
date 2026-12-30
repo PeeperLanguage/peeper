@@ -562,9 +562,8 @@ fn build_pending_copies(tables: &mut Tables, session: &mut Session<'_>, thir: &m
     }
 }
 
-/// Checks the declaration `definition` by its kind, and hands a function
-/// with a body on (`Session::hand_on`), unless what it would check is
-/// settled already.
+/// Concrete functions go through the build session. An open generic
+/// gets a tree check even if nothing calls it.
 fn compile_declaration<'p>(
     tables: &mut Tables,
     session: &mut Session<'p>,
@@ -585,8 +584,7 @@ fn compile_declaration<'p>(
         session.hand_on(tables, function, thir);
         return;
     }
-    // Report errors common to every copy even when the function is never called.
-    if tables.is_settled(Checking::Body(function)) {
+    if tables.reused_body(function) {
         Checker::new(modules, tables, session).check_declaration(definition);
     } else {
         session.check_tree(tables, function, entry.name.span, thir);

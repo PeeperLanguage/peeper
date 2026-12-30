@@ -27,7 +27,7 @@ pub(crate) enum Declaration {
 impl Declaration {
     /// What a use can see. A failed constraint never exposes the signature
     /// kept for checking the function's own body.
-    fn declared_type(&self) -> Option<TypeId> {
+    pub(super) fn declared_type(&self) -> Option<TypeId> {
         match self {
             Declaration::Type(ty) => Some(*ty),
             Declaration::Function(signature) => Some(signature.call_type()),

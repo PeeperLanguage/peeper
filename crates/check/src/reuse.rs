@@ -203,8 +203,9 @@ impl Tables {
         }
     }
 
-    /// Whether `result` was checked or reused in this compile.
-    pub fn is_settled(&self, result: Checking) -> bool {
+    /// Never restore over work already started. Reads survive retries,
+    /// so a record alone cannot tell us whether the result is ready.
+    fn has_record(&self, result: Checking) -> bool {
         let Some(module) = self.instance_module(result.copy()) else {
             return false;
         };
@@ -217,8 +218,8 @@ impl Tables {
                 .is_some_and(|module| module.reads.contains_key(&result))
     }
 
-    /// Unchanged source alone cannot prove that a run gives the same value.
-    fn reused_body(&self, copy: DeclarationCopy) -> bool {
+    /// Whether this compile restored the body with all its dependencies.
+    pub fn reused_body(&self, copy: DeclarationCopy) -> bool {
         let Some(module) = self.instance_module(copy) else {
             return false;
         };
@@ -435,7 +436,7 @@ impl<'p> Checker<'_, 'p> {
                 .copies
                 .get(&member.copy())
                 .is_some_and(|&ty| self.tables.copy_failed(ty));
-            if self.tables.is_settled(member)
+            if self.tables.has_record(member)
                 || self.text_fingerprint(member, &kept.places) != Some(kept.text)
                 || cycle
                 || failed_copy
@@ -457,9 +458,6 @@ impl<'p> Checker<'_, 'p> {
                 if let Read::Result(result @ Checking::Declaration(copy)) = *read {
                     if group.contains(&result) {
                         continue;
-                    }
-                    if copy.arguments == ConstArguments::NONE && !self.tables.is_settled(result) {
-                        return false;
                     }
                     // A caller must request an interrupted body again.
                     if self.tables.affected_by_limit(copy) {
@@ -665,19 +663,13 @@ impl<'p> Checker<'_, 'p> {
         hasher.finish()
     }
 
-    /// A hash of what a reader of the declaration or copy `copy` sees of it:
-    /// its slot, its entry, its checked type, value or members, or that it
-    /// is gone. A reader keeps declarations by their slots (a `DefId` in a
-    /// type). A type is fed by its id: results are reused only with the type
-    /// table they were made in, where an id is one type. A declared type's
-    /// id is its declaration, not what it holds, which its own face covers.
+    /// Hash what a reader sees. A named type keeps its id across edits,
+    /// so its members and layout matter too. Missing declaration slots prevent reuse.
     fn declaration_fingerprint(&self, copy: DeclarationCopy) -> Option<u64> {
         let definition = copy.definition;
         let module = &self.modules[definition.module.index()];
         let mut hasher = DefaultHasher::new();
-        let Some(entry) = module.declarations.get(definition.index) else {
-            return Some(hasher.finish()); // gone: no slot, entry or type is hashed
-        };
+        let entry = module.declarations.get(definition.index)?;
         let file = &module.ast.file;
         definition.index.hash(&mut hasher);
         entry.hash_text(file, &mut hasher);
@@ -691,15 +683,14 @@ impl<'p> Checker<'_, 'p> {
         }
         let checked = if copy.arguments == ConstArguments::NONE {
             let checks = &self.tables.module_checks[definition.module.index()];
+            let declaration = checks.declarations[definition.index as usize].as_ref()?;
             if let Some(parts) = checks.open_parts.get(&definition.index) {
                 parts.hash(&mut hasher);
             }
-            if let Some(Declaration::Constant(Some(constant))) =
-                &checks.declarations[definition.index as usize]
-            {
+            if let Declaration::Constant(Some(constant)) = declaration {
                 constant.hash(&mut hasher);
             }
-            checks.declaration_type(definition.index)
+            declaration.declared_type()
         } else if let Some(open) = self.tables.open_part_types.get(&copy) {
             // A failed projection must be requested again before a user
             // can reuse its error. Its diagnostics live only for this compile.

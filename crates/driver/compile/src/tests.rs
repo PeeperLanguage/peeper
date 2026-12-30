@@ -2234,7 +2234,7 @@ fn messages_kept_as_fresh(steps: &[&[(&str, &str)]]) -> Vec<Vec<String>> {
         };
         (results, _) = checked_modules(&program, results);
         let fresh_program = load(files);
-        let (fresh, _) = checked_modules(&fresh_program, Results::reusable());
+        let (fresh, _) = checked_modules(&fresh_program, Results::default());
         let expected = described(&fresh_program, &fresh);
         assert_eq!(described(&program, &results), expected, "{files:?}");
         all.push(messages(&fresh_program, &fresh));
@@ -4403,17 +4403,15 @@ fn a_fresh_load_with_fewer_modules_reuses_nothing() {
 
 #[test]
 fn editor_facts_are_independent_of_reuse() {
-    let text = "fn Id<T>(x: T) -> T { return x; } fn main() { let wrong: bool = 1; }";
+    let text = "fn Id<T>(x: T) -> T { let wrong: bool = 1; return x; } fn main() {}";
     let program = load(&[("app:main", text)]);
     let moved = format!("// note\n{text}");
     let edited = load_after(&[("app:main", &moved)], project::Load::Reuse(&program));
     for (initial, reuse) in [(Results::default(), false), (Results::reusable(), true)] {
         let (first, checked) = checked_modules(&program, initial);
         assert_eq!(checked, ["app:main"]);
-        assert_eq!(
-            messages(&program, &first),
-            ["mismatched types: expected `bool`, found `i32`"]
-        );
+        let errors = messages(&program, &first);
+        assert_eq!(errors, ["mismatched types: expected `bool`, found `i32`"]);
         assert_eq!(first.facts(None).count(), 0);
         let (again, checked) = checked_modules(&program, first);
         assert_eq!(checked.is_empty(), reuse);
@@ -4429,6 +4427,8 @@ fn editor_facts_are_independent_of_reuse() {
         assert_eq!(described(&program, &saved), expected);
         let (shifted, checked) = checked_modules(&edited, saved);
         assert_eq!(checked.is_empty(), reuse);
+        assert_eq!(messages(&edited, &shifted), errors);
+        assert_eq!(shifted.facts(None).count(), facts);
         let parameter = moved.find('T').unwrap();
         let declared = shifted.facts(None).filter_map(|(_, fact)| match fact.kind {
             FactKind::Name(Symbol::TypeArgument { declared, .. }) => Some(declared),
