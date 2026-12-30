@@ -452,6 +452,7 @@ struct Entry {
 }
 
 /// The previous answer for a declared type, pending the checker's reuse decision.
+#[cfg(feature = "incremental")]
 #[derive(Clone)]
 struct SavedDefinition {
     ty: Type,
@@ -500,6 +501,7 @@ pub struct Types {
     pub usize: TypeId, // as wide as a pointer of the target
     types: Vec<Entry>,
     ids: FxHashMap<Type, TypeId>,
+    #[cfg(feature = "incremental")]
     previous: FxHashMap<DeclarationCopy, SavedDefinition>,
     /// The immediate target of a distinct type, a struct's fields or
     /// an enum's payloads (`None` for a case without one) in this compile.
@@ -522,6 +524,7 @@ impl Types {
             usize: TypeId::INVALID,
             types: Vec::new(),
             ids: FxHashMap::default(),
+            #[cfg(feature = "incremental")]
             previous: FxHashMap::default(),
             declared_parts: FxHashMap::default(),
             implementations: InternedLists::default(),
@@ -714,7 +717,10 @@ impl Types {
         self.ids.insert(ty, id);
         id
     }
+}
 
+#[cfg(feature = "incremental")]
+impl Types {
     /// Keep the interned names. A definition becomes visible again only
     /// when the checker accepts its result. Other layouts depend on those
     /// definitions and will be computed on demand.
@@ -761,7 +767,9 @@ impl Types {
             self.define_declared(named, saved.parts, saved.representation);
         }
     }
+}
 
+impl Types {
     /// The types a value of `id` holds or names, one level down: its parts,
     /// an alias's type among them, a struct's fields and an enum's payloads.
     /// A walk over them that remembers what it met meets each type it can

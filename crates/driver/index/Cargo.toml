@@ -1,0 +1,19 @@
+[package]
+name = "source_index"
+description = "Names across checked modules and details for a single source query"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+check.workspace = true
+ids.workspace = true
+model.workspace = true
+resolve.workspace = true
+rustc-hash.workspace = true
+source.workspace = true
+
+[lints]
+workspace = true

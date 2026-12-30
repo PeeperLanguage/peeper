@@ -16,10 +16,12 @@ lexer.workspace = true
 machine.workspace = true
 model.workspace = true
 source.workspace = true
+source_index.workspace = true
 token.workspace = true
 tree.workspace = true
 
 [dev-dependencies]
+compile = { workspace = true, features = ["incremental"] }
 diagnostics.workspace = true
 project.workspace = true
 

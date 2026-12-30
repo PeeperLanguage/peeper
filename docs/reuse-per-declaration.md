@@ -109,7 +109,7 @@ something it read did; its readers follow when its face changed.
 
 Reads are recorded only in a session that gives each compile's results to
 the next (`compile::Results::reusable`). The language server also requests
-editor facts with `with_editor`. A fresh editor check can request facts alone.
+editor facts with `observe::<Index>()`. A fresh editor check can request facts alone.
 `peeper build` and `peeper check` request neither.
 
 **What is kept moves from the module to the declaration.** Reuse happens
@@ -129,17 +129,19 @@ starts fresh.
 | `resolution`: the module's imports | stays: a changed import list drops the kept table, as `resolution_changed` does now (`compile/src/lib.rs:228`) |
 | `TableWork` (copies, conformance) | stays per module until part 3; `read_types` becomes each result's |
 
-**Which check owns a read.** `Tables::read` records dependencies under
-the active result, including reads within the same module. If checking
+**Which check owns a read.** In a reusable session, `Checker::read` records
+dependencies under the active result, including reads within the same module. If checking
 `A` requests `B`, then `A` records a dependency on `B` and `B` records
 its own reads. A diagnostic label still points to the source it describes.
 
-**Name lookups.** `scope::name_of` and `scope::names_of` resolve names.
-During checking, `Checker::name_in` records a declaration by its stable
-slot. For other answers, including a miss, it saves the spelling so a
-later declaration or import can change the answer. `Checker::names_in`
-records a dependency on the full list used for suggestions. Validation
-uses the same scope functions without recording new dependencies.
+**Name lookups.** If `Size` uses `Count` from the prelude, declaring a
+local `Count` in the module changes what `Size` reads. The
+[resolver](../crates/resolve/src/lib.rs) reports both the module miss and the
+prelude hit. [Incremental checking](../crates/check/src/incremental.rs)
+stores a declaration by its stable slot and a miss, import or enum case
+by spelling. Suggestions and alias selection depend on the whole set of
+names. Validation uses `resolve::untracked` to query the same scopes without
+recording new dependencies.
 
 **Two results for a function.** Its signature is one result
 (`check_once`, `found.rs:135`), like a type or a constant; its body is
@@ -191,7 +193,7 @@ the whole declaration, including the implementation.
 
 **Moving places.** Each kept result records where its declaration and
 any declaration containing a label, fix or generic use began. On reuse,
-`Checker::reuse_result` shifts each position by the change in its
+`Reuse::reuse_result` shifts each position by the change in its
 declaration's start. This also moves editor facts. A missing declaration
 prevents reuse. Shifting in the source map would also move positions
 that a fresh check already recorded at their new offsets.
@@ -436,15 +438,15 @@ in each [module check](../crates/check/src/lib.rs). It tracks readers of
 unfinished constants because a failed value can invalidate other results
 during the same compile.
 
-`Results::reusable()` also collects [dependencies](../crates/check/src/reuse.rs).
-At handoff, the [driver](../crates/driver/compile/src/reuse.rs) pairs each
+`Results::reusable()` also collects [dependencies](../crates/check/src/incremental.rs).
+At handoff, the [driver](../crates/driver/compile/src/incremental.rs) pairs each
 reached module's checks with its dependency snapshot and built functions.
 Loan summaries are shared across modules. An unchanged program can return
 immediately. An edit requires validating each affected group. A module
 the program no longer reaches keeps its ID and drops its results.
 
 [Editor facts](editor-facts-kept.md) can be enabled independently with
-`with_editor()`. A first request for facts needs a new check when the
+`observe::<Index>()`. A first request for facts needs a new check when the
 previous compile did not collect them.
 
 ### Part 2 (results per declaration)
@@ -506,7 +508,7 @@ Built as planned, with these differences:
   known only to the previous compile has no current owner.
 - **Loans belong to the concrete body.** The driver records each function
   named in the caller's MIR once, including each copy's arguments. These edges
-  survive a borrow error so undo can clear it. `compile::reuse` orders
+  survive a borrow error so undo can clear it. The [driver](../crates/driver/compile/src/incremental.rs) orders
   them together with the declaration reads supplied by the checker.
   Before validating a waiting caller, `compile_module` builds copies
   requested by earlier checks. An ordinary body in a group of its own
@@ -565,7 +567,7 @@ This lets an edit to a nested callee make the constant runnable again.
 For example, suppose `const K = Read();` and `Read` returns `Input`.
 Editing `Input` can change `K` without changing a character in `Read`.
 `Session::evaluate` passes the concrete functions it reached to
-`Tables::record_run_bodies`. The checker keeps each body in the same
+`Tracking::record_run_bodies`. The session keeps each body in the same
 dependency graph as declarations. If a body had to be rebuilt, or depends
 on the constant being validated, the run must be checked again.
 

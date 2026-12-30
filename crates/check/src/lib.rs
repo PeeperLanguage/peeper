@@ -8,15 +8,16 @@ mod conformance;
 mod constants;
 mod declaration;
 mod destructure;
-pub mod editor;
 mod expression;
 pub mod fold;
 mod functions;
 mod generics;
+#[cfg(feature = "incremental")]
+pub mod incremental;
+pub mod observe;
 mod pattern;
 mod reporting;
 mod results;
-pub mod reuse;
 mod scope;
 mod stack;
 mod statement;
@@ -51,8 +52,6 @@ pub struct Tables {
     /// The module being compiled: the copies made while no result is
     /// built, at its end, are its.
     compiling: ModuleId,
-    /// One per module when checking for reuse, none for a one-off check.
-    dependencies: Box<[reuse::Dependencies]>,
     /// Readers of unfinished values in this compile, even without incremental reuse.
     pending_readers: FxHashMap<Checking, Vec<Checking>>,
     /// Each copy of a declaration with type or `const` parameters that
@@ -65,8 +64,7 @@ pub struct Tables {
     deferred_signatures: FxHashMap<DeclarationCopy, TypeId>,
     /// Open arguments need checked parts only for this compile. Each user
     /// inherits their reads instead of keeping a result for every nesting.
-    open_part_types: FxHashMap<DeclarationCopy, reuse::OpenParts>,
-    editor: Option<Box<editor::Capture>>,
+    open_part_types: FxHashMap<DeclarationCopy, Box<[Option<TypeId>]>>,
     /// Outermost first. A declaration asked for again while on it depends
     /// on itself.
     stack: Vec<Frame>,
@@ -79,11 +77,21 @@ pub struct Tables {
 pub struct Checker<'s, 'p> {
     pub modules: &'p [model::program::Module],
     tables: &'s mut Tables,
-    evaluator: &'s mut dyn ConstEvaluator,
+    services: &'s mut dyn Services,
 }
 
-/// Runs checked expressions at compile time.
-pub trait ConstEvaluator {
+/// Nested checks use the same session. Borrow each optional consumer
+/// only while delivering an answer, never across a call to the evaluator.
+pub trait Services {
+    fn observer(&mut self) -> Option<&mut (dyn observe::Observer + '_)> {
+        None
+    }
+
+    #[cfg(feature = "incremental")]
+    fn tracking(&mut self) -> Option<&mut incremental::Tracking> {
+        None
+    }
+
     /// The value of `expression` of `body`, checked for `definition`, run
     /// at compile time with the given `captures` and `temporaries`
     /// (`thir::Body::expression_variables`), through `tables`. `Ok(None)`
@@ -161,13 +169,11 @@ impl Tables {
             types,
             forward_arguments: FxHashMap::default(),
             compiling: ModuleId::from_index(0),
-            dependencies: Box::default(),
             pending_readers: FxHashMap::default(),
             copies: FxHashMap::default(),
             expansions: generics::copies::GenericExpansions::default(),
             deferred_signatures: FxHashMap::default(),
             open_part_types: FxHashMap::default(),
-            editor: None,
             stack: Vec::new(),
         }
     }
@@ -197,7 +203,7 @@ impl Tables {
 
     /// The type found for `copy`, or `None` until its check finishes.
     /// A failed function signature can still hold usable parameter and
-    /// result types (`copy_failed`).
+    /// result types.
     pub(crate) fn checked_copy_type(&self, copy: DeclarationCopy) -> Option<TypeId> {
         let copied = self.copies.get(&copy)?;
         (self.module_checks[copied.kept_in.index()].copies.get(&copy)).copied()
@@ -205,16 +211,28 @@ impl Tables {
 }
 
 impl<'s, 'p> Checker<'s, 'p> {
+    fn resolver(&mut self) -> resolve::Resolver<'p, impl FnMut(resolve::Lookup<'_>) + '_> {
+        #[cfg(feature = "incremental")]
+        {
+            resolve::Resolver {
+                modules: self.modules,
+                record: |lookup: resolve::Lookup<'_>| self.read(lookup),
+            }
+        }
+        #[cfg(not(feature = "incremental"))]
+        resolve::untracked(self.modules)
+    }
+
     /// Checks declarations and bodies with the session's constant evaluator.
     pub fn new(
         modules: &'p [model::program::Module],
         tables: &'s mut Tables,
-        evaluator: &'s mut dyn ConstEvaluator,
+        services: &'s mut dyn Services,
     ) -> Checker<'s, 'p> {
         Checker {
             modules,
             tables,
-            evaluator,
+            services,
         }
     }
 }

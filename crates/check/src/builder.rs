@@ -4,9 +4,9 @@
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 
+use crate::observe::FactKind;
 use arena::Id;
 use diagnostics::Diagnostic;
-use model::editor_facts::FactKind;
 use model::semantic_types::TypeId;
 use model::thir::{BindingSite, Block, Body, Local, Variable};
 use rustc_hash::FxHashMap;

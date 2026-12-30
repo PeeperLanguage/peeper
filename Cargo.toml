@@ -2,6 +2,7 @@
 members = [
     "crates/base/*",
     "crates/syntax/*",
+    "crates/resolve",
     "crates/check",
     "crates/model",
     "crates/mir",
@@ -38,6 +39,7 @@ ids = { path = "crates/base/ids" }
 machine = { path = "crates/base/machine" }
 mir = { path = "crates/mir" }
 eval = { path = "crates/eval" }
+resolve = { path = "crates/resolve" }
 check = { path = "crates/check" }
 lower = { path = "crates/lower" }
 flow = { path = "crates/flow" }
@@ -46,6 +48,7 @@ compile = { path = "crates/driver/compile" }
 project = { path = "crates/driver/project" }
 lsp = { path = "crates/driver/lsp" }
 editor = { path = "crates/driver/editor" }
+source_index = { path = "crates/driver/index" }
 unicode-general-category = "1.1.0"
 stacker = "0.1.25"
 lsp-server = "0.7.9"

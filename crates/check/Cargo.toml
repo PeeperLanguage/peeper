@@ -7,6 +7,9 @@ rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 
+[features]
+incremental = ["model/incremental"]
+
 [dependencies]
 ids.workspace = true
 mir.workspace = true
@@ -14,6 +17,7 @@ source.workspace = true
 diagnostics.workspace = true
 arena.workspace = true
 model.workspace = true
+resolve.workspace = true
 tree.workspace = true
 eval.workspace = true
 bigint.workspace = true

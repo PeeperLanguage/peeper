@@ -806,6 +806,7 @@ fn an_implementation_added_again_is_the_same() {
 
 /// A saved name alone cannot provide a layout. Once its definition is
 /// accepted, existing tuples, arrays and optionals use its current size.
+#[cfg(feature = "incremental")]
 #[test]
 fn a_struct_defined_again_lays_out_again_what_holds_it() {
     let mut types = Types::new(Machine::named("x86_64-linux").unwrap());

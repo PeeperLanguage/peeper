@@ -2,7 +2,6 @@
 //! prelude's print functions, so no later phase knows of them.
 
 use crate::builder;
-use crate::scope;
 use mir::constant;
 use model::semantic_types;
 use model::thir;
@@ -14,6 +13,7 @@ use arena::{Id, List};
 use bigint::Limbs;
 use ids::{ConstArguments, DeclarationCopy};
 use model::Callee;
+use resolve::Scope;
 
 /// `print(values)`, or `println(values)` when `newline`: each value of a
 /// type `printable` takes, with a space between each. A plain string
@@ -232,8 +232,9 @@ fn library_call(
     // prelude itself is checked with no other.
     let checker = &mut *builder.checker;
     let module = checker.current_module();
-    let prelude = checker.prelude(module).unwrap_or(module);
-    let declared = match checker.name_in(prelude, scope::Owner::Module, name) {
+    let prelude = checker.module().prelude().unwrap_or(module);
+    let symbol = checker.resolver().lookup(Scope::Module(prelude), name);
+    let declared = match symbol {
         Some(thir::Symbol::Function(definition)) => {
             Some((definition, checker.declared_type(definition, span)))
         }

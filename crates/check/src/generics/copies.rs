@@ -54,8 +54,6 @@ pub(crate) struct GenericExpansions {
     /// hit the limit (e.g. `Down(64)` to `Grow(64)`). If another caller
     /// needs that branch, it can stay stopped while the other branches resume.
     stopped_roots: FxHashMap<DeclarationCopy, DeclarationCopy>,
-    /// A resumed copy can still carry errors from the interrupted check.
-    resumed: FxHashSet<DeclarationCopy>,
 }
 
 impl GenericExpansions {
@@ -115,12 +113,12 @@ impl Checker<'_, '_> {
         if let Some(ty) = self.tables.checked_copy_type(copy)
             && !self.tables.types.signature_failed(ty)
         {
-            self.read_copy_type(copy, ty);
-            return ty;
+            return self.read_copy_type(copy, ty);
         }
         if let Some(&ty) = self.tables.deferred_signatures.get(&copy) {
             // What its types reach, which working it out read, for this
             // caller too.
+            #[cfg(feature = "incremental")]
             self.read_types(Some(ty));
             return ty;
         }
@@ -214,8 +212,7 @@ impl Checker<'_, '_> {
             return own;
         }
         let signature = self.copy_result(copy, used_at);
-        self.read_copy_type(copy, signature);
-        signature
+        self.read_copy_type(copy, signature)
     }
 
     /// A source use of a closed copy with a valid declaration. Only a
@@ -232,7 +229,7 @@ impl Checker<'_, '_> {
                 && let Some(by) = self.tables.building()
                 && !self.tables.blocked_by_limit(by.copy())
             {
-                self.tables.resume_shared_copies(vec![(by.copy(), copy)]);
+                self.resume_shared_copies(vec![(by.copy(), copy)]);
             }
             self.use_copy(copy, ty, used_at, written);
             return ty;
@@ -250,7 +247,7 @@ impl Checker<'_, '_> {
             let recursive = self.recursive_origin(copy.definition, parent, root, depth);
             if recursive.is_some() || depth > COPY_NESTING_LIMIT {
                 // Report once at the use that exceeded a limit, then stop this root.
-                if !self.tables.stop_expansion(root, recursive.unwrap_or(root)) {
+                if !self.stop_expansion(root, recursive.unwrap_or(root)) {
                     return semantic_types::TypeId::INVALID;
                 }
                 let name = model::program::declared_path(self.modules, copy.definition);
@@ -302,7 +299,7 @@ impl Checker<'_, '_> {
             .iter()
             .position(|frame| frame.source == copy)
         {
-            self.tables.read_result(Checking::Declaration(copy));
+            self.read_result(Checking::Declaration(copy));
             self.report_cycle(start, used_at);
             return semantic_types::TypeId::INVALID;
         }
@@ -318,7 +315,6 @@ impl Checker<'_, '_> {
         // A type's copies are checked inside each other's fields.
         let ty = source::grow_stack(|| {
             self.in_result(Checking::Declaration(copy), used_at, |checker| {
-                checker.tables.read_copy_arguments(copy, kept_in);
                 match model::program::entry(checker.modules, copy.definition).kind {
                     entries::EntryKind::Function(_) => checker.check_function_copy(copy),
                     _ => checker.check_type_declaration(copy.definition),
@@ -405,7 +401,7 @@ impl Checker<'_, '_> {
         }
         let parts = self.part_types_given(given, span);
         if parts.contains(&Some(semantic_types::TypeId::INVALID)) {
-            self.tables.read_result(Checking::Declaration(given));
+            self.read_result(Checking::Declaration(given));
             return semantic_types::TypeId::INVALID;
         }
         named
@@ -429,7 +425,9 @@ impl Checker<'_, '_> {
         {
             self.record_use(given, span, given.arguments);
         }
-        self.tables.read_open_parts(given)
+        #[cfg(feature = "incremental")]
+        self.inherit_projection(given);
+        &self.tables.open_part_types[&given]
     }
 
     /// Give diagnostics their own identity until gathering. Only callers
@@ -449,7 +447,9 @@ impl Checker<'_, '_> {
                 _ => unreachable!("only a type declaration is given type arguments"),
             }
         });
-        self.tables.finish_open_parts(given, parts);
+        #[cfg(feature = "incremental")]
+        self.finish_projection(given);
+        self.tables.open_part_types.insert(given, parts);
     }
 
     /// What the declaration `definition` is checked with outside any copy
@@ -587,15 +587,6 @@ impl Tables {
         }
     }
 
-    fn stop_expansion(&mut self, root: DeclarationCopy, branch: DeclarationCopy) -> bool {
-        let Entry::Vacant(entry) = self.expansions.stopped_roots.entry(root) else {
-            return false;
-        };
-        entry.insert(branch);
-        self.resume_shared_copies(self.outside_requests(root).collect());
-        true
-    }
-
     /// An earlier caller outside the cutoff still needs the body.
     fn outside_requests(
         &self,
@@ -609,48 +600,6 @@ impl Tables {
             .filter(|(by, _)| !self.blocked_by_limit(*by))
     }
 
-    /// A shared copy can already have a checked body whose own calls
-    /// were skipped. Follow its uses even when it produced no MIR.
-    fn resume_shared_copies(&mut self, mut pending: Vec<(DeclarationCopy, DeclarationCopy)>) {
-        let mut transfers = Vec::new();
-        loop {
-            let Some((by, copy)) = pending.pop() else {
-                // Move the cutoff only after its descendants have moved.
-                // The former caller may still need one of those children.
-                let Some((root, branch)) = transfers.pop() else {
-                    break;
-                };
-                self.expansions.stopped_roots.remove(&root);
-                self.expansions.stopped_roots.insert(branch, branch);
-                self.expansions.resumed.insert(root);
-                pending.extend(self.outside_requests(branch));
-                continue;
-            };
-            if !self.blocked_by_limit(copy) || self.expansions.stopped_roots.contains_key(&copy) {
-                continue;
-            }
-            // A separate request for the failing branch gives it its own
-            // cutoff. Its former caller can then finish the other branches.
-            let root = self.copies[&copy].root;
-            let expansion = if self.expansions.stopped_roots[&root] == copy {
-                transfers.push((root, copy));
-                self.expansion(copy, None)
-            } else {
-                self.expansion(copy, Some(by))
-            };
-            let copied = self.copies.get_mut(&copy).expect("a stopped copy was made");
-            (copied.depth, copied.parent, copied.root) = expansion;
-            self.expansions.resumed.insert(copy);
-            self.expansions.blocked = 0..0;
-            let checks = &self.module_checks[copied.kept_in.index()];
-            for result in [Checking::Declaration(copy), Checking::Body(copy)] {
-                if let Some(uses) = checks.generic_uses.get(&result) {
-                    pending.extend(uses.iter().map(|used| (copy, used.copy)));
-                }
-            }
-        }
-    }
-
     pub(crate) fn withdraw_calls(&mut self, by: Checking) {
         let module = self.result_module(by).index();
         if self.module_checks[module]
@@ -660,14 +609,6 @@ impl Tables {
         {
             self.expansions.recheck_callers = !self.expansions.pending.is_empty();
         }
-    }
-
-    /// Failed copies keep their diagnostics for this compile only. A function
-    /// can also keep its usable parameter and result types.
-    pub(crate) fn copy_failed(&self, ty: semantic_types::TypeId) -> bool {
-        ty == semantic_types::TypeId::INVALID
-            || matches!(self.types[ty], semantic_types::Type::Function { .. })
-                && self.types.signature_failed(ty)
     }
 
     /// Take the newest ready body. Leave blocked siblings in their original
@@ -706,6 +647,18 @@ impl Tables {
         next
     }
 
+    /// An independent caller can still need a body under a different root.
+    pub fn blocked_by_limit(&self, copy: DeclarationCopy) -> bool {
+        !self.expansions.stopped_roots.is_empty()
+            && self
+                .copies
+                .get(&copy)
+                .is_some_and(|copied| self.expansions.stopped_roots.contains_key(&copied.root))
+    }
+}
+
+#[cfg(feature = "incremental")]
+impl Tables {
     /// Puts `copy`, kept by `module` from a compile before, in this
     /// compile's copy table. It is not made again, so it starts a chain of
     /// its own; its body is reused with its results.
@@ -719,20 +672,66 @@ impl Tables {
         };
         self.copies.insert(copy, copied);
     }
+}
 
-    /// An independent caller can still need a body under a different root.
-    pub fn blocked_by_limit(&self, copy: DeclarationCopy) -> bool {
-        !self.expansions.stopped_roots.is_empty()
-            && self
-                .copies
-                .get(&copy)
-                .is_some_and(|copied| self.expansions.stopped_roots.contains_key(&copied.root))
+impl Checker<'_, '_> {
+    fn stop_expansion(&mut self, root: DeclarationCopy, branch: DeclarationCopy) -> bool {
+        let Entry::Vacant(entry) = self.tables.expansions.stopped_roots.entry(root) else {
+            return false;
+        };
+        entry.insert(branch);
+        self.resume_shared_copies(self.tables.outside_requests(root).collect());
+        true
     }
 
-    /// A resumed copy changed roots, but its earlier check still belongs
-    /// to an interrupted expansion.
-    pub(crate) fn affected_by_limit(&self, copy: DeclarationCopy) -> bool {
-        self.blocked_by_limit(copy) || self.expansions.resumed.contains(&copy)
+    /// A shared copy can already have a checked body whose own calls
+    /// were skipped. Follow its uses even when it produced no MIR.
+    fn resume_shared_copies(&mut self, mut pending: Vec<(DeclarationCopy, DeclarationCopy)>) {
+        let mut transfers = Vec::new();
+        loop {
+            let Some((by, copy)) = pending.pop() else {
+                // Move the cutoff only after its descendants have moved.
+                // The former caller may still need one of those children.
+                let Some((root, branch)) = transfers.pop() else {
+                    break;
+                };
+                self.tables.expansions.stopped_roots.remove(&root);
+                self.tables.expansions.stopped_roots.insert(branch, branch);
+                #[cfg(feature = "incremental")]
+                self.resumed(root);
+                pending.extend(self.tables.outside_requests(branch));
+                continue;
+            };
+            if !self.tables.blocked_by_limit(copy)
+                || self.tables.expansions.stopped_roots.contains_key(&copy)
+            {
+                continue;
+            }
+            // A separate request for the failing branch gives it its own
+            // cutoff. Its former caller can then finish the other branches.
+            let root = self.tables.copies[&copy].root;
+            let expansion = if self.tables.expansions.stopped_roots[&root] == copy {
+                transfers.push((root, copy));
+                self.tables.expansion(copy, None)
+            } else {
+                self.tables.expansion(copy, Some(by))
+            };
+            #[cfg(feature = "incremental")]
+            self.resumed(copy);
+            let copied = self
+                .tables
+                .copies
+                .get_mut(&copy)
+                .expect("a stopped copy was made");
+            (copied.depth, copied.parent, copied.root) = expansion;
+            self.tables.expansions.blocked = 0..0;
+            let checks = &self.tables.module_checks[copied.kept_in.index()];
+            for result in [Checking::Declaration(copy), Checking::Body(copy)] {
+                if let Some(uses) = checks.generic_uses.get(&result) {
+                    pending.extend(uses.iter().map(|used| (copy, used.copy)));
+                }
+            }
+        }
     }
 }
 

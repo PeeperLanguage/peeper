@@ -202,12 +202,11 @@ impl Server {
         let program = project::load(&project, &self.texts, load);
         // A program that cannot be checked keeps the last compile for the next.
         if program.checkable {
-            let previous = std::mem::take(&mut checked.results);
             // shortcut: the editor checks for the server's target, so a
             // `usize` constant that fits it but not a `-target i686-linux`
             // build is reported only by that build; check for a project's
             // target when a project can name one.
-            checked.results = compile::run(&program, self.target, previous, false, None);
+            checked.results = compile::run(&program, self.target, checked.results, false, None);
         }
         let report = compile::reported(&program, &checked.results);
         checked.published = self.publish(&report, checked.published, file, &project.root);

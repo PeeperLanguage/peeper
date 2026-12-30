@@ -11,7 +11,6 @@ use model::semantic_types::{Constant, TypeId};
 use source::Span;
 
 use crate::functions::Signature;
-use crate::reuse::Snapshot;
 use crate::{Checker, Checking, ModuleChecks, Tables};
 
 /// One checked result per occupied declaration slot. A failed constant is
@@ -42,7 +41,53 @@ impl ModuleChecks {
     }
 }
 
+/// Both current and future reads of an open generic depend on its declaration.
+pub(super) fn declaration_result(
+    types: &semantic_types::Types,
+    mut copy: DeclarationCopy,
+) -> Checking {
+    if types.arguments_open(copy.arguments) {
+        copy.arguments = ConstArguments::NONE;
+    }
+    Checking::Declaration(copy)
+}
+
 impl Checker<'_, '_> {
+    /// An inferred owner can first be read through a member, as in `p.x`.
+    pub(crate) fn read_declaration(&mut self, ty: TypeId) -> DefId {
+        let owner = &self.tables.types[ty];
+        let definition = owner
+            .definition()
+            .expect("a member belongs to a declared type");
+        let copy = DeclarationCopy {
+            definition,
+            arguments: owner.arguments(),
+        };
+        self.read_result(declaration_result(&self.tables.types, copy));
+        definition
+    }
+
+    /// Open types have no layout. Their members use the arguments known so far.
+    pub(crate) fn member_types(&mut self, owner: TypeId, span: Span) -> &[Option<TypeId>] {
+        if let semantic_types::Type::Named {
+            definition,
+            arguments,
+            ..
+        } = self.tables.types[owner]
+        {
+            self.part_types_given(
+                DeclarationCopy {
+                    definition,
+                    arguments,
+                },
+                span,
+            )
+        } else {
+            let types = &self.tables.types;
+            types.declared_part_types(&types[owner])
+        }
+    }
+
     /// Recheck a declaration by slot. A previous load may have kept a
     /// result for a declaration that has since been removed.
     pub fn check_declaration(&mut self, definition: DefId) {
@@ -94,7 +139,7 @@ impl Checker<'_, '_> {
                 .iter()
                 .position(|frame| frame.source.definition == definition)
             {
-                self.tables.read_result(Checking::Declaration(own));
+                self.read_result(Checking::Declaration(own));
                 self.report_cycle(start, used_at);
                 return None;
             }
@@ -104,23 +149,24 @@ impl Checker<'_, '_> {
             });
             self.tables.module_checks[module].declarations[index] = Some(checked);
             if !self.tables.pending_readers.is_empty() && self.tables.building().is_none() {
-                self.evaluator.finish_constants(self.tables);
+                self.services.finish_constants(self.tables);
             }
         }
         // Its first check may itself have discovered an unfinished value.
         let declaration = Checking::Declaration(own);
-        self.tables.read_result(declaration);
+        self.read_result(declaration);
         let result = self.tables.module_checks[module].declarations[index].as_ref();
-        let ty = match result? {
-            Declaration::Constant(value) => {
-                if self.tables.building().is_none() && self.tables.is_provisional(declaration) {
-                    return None;
-                }
-                value.as_ref().map(|constant| constant.ty)
-            }
+        if matches!(result, Some(Declaration::Constant(_)))
+            && self.tables.building().is_none()
+            && self.tables.is_provisional(declaration)
+        {
+            return None;
+        }
+        #[cfg(feature = "incremental")]
+        self.read_types(match result? {
+            Declaration::Constant(value) => value.as_ref().map(|constant| constant.ty),
             other => other.declared_type(),
-        };
-        self.read_types(ty);
+        });
         self.tables.module_checks[module].declarations[index].as_ref()
     }
 
@@ -172,6 +218,15 @@ impl Checker<'_, '_> {
 }
 
 impl Tables {
+    /// Track unfinished inputs even when no results will survive this compile.
+    pub fn depend_on_pending(&mut self, used: Checking) {
+        if !self.pending_readers.is_empty()
+            && let Some(by) = self.building()
+        {
+            self.read_pending(by, |input| input == used);
+        }
+    }
+
     /// Multiple expressions in one result can need the same final decision.
     pub fn defer_result(&mut self, by: Checking) {
         self.pending_readers.entry(by).or_default();
@@ -248,7 +303,6 @@ impl Tables {
     /// Replace observations of a result whose input failed late. Keep the
     /// original reads so that an edit to that input can fix the failure.
     fn discard_result(&mut self, by: Checking) {
-        self.discard_facts(by);
         self.withdraw_calls(by);
         let module = self.result_module(by).index();
         let checks = &mut self.module_checks[module];
@@ -262,17 +316,9 @@ impl Tables {
         checks.diagnostics.discard(by);
     }
 
-    /// A one-off compile has no snapshots. Release the scratch reads as
-    /// the driver pairs each saved module with its compiled bodies.
-    pub fn into_results(
-        self,
-    ) -> (
-        Vec<ModuleChecks>,
-        semantic_types::Types,
-        impl Iterator<Item = Snapshot>,
-    ) {
+    /// A finished compile has no readers awaiting a decision.
+    pub fn into_results(self) -> (Vec<ModuleChecks>, semantic_types::Types) {
         debug_assert!(self.pending_readers.is_empty());
-        let snapshots = self.dependencies.into_iter().map(|module| module.snapshot);
-        (self.module_checks, self.types, snapshots)
+        (self.module_checks, self.types)
     }
 }

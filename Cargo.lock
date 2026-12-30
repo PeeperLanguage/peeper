@@ -92,6 +92,7 @@ dependencies = [
  "model",
  "parser",
  "project",
+ "resolve",
  "runtime_abi",
  "rustc-hash",
  "source",
@@ -117,6 +118,7 @@ dependencies = [
  "runtime_abi",
  "rustc-hash",
  "source",
+ "source_index",
  "test_programs",
  "tree",
 ]
@@ -220,6 +222,7 @@ dependencies = [
  "model",
  "project",
  "source",
+ "source_index",
  "token",
  "tree",
 ]
@@ -518,6 +521,7 @@ dependencies = [
  "project",
  "serde_json",
  "source",
+ "source_index",
  "test_programs",
  "token",
  "tree",
@@ -695,6 +699,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "resolve"
+version = "0.3.1"
+dependencies = [
+ "ids",
+ "model",
+ "rustc-hash",
+]
+
+[[package]]
 name = "runtime_abi"
 version = "0.3.1"
 dependencies = [
@@ -796,6 +809,18 @@ version = "0.3.1"
 dependencies = [
  "ids",
  "stacker",
+]
+
+[[package]]
+name = "source_index"
+version = "0.3.1"
+dependencies = [
+ "check",
+ "ids",
+ "model",
+ "resolve",
+ "rustc-hash",
+ "source",
 ]
 
 [[package]]

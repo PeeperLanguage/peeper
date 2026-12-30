@@ -1,0 +1,260 @@
+//! Semantic information emitted during checking. The observer owns what
+//! survives a check, including how a retry replaces earlier results.
+
+use arena::{Id, List};
+use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
+use model::program::Module;
+use model::semantic_types;
+use model::semantic_types::TypeId;
+use model::thir::{BindingSite, Body, Local, Symbol};
+use source::Span;
+use tree::ast;
+
+use crate::builder::ThirBuilder;
+#[cfg(feature = "incremental")]
+use crate::incremental::Read;
+use crate::stack::Frame;
+use crate::{Checker, Checking};
+
+/// The driver keeps the selected consumer alongside the results it describes.
+/// A plain compile stores `()` and visits no observer.
+pub trait Observations: Default {
+    fn begin_check(&mut self, modules: usize) -> Option<&mut dyn Observer>;
+}
+
+impl Observations for () {
+    fn begin_check(&mut self, _: usize) -> Option<&mut dyn Observer> {
+        None
+    }
+}
+
+impl<T: Observer + Default> Observations for T {
+    fn begin_check(&mut self, modules: usize) -> Option<&mut dyn Observer> {
+        self.begin(modules);
+        Some(self)
+    }
+}
+
+/// One compile, including any results restored from the previous run.
+pub trait Observer {
+    fn begin(&mut self, modules: usize);
+    fn record(&mut self, by: Checking, span: Span, kind: FactKind);
+    /// Resolve aliases only if the consumer needs this call's signature.
+    fn record_copy(
+        &mut self,
+        by: Checking,
+        name_end: u32,
+        copy: DeclarationCopy,
+        signature: &mut dyn FnMut() -> Option<TypeId>,
+    );
+    fn declaration_body(&mut self, definition: DefId, body: Body);
+    fn discard(&mut self, by: Checking);
+    fn restore(&mut self, modules: &[Module], by: Checking, relocate: &dyn Fn(&mut Span));
+    fn finish_module(&mut self, module: ModuleId);
+    fn finish(&mut self);
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum FactKind {
+    /// A name, where it is declared or used: what it stands for; never an
+    /// enum case, which is a `Member` (`FactKind::named`).
+    Name(Symbol),
+    /// A number or string literal: the type it got.
+    Literal(TypeId),
+    /// A qualified path's explicit owner, including its type arguments.
+    PathType(TypeId),
+    /// A tuple's part where it is read, the `0` of `t.0`: the tuple's type
+    /// and the part's place in it. No declaration names it, so it is no name.
+    Part { tuple: TypeId, place: u32 },
+    /// The name after a `.`, written or missing, or a field's name in a
+    /// struct literal or pattern: the type it is a member of, the value's
+    /// before the `.` as written, not yet reached through a reference.
+    /// Completion offers its members after a `.`, and hover shows a field
+    /// in that type; no name.
+    MemberOf(TypeId),
+    /// The type matched by `_` or a pattern whose shape fits the value.
+    /// Hover can show what `...` leaves out even if one field name is wrong.
+    Matched(TypeId),
+    /// The parameter receiving `a...`. An interface method has no standalone function.
+    SpreadArgument {
+        function: Option<DefId>,
+        parameter: TypeId,
+    },
+    /// The operand as written in `[(0..3)...]` and its checked type.
+    SpreadEntry { values: Span, ty: TypeId },
+    /// The name of a function with type or `const` parameters, where it is
+    /// called. The arguments and signature keep the caller's aliases.
+    Copy {
+        function: DeclarationCopy,
+        ty: TypeId,
+    },
+    /// A field of a struct, a method of an interface or a case of an enum,
+    /// where it is declared or used: the type declaration `owner`, and its
+    /// place among the fields, methods or cases.
+    Member { owner: DefId, place: u32 },
+    /// A parameter that is not `const`, where it is declared, with or
+    /// without a body: its type in the function's signature, invalid after
+    /// an error, and whether it is written `mut`. A body may reject the name.
+    Parameter { ty: TypeId, mutable: bool },
+    /// A name accepted in its scope. The same span may also use a field.
+    Binding { local: Local, site: BindingSite },
+    /// A parameter used in the signature's constraints or the body.
+    BoundParameter(Local),
+}
+
+impl FactKind {
+    /// The fact of a name that stands for `symbol`: a case is a member of
+    /// its enum, as a field is of its struct.
+    pub fn named(symbol: Symbol) -> FactKind {
+        match symbol {
+            Symbol::Case { owner, place } => FactKind::Member { owner, place },
+            symbol => FactKind::Name(symbol),
+        }
+    }
+}
+
+impl ThirBuilder<'_, '_, '_> {
+    /// The `where` check has separate locals. Names after `in` refer to
+    /// the parameters accepted in the body.
+    pub(crate) fn record_origins(&mut self, origins: List<ast::Name>) {
+        if origins.is_empty() || self.checker.observed_frame().is_none() {
+            return;
+        }
+        let tree = &self.checker.module().ast;
+        for origin in tree.children.lists.items(origins) {
+            let span = tree.children.names.span(origin);
+            if let Some(binding) = self.local_binding(tree.file.slice(span)) {
+                self.checker
+                    .record(span, FactKind::BoundParameter(binding.local));
+            }
+        }
+    }
+}
+
+impl Checker<'_, '_> {
+    /// A declaration and a use identify the same member by its position.
+    pub(super) fn member_at(&mut self, owner: DefId, place: usize, span: Span) {
+        self.record(
+            span,
+            FactKind::Member {
+                owner,
+                place: place as u32,
+            },
+        );
+    }
+
+    /// Literals and patterns have no receiver before a dot. Keep their
+    /// expected owner available even when the field is missing.
+    pub(crate) fn listed_field(
+        &mut self,
+        ty: TypeId,
+        name: ast::Ident,
+        target: Option<Id<ast::Pattern>>,
+        is_written: &dyn Fn(&str) -> bool,
+    ) -> Option<(usize, TypeId)> {
+        self.record(name.span, FactKind::MemberOf(ty));
+        self.resolve_field(ty, name, target, is_written)
+    }
+
+    /// A declaration can still change in this run, even without an edit cache.
+    pub(crate) fn read_result(&mut self, used: Checking) {
+        self.tables.depend_on_pending(used);
+        #[cfg(feature = "incremental")]
+        self.read(Read::Result(used));
+    }
+
+    /// Swapping two fields or enum payloads can leave the layout unchanged.
+    /// A use such as `pair.left` depends on the selected type as well.
+    pub(crate) fn member_type(
+        &mut self,
+        owner: TypeId,
+        place: usize,
+        span: Span,
+    ) -> Option<TypeId> {
+        let ty = self.member_types(owner, span)[place];
+        #[cfg(feature = "incremental")]
+        self.read_types(ty);
+        ty
+    }
+
+    /// A struct or enum already includes its parts and layout in its face.
+    /// Signatures also depend on the layout of the types they name.
+    pub(crate) fn read_copy_type(&mut self, copy: DeclarationCopy, ty: TypeId) -> TypeId {
+        self.read_result(Checking::Declaration(copy));
+        #[cfg(feature = "incremental")]
+        if !matches!(
+            self.tables.types[ty],
+            semantic_types::Type::Struct { .. } | semantic_types::Type::Enum { .. }
+        ) {
+            self.read_types(Some(ty));
+        }
+        ty
+    }
+
+    /// A type parameter's declaration means what its uses do (`resolve_global`).
+    pub(crate) fn record_type_parameters(&mut self, parameters: &[Option<Span>]) {
+        if parameters.is_empty() {
+            return;
+        }
+        let Some((_, frame)) = self.observed_frame() else {
+            return;
+        };
+        let arguments = frame.source.arguments;
+        for (place, &declared) in parameters.iter().enumerate() {
+            if let Some(declared) = declared
+                && let semantic_types::ConstArgument::Type(ty) =
+                    self.tables.types.arguments(arguments)[place]
+            {
+                let symbol = Symbol::TypeArgument { ty, declared };
+                self.record(declared, FactKind::Name(symbol));
+            }
+        }
+    }
+
+    /// Publish the source check only. A copy can see the same text again.
+    fn observed_frame(&mut self) -> Option<(&mut (dyn Observer + '_), &Frame)> {
+        let observer = self.services.observer()?;
+        let frame = self
+            .tables
+            .stack
+            .last()
+            .filter(|frame| frame.is_original())?;
+        Some((observer, frame))
+    }
+
+    pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
+        if let Some((observer, frame)) = self.observed_frame() {
+            observer.record(frame.result, span, kind);
+        }
+    }
+
+    /// The call's name belongs to the caller, even while checking a copy.
+    pub(crate) fn record_copy(
+        &mut self,
+        name_end: u32,
+        copy: DeclarationCopy,
+        signature: TypeId,
+        named: Option<&semantic_types::Type>,
+    ) {
+        let frame = self.frame();
+        if frame.source.arguments != ConstArguments::NONE {
+            return;
+        }
+        let by = frame.result;
+        if let Some(observer) = self.services.observer() {
+            let types = &mut self.tables.types;
+            observer.record_copy(by, name_end, copy, &mut || {
+                if types.signature_failed(signature) {
+                    return None;
+                }
+                Some(named.map_or(signature, |ty| types.intern(ty.clone())))
+            });
+        }
+    }
+
+    pub(crate) fn record_declaration_body(&mut self, body: Body) {
+        if let Some((observer, frame)) = self.observed_frame() {
+            observer.declaration_body(frame.source.definition, body);
+        }
+    }
+}

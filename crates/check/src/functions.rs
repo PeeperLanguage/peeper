@@ -5,10 +5,10 @@ pub(crate) mod builtin;
 pub(crate) mod calls;
 pub(crate) mod missing_arguments;
 
+use crate::observe::FactKind;
 use arena::Id;
 use diagnostics::Diagnostic;
 use ids::DefId;
-use model::editor_facts;
 use model::entries::Runs;
 use model::layout;
 use model::semantic_types;
@@ -113,7 +113,7 @@ impl Checker<'_, '_> {
             && let Some(owner) = self.owner_named(written.text(&tree.file))
         {
             let symbol = thir::Symbol::Type(owner);
-            self.record(written.span, editor_facts::FactKind::Name(symbol));
+            self.record(written.span, FactKind::Name(symbol));
             let count = model::program::entry(self.modules, owner)
                 .copy_parameters
                 .len();
@@ -175,7 +175,7 @@ impl Checker<'_, '_> {
         let text = name.text(&tree.file);
         let message = match builtin::type_fact(text) {
             // A module with no prelude is one, as a test's is.
-            _ if self.prelude(self.current_module()).is_some() => {
+            _ if self.module().prelude().is_some() => {
                 "only the `core` library's prelude declares a `#[builtin]` function".to_owned()
             }
             None => format!("the compiler has no built-in function `{text}`"),
@@ -342,7 +342,7 @@ impl Checker<'_, '_> {
             variadic |= is_variadic;
             let ty = self.resolve_signature_type(parameter.ty, kind.c_types);
             if let Some(name) = parameter.name {
-                let fact = editor_facts::FactKind::Parameter {
+                let fact = FactKind::Parameter {
                     ty,
                     mutable: parameter.mutable,
                 };

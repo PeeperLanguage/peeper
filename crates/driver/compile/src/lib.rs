@@ -10,8 +10,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use check::editor::{Index, Request};
-use check::{Checker, Checking, ModuleChecks, Tables};
+use check::observe::Observations;
+use check::{Checker, ModuleChecks, Tables};
 use diagnostics::Diagnostic;
 use diagnostics::fix;
 use diagnostics::fix::Fix;
@@ -19,34 +19,57 @@ use eval::interpreter::Failure;
 use eval::interpreter::program::{Stream, Written};
 use flow::loans;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
+#[cfg(any(test, feature = "incremental"))]
+use incremental::{Cache, ModuleResults};
 use machine::Machine;
 use mir::DebugTypes;
-use model::editor_facts::Fact;
 use model::entries::{Entry, EntryKind, Runs};
 use model::semantic_types::{Type, TypeId, Types};
 use model::thir;
-use reuse::{Cache, GroupDecision, ModuleResults, Modules};
 use runtime_abi::abi::PANIC_EXIT_CODE;
 use runtime_abi::messages::panic_text;
 use rustc_hash::{FxHashMap, FxHashSet};
 use session::Session;
 use source::{Origin, Owner, SourceMap, Span};
 
-mod reuse;
+#[cfg(any(test, feature = "incremental"))]
+mod incremental;
 pub mod session;
 
-/// Semantic results, with optional editor and incremental data.
-#[derive(Default)]
-pub struct Results {
+/// A module keeps its slot when an edit removes its last import.
+/// Only incremental builds carry bodies and loan summaries forward.
+enum Modules {
+    Fresh(Vec<Option<ModuleChecks>>),
+    #[cfg(any(test, feature = "incremental"))]
+    Declarations(Cache),
+    #[cfg(any(test, feature = "incremental"))]
+    WholeProgram(Cache),
+}
+
+/// The consumer travels with its results so reuse cannot pair observations
+/// from one compile with the declarations of another.
+pub struct Results<O = ()> {
     modules: Modules,
     /// The type table the results are in; `None` before a compile.
     types: Option<Types>,
     /// A startup error from `run_hosted`, outside the reusable modules.
     entry_error: Option<Diagnostic>,
-    editor: Option<Index>,
+    observer: O,
+}
+
+impl Default for Results {
+    fn default() -> Self {
+        Results {
+            modules: Modules::Fresh(Vec::new()),
+            types: None,
+            entry_error: None,
+            observer: (),
+        }
+    }
 }
 
 impl Results {
+    #[cfg(any(test, feature = "incremental"))]
     /// No results yet, of a session that gives each compile's results to
     /// the next: its compiles record what each result reads, so the next
     /// can reuse what it did not change.
@@ -56,23 +79,44 @@ impl Results {
             ..Results::default()
         }
     }
+    /// Attach once. A new consumer needs all declarations, including
+    /// those a previous plain check could otherwise have reused.
+    pub fn observe<O: Observations>(self) -> Results<O> {
+        self.empty()
+    }
+}
 
-    /// Collect editor facts, with or without reuse. Enabling this on a
-    /// previous compile without facts requires a fresh check of its text.
-    pub fn with_editor(self) -> Results {
-        if self.editor.is_some() {
-            return self;
-        }
-        Results {
-            editor: Some(Index::default()),
-            ..self.empty()
-        }
+impl<O> Results<O> {
+    pub fn observer(&self) -> &O {
+        &self.observer
     }
 
-    /// Facts written in one module, or the whole program for `None`.
-    /// Only the original check records facts, even for an imported generic.
-    pub fn facts(&self, only: Option<ModuleId>) -> impl Iterator<Item = (Checking, &Fact)> {
-        self.editor.iter().flat_map(move |index| index.facts(only))
+    fn checks(&self, module: ModuleId) -> &ModuleChecks {
+        let slot = module.index();
+        let checks = match &self.modules {
+            Modules::Fresh(checks) => checks[slot].as_ref(),
+            #[cfg(any(test, feature = "incremental"))]
+            Modules::Declarations(cache) | Modules::WholeProgram(cache) => {
+                cache.modules[slot].as_ref().map(|result| &result.checks)
+            }
+        };
+        checks.expect("the compile reached this module")
+    }
+
+    fn empty<T: Default>(self) -> Results<T> {
+        let modules = match self.modules {
+            Modules::Fresh(_) => Modules::Fresh(Vec::new()),
+            #[cfg(any(test, feature = "incremental"))]
+            Modules::Declarations(_) | Modules::WholeProgram(_) => {
+                Modules::Declarations(Cache::default())
+            }
+        };
+        Results {
+            modules,
+            types: None,
+            entry_error: None,
+            observer: T::default(),
+        }
     }
 }
 
@@ -187,7 +231,7 @@ impl Report {
 /// code and message order. Reusing results can change the order of checks.
 /// A failed load or incomplete tree shows only loading diagnostics, even
 /// if an editor kept results from an earlier check.
-pub fn reported(program: &model::program::Program, results: &Results) -> Report {
+pub fn reported<O>(program: &model::program::Program, results: &Results<O>) -> Report {
     let complete = |id: &ModuleId| program.modules[id.index()].ast.complete;
     let mut checked = Vec::new();
     if program.checkable
@@ -301,13 +345,13 @@ fn checked_edits(
 /// calling `output` again. For complete output, start fresh. A body built
 /// early for a constant waits for its turn. Only `Output::WithThir` keeps
 /// its checked tree until delivery.
-pub fn run<'p>(
+pub fn run<'p, O: Observations>(
     program: &'p model::program::Program,
     target: &'static Machine,
-    previous: Results,
+    previous: Results<O>,
     debug_info: bool,
     output: Option<Output<'p>>,
-) -> Results {
+) -> Results<O> {
     if !program.checkable {
         return previous.empty();
     }
@@ -316,68 +360,77 @@ pub fn run<'p>(
     for id in &program.order {
         reached[id.index()] = true;
     }
+    #[cfg(any(test, feature = "incremental"))]
     let previous = previous.prepare(modules, target, &reached);
+    #[cfg(not(any(test, feature = "incremental")))]
+    let previous = previous.empty::<O>();
+    #[cfg(any(test, feature = "incremental"))]
     let mut kept = match previous.modules {
         Modules::WholeProgram(_) => return previous,
         Modules::Declarations(cache) => Some(cache),
         Modules::Fresh(_) => None,
     };
     let types = match previous.types {
+        #[cfg(any(test, feature = "incremental"))]
         Some(mut types) => {
             types.begin_reuse();
             types
         }
-        None => Types::new(target),
+        _ => Types::new(target),
     };
     let mut tables = Tables::new(modules, types);
+    let mut observer = previous.observer;
+    let mut session =
+        Session::new(modules, debug_info, output).observe(observer.begin_check(modules.len()));
+    #[cfg(any(test, feature = "incremental"))]
     if kept.is_some() {
-        tables.track_dependencies();
+        session.track_dependencies();
     }
-    if let Some(index) = previous.editor {
-        tables.record_facts(Request::Program(index));
-    }
-    let mut session = Session::new(modules, debug_info, output);
     // One THIR body for every function, so its memory is reused.
     let mut thir = thir::Body::default();
     for &id in &program.order {
+        #[cfg(any(test, feature = "incremental"))]
         let cached = kept.as_mut().and_then(|cache| {
             let module = cache.modules.get_mut(id.index())?.take()?;
             Some((module, &cache.loans))
         });
         Checker::new(modules, &mut tables, &mut session).begin_module(id);
-        compile_module(&mut tables, &mut session, id, cached, &mut thir);
-        Checker::new(modules, &mut tables, &mut session).finish_module(id);
+        compile_module(
+            &mut tables,
+            &mut session,
+            id,
+            #[cfg(any(test, feature = "incremental"))]
+            cached,
+            &mut thir,
+        );
+        #[cfg(any(test, feature = "incremental"))]
+        if kept.is_some() {
+            session.reuse(&mut tables).finish_module(id);
+        }
     }
-    let editor = tables.take_index();
-    let (checks, types, snapshots) = tables.into_results();
+    if let Some(observer) = session.observer.take() {
+        observer.finish();
+    }
+    let (checks, types) = tables.into_results();
     // A disconnected file keeps its module id but no results.
     let checked = checks
         .into_iter()
         .zip(reached)
         .map(|(checks, reached)| reached.then_some(checks));
-    let modules = if kept.is_some() {
-        let modules = checked
-            .zip(snapshots.zip(session.bodies))
-            .map(|(checks, (snapshot, bodies))| {
-                Some(ModuleResults {
-                    checks: checks?,
-                    snapshot,
-                    bodies,
-                })
-            })
-            .collect();
-        Modules::Declarations(Cache {
-            modules,
-            loans: session.loans,
-        })
-    } else {
-        Modules::Fresh(checked.collect())
+    #[cfg(any(test, feature = "incremental"))]
+    let modules = match session.tracking.take() {
+        Some(tracking) => {
+            Modules::Declarations(Cache::save(checked, tracking.snapshots(), session))
+        }
+        None => Modules::Fresh(checked.collect()),
     };
+    #[cfg(not(any(test, feature = "incremental")))]
+    let modules = Modules::Fresh(checked.collect());
     Results {
         modules,
         types: Some(types),
         entry_error: None,
-        editor,
+        observer,
     }
 }
 
@@ -458,40 +511,42 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
 /// and hands each function with a body on (`Session::hand_on`).
 fn compile_module<'p>(
     tables: &mut Tables,
-    session: &mut Session<'p>,
+    session: &mut Session<'p, '_>,
     module: ModuleId,
-    mut cached: Option<(ModuleResults, &loans::Analysis)>,
+    #[cfg(any(test, feature = "incremental"))] mut cached: Option<(
+        ModuleResults,
+        &loans::Analysis,
+    )>,
     thir: &mut thir::Body,
 ) {
     let modules = session.modules();
     // New dependencies can change which declaration first reaches a cycle.
     // Restore proven groups early, but start new checks only in source order.
+    #[cfg(any(test, feature = "incremental"))]
     let mut waiting = cached
         .as_mut()
         .map(|(old, previous)| old.restore_unaffected(tables, session, previous))
         .unwrap_or_default();
     Checker::new(modules, tables, session).declare_types(module);
+    #[cfg(any(test, feature = "incremental"))]
     let mut dependency_order = Vec::new();
-    'declarations: for (index, entry) in modules[module.index()].declarations.in_order() {
+    for (index, entry) in modules[module.index()].declarations.in_order() {
         let definition = DefId { module, index };
+        #[cfg(any(test, feature = "incremental"))]
         if let Some((cached, previous)) = &mut cached
             && let Some(groups) = waiting.remove(&definition)
         {
             // Earlier checks can give a caller the same signature and loans.
             build_pending_copies(tables, session, thir);
-            for reader in groups {
-                if let GroupDecision::Wait(function) =
-                    cached.try_reuse(&reader.group, tables, session, previous)
-                {
-                    let position = session.defer(function);
-                    dependency_order.push((reader.order, position));
-                    continue 'declarations;
-                }
+            if let Some(waiting) = cached.retry_readers(groups, tables, session, previous) {
+                dependency_order.push(waiting);
+                continue;
             }
         }
         compile_declaration(tables, session, definition, entry, thir);
     }
     build_pending_copies(tables, session, thir);
+    #[cfg(any(test, feature = "incremental"))]
     if let Some((cached, previous)) = &mut cached
         && !dependency_order.is_empty()
     {
@@ -504,7 +559,7 @@ fn compile_module<'p>(
 }
 
 /// Build only copies requested by this compile. Each body may request more.
-fn build_pending_copies(tables: &mut Tables, session: &mut Session<'_>, thir: &mut thir::Body) {
+fn build_pending_copies(tables: &mut Tables, session: &mut Session<'_, '_>, thir: &mut thir::Body) {
     while let Some(copy) = tables.next_copy() {
         session.hand_on(tables, copy, thir);
     }
@@ -514,7 +569,7 @@ fn build_pending_copies(tables: &mut Tables, session: &mut Session<'_>, thir: &m
 /// gets a tree check even if nothing calls it.
 fn compile_declaration<'p>(
     tables: &mut Tables,
-    session: &mut Session<'p>,
+    session: &mut Session<'p, '_>,
     definition: DefId,
     entry: &Entry,
     thir: &mut thir::Body,
@@ -532,11 +587,16 @@ fn compile_declaration<'p>(
         session.hand_on(tables, function, thir);
         return;
     }
-    if tables.reused_body(function) {
+    #[cfg(any(test, feature = "incremental"))]
+    if session
+        .tracking
+        .as_ref()
+        .is_some_and(|tracking| tracking.reused_body(tables, function))
+    {
         Checker::new(modules, tables, session).check_declaration(definition);
-    } else {
-        session.check_tree(tables, function, entry.name.span, thir);
+        return;
     }
+    session.check_tree(tables, function, entry.name.span, thir);
 }
 
 #[cfg(test)]

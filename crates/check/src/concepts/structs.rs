@@ -7,9 +7,7 @@
 use crate::builder;
 use arena::{Id, List};
 use diagnostics::Diagnostic;
-use diagnostics::suggest::nearest_name;
-use ids::{DeclarationCopy, DefId};
-use model::editor_facts;
+use ids::DefId;
 
 use model::layout;
 use model::semantic_types;
@@ -49,36 +47,33 @@ pub(crate) fn declare_struct_type(
     let mut invalid = false;
     for (index, field) in tree.children.lists.items(fields).enumerate() {
         invalid |= !checker.declare_member(definition, index);
-        let ty = tree.children.fields[field].ty;
         // A struct held by value is checked here: one that holds
         // itself, however deep, is a cycle, as is one a reference
         // field reaches: a reference's target is a complete type.
         // A raw pointer's need not be (`resolve_type`).
-        field_types.push(checker.resolve_value_type(ty));
+        let ty = checker.resolve_value_type(tree.children.fields[field].ty);
+        invalid |= ty == semantic_types::TypeId::INVALID;
+        field_types.push(ty);
     }
     // Invalid when a field is, as an array is when its element
     // is, so no later phase lays out a field it cannot.
-    if invalid || field_types.contains(&semantic_types::TypeId::INVALID) {
+    if invalid {
         return semantic_types::TypeId::INVALID;
     }
-    if checker.tables.types.is_open(named) {
-        checker
-            .tables
-            .keep_open_parts(field_types.into_iter().map(Some));
-        return named;
-    }
-    let record = layout::record(&checker.tables.types, &field_types);
-    let layout::Representation::Record { size, holders, .. } = record else {
-        unreachable!("`record` makes a record")
-    };
-    let ty = checker.within_limits(named, size, holders, written.name.span);
-    if ty != semantic_types::TypeId::INVALID {
-        checker
-            .tables
-            .types
-            .define_struct(named, &field_types, record);
-    }
-    ty
+    checker.define_members(named, field_types, |checker, field_types| {
+        let record = layout::record(&checker.tables.types, &field_types);
+        let layout::Representation::Record { size, holders, .. } = record else {
+            unreachable!("`record` makes a record")
+        };
+        let ty = checker.within_limits(named, size, holders, written.name.span);
+        if ty != semantic_types::TypeId::INVALID {
+            checker
+                .tables
+                .types
+                .define_struct(named, &field_types, record);
+        }
+        ty
+    })
 }
 
 /// `.{ name = value, ... }`, written at `span`, of the struct type
@@ -97,7 +92,7 @@ pub(crate) fn check_struct_literal(
             .checker
             .error(diagnostics::MISSING_TYPE, message, span)
     });
-    let Some(definition) = struct_definition(builder, ty, span) else {
+    let Some(definition) = struct_definition(builder.checker, ty, span) else {
         let open = builder.checker.tables.types[ty].is_decided_per_copy();
         // For their own errors; what each field's type is, is not known.
         for field in tree.children.lists.items(fields) {
@@ -122,11 +117,9 @@ pub(crate) fn check_struct_literal(
     });
     for field in tree.children.lists.items(fields) {
         let ast::FieldValue { name, value } = tree.children.field_values[field];
-        builder
+        let Some((index, field_type)) = builder
             .checker
-            .record(name.span, editor_facts::FactKind::MemberOf(ty));
-        let Some((index, field_type)) =
-            field_index(builder, ty, name, None, |n| written.contains(n))
+            .listed_field(ty, name, None, &|n| written.contains(n))
         else {
             builder.add_expr(value, Some(semantic_types::TypeId::INVALID)); // for its own errors
             continue;
@@ -158,25 +151,19 @@ pub(crate) fn check_struct_literal(
     }
 }
 
-/// `.{ name, name as pattern, ... }`, the struct pattern `pattern`,
+/// `.{ name, name as pattern, ... }`, the struct pattern at `span`,
 /// taking apart `value`, a place of a struct: each field it names, read
 /// from `value`, with the pattern written after `as`, or the field itself,
 /// which gives its own name.
 pub(crate) fn struct_parts(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
-    pattern: Id<ast::Pattern>,
+    items: List<ast::Pattern>,
+    span: Span,
+    definition: DefId,
 ) -> ShapeParts {
     let tree = &builder.checker.module().ast;
-    let span = tree.patterns.span(pattern);
-    let ast::Pattern::Struct(items) = tree.patterns[pattern] else {
-        unreachable!("only a struct pattern is taken apart here")
-    };
     let ty = builder.body.exprs[value].ty;
-    let Some(definition) = struct_definition(builder, ty, span) else {
-        return ShapeParts::unplaced(pattern);
-    };
-    destructure::record_matched(builder, span, value);
     // Where each field is named, by its index.
     let count = model::program::field_names(builder.checker.modules, definition).count();
     let mut named: Vec<Option<Span>> = vec![None; count];
@@ -208,11 +195,10 @@ pub(crate) fn struct_parts(
                 continue;
             }
         };
-        builder
-            .checker
-            .record(field.span, editor_facts::FactKind::MemberOf(ty));
         let target = inner.unwrap_or(item);
-        let found = field_index(builder, ty, field, Some(target), |n| written.contains(n));
+        let found = builder
+            .checker
+            .listed_field(ty, field, Some(target), &|n| written.contains(n));
         let part = found.and_then(|(index, field_type)| {
             if let Some(first) = named[index] {
                 report_named_twice(builder, field, first, "named");
@@ -247,28 +233,17 @@ pub(crate) fn struct_parts(
 /// reported, unless it was reported where it was written, or each copy
 /// decides it, as `T` in a generic function, whose own check reads no
 /// fields.
-fn struct_definition(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+pub(crate) fn struct_definition(
+    checker: &mut Checker<'_, '_>,
     ty: semantic_types::TypeId,
     span: Span,
 ) -> Option<DefId> {
-    let types = &builder.checker.tables.types;
-    if has_fields(builder.checker, ty) {
-        let definition = types[ty]
-            .definition()
-            .expect("a type with fields is declared");
-        let arguments = types[ty].arguments();
-        builder.checker.read_declaration(DeclarationCopy {
-            definition,
-            arguments,
-        });
-        return Some(definition);
+    if has_fields(checker, ty) {
+        return Some(checker.read_declaration(ty));
     }
-    if ty != semantic_types::TypeId::INVALID && !types[ty].is_decided_per_copy() {
-        let message = format!("`{}` is not a struct", builder.checker.type_text(ty));
-        builder
-            .checker
-            .error(diagnostics::TYPE_MISMATCH, message, span);
+    if ty != semantic_types::TypeId::INVALID && !checker.tables.types[ty].is_decided_per_copy() {
+        let message = format!("`{}` is not a struct", checker.type_text(ty));
+        checker.error(diagnostics::TYPE_MISMATCH, message, span);
     }
     None
 }
@@ -341,7 +316,8 @@ pub(crate) fn check_field(
     name: Ident,
 ) -> thir::Expr {
     let ty = builder.body.exprs[place].ty;
-    let Some((index, field_type)) = field_index(builder, ty, name, None, |_| false) else {
+    let Some((index, field_type)) = builder.checker.resolve_field(ty, name, None, &|_| false)
+    else {
         return thir::Expr::INVALID;
     };
     thir::Expr {
@@ -351,76 +327,4 @@ pub(crate) fn check_field(
             index: index as u64,
         },
     }
-}
-
-/// The field's index in declaration order and its type, or `None` after
-/// reporting an unknown field. `is_written` includes later fields so a
-/// suggestion cannot name a field twice.
-/// A struct given an open type has no copy holding its fields' types.
-/// `part_types_given` reads them with the arguments available so far.
-fn field_index(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    ty: semantic_types::TypeId,
-    name: Ident,
-    target: Option<Id<ast::Pattern>>,
-    is_written: impl Fn(&str) -> bool,
-) -> Option<(usize, semantic_types::TypeId)> {
-    let (semantic_types::Type::Struct {
-        definition,
-        arguments,
-    }
-    | semantic_types::Type::Named {
-        definition,
-        arguments,
-        ..
-    }) = builder.checker.tables.types[ty]
-    else {
-        unreachable!("only a struct has fields")
-    };
-    // A field named on a value whose type was given, not written, as a
-    // payload's binding is, reads the struct only here.
-    let given = DeclarationCopy {
-        definition,
-        arguments,
-    };
-    builder.checker.read_declaration(given);
-    let tree = &builder.checker.module().ast;
-    let text = name.text(&tree.file);
-    let modules = builder.checker.modules;
-    let Some(index) =
-        model::program::field_names(modules, definition).position(|field| field == text)
-    else {
-        let message = format!("`{}` has no field `{text}`", builder.checker.type_text(ty));
-        let fields = model::program::field_names(modules, definition)
-            .filter(|field| !is_written(field))
-            .map(|field| (field, 0));
-        let meant = nearest_name(text, fields).map(str::to_string);
-        // In shorthand, replacing the field would also rename the local.
-        let shorthand = target.is_some_and(|id| tree.patterns.span(id) == name.span);
-        let diagnostic = builder.checker.unknown_diagnostic(
-            diagnostics::UNKNOWN_FIELD,
-            name.span,
-            message,
-            meant,
-            (!shorthand).then_some(name.span),
-        );
-        builder.checker.report(diagnostic);
-        return None;
-    };
-    let member = editor_facts::FactKind::Member {
-        owner: definition,
-        place: index as u32,
-    };
-    builder.checker.record(name.span, member);
-    let parts = if let semantic_types::Type::Named { .. } = builder.checker.tables.types[ty] {
-        builder.checker.part_types_given(given, name.span)
-    } else {
-        let types = &builder.checker.tables.types;
-        types.declared_part_types(&types[ty])
-    };
-    let field = parts[index].expect("a field has a type");
-    // A struct's layout counts what its fields hold, not which holds it,
-    // so a field taken reads its own type.
-    builder.checker.read_types(Some(field));
-    Some((index, field))
 }

@@ -77,7 +77,11 @@ impl Server {
         let highlight = method == "textDocument/documentHighlight";
         if method == "textDocument/references" || highlight {
             let modules = self.modules_of(&file).filter_map(|(checked, module)| {
-                Some((self.checked_program(checked)?, &checked.results, module))
+                Some((
+                    self.checked_program(checked)?,
+                    checked.results.observer(),
+                    module,
+                ))
             });
             let places = editor::references(modules, line, column, highlight, include_declaration);
             if !highlight {
@@ -273,7 +277,7 @@ impl Server {
             let Some(program) = self.checked_program(checked) else {
                 continue;
             };
-            let classes = editor::name_classes(program, &checked.results, module);
+            let classes = editor::name_classes(program, checked.results.observer(), module);
             let source = &program.modules[module.index()].ast.file;
             return Response::new_ok(id, convert::semantic_tokens(source, classes));
         }
@@ -382,7 +386,7 @@ impl Server {
             };
             let places = match editor::rename(
                 program,
-                &checked.results,
+                checked.results.observer(),
                 &project.name,
                 at,
                 &params.new_name,

@@ -11,10 +11,11 @@ publish.workspace = true
 ids.workspace = true
 machine.workspace = true
 source.workspace = true
+source_index.workspace = true
 model.workspace = true
 diagnostics.workspace = true
 project.workspace = true
-compile.workspace = true
+compile = { workspace = true, features = ["incremental"] }
 editor.workspace = true
 eval.workspace = true
 lexer.workspace = true

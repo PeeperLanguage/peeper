@@ -7,6 +7,9 @@ rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 
+[features]
+incremental = ["check/incremental"]
+
 [dependencies]
 arena.workspace = true
 diagnostics.workspace = true
@@ -24,6 +27,8 @@ source.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
+check = { workspace = true, features = ["incremental"] }
+source_index.workspace = true
 parser.workspace = true
 test_programs.workspace = true
 tree.workspace = true

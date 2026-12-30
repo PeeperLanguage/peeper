@@ -10,21 +10,31 @@ use std::sync::Arc;
 use arena::Id;
 use diagnostics::Diagnostic;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
-use model::program::{Import, Module};
+use model::program::Module;
 use model::semantic_types::{CheckedConstant, ConstArgument, Constant, Type, TypeId, Types};
 use model::thir::Symbol;
+use resolve::Lookup;
+use resolve::Scope;
 use rustc_hash::{FxHashMap, FxHashSet};
 use source::{Origin, Owner, Span};
 use tree::ast;
 
 use crate::results::Declaration;
-use crate::scope;
+use crate::results::declaration_result;
 use crate::{Checker, Checking, ModuleChecks, Tables};
+
+/// Retained inputs belong to the driver that requested reuse. They live
+/// across nested checker requests, but only snapshots survive a compile.
+pub struct Tracking {
+    modules: Box<[Dependencies]>,
+    projections: FxHashMap<DeclarationCopy, FxHashSet<Read>>,
+    resumed: FxHashSet<DeclarationCopy>,
+}
 
 /// Reads collected until the module finishes and can fingerprint each result.
 #[derive(Default)]
-pub(super) struct Dependencies {
-    pub(super) snapshot: Snapshot,
+struct Dependencies {
+    snapshot: Snapshot,
     reads: FxHashMap<Checking, FxHashSet<Read>>,
     /// Each result walks a type's reachable declarations only once.
     read_types: FxHashSet<(Checking, TypeId)>,
@@ -62,25 +72,32 @@ struct ModuleResolution {
 
 /// What a result reads, by a key that outlives a compile.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Read {
+pub(super) enum Read {
     /// A declaration's type, signature or value, or a body needed at compile time.
     Result(Checking),
     /// A distinct target such as `Number<T>` has no saved result of its own.
     /// Its reader inherits the inputs and restores the target when they hold.
     Projection(DeclarationCopy),
-    /// That a name of the owner in a module stands for the declaration it
-    /// found: the declaration's own name, looked up there now, finds it.
-    Found(ModuleId, scope::Owner, DefId),
-    /// What a name of the owner stands for in a module, here not a
-    /// declaration: nothing, or an import (`utils` of the module).
-    Name(ModuleId, scope::Owner, Box<str>),
-    /// Every name of the owner in a module.
-    Names(ModuleId, scope::Owner),
+    /// The declaration's own name still finds it in this scope.
+    Found(Scope, DefId),
+    /// A miss, import or enum case needs the spelling to look it up again.
+    Name(Scope, Box<str>),
+    /// Suggestions and alias selection depend on the full set of names.
+    Names(Scope),
 }
 
-pub(super) struct OpenParts {
-    parts: Box<[Option<TypeId>]>,
-    reads: FxHashSet<Read>,
+impl From<Lookup<'_>> for Read {
+    fn from(lookup: Lookup<'_>) -> Self {
+        match lookup {
+            Lookup::Name(
+                scope,
+                _,
+                Some(Symbol::Function(id) | Symbol::Type(id) | Symbol::Constant(id)),
+            ) => Read::Found(scope, id),
+            Lookup::Name(scope, name, _) => Read::Name(scope, name.into()),
+            Lookup::Names(scope) => Read::Names(scope),
+        }
+    }
 }
 
 fn resolved_imports(modules: &[Module], module: ModuleId) -> impl Iterator<Item = &Path> {
@@ -149,15 +166,15 @@ impl Snapshot {
     }
 }
 
-/// Both current and future reads of an open generic depend on its declaration.
-fn declaration_result(types: &Types, mut copy: DeclarationCopy) -> Checking {
-    if types.arguments_open(copy.arguments) {
-        copy.arguments = ConstArguments::NONE;
-    }
-    Checking::Declaration(copy)
-}
-
 impl Dependencies {
+    /// An open projection can serve several checks. Each needs its reads.
+    pub(super) fn inherit(&mut self, by: Checking, inputs: &FxHashSet<Read>) {
+        self.reads
+            .get_mut(&by)
+            .expect("a result records its reads")
+            .extend(inputs.iter().cloned());
+    }
+
     fn read_type(&mut self, types: &Types, by: Checking, root: TypeId) {
         let Some(reads) = self.reads.get_mut(&by) else {
             return;
@@ -179,166 +196,68 @@ impl Dependencies {
 }
 
 impl Tables {
-    /// Enable dependency collection before checking the first module.
-    pub fn track_dependencies(&mut self) {
-        self.dependencies = self
-            .module_checks
-            .iter()
-            .map(|_| Dependencies::default())
-            .collect();
+    /// Failed copies keep their diagnostics for this compile only. A function
+    /// can also keep its usable parameter and result types.
+    fn copy_failed(&self, ty: TypeId) -> bool {
+        ty == TypeId::INVALID
+            || matches!(self.types[ty], Type::Function { .. }) && self.types.signature_failed(ty)
     }
+}
 
-    /// Whether the compile keeps dependencies for the next edit.
-    pub fn records_reads(&self) -> bool {
-        !self.dependencies.is_empty()
-    }
-
-    /// The declaration already resolved these types. Keep them for readers
-    /// of its face without giving the bare name a layout or type arguments.
-    pub(crate) fn keep_open_parts(&mut self, parts: impl Iterator<Item = Option<TypeId>>) {
-        if !self.records_reads() {
-            return;
-        }
-        let by = self.building().expect("checking a type declaration");
-        let module = self.result_module(by).index();
-        self.dependencies[module]
-            .snapshot
-            .open_parts
-            .insert(by.definition().index, parts.collect());
-    }
-
-    /// A projection is shared only in this compile. Take its reads out
-    /// of the results that would otherwise survive to the next one.
-    pub(crate) fn finish_open_parts(
-        &mut self,
-        given: DeclarationCopy,
-        parts: Box<[Option<TypeId>]>,
-    ) {
-        let reads = if self.records_reads() {
-            let result = Checking::Declaration(given);
-            let module = self.result_module(result).index();
-            let mut reads = self.dependencies[module]
-                .reads
-                .remove(&result)
-                .expect("an open check records its reads");
-            if self.types.has_definition(given) {
-                reads.insert(Read::Projection(given));
-            }
-            reads
-        } else {
-            FxHashSet::default()
-        };
-        self.open_part_types
-            .insert(given, OpenParts { parts, reads });
-    }
-
-    /// Each user already reads the declaration. Inherit what resolving the
-    /// parts with these arguments read, even when another user checked them.
-    pub(crate) fn read_open_parts(&mut self, given: DeclarationCopy) -> &[Option<TypeId>] {
-        let checked = &self.open_part_types[&given];
-        if !checked.reads.is_empty()
-            && let Some(by) = self.building()
-        {
-            let module = self.result_module(by).index();
-            let reads = self.dependencies[module]
-                .reads
-                .get_mut(&by)
-                .expect("a result records its reads");
-            reads.extend(checked.reads.iter().cloned());
-        }
-        &checked.parts
-    }
-
-    /// A fresh result records its own reads until the module finishes.
-    pub(crate) fn begin_reads(&mut self, result: Checking) {
-        if self.records_reads() {
-            let module = self.result_module(result).index();
-            // A retry must still depend on what invalidated the first result.
-            self.dependencies[module].reads.entry(result).or_default();
+impl Tracking {
+    pub fn new(modules: usize) -> Self {
+        Self {
+            modules: (0..modules).map(|_| Dependencies::default()).collect(),
+            projections: FxHashMap::default(),
+            resumed: FxHashSet::default(),
         }
     }
 
-    /// A concrete copy can be reused independently of its caller. It depends
-    /// on the types it was given, including the types of constant values.
-    pub(crate) fn read_copy_arguments(&mut self, copy: DeclarationCopy, kept_in: ModuleId) {
-        if !self.records_reads() {
-            return;
-        }
-        let dependencies = &mut self.dependencies[kept_in.index()];
-        for argument in self.types.arguments(copy.arguments) {
-            let ty = match argument {
-                ConstArgument::Type(ty)
-                | ConstArgument::Value(CheckedConstant::PerCopy(ty))
-                | ConstArgument::Value(CheckedConstant::Known(Constant { ty, .. })) => *ty,
-            };
-            dependencies.read_type(&self.types, Checking::Declaration(copy), ty);
-        }
+    pub fn snapshots(self) -> impl Iterator<Item = Snapshot> {
+        self.modules.into_iter().map(|module| module.snapshot)
     }
 
     /// Never restore over work already started. Reads survive retries,
     /// so a record alone cannot tell us whether the result is ready.
-    fn has_record(&self, result: Checking) -> bool {
-        let Some(module) = self.instance_module(result.copy()) else {
+    fn has_record(&self, tables: &Tables, result: Checking) -> bool {
+        let Some(module) = tables.instance_module(result.copy()) else {
             return false;
         };
-        let tracking = &self.dependencies[module.index()];
+        let tracking = &self.modules[module.index()];
         tracking.snapshot.results.contains_key(&result) || tracking.reads.contains_key(&result)
     }
 
     /// Whether this compile restored the body with all its dependencies.
-    pub fn reused_body(&self, copy: DeclarationCopy) -> bool {
-        let Some(module) = self.instance_module(copy) else {
+    pub fn reused_body(&self, tables: &Tables, copy: DeclarationCopy) -> bool {
+        let Some(module) = tables.instance_module(copy) else {
             return false;
         };
-        self.dependencies
+        self.modules
             .get(module.index())
             .and_then(|tracking| tracking.snapshot.results.get(&Checking::Body(copy)))
             .is_some_and(|kept| kept.reused)
     }
 
-    /// Records that the result being built read `read`. Only a result
-    /// reads: a check settling kept results is not kept itself.
-    fn read(&mut self, read: Read) {
-        if let Some(by) = self.building()
-            && let Some(reads) = self.reads_for(by)
-        {
-            reads.insert(read);
-        }
+    fn reads_for(&mut self, tables: &Tables, by: Checking) -> Option<&mut FxHashSet<Read>> {
+        self.modules[tables.result_module(by).index()]
+            .reads
+            .get_mut(&by)
     }
 
-    fn reads_for(&mut self, by: Checking) -> Option<&mut FxHashSet<Read>> {
-        if !self.records_reads() {
-            return None;
-        }
-        let module = self.result_module(by).index();
-        self.dependencies[module].reads.get_mut(&by)
-    }
-
-    pub fn read_result(&mut self, used: Checking) {
-        let pending = !self.pending_readers.is_empty();
-        if !pending && !self.records_reads() {
-            return;
-        }
-        let Some(by) = self.building() else {
-            return;
-        };
-        if pending {
-            self.read_pending(by, |input| input == used);
-        }
-        if matches!(used, Checking::Declaration(_))
-            && let Some(reads) = self.reads_for(by)
-        {
-            reads.insert(Read::Result(used));
-        }
+    /// An interrupted copy may have changed roots. Its first error still
+    /// belongs to the earlier expansion.
+    fn interrupted(&self, tables: &Tables, copy: DeclarationCopy) -> bool {
+        tables.blocked_by_limit(copy) || self.resumed.contains(&copy)
     }
 
     /// A compile-time run depends on each concrete body it reached.
     pub fn record_run_bodies(
         &mut self,
+        tables: &Tables,
         by: Checking,
         functions: impl IntoIterator<Item = DeclarationCopy>,
     ) {
-        if let Some(reads) = self.reads_for(by) {
+        if let Some(reads) = self.reads_for(tables, by) {
             reads.extend(
                 functions
                     .into_iter()
@@ -348,98 +267,124 @@ impl Tables {
     }
 }
 
-impl<'p> Checker<'_, 'p> {
-    /// A struct or enum already includes its parts and layout in its face.
-    /// Signatures also depend on the layout of the types they name.
-    pub(crate) fn read_copy_type(&mut self, copy: DeclarationCopy, ty: TypeId) {
-        self.tables.read_result(Checking::Declaration(copy));
-        if !matches!(
-            self.tables.types[ty],
-            Type::Struct { .. } | Type::Enum { .. }
-        ) {
-            self.read_types(Some(ty));
+impl Checker<'_, '_> {
+    /// A retry depends on what invalidated the first result. A concrete
+    /// declaration also depends on the arguments that made its copy.
+    pub(super) fn begin_reads(&mut self, result: Checking) {
+        let Some(tracking) = self.services.tracking() else {
+            return;
+        };
+        let module = self.tables.result_module(result).index();
+        let inputs = &mut tracking.modules[module];
+        inputs.reads.entry(result).or_default();
+        let Checking::Declaration(copy) = result else {
+            return;
+        };
+        if copy.arguments == ConstArguments::NONE || !self.tables.copies.contains_key(&copy) {
+            return;
+        }
+        let types = &self.tables.types;
+        for argument in types.arguments(copy.arguments) {
+            let ty = match argument {
+                ConstArgument::Type(ty)
+                | ConstArgument::Value(CheckedConstant::PerCopy(ty))
+                | ConstArgument::Value(CheckedConstant::Known(Constant { ty, .. })) => *ty,
+            };
+            inputs.read_type(types, result, ty);
         }
     }
 
-    /// Records that the result being built read the declaration of each
-    /// declared type that `ty` reaches: in its parts, its fields and its
-    /// signatures, through pointers too. A change to any of them checks the
-    /// result again.
-    pub(crate) fn read_types(&mut self, ty: Option<TypeId>) {
-        if !self.tables.records_reads() {
-            return;
+    pub(super) fn resumed(&mut self, copy: DeclarationCopy) {
+        if let Some(tracking) = self.services.tracking() {
+            tracking.resumed.insert(copy);
         }
-        let (Some(by), Some(ty)) = (self.tables.building(), ty) else {
+    }
+
+    /// Keep the declared parts of an open type without assigning it a layout.
+    pub(super) fn keep_open_parts(&mut self, parts: impl Iterator<Item = Option<TypeId>>) {
+        let Some(tracking) = self.services.tracking() else {
             return;
         };
+        let by = self.tables.building().expect("checking a type declaration");
         let module = self.tables.result_module(by).index();
-        self.tables.dependencies[module].read_type(&self.tables.types, by, ty);
+        tracking.modules[module]
+            .snapshot
+            .open_parts
+            .insert(by.definition().index, parts.collect());
     }
 
-    pub(crate) fn read_declaration(&mut self, copy: DeclarationCopy) {
-        self.tables
-            .read_result(declaration_result(&self.tables.types, copy));
-    }
-
-    /// Keep a declaration by its stable slot. Other lookups, including
-    /// misses, need the spelling so an edit can change the answer.
-    pub(crate) fn name_in(
-        &mut self,
-        module: ModuleId,
-        owner: scope::Owner,
-        name: &str,
-    ) -> Option<Symbol> {
-        let found = scope::name_of(self.modules, module, owner, name);
-        if !self.tables.records_reads() {
-            return found;
-        }
-        let read = match found {
-            Some(Symbol::Function(id) | Symbol::Type(id) | Symbol::Constant(id)) => {
-                Read::Found(module, owner, id)
-            }
-            _ => Read::Name(module, owner, name.into()),
-        };
-        self.tables.read(read);
-        found
-    }
-
-    /// Suggestions depend on the whole set of visible names.
-    pub(crate) fn names_in(
-        &mut self,
-        module: ModuleId,
-        owner: scope::Owner,
-    ) -> impl Iterator<Item = (&'p str, Symbol)> + use<'p> {
-        self.tables.read(Read::Names(module, owner));
-        scope::names_of(self.modules, module, owner)
-    }
-
-    /// A new alias can change a suggestion even if the old name still resolves.
-    pub(crate) fn import_names(
-        &mut self,
-        target: ModuleId,
-    ) -> impl Iterator<Item = &'p str> + Clone + use<'p> {
-        self.tables
-            .read(Read::Names(self.current_module(), scope::Owner::Module));
-        self.module()
-            .imports
-            .iter()
-            .filter(move |import| import.module == target)
-            .filter_map(Import::name)
-    }
-
-    /// Finishes the check of `module`: each result it built keeps its reads
-    /// with their fingerprints, everything read being settled now.
-    pub fn finish_module(&mut self, module: ModuleId) {
-        if !self.tables.records_reads() {
+    /// A projection has no saved result. Each reader inherits its inputs,
+    /// including a later caller that finds an already checked projection.
+    pub(super) fn finish_projection(&mut self, given: DeclarationCopy) {
+        let Some(tracking) = self.services.tracking() else {
             return;
+        };
+        let result = Checking::Declaration(given);
+        let module = self.tables.result_module(result).index();
+        let mut reads = tracking.modules[module]
+            .reads
+            .remove(&result)
+            .expect("an open check records its reads");
+        if self.tables.types.has_definition(given) {
+            reads.insert(Read::Projection(given));
         }
-        self.tables.release_previous_facts(module);
-        let reads = std::mem::take(&mut self.tables.dependencies[module.index()].reads);
+        if !reads.is_empty() {
+            tracking.projections.insert(given, reads);
+        }
+    }
+
+    pub(super) fn inherit_projection(&mut self, given: DeclarationCopy) {
+        if let Some(tracking) = self.services.tracking()
+            && let Some(reads) = tracking.projections.get(&given)
+            && let Some(by) = self.tables.building()
+        {
+            let module = self.tables.result_module(by).index();
+            tracking.modules[module].inherit(by, reads);
+        }
+    }
+
+    /// A name is allocated only if a result will retain it.
+    pub(super) fn read(&mut self, read: impl Into<Read>) {
+        if let Some(by) = self.tables.building()
+            && let Some(tracking) = self.services.tracking()
+            && let Some(reads) = tracking.reads_for(self.tables, by)
+        {
+            reads.insert(read.into());
+        }
+    }
+
+    /// A nested type can change without changing the enclosing layout.
+    pub(super) fn read_types(&mut self, ty: Option<TypeId>) {
+        if let (Some(by), Some(ty)) = (self.tables.building(), ty)
+            && let Some(tracking) = self.services.tracking()
+        {
+            let module = self.tables.result_module(by).index();
+            tracking.modules[module].read_type(&self.tables.types, by, ty);
+        }
+    }
+}
+
+/// The driver can validate and restore results only when it owns a
+/// dependency collection. No evaluation or new checks happen here.
+pub struct Reuse<'a, 'obs> {
+    pub modules: &'a [Module],
+    pub tables: &'a mut Tables,
+    pub tracking: &'a mut Tracking,
+    pub observer: Option<&'a mut (dyn crate::observe::Observer + 'obs)>,
+}
+
+impl Reuse<'_, '_> {
+    /// Fingerprint a module once all its inputs have settled.
+    pub fn finish_module(&mut self, module: ModuleId) {
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer.finish_module(module);
+        }
+        let reads = std::mem::take(&mut self.tracking.modules[module.index()].reads);
         for (result, keys) in reads {
             // Keep interrupted checks settled for later importers in this
             // compile. Their signatures and bodies cannot be reused apart.
-            if self.tables.affected_by_limit(result.copy()) {
-                self.tables.dependencies[module.index()]
+            if self.tracking.interrupted(self.tables, result.copy()) {
+                self.tracking.modules[module.index()]
                     .reads
                     .insert(result, keys);
                 continue;
@@ -460,12 +405,12 @@ impl<'p> Checker<'_, 'p> {
                 reads,
                 reused: false,
             };
-            self.tables.dependencies[module.index()]
+            self.tracking.modules[module.index()]
                 .snapshot
                 .results
                 .insert(result, kept);
         }
-        self.tables.dependencies[module.index()].snapshot.resolution = Some(ModuleResolution {
+        self.tracking.modules[module.index()].snapshot.resolution = Some(ModuleResolution {
             path: self.modules[module.index()].path.clone(),
             imports: resolved_imports(self.modules, module)
                 .map(Path::to_owned)
@@ -492,7 +437,7 @@ impl<'p> Checker<'_, 'p> {
                 .copies
                 .get(&member.copy())
                 .is_some_and(|&ty| self.tables.copy_failed(ty));
-            if self.tables.has_record(member)
+            if self.tracking.has_record(self.tables, member)
                 || self.text_fingerprint(member, &kept.places) != Some(kept.text)
                 || cycle
                 || failed_copy
@@ -506,7 +451,7 @@ impl<'p> Checker<'_, 'p> {
                     continue; // Its inputs are checked in this same list.
                 }
                 if let Read::Result(Checking::Body(copy)) = *read {
-                    if !self.tables.reused_body(copy) {
+                    if !self.tracking.reused_body(self.tables, copy) {
                         return false;
                     }
                     continue;
@@ -516,7 +461,7 @@ impl<'p> Checker<'_, 'p> {
                         continue;
                     }
                     // A caller must request an interrupted body again.
-                    if self.tables.affected_by_limit(copy) {
+                    if self.tracking.interrupted(self.tables, copy) {
                         return false;
                     }
                 }
@@ -564,11 +509,13 @@ impl<'p> Checker<'_, 'p> {
             reused: true,
         };
         let module = self.tables.result_module(result).index();
-        self.tables.restore_facts(self.modules, result, |span| {
-            move_span(result.definition(), span, &shifts);
-        });
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer.restore(self.modules, result, &|span| {
+                move_span(result.definition(), span, &shifts);
+            });
+        }
         let checks = &mut self.tables.module_checks[module];
-        let current = &mut self.tables.dependencies[module].snapshot;
+        let current = &mut self.tracking.modules[module].snapshot;
         match result {
             Checking::Declaration(copy) if copy.arguments == ConstArguments::NONE => {
                 let index = copy.definition.index as usize;
@@ -656,23 +603,23 @@ impl<'p> Checker<'_, 'p> {
         Some(match read {
             Read::Result(Checking::Declaration(copy)) => self.declaration_fingerprint(*copy)?,
             Read::Result(Checking::Body(_)) | Read::Projection(_) => return None,
-            Read::Found(module, owner, definition) => {
+            Read::Found(scope, definition) => {
                 let declared = &self.modules[definition.module.index()].declarations;
                 let found = (declared.get(definition.index)).and_then(|entry| {
                     let file = &self.modules[definition.module.index()].ast.file;
                     let name = entry.name.text(file);
-                    scope::name_of(self.modules, *module, *owner, name)
+                    resolve::untracked(self.modules).lookup(*scope, name)
                 });
                 self.symbol_fingerprint(found)
             }
-            Read::Name(module, owner, name) => {
-                let found = scope::name_of(self.modules, *module, *owner, name);
+            Read::Name(scope, name) => {
+                let found = resolve::untracked(self.modules).lookup(*scope, name);
                 self.symbol_fingerprint(found)
             }
-            Read::Names(module, owner) => {
+            Read::Names(scope) => {
                 // A reader of the list may pick names by kind, as a
                 // suggestion of a type does.
-                let names = scope::names_of(self.modules, *module, *owner);
+                let names = resolve::untracked(self.modules).names(*scope);
                 let mut list: Vec<(&str, u64)> = names
                     .map(|(name, symbol)| (name, self.symbol_fingerprint(Some(symbol))))
                     .collect();
@@ -708,7 +655,7 @@ impl<'p> Checker<'_, 'p> {
                 let module = &modules[definition.module.index()];
                 let entry = module.declarations.entry(definition.index);
                 // Whether a prelude name is seen reads its entry
-                // (`scope::prelude_shares`).
+                // (`resolve::prelude_shares`).
                 entry.hash_text(&module.ast.file, &mut hasher);
             }
             // Its payload is the enum's face, which its reader reads apart.
@@ -741,7 +688,7 @@ impl<'p> Checker<'_, 'p> {
         let checked = if copy.arguments == ConstArguments::NONE {
             let checks = &self.tables.module_checks[definition.module.index()];
             let declaration = checks.declarations[definition.index as usize].as_ref()?;
-            let snapshot = &self.tables.dependencies[definition.module.index()].snapshot;
+            let snapshot = &self.tracking.modules[definition.module.index()].snapshot;
             if let Some(parts) = snapshot.open_parts.get(&definition.index) {
                 parts.hash(&mut hasher);
             }
@@ -752,7 +699,7 @@ impl<'p> Checker<'_, 'p> {
         } else if let Some(open) = self.tables.open_part_types.get(&copy) {
             // A failed projection must be requested again before a user
             // can reuse its error. Its diagnostics live only for this compile.
-            open.parts.hash(&mut hasher);
+            open.hash(&mut hasher);
             None
         } else {
             let ty = self.tables.checked_copy_type(copy);

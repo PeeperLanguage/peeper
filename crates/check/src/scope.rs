@@ -1,36 +1,21 @@
-//! A module's scope: the names its imports and top-level declarations bring
-//! in, the functions of its types (`fn Point::name`) among them. The
-//! declarations' names are the module's own table, made when it is loaded
-//! (`project`'s `module_names`), so a body can use a name declared below it
-//! or in another module. Its imports come first. Names of the prelude
-//! (`core:global`) are not copied in; a lookup that misses goes on to the
-//! prelude's exported names.
-//!
-//! Checks use `Checker::name_in` and `Checker::names_in` to record dependencies.
-//! Reuse calls `name_of` and `names_of` to validate reads without recording them.
+//! Resolve names in the current checking frame and diagnose invalid paths.
+//! Module and type scopes are shared with reuse and the source index (`resolve`).
 
+mod names;
+
+use crate::observe::FactKind;
 use arena::{Id, List};
 use diagnostics::Diagnostic;
 use diagnostics::suggest::nearest_name;
 use ids::{ConstArguments, DefId, ModuleId};
-use model::editor_facts;
-use model::program::{ImportId, ImportKind};
+use model::program::Import;
 use model::semantic_types;
 use model::thir::Symbol;
-use rustc_hash::FxHashMap;
+use resolve::Scope;
 use source::Span;
 use tree::ast;
 
 use crate::Checker;
-
-/// Whose name a scope entry is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Owner {
-    /// The module's own: a top-level declaration or an import.
-    Module,
-    /// A function of the type that declaration declares (`fn Point::name`).
-    Type(DefId),
-}
 
 impl<'p> Checker<'_, 'p> {
     /// The type the module being checked declares as `name`, which can have
@@ -38,31 +23,26 @@ impl<'p> Checker<'_, 'p> {
     /// name. A type here is always this module's: imports bring in modules,
     /// and the prelude is not copied in.
     pub(crate) fn owner_named(&mut self, name: &str) -> Option<DefId> {
-        match self.name_in(self.current_module(), Owner::Module, name) {
-            Some(Symbol::Type(definition))
-                if model::program::entry(self.modules, definition).is_type() =>
-            {
-                Some(definition)
-            }
-            _ => None,
-        }
-    }
-
-    /// The prelude (`core:global`) of `module`; `None` for the prelude
-    /// itself.
-    pub(crate) fn prelude(&self, module: ModuleId) -> Option<ModuleId> {
-        let imports = &self.modules[module.index()].imports;
-        let prelude = imports
-            .iter()
-            .find(|import| import.kind == ImportKind::Prelude);
-        prelude.map(|import| import.module)
+        let module = self.current_module();
+        let Some(Symbol::Type(definition)) = self.resolver().lookup(Scope::Module(module), name)
+        else {
+            return None;
+        };
+        model::program::entry(self.modules, definition)
+            .is_type()
+            .then_some(definition)
     }
 
     /// A filename can give an import a name like `fn` or `xy-z` that cannot
     /// start a path. A type parameter can hide an otherwise usable alias.
     pub(crate) fn import_alias(&mut self, target: ModuleId) -> Option<&'p str> {
-        // Reuse tracks the set of names, so reordering imports must keep the same edit.
-        let names = self.import_names(target);
+        let module = self.current_module();
+        let names = self
+            .resolver()
+            .imports(module)
+            .iter()
+            .filter(|import| import.module == target)
+            .filter_map(Import::name);
         let mut name = names.clone().min()?;
         while !lexer::is_identifier(name)
             || !matches!(self.resolve_global(name), Some(Symbol::Module(_)))
@@ -103,12 +83,8 @@ impl<'p> Checker<'_, 'p> {
         if let Some(builtin) = self.tables.types.builtin(name) {
             return Some(Symbol::Builtin(builtin));
         }
-        if let Some(symbol) = self.name_in(self.current_module(), Owner::Module, name) {
-            return Some(symbol);
-        }
-        let prelude = self.prelude(self.current_module())?;
-        (self.name_in(prelude, Owner::Module, name))
-            .filter(|&symbol| prelude_shares(self.modules, name, symbol))
+        let module = self.current_module();
+        self.resolver().resolve(module, name)
     }
 
     /// Reports the name written at `span`, given to `what` ("a value"), when
@@ -196,7 +172,7 @@ impl<'p> Checker<'_, 'p> {
             self.report_unknown_name(head, head_span, std::iter::empty());
             return None;
         };
-        self.record(head_span, editor_facts::FactKind::Name(symbol));
+        self.record(head_span, FactKind::Name(symbol));
         // Each name after the first is looked up in what the one before it
         // names: a module's own names, or a type's functions, which the
         // module that declares the type holds under the type's id.
@@ -211,11 +187,10 @@ impl<'p> Checker<'_, 'p> {
                 if ty == semantic_types::TypeId::INVALID {
                     return None; // reported
                 }
-                self.record(written, editor_facts::FactKind::PathType(ty));
+                self.record(written, FactKind::PathType(ty));
                 Some(ty)
             };
-            let Some((module, owner, head_type)) =
-                self.names_after(Some(symbol), given_type, head_span)
+            let Some((scope, head_type)) = self.names_after(Some(symbol), given_type, head_span)
             else {
                 let message = match symbol {
                     Symbol::Type(_) | Symbol::Builtin(_) | Symbol::TypeArgument { .. } => {
@@ -226,7 +201,7 @@ impl<'p> Checker<'_, 'p> {
                 self.error(diagnostics::INVALID_OPERATION, message, head_span);
                 return None;
             };
-            symbol = self.member(module, owner, head, member_span)?;
+            symbol = self.member(scope, head, member_span)?;
             (head, head_span) = (tree.file.slice(member_span), member_span);
             (arguments, written) = (member_arguments, member_written);
             owner_type = head_type;
@@ -281,9 +256,9 @@ impl<'p> Checker<'_, 'p> {
         symbol: Option<Symbol>,
         given: Option<semantic_types::TypeId>,
         head_span: Span,
-    ) -> Option<(ModuleId, Owner, Option<semantic_types::TypeId>)> {
+    ) -> Option<(Scope, Option<semantic_types::TypeId>)> {
         if let Some(Symbol::Module(import)) = symbol {
-            return Some((import.resolve(self.modules).module, Owner::Module, None));
+            return Some((Scope::Module(import.resolve(self.modules).module), None));
         }
         let ty = match (symbol, given) {
             (_, Some(ty)) => ty,
@@ -292,14 +267,14 @@ impl<'p> Checker<'_, 'p> {
                 // A type declaration holds its functions even when its check
                 // failed: only an alias needs its type to find them.
                 if model::program::entry(self.modules, definition).is_type() {
-                    return Some((definition.module, Owner::Type(definition), Some(ty)));
+                    return Some((Scope::Type(definition), Some(ty)));
                 }
                 ty
             }
             _ => return None,
         };
         let owner = self.functions_of(ty)?;
-        Some((owner.module, Owner::Type(owner), Some(ty)))
+        Some((Scope::Type(owner), Some(ty)))
     }
 
     /// The declaration whose functions (`fn Point::name`) a value of the type
@@ -311,47 +286,68 @@ impl<'p> Checker<'_, 'p> {
             .filter(|&owner| model::program::entry(self.modules, owner).is_type())
     }
 
-    /// Suggestions and completion may offer only members visible from the use site.
-    pub(crate) fn visible_members(
+    /// A miss also depends on the declaration. When suggesting a replacement,
+    /// exclude fields already written elsewhere in this literal or pattern.
+    pub(crate) fn resolve_field(
         &mut self,
-        module: ModuleId,
-        owner: Owner,
-        from: ModuleId,
-    ) -> impl Iterator<Item = (&'p str, Symbol)> + 'p {
-        self.names_in(module, owner)
-            .filter(move |&(name, _)| member_visible(name, module, from))
+        ty: semantic_types::TypeId,
+        name: ast::Ident,
+        target: Option<Id<ast::Pattern>>,
+        is_written: &dyn Fn(&str) -> bool,
+    ) -> Option<(usize, semantic_types::TypeId)> {
+        let definition = self.read_declaration(ty);
+        let text = name.text(&self.module().ast.file);
+        let fields = || model::program::field_names(self.modules, definition);
+        let Some(index) = fields().position(|field| field == text) else {
+            let message = format!("`{}` has no field `{text}`", self.type_text(ty));
+            let available = fields()
+                .filter(|field| !is_written(field))
+                .map(|field| (field, 0));
+            let meant = nearest_name(text, available).map(str::to_string);
+            // In shorthand, replacing the field would also rename the local.
+            let shorthand =
+                target.is_some_and(|id| self.module().ast.patterns.span(id) == name.span);
+            let diagnostic = self.unknown_diagnostic(
+                diagnostics::UNKNOWN_FIELD,
+                name.span,
+                message,
+                meant,
+                (!shorthand).then_some(name.span),
+            );
+            self.report(diagnostic);
+            return None;
+        };
+        self.member_at(definition, index, name.span);
+        let field = self
+            .member_type(ty, index, name.span)
+            .expect("a field has a type");
+        Some((index, field))
     }
 
-    /// What the name written at `span` stands for among the names of `owner`
-    /// in `module`: the module's own names, or the functions of a type.
+    /// Resolve a member of a module or type.
     /// `head` names where, for messages: "module `utils`", "type `Point`".
     /// An unknown name is reported with the nearest one; another module's
     /// name is reachable only if it starts with an upper case letter.
-    pub(crate) fn member(
-        &mut self,
-        module: ModuleId,
-        owner: Owner,
-        head: &str,
-        span: Span,
-    ) -> Option<Symbol> {
+    pub(crate) fn member(&mut self, scope: Scope, head: &str, span: Span) -> Option<Symbol> {
         let file = &self.module().ast.file;
         let name = file.slice(span);
         let from = self.current_module();
-        let Some(found) = self.name_in(module, owner, name) else {
+        let Some(found) = self.resolver().lookup(scope, name) else {
             let declared = self
-                .visible_members(module, owner, from)
+                .resolver()
+                .visible_members(scope, from)
                 .map(|(name, _)| name);
             let meant = nearest(name, std::iter::empty(), declared);
-            let kind = match owner {
-                Owner::Module => "module",
-                Owner::Type(_) => "type",
+            let kind = match scope {
+                Scope::Module(_) => "module",
+                Scope::Type(_) => "type",
             };
             let message = format!("unknown name `{name}` in {kind} `{head}`");
             self.report_unknown(diagnostics::UNDEFINED_NAME, span, message, meant);
             return None;
         };
-        self.record(span, editor_facts::FactKind::named(found));
-        if !member_visible(name, module, from) {
+        self.record(span, FactKind::named(found));
+        if !scope.visible(name, from) {
             self.report(
                 Diagnostic::new(
                     diagnostics::NOT_EXPORTED,
@@ -376,127 +372,14 @@ impl<'p> Checker<'_, 'p> {
         locals: impl Iterator<Item = &'a str>,
     ) {
         let module = self.current_module();
-        let globals = self.visible_symbols(module).map(|(declared, _)| declared);
+        let globals = self
+            .resolver()
+            .visible_symbols(module)
+            .map(|(declared, _)| declared);
         let meant = nearest(name, locals, globals);
         let message = format!("unknown name `{name}`");
         self.report_unknown(diagnostics::UNDEFINED_NAME, span, message, meant);
     }
-
-    /// The names `module` uses unqualified, with what each stands for: its
-    /// scope's, then the prelude's exported ones.
-    pub(crate) fn visible_symbols(
-        &mut self,
-        module: ModuleId,
-    ) -> impl Iterator<Item = (&'p str, Symbol)> + 'p {
-        let modules = self.modules;
-        let prelude = (self.prelude(module)).map(|prelude| self.names_in(prelude, Owner::Module));
-        let exported = (prelude.into_iter().flatten())
-            .filter(move |&(name, symbol)| prelude_shares(modules, name, symbol));
-        (self.names_in(module, Owner::Module)).chain(exported)
-    }
-}
-
-/// The declarations `owner` holds in `module` of `modules` by name, each by
-/// its place: the module's own, or the type's functions.
-fn declared_names(
-    modules: &[model::program::Module],
-    module: ModuleId,
-    owner: Owner,
-) -> Option<&FxHashMap<Box<str>, u32>> {
-    let names = &modules[module.index()].names;
-    match owner {
-        Owner::Module => Some(&names.declarations),
-        Owner::Type(owner) => names.functions.get(&owner.index),
-    }
-}
-
-/// What `name` of `owner` stands for in `module` of `modules` alone: an
-/// import, then a declaration, of the module's own names; a case or a
-/// function of a type.
-pub(super) fn name_of(
-    modules: &[model::program::Module],
-    module: ModuleId,
-    owner: Owner,
-    name: &str,
-) -> Option<Symbol> {
-    let mut imports = imports_of(modules, module, owner);
-    if let Some((_, symbol)) = imports.find(|&(imported, _)| imported == name) {
-        return Some(symbol);
-    }
-    let mut cases = cases_of(modules, owner);
-    if let Some((_, symbol)) = cases.find(|&(case, _)| case == name) {
-        return Some(symbol);
-    }
-    let &index = declared_names(modules, module, owner)?.get(name)?;
-    Some(Symbol::declared(modules, DefId { module, index }))
-}
-
-/// Every name of `owner` in `module` of `modules` with what it stands for,
-/// imports first, in no order otherwise; a name declared again, or an
-/// import's, comes once for each.
-pub(super) fn names_of(
-    modules: &[model::program::Module],
-    module: ModuleId,
-    owner: Owner,
-) -> impl Iterator<Item = (&str, Symbol)> {
-    let declared = (declared_names(modules, module, owner).into_iter().flatten())
-        .map(move |(name, &index)| (&**name, Symbol::declared(modules, DefId { module, index })));
-    (imports_of(modules, module, owner).chain(cases_of(modules, owner))).chain(declared)
-}
-
-/// The cases of `owner`, when it is an enum type, with what each stands
-/// for; a name never stands for both a case and a function of one type
-/// (`module_names`).
-fn cases_of(
-    modules: &[model::program::Module],
-    owner: Owner,
-) -> impl Iterator<Item = (&str, Symbol)> {
-    let owner = match owner {
-        Owner::Type(owner) => Some(owner),
-        Owner::Module => None,
-    };
-    owner.into_iter().flat_map(move |owner| {
-        let declared_in = &modules[owner.module.index()];
-        // An earlier compile's reads, checked again after an edit, may name
-        // a type this load no longer declares.
-        let entry = declared_in.declarations.get(owner.index);
-        let cases = entry.and_then(|entry| entry.cases()).unwrap_or_default();
-        let file = &declared_in.ast.file;
-        (cases.iter().enumerate()).map(move |(place, case)| {
-            let place = place as u32;
-            (case.text(file), Symbol::Case { owner, place })
-        })
-    })
-}
-
-/// The names `module`'s written imports bring in among the names of
-/// `owner`, with the modules: none among a type's functions.
-fn imports_of(
-    modules: &[model::program::Module],
-    module: ModuleId,
-    owner: Owner,
-) -> impl Iterator<Item = (&str, Symbol)> {
-    let imports = (owner == Owner::Module).then(|| modules[module.index()].imports.iter());
-    (imports.into_iter().flatten().enumerate()).filter_map(move |(index, import)| {
-        let resolved = ImportId {
-            importer: module,
-            index: index as u32,
-        };
-        Some((import.name()?, Symbol::Module(resolved)))
-    })
-}
-
-fn member_visible(name: &str, module: ModuleId, from: ModuleId) -> bool {
-    module == from || model::program::is_exported(name)
-}
-
-/// Whether every module sees the prelude's `name`, which stands for
-/// `symbol`: it is exported, or a `#[builtin]` function, which is part of
-/// the language.
-fn prelude_shares(modules: &[model::program::Module], name: &str, symbol: Symbol) -> bool {
-    let builtin = |definition| model::program::entry(modules, definition).is_builtin();
-    model::program::is_exported(name)
-        || matches!(symbol, Symbol::Function(definition) if builtin(definition))
 }
 
 /// The name nearest to `name` (`nearest_name`): one of `first`, else one of
@@ -521,10 +404,8 @@ mod tests {
     use model::program::{Import, ImportId, ImportKind};
     use model::thir::Symbol;
 
-    use super::Owner;
-    use super::name_of;
-    use super::names_of;
     use crate::testing::module;
+    use resolve::Scope;
 
     #[test]
     fn imports_come_first_and_the_prelude_is_not_copied_in() {
@@ -555,7 +436,7 @@ mod tests {
                 imports,
             ),
         ];
-        let name = |name| name_of(&modules, main, Owner::Module, name);
+        let name = |name| resolve::untracked(&modules).lookup(Scope::Module(main), name);
         assert_eq!(
             name("utils"),
             Some(Symbol::Module(ImportId {
@@ -569,7 +450,8 @@ mod tests {
         };
         assert_eq!(name("later"), Some(Symbol::Function(later)));
         assert_eq!(name("global"), None, "the prelude is not copied in");
-        let mut names: Vec<&str> = (names_of(&modules, main, Owner::Module))
+        let mut names: Vec<&str> = resolve::untracked(&modules)
+            .names(Scope::Module(main))
             .map(|(name, _)| name)
             .collect();
         names.sort_unstable();

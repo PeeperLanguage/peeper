@@ -1,0 +1,16 @@
+[package]
+name = "resolve"
+description = "Module and type name resolution for the loaded program"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+ids.workspace = true
+model.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

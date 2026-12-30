@@ -262,7 +262,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let definition = self.checker.current_declaration();
         let run = self
             .checker
-            .evaluator
+            .services
             .evaluate(
                 self.checker.tables,
                 definition,

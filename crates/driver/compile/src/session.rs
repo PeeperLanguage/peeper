@@ -1,6 +1,6 @@
 //! The session of one compile: it holds what the phases after checking make
 //! of the compile's bodies, and decides when they make it. A checker asks it
-//! for a value at compile time (`check::ConstEvaluator`); the compile asks it for
+//! for a value at compile time (`check::Services`); the compile asks it for
 //! each function in order (`hand_on`). The first request builds the body.
 //! A late constant failure can invalidate the remainder of its checked tree.
 
@@ -8,7 +8,10 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use arena::Id;
-use check::{Checker, Checking, ConstEvaluator, Tables};
+#[cfg(any(test, feature = "incremental"))]
+use check::incremental::Tracking;
+use check::observe::Observer;
+use check::{Checker, Checking, Services, Tables};
 use diagnostics::Diagnostic;
 use eval::interpreter;
 use flow::loans;
@@ -26,7 +29,10 @@ use source::Span;
 use crate::{CheckedFunction, Output};
 
 /// What the phases after checking made of a compile's bodies.
-pub struct Session<'p> {
+pub struct Session<'p, 'obs> {
+    pub(super) observer: Option<&'obs mut dyn Observer>,
+    #[cfg(any(test, feature = "incremental"))]
+    pub(super) tracking: Option<Tracking>,
     modules: &'p [program::Module],
     /// By the module whose compile builds them (`builder`).
     pub(super) bodies: Vec<FxHashMap<DeclarationCopy, Built>>,
@@ -42,6 +48,15 @@ pub struct Session<'p> {
     output: Option<Output<'p>>,
     /// Waiting callers and subsequent output, in source order.
     pub(super) deferred: Vec<DeclarationCopy>,
+}
+
+/// Functions needed by one calculation. A rejected body cannot run, but
+/// changes to its callees can still invalidate an incremental result.
+#[derive(Default)]
+struct Reached {
+    functions: FxHashSet<DeclarationCopy>,
+    #[cfg(any(test, feature = "incremental"))]
+    skipped: Vec<DeclarationCopy>,
 }
 
 struct WaitingConstant {
@@ -66,6 +81,7 @@ impl WaitingConstant {
 #[derive(Default)]
 pub(super) struct Built {
     mir: Option<Arc<mir::Body>>,
+    #[cfg(any(test, feature = "incremental"))]
     pub(super) calls: Box<[DeclarationCopy]>,
     /// A constant built this body early, or its output is waiting for flow.
     pub(super) pending: Option<Pending>,
@@ -76,15 +92,18 @@ pub(super) enum Pending {
     WithThir(Box<thir::Body>),
 }
 
-impl<'p> Session<'p> {
+impl<'p> Session<'p, '_> {
     /// Nothing built yet of `modules`; with `debug_info`, each function
     /// built also gets what a debugger shows of its variables.
     pub fn new(
         modules: &'p [program::Module],
         debug_info: bool,
         output: Option<Output<'p>>,
-    ) -> Session<'p> {
+    ) -> Session<'p, 'static> {
         Session {
+            observer: None,
+            #[cfg(any(test, feature = "incremental"))]
+            tracking: None,
             modules,
             output,
             bodies: (0..modules.len()).map(|_| FxHashMap::default()).collect(),
@@ -95,6 +114,17 @@ impl<'p> Session<'p> {
             debug_types: debug_info.then(TableDebugTypes::default),
             deferred: Vec::new(),
         }
+    }
+
+    /// Start collecting inputs before the first module, including on the first build.
+    #[cfg(any(test, feature = "incremental"))]
+    pub fn track_dependencies(&mut self) {
+        self.tracking = Some(Tracking::new(self.modules.len()));
+    }
+
+    /// A cursor query can return the session once it has taken its observations.
+    pub fn observe<'a>(self, observer: Option<&'a mut dyn Observer>) -> Session<'p, 'a> {
+        Session { observer, ..self }
     }
 
     /// The modules of the program compiled.
@@ -269,10 +299,10 @@ impl<'p> Session<'p> {
             // Use the selected calls even if flow later rules out execution.
             // The body itself cannot run during this preparation.
             self.bodies[module].entry(function).or_default();
-            let mut reached = FxHashSet::from_iter([function]);
-            let mut skipped = Vec::new();
+            let mut reached = Reached::default();
+            reached.functions.insert(function);
             for callee in loans::dependencies(body) {
-                if !self.prepare(tables, used_at, callee, &mut reached, &mut skipped) {
+                if !self.prepare(tables, used_at, callee, &mut reached) {
                     self.loans.unavailable(function);
                     return;
                 }
@@ -315,7 +345,8 @@ impl<'p> Session<'p> {
             None => self.loans.unavailable(function),
         }
         let built = self.bodies[module].entry(function).or_default();
-        if tables.records_reads()
+        #[cfg(any(test, feature = "incremental"))]
+        if self.tracking.is_some()
             && let Some(mir) = &mir
         {
             let calls: FxHashSet<_> = mir.named_functions().collect();
@@ -343,20 +374,22 @@ impl<'p> Session<'p> {
             };
             let span = check.span;
             let needed: Vec<_> = check.dependencies().collect();
-            let mut reached = FxHashSet::default();
-            let mut skipped = Vec::new();
+            let mut reached = Reached::default();
             for function in needed {
-                if !self.prepare(tables, span, function, &mut reached, &mut skipped) {
+                if !self.prepare(tables, span, function, &mut reached) {
                     self.rejected.insert((owner, span), Vec::new());
                     break;
                 }
             }
-            tables.record_run_bodies(owner, reached.iter().copied());
+            #[cfg(any(test, feature = "incremental"))]
+            if let Some(tracking) = &mut self.tracking {
+                tracking.record_run_bodies(tables, owner, reached.functions.iter().copied());
+            }
             if tables.read_pending(
                 owner,
-                |input| matches!(input, Checking::Body(copy) if reached.contains(&copy)),
+                |input| matches!(input, Checking::Body(copy) if reached.functions.contains(&copy)),
             ) {
-                affected.extend(reached);
+                affected.extend(reached.functions);
             }
         }
         affected
@@ -423,6 +456,9 @@ impl<'p> Session<'p> {
             |reader| self.rejected.retain(|(owner, _), _| *owner != reader),
         );
         for &reader in &retry {
+            if let Some(observer) = &mut self.observer {
+                observer.discard(reader);
+            }
             if let Checking::Body(owner) = reader
                 && let Some(built) = self.bodies[builder(tables, owner).index()].get_mut(&owner)
             {
@@ -494,19 +530,26 @@ impl<'p> Session<'p> {
         tables: &mut Tables,
         span: Span,
         function: DeclarationCopy,
+        #[cfg(any(test, feature = "incremental"))] reached: &mut Reached,
     ) -> Option<&Built> {
         let module = builder(tables, function);
-        if self.bodies[module.index()].contains_key(&function) {
-            return self.bodies[module.index()].get(&function);
+        let built = if self.bodies[module.index()].contains_key(&function) {
+            self.bodies[module.index()].get(&function)?
+        } else {
+            if tables.is_checking(function) {
+                return None;
+            }
+            let mut thir = thir::Body::default();
+            if !self.build(tables, function, span, &mut thir) {
+                return None;
+            }
+            self.keep_for_output(module, function, &mut thir)
+        };
+        #[cfg(any(test, feature = "incremental"))]
+        if built.mir.is_none() {
+            reached.skipped.extend_from_slice(&built.calls);
         }
-        if tables.is_checking(function) {
-            return None;
-        }
-        let mut thir = thir::Body::default();
-        if !self.build(tables, function, span, &mut thir) {
-            return None;
-        }
-        Some(self.keep_for_output(module, function, &mut thir))
+        Some(built)
     }
 
     /// A broken callee can hide a store through a parameter. Recovery can
@@ -521,12 +564,12 @@ impl<'p> Session<'p> {
         }
         let span = program::entry(self.modules, definition).name.span;
         Checker::new(self.modules, tables, self).begin_module(definition.module);
-        let mut reached = FxHashSet::default();
-        if !self.prepare(tables, span, function, &mut reached, &mut Vec::new()) {
+        let mut reached = Reached::default();
+        if !self.prepare(tables, span, function, &mut reached) {
             return false;
         }
         self.finish_constants(tables);
-        reached.into_iter().all(|body| {
+        reached.functions.into_iter().all(|body| {
             self.loans.summary(body).is_some()
                 && !tables.is_provisional(Checking::Body(body))
                 && self.bodies[builder(tables, body).index()]
@@ -542,10 +585,9 @@ impl<'p> Session<'p> {
         tables: &mut Tables,
         span: Span,
         function: DeclarationCopy,
-        reached: &mut FxHashSet<DeclarationCopy>,
-        skipped_calls: &mut Vec<DeclarationCopy>,
+        reached: &mut Reached,
     ) -> bool {
-        if reached.contains(&function) {
+        if reached.functions.contains(&function) {
             return true;
         }
         let mut pending = vec![function];
@@ -553,19 +595,24 @@ impl<'p> Session<'p> {
             if tables.blocked_by_limit(next) {
                 return false; // reported
             }
-            if !reached.insert(next) {
+            if !reached.functions.insert(next) {
                 continue;
             }
-            let Some(built) = self.load_body(tables, span, next) else {
+            let Some(built) = self.load_body(
+                tables,
+                span,
+                next,
+                #[cfg(any(test, feature = "incremental"))]
+                reached,
+            ) else {
                 continue;
             };
             let Some(callee) = &built.mir else {
-                skipped_calls.extend_from_slice(&built.calls);
                 continue;
             };
             pending.extend(loans::dependencies(callee));
         }
-        self.settle_loans(tables, loans::Scope::Reached(reached));
+        self.settle_loans(tables, loans::Scope::Reached(&reached.functions));
         true
     }
 
@@ -617,7 +664,19 @@ pub(super) fn has_body(
     matches!(&entry.kind, EntryKind::Function(function) if function.runs == Runs::Body)
 }
 
-impl check::ConstEvaluator for Session<'_> {
+impl Services for Session<'_, '_> {
+    fn observer(&mut self) -> Option<&mut (dyn Observer + '_)> {
+        match &mut self.observer {
+            Some(observer) => Some(&mut **observer),
+            None => None,
+        }
+    }
+
+    #[cfg(any(test, feature = "incremental"))]
+    fn tracking(&mut self) -> Option<&mut Tracking> {
+        self.tracking.as_mut()
+    }
+
     fn finish_constants(&mut self, tables: &mut Tables) {
         if !self.waiting_constants.is_empty() {
             self.validate_constants(tables, None);
@@ -671,15 +730,12 @@ impl check::ConstEvaluator for Session<'_> {
         let Some(mir) = lowered.map(Arc::new) else {
             return Ok(None);
         };
-        let mut reached = FxHashSet::default();
-        let mut skipped_calls = Vec::new();
+        let mut reached = Reached::default();
         // The entry check keeps its summaries while the interpreter can
         // ask the session to prepare more bodies.
         let mut entry_loans = Some(loans::Analysis::default());
         for function in loans::dependencies(&mir) {
-            if !module_value
-                && !self.prepare(tables, span, function, &mut reached, &mut skipped_calls)
-            {
+            if !module_value && !self.prepare(tables, span, function, &mut reached) {
                 return Ok(None);
             }
             if (module_value || matches!(owner, Some(Checking::Body(_))))
@@ -703,16 +759,19 @@ impl check::ConstEvaluator for Session<'_> {
                 if current.blocked_by_limit(copy) {
                     return None;
                 }
-                reached.insert(copy);
-                let built = self.load_body(&mut current, span, copy)?;
-                if built.mir.is_none() {
-                    skipped_calls.extend_from_slice(&built.calls);
-                }
-            } else if !self.prepare(&mut current, span, copy, &mut reached, &mut skipped_calls) {
+                reached.functions.insert(copy);
+                self.load_body(
+                    &mut current,
+                    span,
+                    copy,
+                    #[cfg(any(test, feature = "incremental"))]
+                    &mut reached,
+                )?;
+            } else if !self.prepare(&mut current, span, copy, &mut reached) {
                 return None;
             }
             let module = builder(&current, copy).index();
-            current.read_result(Checking::Body(copy));
+            current.depend_on_pending(Checking::Body(copy));
             // An active function has no MIR. The checker already reports
             // that cycle, and no result from the function needs validation.
             let mir = self.bodies[module].get(&copy)?.mir.clone()?;
@@ -750,17 +809,17 @@ impl check::ConstEvaluator for Session<'_> {
                 )
             },
         );
-        // A rejected body still depends on its callees. Follow saved
-        // edges for invalidation only, without preparing them to run.
-        while let Some(next) = skipped_calls.pop() {
-            if reached.insert(next)
-                && let Some(built) = self.bodies[builder(tables, next).index()].get(&next)
-            {
-                skipped_calls.extend_from_slice(&built.calls);
+        #[cfg(any(test, feature = "incremental"))]
+        if let (Some(owner), Some(tracking)) = (owner, &mut self.tracking) {
+            // Follow skipped edges for invalidation without executing those bodies.
+            while let Some(next) = reached.skipped.pop() {
+                if reached.functions.insert(next)
+                    && let Some(built) = self.bodies[builder(tables, next).index()].get(&next)
+                {
+                    reached.skipped.extend_from_slice(&built.calls);
+                }
             }
-        }
-        if let Some(owner) = owner {
-            tables.record_run_bodies(owner, reached);
+            tracking.record_run_bodies(tables, owner, reached.functions);
         }
         if (path.is_some() || !calls.is_empty())
             && let Some(owner) = owner

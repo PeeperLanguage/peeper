@@ -12,7 +12,7 @@ use model::thir;
 use source::{SourceFile, Span};
 use tree::ast;
 
-use crate::{Checker, ConstEvaluator, Tables};
+use crate::{Checker, Services, Tables};
 
 /// The module `path`, written as `text`, with `imports`; its text must parse
 /// without errors.
@@ -41,7 +41,7 @@ pub(crate) fn module(
 /// What a checking test gives a checker: no run at compile time.
 pub(crate) struct NoRuns;
 
-impl ConstEvaluator for NoRuns {
+impl Services for NoRuns {
     fn evaluate(
         &mut self,
         _: &mut Tables,

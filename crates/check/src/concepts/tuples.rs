@@ -7,8 +7,8 @@
 use crate::Checker;
 use crate::builder;
 use crate::destructure;
+use crate::observe::FactKind;
 use arena::{Id, List};
-use model::editor_facts;
 use model::layout;
 use model::semantic_types;
 use model::thir;
@@ -103,7 +103,7 @@ pub(crate) fn check_tuple_part(
         return thir::Expr::INVALID;
     };
     let part_type = parts[index];
-    let part = editor_facts::FactKind::Part {
+    let part = FactKind::Part {
         tuple: ty,
         place: index as u32,
     };

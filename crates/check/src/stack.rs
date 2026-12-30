@@ -61,7 +61,8 @@ impl<'p> Checker<'_, 'p> {
         used_at: Span,
         check: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        self.tables.begin_reads(result);
+        #[cfg(feature = "incremental")]
+        self.begin_reads(result);
         let mut source = result.copy();
         if source.arguments == ConstArguments::NONE {
             source.arguments = self.own_arguments(source.definition);

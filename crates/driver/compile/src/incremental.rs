@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use arena::graphs;
-use check::reuse::Snapshot;
-use check::{Checker, Checking, ModuleChecks, Tables};
+use check::incremental::{Reuse, Snapshot};
+use check::{Checking, ModuleChecks, Tables};
 use flow::loans;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use machine::Machine;
@@ -14,20 +14,19 @@ use model::program;
 use model::program::Module;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::Results;
 use crate::session::{Built, Session, has_body};
+use crate::{Modules, Results};
 
-/// A module keeps its slot when an edit removes its last import.
-/// Only incremental builds carry bodies and loan summaries forward.
-pub(super) enum Modules {
-    Fresh(Vec<Option<ModuleChecks>>),
-    Declarations(Cache),
-    WholeProgram(Cache),
-}
-
-impl Default for Modules {
-    fn default() -> Self {
-        Self::Fresh(Vec::new())
+impl<'obs> Session<'_, 'obs> {
+    /// Reuse needs access to the current program and earlier reads at the
+    /// same time. Borrow them together only while validating a group.
+    pub fn reuse<'a>(&'a mut self, tables: &'a mut Tables) -> Reuse<'a, 'obs> {
+        Reuse {
+            modules: self.modules(),
+            tables,
+            tracking: self.tracking.as_mut().expect("reusing results"),
+            observer: self.observer.as_deref_mut(),
+        }
     }
 }
 
@@ -35,6 +34,30 @@ impl Default for Modules {
 pub(super) struct Cache {
     pub(super) modules: Vec<Option<ModuleResults>>,
     pub(super) loans: loans::Analysis,
+}
+
+impl Cache {
+    /// Each module keeps only its own bodies, reads and source.
+    pub(super) fn save(
+        checked: impl Iterator<Item = Option<ModuleChecks>>,
+        snapshots: impl Iterator<Item = Snapshot>,
+        session: Session<'_, '_>,
+    ) -> Self {
+        let modules = checked
+            .zip(snapshots.zip(session.bodies))
+            .map(|(checks, (snapshot, bodies))| {
+                Some(ModuleResults {
+                    checks: checks?,
+                    snapshot,
+                    bodies,
+                })
+            })
+            .collect();
+        Cache {
+            modules,
+            loans: session.loans,
+        }
+    }
 }
 
 pub(super) struct ModuleResults {
@@ -46,39 +69,17 @@ pub(super) struct ModuleResults {
 /// A reader reaches its declaration in source order. Once its checker
 /// inputs hold, its calls can wait in dependency order for loan summaries.
 pub(super) struct Reader {
-    pub(super) order: usize,
-    pub(super) group: Vec<Checking>,
+    order: usize,
+    group: Vec<Checking>,
 }
 
-pub(super) enum GroupDecision {
+enum GroupDecision {
     Restored,
     Rebuild,
     Wait(DeclarationCopy),
 }
 
-impl Results {
-    /// Forget stale data on a failed load or when a new consumer needs
-    /// facts the previous build did not record.
-    pub(super) fn empty(&self) -> Results {
-        let mut result = match self.modules {
-            Modules::Fresh(_) => Results::default(),
-            Modules::Declarations(_) | Modules::WholeProgram(_) => Results::reusable(),
-        };
-        result.editor = self.editor.as_ref().map(|_| Default::default());
-        result
-    }
-
-    pub(super) fn checks(&self, module: ModuleId) -> &ModuleChecks {
-        let slot = module.index();
-        let checks = match &self.modules {
-            Modules::Fresh(checks) => checks[slot].as_ref(),
-            Modules::Declarations(cache) | Modules::WholeProgram(cache) => {
-                cache.modules[slot].as_ref().map(|result| &result.checks)
-            }
-        };
-        checks.expect("the compile reached this module")
-    }
-
+impl<O> Results<O> {
     /// Lets callers verify which checks were skipped across edits.
     pub fn reused(&self) -> impl Iterator<Item = DefId> + '_ {
         let (saved, all) = match &self.modules {
@@ -95,12 +96,10 @@ impl Results {
 
     /// A source object keeps its identity only with its tree and declaration slots.
     /// An edited program must revalidate the inputs of each declaration.
-    pub(super) fn prepare(
-        mut self,
-        modules: &[Module],
-        target: &Machine,
-        reached: &[bool],
-    ) -> Self {
+    pub(super) fn prepare(mut self, modules: &[Module], target: &Machine, reached: &[bool]) -> Self
+    where
+        O: Default,
+    {
         let (Modules::Declarations(cache) | Modules::WholeProgram(cache)) = &self.modules else {
             return self.empty();
         };
@@ -153,7 +152,7 @@ impl ModuleResults {
     pub(super) fn restore_unaffected(
         &mut self,
         tables: &mut Tables,
-        session: &mut Session<'_>,
+        session: &mut Session<'_, '_>,
         previous: &loans::Analysis,
     ) -> FxHashMap<DefId, Vec<Reader>> {
         let mut kept: Vec<_> = self.snapshot.kept_results().collect();
@@ -227,21 +226,38 @@ impl ModuleResults {
         waiting
     }
 
+    /// A waiting caller needs its output position now, even if a callee's
+    /// loan summary is still missing.
+    pub(super) fn retry_readers(
+        &mut self,
+        readers: Vec<Reader>,
+        tables: &mut Tables,
+        session: &mut Session<'_, '_>,
+        previous: &loans::Analysis,
+    ) -> Option<(usize, usize)> {
+        for reader in readers {
+            if let GroupDecision::Wait(function) =
+                self.try_reuse(&reader.group, tables, session, previous)
+            {
+                return Some((reader.order, session.defer(function)));
+            }
+        }
+        None
+    }
+
     /// Restore the whole group only when all its inputs are current.
-    pub(super) fn try_reuse(
+    fn try_reuse(
         &mut self,
         group: &[Checking],
         tables: &mut Tables,
-        session: &mut Session<'_>,
+        session: &mut Session<'_, '_>,
         previous: &loans::Analysis,
     ) -> GroupDecision {
-        let modules = session.modules();
         let members: FxHashSet<_> = group.iter().copied().collect();
-        if !Checker::new(modules, tables, session).group_holds(
-            &self.checks,
-            &self.snapshot,
-            &members,
-        ) {
+        if !session
+            .reuse(tables)
+            .group_holds(&self.checks, &self.snapshot, &members)
+        {
             return GroupDecision::Rebuild;
         }
         self.restore(
@@ -259,7 +275,7 @@ impl ModuleResults {
         &mut self,
         mut dependency_order: Vec<(usize, usize)>,
         tables: &mut Tables,
-        session: &mut Session<'_>,
+        session: &mut Session<'_, '_>,
         previous: &loans::Analysis,
     ) {
         session.settle_loans(tables, loans::Scope::Ready);
@@ -284,7 +300,7 @@ impl ModuleResults {
         group: &[Checking],
         internal: impl Fn(DeclarationCopy) -> bool,
         tables: &mut Tables,
-        session: &mut Session<'_>,
+        session: &mut Session<'_, '_>,
         previous: &loans::Analysis,
     ) -> GroupDecision {
         let modules = session.modules();
@@ -306,11 +322,9 @@ impl ModuleResults {
             }
         }
         for &result in group {
-            Checker::new(modules, tables, session).reuse_result(
-                &self.checks,
-                &self.snapshot,
-                result,
-            );
+            session
+                .reuse(tables)
+                .reuse_result(&self.checks, &self.snapshot, result);
             if let Checking::Body(function) = result {
                 if let Some(mut built) = self.bodies.remove(&function) {
                     built.pending = None;

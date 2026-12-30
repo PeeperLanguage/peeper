@@ -5,7 +5,6 @@
 //! See docs/ir-design.md.
 
 pub mod arithmetic;
-pub mod editor_facts;
 pub mod entries;
 pub mod layout;
 pub mod program;

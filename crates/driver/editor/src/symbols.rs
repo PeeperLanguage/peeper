@@ -3,8 +3,8 @@
 //! there.
 
 use arena::Id;
+use check::observe::FactKind;
 use ids::DefId;
-use model::editor_facts;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -169,7 +169,7 @@ impl Found<'_> {
         let fallback =
             wildcard.is_some_and(|wildcard| (arms.ids()).any(|arm| arms[arm].pattern == wildcard));
         let matched = self.facts.iter().find_map(|fact| match fact.kind {
-            editor_facts::FactKind::Matched(ty) if fact.span == token.span => Some(ty),
+            FactKind::Matched(ty) if fact.span == token.span => Some(ty),
             _ => None,
         });
         // `_:` names no parameter; its type is as written.
@@ -256,14 +256,14 @@ impl Found<'_> {
                 continue;
             }
             let (shown, doc) = match fact.kind {
-                editor_facts::FactKind::SpreadArgument {
+                FactKind::SpreadArgument {
                     function,
                     parameter,
                 } => (
                     self.variadic_parameter(function, parameter),
                     SPREAD_ARGUMENT,
                 ),
-                editor_facts::FactKind::SpreadEntry { values, ty } => {
+                FactKind::SpreadEntry { values, ty } => {
                     let shown = self
                         .known_type(ty)
                         .map(|ty| format!("{}: {ty}", one_line(&tree.file, values)));
@@ -315,7 +315,7 @@ impl Found<'_> {
         let tree = &self.module().ast;
         let name = tree.children.params[parameter].name?;
         let fact = self.facts.iter().find(|fact| fact.span == name.span)?;
-        let editor_facts::FactKind::Parameter { ty, mutable } = fact.kind else {
+        let FactKind::Parameter { ty, mutable } = fact.kind else {
             return None;
         };
         let ty = self.known_type(ty);
@@ -372,7 +372,7 @@ impl Found<'_> {
             })?;
         let span = tree.patterns.span(shape);
         let ty = self.facts.iter().find_map(|fact| match fact.kind {
-            editor_facts::FactKind::Matched(ty) if fact.span == span => Some(ty),
+            FactKind::Matched(ty) if fact.span == span => Some(ty),
             _ => None,
         })?;
         let types = &self.tables.types;

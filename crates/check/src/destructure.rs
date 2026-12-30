@@ -9,9 +9,9 @@
 use std::mem;
 use std::num;
 
+use crate::observe::FactKind;
 use arena::{Id, List};
 use diagnostics::Diagnostic;
-use model::editor_facts;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -101,7 +101,7 @@ pub(crate) struct ShapeParts {
 }
 
 impl ShapeParts {
-    pub(crate) fn unplaced(pattern: Id<ast::Pattern>) -> Self {
+    fn unplaced(pattern: Id<ast::Pattern>) -> Self {
         Self {
             parts: vec![(None, pattern)],
             complete: false,
@@ -117,9 +117,7 @@ pub(crate) fn record_matched(
     value: Id<thir::Expr>,
 ) {
     let ty = builder.body.exprs[value].ty;
-    builder
-        .checker
-        .record(pattern, editor_facts::FactKind::Matched(ty));
+    builder.checker.record(pattern, FactKind::Matched(ty));
 }
 
 /// What `shape`, a struct, array or tuple pattern, names of `value`, a
@@ -139,7 +137,13 @@ pub(crate) fn shape_parts(
         return ShapeParts::unplaced(shape);
     }
     let parts = match tree.patterns[shape] {
-        ast::Pattern::Struct(_) => return structs::struct_parts(builder, value, shape),
+        ast::Pattern::Struct(items) => {
+            let Some(definition) = structs::struct_definition(builder.checker, ty, span) else {
+                return ShapeParts::unplaced(shape);
+            };
+            record_matched(builder, span, value);
+            return structs::struct_parts(builder, value, items, span, definition);
+        }
         ast::Pattern::Array(items) => arrays::array_parts(builder, value, items),
         ast::Pattern::Tuple(items) => tuples::tuple_parts(builder, value, items),
         _ => unreachable!("a shape is a struct, array or tuple pattern"),

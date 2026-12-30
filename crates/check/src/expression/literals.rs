@@ -1,7 +1,7 @@
 //! Literal targets, strings and `none`.
 
+use crate::observe::FactKind;
 use mir::constant;
-use model::editor_facts::FactKind;
 use model::semantic_types::{Type, TypeId, Types};
 use model::thir::{Expr, ExprKind};
 use source::Span;

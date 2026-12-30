@@ -2,9 +2,22 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use check::Checker;
+use check::Checking;
+use check::Tables;
+use check::observe::FactKind;
+use check::observe::Observer;
+use compile::session::Session;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
 use ids::ModuleId;
 use machine::Machine;
 use model::program::Program;
+use model::semantic_types::Types;
+use model::thir::Body;
+use model::thir::Symbol;
+use source_index::Index;
 
 use super::Found;
 use crate::markdown;
@@ -62,6 +75,112 @@ fn facts_by_declaration(text: &str) -> Vec<(String, Vec<String>)> {
         (name.to_string(), facts.collect())
     });
     checks.collect()
+}
+
+#[test]
+fn reusable_checks_keep_facts_without_declaration_bodies() {
+    let text = "const Limit = 1;
+fn Above(const n: i32, const limit: i32) -> bool { n > limit }
+fn Keep(const n: i32) -> i32 where n: Above(Limit) { n }";
+    let program = load(text, &[]);
+    let (_, main) = main_module(&program);
+    let modules = &program.modules;
+    let target = Machine::named("x86_64-linux").unwrap();
+    let mut tables = Tables::new(modules, Types::new(target));
+    let mut index = Index::default();
+    index.begin(modules.len());
+    let mut session = Session::new(modules, false, None).observe(Some(&mut index));
+    session.track_dependencies();
+    let mut checker = Checker::new(modules, &mut tables, &mut session);
+    checker.begin_module(main);
+    for (index, _) in modules[main.index()].declarations.in_order() {
+        checker.check_declaration(DefId {
+            module: main,
+            index,
+        });
+    }
+    session.reuse(&mut tables).finish_module(main);
+    assert!(
+        tables.module_checks[main.index()]
+            .emitted_diagnostics()
+            .is_empty()
+    );
+    let limit = text.rfind("Limit").unwrap() as u32;
+    assert!(index.facts(None).any(|(_, fact)| fact.span.start == limit));
+    assert!(index.into_module(main).1.is_none());
+}
+
+#[test]
+fn result_origins_name_the_body_parameters_in_written_order() {
+    let text = "fn Pick<T>(a: &T, b: &T) -> &T in (b, a) { return a; }";
+    let program = load(text, &[]);
+    let (_, module) = main_module(&program);
+    let modules = &program.modules;
+    let loaded = &modules[module.index()];
+    let (index, entry) = loaded.declarations.in_order().next().unwrap();
+    let copy = DeclarationCopy {
+        definition: DefId { module, index },
+        arguments: ConstArguments::NONE,
+    };
+    let target = Machine::named("x86_64-linux").unwrap();
+    let mut tables = Tables::new(modules, Types::new(target));
+    let mut facts = Index::default();
+    facts.begin(modules.len());
+    let mut session = Session::new(modules, false, None).observe(Some(&mut facts));
+    Checker::new(modules, &mut tables, &mut session).begin_module(module);
+    let mut body = Body::default();
+    assert!(session.check_tree(&mut tables, copy, entry.name.span, &mut body));
+    assert!(
+        tables.module_checks[module.index()]
+            .emitted_diagnostics()
+            .is_empty()
+    );
+    let file = &loaded.ast.file;
+    let names = facts.facts(None).filter_map(|(by, fact)| {
+        let FactKind::BoundParameter(local) = fact.kind else {
+            return None;
+        };
+        assert_eq!(by, Checking::Body(copy));
+        Some((file.slice(fact.span), file.slice(body.declared_at(local))))
+    });
+    assert!(names.eq([("b", "b"), ("a", "a"), ("a", "a")]));
+}
+
+#[test]
+fn program_facts_name_the_same_function_across_generic_calls() {
+    let text = "type Length = i32;
+fn Id<T>(x: T) -> T { return x; }
+fn main() { let pair = (1, 2); Id::<Length>(Id(pair.0)); }";
+    let program = load(text, &[]);
+    let (_, module) = main_module(&program);
+    let id = DefId {
+        module,
+        index: program.modules[module.index()].names.declarations["Id"],
+    };
+    let target = Machine::named("x86_64-linux").unwrap();
+    let results = compile::run(
+        &program,
+        target,
+        compile::Results::default().observe::<Index>(),
+        false,
+        None,
+    );
+    let report = compile::reported(&program, &results);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    let calls = results
+        .observer()
+        .facts(None)
+        .filter_map(|(_, fact)| match fact.kind {
+            FactKind::Name(Symbol::Function(id)) => Some(id),
+            FactKind::Copy { .. }
+            | FactKind::Literal(_)
+            | FactKind::MemberOf(_)
+            | FactKind::Part { .. } => {
+                panic!("program index kept cursor detail {fact:?}")
+            }
+            _ => None,
+        });
+    assert!(calls.eq([id; 2]));
 }
 
 /// A function's check gives the facts of its signature and body, though
@@ -161,7 +280,7 @@ where
     let checks: Vec<_> = super::checks_at(&[main_module(&program)], 10, 8, target).collect();
     let (index, fact) = super::name_at(&checks).expect("the invalid bound still names Answer");
     let found = &checks[index];
-    let model::editor_facts::FactKind::Name(super::thir::Symbol::Constant(_)) = fact.kind else {
+    let FactKind::Name(Symbol::Constant(_)) = fact.kind else {
         panic!("expected a constant, got {fact:?}");
     };
     let module_checks = found.tables.module_checks.iter();
@@ -176,6 +295,20 @@ where
     assert_eq!(source.disk_path(), file);
     assert_eq!(source.utf16_position(span.start as usize), (1, 7));
     assert_eq!(source.slice(span), "Answer");
+}
+
+#[test]
+fn a_generic_field_shows_its_type_at_each_use() {
+    let text = "struct Box<T> { item: T }
+fn f() { let b: Box<i32> = .{ item = 1 }; let .{ item as x } = b; let y = b.item; }";
+    let program = load(text, &[]);
+    let target = Machine::named("x86_64-linux").unwrap();
+    let uses = text.lines().nth(1).unwrap().match_indices("item");
+    assert_eq!(uses.clone().count(), 3);
+    for (start, _) in uses {
+        let hover = super::hover(&[main_module(&program)], 2, start + 1, target).unwrap();
+        assert!(hover.contains("item: i32"), "column {}: {hover}", start + 1);
+    }
 }
 
 #[test]
@@ -485,7 +618,7 @@ fn main() { let a = Twice(1); let b = Twice(a); }";
     let kept = compile::run(
         &first,
         target,
-        compile::Results::reusable().with_editor(),
+        compile::Results::reusable().observe::<Index>(),
         false,
         None,
     );
@@ -495,18 +628,22 @@ fn main() { let a = Twice(1); let b = Twice(a); }";
     let fresh = compile::run(
         &program,
         target,
-        compile::Results::default().with_editor(),
+        compile::Results::default().observe::<Index>(),
         false,
         None,
     );
     assert!(reused.reused().next().is_some(), "the edit reuses results");
     let module = program.entry.unwrap();
-    let places = |results: &compile::Results| {
+    let places = |results: &Index| {
         let found = super::references([(&program, results, module)], 3, 4, false, true);
         found.into_iter().map(|(_, span)| span).collect::<Vec<_>>()
     };
-    assert_eq!(places(&reused).len(), 3, "the declaration and two calls");
-    assert_eq!(places(&reused), places(&fresh));
+    assert_eq!(
+        places(reused.observer()).len(),
+        3,
+        "the declaration and two calls"
+    );
+    assert_eq!(places(reused.observer()), places(fresh.observer()));
 }
 
 #[test]
@@ -518,7 +655,7 @@ fn shared_references_keep_the_first_programs_file() {
         compile::run(
             program,
             target,
-            compile::Results::default().with_editor(),
+            compile::Results::default().observe::<Index>(),
             false,
             None,
         )
@@ -526,7 +663,7 @@ fn shared_references_keep_the_first_programs_file() {
     let modules = programs
         .iter()
         .zip(&checks)
-        .map(|(program, results)| (program, results, program.entry.unwrap()));
+        .map(|(program, results)| (program, results.observer(), program.entry.unwrap()));
     let first = &programs[0].module_of(Path::new(MAIN)).unwrap().ast.file;
     let places = super::references(modules, 1, 7, false, true);
     assert_eq!(places.len(), 3);
@@ -555,7 +692,7 @@ fn references_keep_distinct_files_with_the_same_display_name() {
         compile::run(
             program,
             Machine::named("x86_64-linux").unwrap(),
-            compile::Results::default().with_editor(),
+            compile::Results::default().observe::<Index>(),
             false,
             None,
         )
@@ -563,7 +700,7 @@ fn references_keep_distinct_files_with_the_same_display_name() {
     let modules = programs
         .iter()
         .zip(&checks)
-        .map(|(program, results)| (program, results, program.entry.unwrap()));
+        .map(|(program, results)| (program, results.observer(), program.entry.unwrap()));
     let places = super::references(modules, 1, 7, false, true);
     assert_eq!(places.len(), 2);
     for path in paths {
@@ -578,7 +715,7 @@ fn a_reused_signature_follows_the_new_parameter_bindings() {
     let target = Machine::named("x86_64-linux").unwrap();
     let text = "fn F(p: i32, q: i32) -> i32 { return p + q; }";
     let clash = format!("{text}\nstruct q {{ x: i32 }}");
-    let mut results = compile::Results::reusable().with_editor();
+    let mut results = compile::Results::reusable().observe::<Index>();
     for source in [&clash, text, &clash] {
         let program = load(source, &[]);
         let (_, module) = main_module(&program);
@@ -591,8 +728,13 @@ fn a_reused_signature_follows_the_new_parameter_bindings() {
         }
         for name in ['p', 'q'] {
             let start = text.find(name).unwrap();
-            let places =
-                super::references([(&program, &results, module)], 1, start + 1, false, true);
+            let places = super::references(
+                [(&program, results.observer(), module)],
+                1,
+                start + 1,
+                false,
+                true,
+            );
             let offsets: Vec<_> = places.iter().map(|(_, span)| span.start as usize).collect();
             if name == 'q' && source != text {
                 assert!(offsets.is_empty(), "rejected parameter at {offsets:?}");

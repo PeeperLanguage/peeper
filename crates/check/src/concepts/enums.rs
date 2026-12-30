@@ -7,7 +7,7 @@
 
 use crate::builder;
 use arena::{Id, List};
-use ids::{DeclarationCopy, DefId};
+use ids::DefId;
 use model::layout;
 use model::semantic_types;
 use model::thir;
@@ -55,19 +55,33 @@ pub(crate) fn declare_enum_type(
     if invalid {
         return semantic_types::TypeId::INVALID;
     }
-    if checker.tables.types.is_open(named) {
-        checker.tables.keep_open_parts(payloads.into_iter());
-        return named;
+    checker.define_members(named, payloads, |checker, payloads| {
+        let representation = layout::variants(&checker.tables.types, &payloads);
+        let layout::Representation::Variants { size, holders, .. } = representation else {
+            unreachable!("`variants` makes variants")
+        };
+        let ty = checker.within_limits(named, size, holders, written.name.span);
+        if ty != semantic_types::TypeId::INVALID {
+            checker
+                .tables
+                .types
+                .define_enum(named, payloads.into(), representation);
+        }
+        ty
+    })
+}
+
+/// A named type can be an open enum whose layout does not exist yet.
+fn read_enum(checker: &mut Checker<'_, '_>, ty: semantic_types::TypeId) -> Option<()> {
+    match checker.tables.types[ty] {
+        semantic_types::Type::Enum { .. } => Some(()),
+        semantic_types::Type::Named { definition, .. } => {
+            model::program::entry(checker.modules, definition).cases()?;
+            checker.read_declaration(ty);
+            Some(())
+        }
+        _ => None,
     }
-    let representation = layout::variants(&checker.tables.types, &payloads);
-    let layout::Representation::Variants { size, holders, .. } = representation else {
-        unreachable!("`variants` makes variants")
-    };
-    let ty = checker.within_limits(named, size, holders, written.name.span);
-    if ty != semantic_types::TypeId::INVALID {
-        (checker.tables.types).define_enum(named, payloads.into(), representation);
-    }
-    ty
 }
 
 /// The payload type of each case of the enum type `ty`, in case order, asked
@@ -77,28 +91,8 @@ fn payloads_of<'c>(
     ty: semantic_types::TypeId,
     span: Span,
 ) -> Option<&'c [Option<semantic_types::TypeId>]> {
-    match checker.tables.types[ty] {
-        semantic_types::Type::Enum { .. } => {
-            let types = &checker.tables.types;
-            Some(types.declared_part_types(&types[ty]))
-        }
-        semantic_types::Type::Named {
-            definition,
-            arguments,
-            ..
-        } if model::program::entry(checker.modules, definition)
-            .cases()
-            .is_some() =>
-        {
-            let given = DeclarationCopy {
-                definition,
-                arguments,
-            };
-            checker.read_declaration(given);
-            Some(checker.part_types_given(given, span))
-        }
-        _ => None,
-    }
+    read_enum(checker, ty)?;
+    Some(checker.member_types(ty, span))
 }
 
 /// An enum case a path names: its enum's type, its place among the enum's
@@ -156,10 +150,8 @@ fn case_of(
     span: Span,
 ) -> Option<Case> {
     let enum_type = checker.value_type_at(owner, span);
-    let payload = payloads_of(checker, enum_type, span)?[place as usize];
-    // Payloads share their place, so the enum's layout does not show what
-    // each one holds: a case named reads its payload's type.
-    checker.read_types(payload);
+    read_enum(checker, enum_type)?;
+    let payload = checker.member_type(enum_type, place as usize, span);
     Some(Case {
         enum_type,
         place,

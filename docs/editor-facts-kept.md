@@ -19,7 +19,7 @@ whole program.
   for on the way, and keeps its facts for that one answer.
 - **Facts name the request's own table.** A fact holds `TypeId`s
   (`FactKind::Literal`, `PathType`, `Copy`, `Parameter`,
-  `model/src/editor_facts.rs`) of the table `Found::check` made, and a
+  `check/src/observe.rs`) of the table `Found::check` made, and a
   local's (`Symbol::Local`) points into the THIR body it checked.
 - **No question about the whole program.** Finding every use of a name,
   renaming it, or coloring each name by what it stands for needs the facts
@@ -38,7 +38,7 @@ whole program.
 
 ### 3.1 Facts are kept with their results
 
-`Results::with_editor` enables facts independently of `Results::reusable`.
+`Results::observe::<Index>()` enables facts independently of `Results::reusable`.
 Each module keeps facts by the signature or body that recorded them.
 Retries replace that result's facts. [Reusing a result](reuse-per-declaration.md)
 moves its facts with their declaration. Facts refer to `TypeId`s in the type
@@ -179,7 +179,7 @@ Each part keeps every test passing and stops for review.
 - `Checker::record` reads the owning result from the active frame.
   Only a declaration's own check records facts for its source text.
   The program index keeps names for references, rename and semantic tokens.
-  `Checker::record` and `Found::name_holding` use `FactKind::is_name` to tell
+  `Index::record` and `Found::name_holding` use `Fact::is_name` to tell
   names from literal types, path types, tuple positions, member owners and
   pattern types. Only cursor queries keep these details. For a generic call,
   `record_copy` also enriches the name with the signature and aliases seen

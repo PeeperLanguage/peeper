@@ -3,10 +3,10 @@
 
 use std::ops::ControlFlow;
 
+use crate::observe::FactKind;
 use arena::Id;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Confidence;
-use model::editor_facts::FactKind;
 use model::semantic_types::{CheckedConstant, Collection, Conversion, Type, TypeId};
 use model::thir::{Expr, ExprKind, Stmt};
 use source::Span;

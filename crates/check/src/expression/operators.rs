@@ -4,13 +4,13 @@
 use std::cell::RefCell;
 use std::fmt;
 
+use crate::observe::FactKind;
 use arena::Id;
 use bigint::Limbs;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Confidence;
 use diagnostics::fix::Fix;
 use mir::constant;
-use model::editor_facts::FactKind;
 use model::semantic_types::{Conversion, Float, Type, TypeId, Types};
 use model::thir::{Expr, ExprKind};
 use rustc_hash::FxHashMap;

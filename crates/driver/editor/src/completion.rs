@@ -6,8 +6,8 @@ use std::fmt::Write;
 use std::sync::Arc;
 
 use arena::{Arena, Id};
+use check::observe::FactKind;
 use ids::DefId;
-use model::editor_facts;
 use model::entries;
 use model::semantic_types;
 use model::thir;
@@ -74,7 +74,7 @@ impl<'p> Found<'p> {
             None
         };
         let named = |(name, symbol)| {
-            let fact = editor_facts::FactKind::named(symbol);
+            let fact = FactKind::named(symbol);
             (Cow::Borrowed(name), Some(fact))
         };
         let receiver = before.is_some_and(|token| token.kind == TokenKind::Dot);
@@ -91,7 +91,7 @@ impl<'p> Found<'p> {
                     .find(|token| token.kind != TokenKind::DocComment)
                     .map(|token| token.span.start);
                 let ty = self.facts.iter().find_map(|fact| match fact.kind {
-                    editor_facts::FactKind::MemberOf(ty)
+                    FactKind::MemberOf(ty)
                         if fact.span.start == dot.end || Some(fact.span.start) == name_start =>
                     {
                         Some(ty)
@@ -107,13 +107,10 @@ impl<'p> Found<'p> {
                 let owner_end = tokens[..preceding].last()?.span.end;
                 let head = self.facts.iter().copied().find(|fact| {
                     fact.span.end == owner_end
-                        && matches!(
-                            fact.kind,
-                            editor_facts::FactKind::Name(_) | editor_facts::FactKind::PathType(_)
-                        )
+                        && matches!(fact.kind, FactKind::Name(_) | FactKind::PathType(_))
                 })?;
                 let module = self.module;
-                let (names, owner) = self.checker().path_names(head, module);
+                let (names, owner) = self.checker().path_names((head.span, head.kind), module);
                 let left = tokens.partition_point(|token| token.span.end <= head.span.start);
                 // Only the first path segment accepts owner type arguments.
                 let first = left == 0 || tokens[left - 1].kind != TokenKind::ColonColon;
@@ -156,10 +153,7 @@ impl<'p> Found<'p> {
     /// The fields of the struct literal that holds `word` where a field's
     /// name is written, not in a field's value, each with what it stands
     /// for: of the type the literal's check found, whatever its fields are.
-    fn literal_field_names(
-        &self,
-        word: Span,
-    ) -> Option<Vec<(Cow<'p, str>, Option<editor_facts::FactKind>)>> {
+    fn literal_field_names(&self, word: Span) -> Option<Vec<(Cow<'p, str>, Option<FactKind>)>> {
         let tree = &self.module().ast;
         let within = |outer: Span| outer.start <= word.start && word.end <= outer.end;
         let literal = (tree.exprs.ids()).find(|&expr| {
@@ -191,7 +185,7 @@ impl<'p> Found<'p> {
         let fields = model::program::field_names(modules, owner).enumerate();
         let named = |(place, name)| {
             let place = place as u32;
-            let fact = editor_facts::FactKind::Member { owner, place };
+            let fact = FactKind::Member { owner, place };
             (Cow::Borrowed(name), Some(fact))
         };
         Some(fields.map(named).collect())
@@ -202,14 +196,14 @@ impl<'p> Found<'p> {
     fn described(
         &mut self,
         name: Cow<'p, str>,
-        stands_for: Option<editor_facts::FactKind>,
+        stands_for: Option<FactKind>,
         site: Option<CallSite<'p>>,
     ) -> Completion<'p> {
         let modules = self.program.modules.as_slice();
         let mut snippet = None;
         let (kind, declared) = match stands_for {
             None => (NameKind::Field, None),
-            Some(editor_facts::FactKind::Member { owner, place }) => {
+            Some(FactKind::Member { owner, place }) => {
                 let tree = &modules[owner.module.index()].ast;
                 match member(modules, owner, place) {
                     Some(Member::Field(field)) => {
@@ -228,7 +222,7 @@ impl<'p> Found<'p> {
                     None => unreachable!("a member's place is among its owner's members"),
                 }
             }
-            Some(editor_facts::FactKind::Name(symbol)) => match symbol {
+            Some(FactKind::Name(symbol)) => match symbol {
                 thir::Symbol::Case { .. } => {
                     unreachable!("a case's fact is a member (`FactKind::named`)")
                 }
@@ -287,7 +281,7 @@ impl<'p> Found<'p> {
                 ),
                 thir::Symbol::Builtin(_) => (NameKind::Type, None),
             },
-            Some(editor_facts::FactKind::Part { tuple, place }) => {
+            Some(FactKind::Part { tuple, place }) => {
                 let semantic_types::Type::Tuple { parts } = &self.tables.types[tuple] else {
                     unreachable!("a part is a tuple's")
                 };

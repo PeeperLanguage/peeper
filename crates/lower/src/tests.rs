@@ -87,7 +87,7 @@ fn lower_main(text: &str, target: &str, debug_info: bool) -> (String, mir::Body,
 /// time.
 struct NoRuns;
 
-impl check::ConstEvaluator for NoRuns {
+impl check::Services for NoRuns {
     fn evaluate(
         &mut self,
         _: &mut check::Tables,

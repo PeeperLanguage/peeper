@@ -5,11 +5,12 @@ use std::sync::Arc;
 use super::reported;
 use super::run;
 use super::{CheckedFunction, Output, Results};
+use check::observe::{FactKind, Observations};
 use diagnostics::{Diagnostic, Severity};
 use ids::{ConstArguments, ModuleId};
-use model::editor_facts::FactKind;
 use model::thir::Symbol;
 use source::{Owner, Span};
+use source_index::Index;
 use tree::ast;
 
 /// The machine the tests check for, but where they test another.
@@ -1204,7 +1205,10 @@ fn recompile(modules: &[(&str, &str)], previous: Results) -> (Results, Vec<Strin
 }
 
 /// Compiles `loaded` after `previous`, as `recompile` does.
-fn checked_modules(loaded: &model::program::Program, previous: Results) -> (Results, Vec<String>) {
+fn checked_modules<O: Observations>(
+    loaded: &model::program::Program,
+    previous: Results<O>,
+) -> (Results<O>, Vec<String>) {
     let mut checked: Vec<String> = Vec::new();
     let results = run(
         loaded,
@@ -1222,7 +1226,7 @@ fn checked_modules(loaded: &model::program::Program, previous: Results) -> (Resu
 }
 
 /// The files holding a result `results` reused, each once, in module order.
-fn reused_files(results: &Results) -> Vec<String> {
+fn reused_files<O>(results: &Results<O>) -> Vec<String> {
     let mut modules: Vec<ModuleId> = results
         .reused()
         .map(|definition| definition.module)
@@ -1234,12 +1238,12 @@ fn reused_files(results: &Results) -> Vec<String> {
         .collect()
 }
 
-fn reported_codes(program: &model::program::Program, results: &Results) -> Vec<&'static str> {
+fn reported_codes<O>(program: &model::program::Program, results: &Results<O>) -> Vec<&'static str> {
     let report = reported(program, results);
     report.diagnostics.iter().map(|d| d.code.id).collect()
 }
 
-fn full_messages(program: &model::program::Program, results: &Results) -> Vec<String> {
+fn full_messages<O>(program: &model::program::Program, results: &Results<O>) -> Vec<String> {
     let report = reported(program, results);
     report
         .diagnostics
@@ -1248,7 +1252,7 @@ fn full_messages(program: &model::program::Program, results: &Results) -> Vec<St
         .collect()
 }
 
-fn messages(program: &model::program::Program, results: &Results) -> Vec<String> {
+fn messages<O>(program: &model::program::Program, results: &Results<O>) -> Vec<String> {
     reported(program, results)
         .diagnostics
         .into_iter()
@@ -2206,7 +2210,7 @@ fn a_deleted_tuple_needs_no_layout_when_its_parts_change() {
 
 /// Compare messages, labelled source locations and suggested edits. The
 /// same mismatch can survive an edit while the suggested type name changes.
-fn described(program: &model::program::Program, results: &Results) -> Vec<String> {
+fn described<O>(program: &model::program::Program, results: &Results<O>) -> Vec<String> {
     let report = reported(program, results);
     let label = |label: &diagnostics::Label| {
         let (file, span) = report.sources.locate(&label.at);
@@ -4257,6 +4261,29 @@ fn a_label_in_another_file_follows_its_edit() {
 }
 
 #[test]
+fn a_local_name_can_shadow_a_prelude_hit_after_an_edit() {
+    let prelude = ("core:global", "const Count: i32 = 1;");
+    let source = "fn Size() -> i32 { return Count; } fn Other() -> i32 { return 0; }";
+    let original = [prelude, ("app:main", source)];
+    let (before, _) = rechecked_functions(&original, Results::reusable());
+    assert!(messages(&load(&original), &before).is_empty());
+
+    let shadow = format!("{source} const Count: bool = true;");
+    let edited = [prelude, ("app:main", shadow.as_str())];
+    let (after, checked) = rechecked_functions(&edited, before);
+    assert_eq!(checked, ["Size"]);
+    let (fresh, _) = recompile(&edited, Results::reusable());
+    let program = load(&edited);
+    let expected = full_messages(&program, &fresh);
+    assert_eq!(expected.len(), 1, "{expected:?}");
+    assert_eq!(full_messages(&program, &after), expected);
+
+    let (restored, checked) = rechecked_functions(&original, after);
+    assert_eq!(checked, ["Size"]);
+    assert!(messages(&load(&original), &restored).is_empty());
+}
+
+#[test]
 fn a_prelude_edit_checks_what_it_changes() {
     let prelude = ("core:global", "const Stdout: i32 = 1;\nfn Helper() {}");
     let main = ("app:main", "fn main() { let out = Stdout; }");
@@ -4352,7 +4379,7 @@ fn a_module_added_before_others_keeps_their_tables() {
         "import \"app:maker\";\nfn main() { let wrong: i32 = maker::Make(); }",
     );
     let before = load(&[point, maker, main]);
-    let (first, _) = checked_modules(&before, Results::reusable().with_editor());
+    let (first, _) = checked_modules(&before, Results::reusable().observe::<Index>());
     let added = ("app:added", "struct Other { y: bool }");
     let importing = (
         "app:main",
@@ -4363,6 +4390,7 @@ fn a_module_added_before_others_keeps_their_tables() {
     let (second, checked) = checked_modules(&after, first);
     assert!(checked.is_empty(), "{checked:?}");
     let imports = second
+        .observer()
         .facts(after.entry)
         .filter_map(|(_, fact)| match fact.kind {
             FactKind::Name(Symbol::Module(id)) => id.resolve(&after.modules).name(),
@@ -4436,28 +4464,29 @@ fn editor_facts_are_independent_of_reuse() {
         assert_eq!(checked, ["app:main"]);
         let errors = messages(&program, &first);
         assert_eq!(errors, ["mismatched types: expected `bool`, found `i32`"]);
-        assert_eq!(first.facts(None).count(), 0);
         let (again, checked) = checked_modules(&program, first);
         assert_eq!(checked.is_empty(), reuse);
-        assert_eq!(again.facts(None).count(), 0);
         let expected = described(&program, &again);
-        let (editor, checked) = checked_modules(&program, again.with_editor());
+        let (editor, checked) = checked_modules(&program, again.observe::<Index>());
         assert_eq!(checked, ["app:main"]);
-        let facts = editor.facts(None).count();
+        let facts = editor.observer().facts(None).count();
         assert!(facts > 0);
-        let (saved, checked) = checked_modules(&program, editor.with_editor());
+        let (saved, checked) = checked_modules(&program, editor);
         assert_eq!(checked.is_empty(), reuse);
-        assert_eq!(saved.facts(None).count(), facts);
+        assert_eq!(saved.observer().facts(None).count(), facts);
         assert_eq!(described(&program, &saved), expected);
         let (shifted, checked) = checked_modules(&edited, saved);
         assert_eq!(checked.is_empty(), reuse);
         assert_eq!(messages(&edited, &shifted), errors);
-        assert_eq!(shifted.facts(None).count(), facts);
+        assert_eq!(shifted.observer().facts(None).count(), facts);
         let parameter = moved.find('T').unwrap();
-        let declared = shifted.facts(None).filter_map(|(_, fact)| match fact.kind {
-            FactKind::Name(Symbol::TypeArgument { declared, .. }) => Some(declared),
-            _ => None,
-        });
+        let declared = shifted
+            .observer()
+            .facts(None)
+            .filter_map(|(_, fact)| match fact.kind {
+                FactKind::Name(Symbol::TypeArgument { declared, .. }) => Some(declared),
+                _ => None,
+            });
         assert_eq!(
             declared.collect::<Vec<_>>(),
             [Span::new(parameter, parameter + 1); 3]
@@ -4474,10 +4503,10 @@ fn a_module_no_longer_imported_keeps_its_id() {
     let with_side = ("app:main", "import \"app:side\";\nfn main() {}");
     let first = load(&[side, with_side]);
     let id = first.module_id(file).unwrap();
-    let results = Results::reusable().with_editor();
-    assert!(results.facts(Some(id)).next().is_none());
+    let results = Results::reusable().observe::<Index>();
+    assert!(results.observer().facts(Some(id)).next().is_none());
     let (results, _) = checked_modules(&first, results);
-    assert!(results.facts(Some(id)).next().is_some());
+    assert!(results.observer().facts(Some(id)).next().is_some());
     assert_eq!(
         messages(&first, &results),
         ["mismatched types: expected `bool`, found `i32`"]
@@ -4493,15 +4522,15 @@ fn a_module_no_longer_imported_keeps_its_id() {
     assert_eq!(Arc::strong_count(removed), owners);
     assert!(messages(&second, &plain).is_empty());
     let (results, _) = checked_modules(&second, results);
-    assert!(results.facts(None).next().is_some());
-    assert!(results.facts(Some(id)).next().is_none());
+    assert!(results.observer().facts(None).next().is_some());
+    assert!(results.observer().facts(Some(id)).next().is_none());
     let report = reported(&second, &results);
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
     assert!(report.sources.files().is_empty());
     let third = load_after(&[side, with_side], project::Load::Reuse(&second));
     assert_eq!(third.module_id(file), Some(id));
     let (results, _) = checked_modules(&third, results);
-    assert!(results.facts(Some(id)).next().is_some());
+    assert!(results.observer().facts(Some(id)).next().is_some());
     assert_eq!(
         messages(&third, &results),
         ["mismatched types: expected `bool`, found `i32`"]

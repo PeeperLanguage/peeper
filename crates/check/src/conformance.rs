@@ -7,12 +7,12 @@ use ids::{ConstArguments, DeclarationCopy, DefId};
 use model::entries;
 use model::semantic_types;
 use model::thir;
+use resolve::Scope;
 use source::Span;
 
 use crate::Checker;
 use crate::concepts::structs;
 use crate::constants::FunctionUse;
-use crate::scope;
 
 /// A pending conversion may still need to run. Keep the methods in
 /// interface order so the conversion can build its table without a new lookup.
@@ -57,7 +57,7 @@ impl Checker<'_, '_> {
         // An open receiver has signatures, but no bodies to put in a table.
         let mut found = (!open).then(|| Vec::with_capacity(signatures.len()));
         for (name, &signature) in declared.zip(&signatures) {
-            let function = match self.name_in(owner.module, scope::Owner::Type(owner), name) {
+            let function = match self.resolver().lookup(Scope::Type(owner), name) {
                 Some(thir::Symbol::Function(function)) => Some(function),
                 _ => None,
             };

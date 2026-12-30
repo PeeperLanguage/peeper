@@ -6,11 +6,11 @@
 //! type each copy decides gives a value each copy computes
 //! (`Expr::UNDECIDED`).
 
+use crate::observe::FactKind;
 use arena::Id;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Confidence;
 use diagnostics::fix::Fix;
-use model::editor_facts::FactKind;
 use model::semantic_types::{Type, TypeId};
 use model::thir::Local;
 use model::thir::{Expr, ExprKind};

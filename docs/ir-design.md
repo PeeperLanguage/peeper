@@ -1,7 +1,7 @@
 # Semantic design: check, THIR, MIR, LLVM
 
 > The crates have moved since this was written: the phases are now
-> `crates/syntax/*` (the tree crate is `tree`), `crates/check`,
+> `crates/syntax/*` (the tree crate is `tree`), `crates/resolve`, `crates/check`,
 > `crates/model`, `crates/lower`, `crates/flow` and `crates/eval`.
 
 Status: PROPOSAL. Decided by the owner (2026-10-17): the points marked
@@ -89,7 +89,7 @@ peeper ──► lsp, llvm, compile
 
 compile ─► project ─► parser ─► tree
     │          └────► model ──► tree, mir
-    ├────► check ───► tree, model, eval
+    ├────► check ───► tree, model, eval, resolve ─► model, ids
     ├────► lower ───► model, mir
     ├────► flow ────► mir
     └────► eval ────► mir, runtime_abi
@@ -108,7 +108,8 @@ the MIR that flow, LLVM and the interpreter read.
 | `flow` | path checks over MIR, including initialization, moves and loans |
 | `ids` | the ids every phase shares: `ModuleId`, `DefId`, `ConstArguments`, `DeclarationCopy` |
 | `machine` | the machines a program is checked and built for |
-| `check` | the checker: scopes, name lookup, building THIR, writing signatures; the declaration tables (`Tables`); folding operators and `as` on constants (`fold`: `binary`, `unary`, `convert`, `known_trap`) |
+| `resolve` | module and type lookup, prelude fallback, visibility and name enumeration |
+| `check` | lexical scopes, type parameters, diagnostics, building THIR, writing signatures, the declaration tables (`Tables`); folding operators and `as` on constants (`fold`: `binary`, `unary`, `convert`, `known_trap`) |
 | `eval` | what each MIR operation gives on register values (`operations`), which folding computes with; the MIR interpreter (`interpreter::run_function` for a constant's call, `interpreter::program::run` for a whole program) |
 | `runtime_abi` | what a running program does as seen from outside, shared by `llvm` and `eval`: streams and the exit code, runtime function names, panic messages, number text. The two `runtime/` files the runtime library needs too are read from there by `#[path]`, as that library is built with no crates |
 | `lower` | lowering from THIR; the MIR operation of each operator and `as` (`arithmetic`) |
@@ -118,11 +119,12 @@ the MIR that flow, LLVM and the interpreter read.
 During loading, [module_names](../crates/driver/project/src/names.rs)
 indexes each module's declarations. The [loaded module](../crates/model/src/program.rs)
 keeps that index with its syntax tree. The [checker](../crates/check/src/scope.rs)
-resolves names using local scopes, imports, module declarations and the
-prelude's exported names. A resolved name is a `model::thir::Symbol`.
+handles names in the current frame and uses the [resolver](../crates/resolve/src/lib.rs)
+for imports, module declarations, type members and exported prelude names.
+A resolved name is a `model::thir::Symbol`.
 
 [Tables](../crates/check/src/lib.rs) holds the type table and a `ModuleChecks`
-entry per `ModuleId`. Within each module, [reuse](../crates/check/src/reuse.rs)
+entry per `ModuleId`. Within each module, [reuse](../crates/check/src/incremental.rs)
 validates saved results against what each check read. See [reuse between
 compiles](#reuse-between-compiles-and-the-language-server).
 
@@ -340,7 +342,7 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   caller can finish its other checks. Generics owns this decision.
 - The session (`compile::session`) builds a function's body on first use,
   either during the compile's walk or for a call run at compile time.
-  A check asks the session for a run through `check::ConstEvaluator`.
+  A check asks the session for a run through `check::Services`.
   The checker no longer calls
   `lower` or `flow` (2026-12-06, which replaces the owner's 2026-10-26
   choice that check call them).
@@ -402,15 +404,15 @@ whole-program interpretation start fresh to get complete output.
 choices through `Results`. `Results::default()` starts fresh.
 `Results::reusable()` records dependencies and keeps snapshots, build
 results and loan summaries for the next compile. Either can use
-`with_editor()` to collect name facts. Enabling it on results without
+`observe::<Index>()` to collect name facts. Enabling it on results without
 facts forces a fresh check. The [language server](../crates/driver/lsp/src/checked.rs)
 requests both.
 
-The [driver](../crates/driver/compile/src/reuse.rs) can return unchanged
+The [driver](../crates/driver/compile/src/incremental.rs) can return unchanged
 results immediately when the target, module slots, active files and
 import resolution still match and the same source objects are in use.
 After an edit it can [reuse results per declaration and concrete copy](reuse-per-declaration.md#9-what-was-built).
-The checker [validates declarations and the exact function bodies](../crates/check/src/reuse.rs) reached
+The checker [validates declarations and the exact function bodies](../crates/check/src/incremental.rs) reached
 by compile-time evaluation. A constant can reuse a run only if those bodies
 were themselves reused. For runtime calls, an unchanged caller can wait
 until the driver can compare the callee's loan summary. The driver restores

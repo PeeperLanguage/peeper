@@ -2,10 +2,10 @@
 //! a type declaration's type and a constant's type and value. A function's
 //! type is `functions`'s.
 
+use crate::observe::FactKind;
 use arena::{Id, List};
 use diagnostics::Diagnostic;
 use ids::{ConstArguments, DeclarationCopy, DefId};
-use model::editor_facts::FactKind;
 use model::entries::BUILTIN_ATTRIBUTE;
 use model::entries::EXTERN_ATTRIBUTE;
 use model::entries::EntryKind;
@@ -100,8 +100,7 @@ impl Checker<'_, '_> {
         self.tables.types.named(definition, ConstArguments::NONE)
     }
 
-    /// Records the member at `place` of the type declaration `definition`
-    /// for the editor, and reports it when a member before it has its name.
+    /// A member must be unique within its declaration.
     /// `false` for a repeated name: no path, literal or `match` could tell
     /// the two apart, so the declaration is invalid. Its members are still
     /// checked, for their own errors.
@@ -109,11 +108,7 @@ impl Checker<'_, '_> {
         let modules = self.modules;
         let members = model::program::entry(modules, definition).members();
         let name = members[place];
-        let member = FactKind::Member {
-            owner: definition,
-            place: place as u32,
-        };
-        self.record(name.span, member);
+        self.member_at(definition, place, name.span);
         let file = &modules[definition.module.index()].ast.file;
         let text = name.text(file);
         // A name missing after a syntax error repeats nothing.
@@ -132,6 +127,22 @@ impl Checker<'_, '_> {
         false
     }
 
+    /// Only a concrete copy has a layout. An open declaration still tells
+    /// its readers the types of its fields or case payloads.
+    pub(crate) fn define_members<T: Into<Option<TypeId>>>(
+        &mut self,
+        named: TypeId,
+        parts: Vec<T>,
+        lay_out: impl FnOnce(&mut Self, Vec<T>) -> TypeId,
+    ) -> TypeId {
+        if self.tables.types.is_open(named) {
+            #[cfg(feature = "incremental")]
+            self.keep_open_parts(parts.into_iter().map(Into::into));
+            return named;
+        }
+        lay_out(self, parts)
+    }
+
     /// The type the module's type declaration `definition`, written
     /// `written`, declares, by the concept its written type belongs to.
     #[deny(
@@ -145,8 +156,9 @@ impl Checker<'_, '_> {
             if target == TypeId::INVALID {
                 return target;
             }
+            #[cfg(feature = "incremental")]
             if self.frame().is_generic_declaration() {
-                self.tables.keep_open_parts(std::iter::once(Some(target)));
+                self.keep_open_parts(std::iter::once(Some(target)));
             }
             return named;
         }
@@ -269,8 +281,7 @@ impl Checker<'_, '_> {
             if let Some(current) = self.tables.module_checks[definition.module.index()]
                 .declaration_type(definition.index)
             {
-                self.read_copy_type(copy, current);
-                return current;
+                return self.read_copy_type(copy, current);
             }
             return self.declared_type(definition, span);
         }
@@ -462,11 +473,10 @@ impl Checker<'_, '_> {
         };
         // Only the declaration can introduce an owned interface. Any
         // substituted type was itself checked as an argument.
-        self.tables
-            .read_result(Checking::Declaration(DeclarationCopy {
-                definition,
-                arguments: ConstArguments::NONE,
-            }));
+        self.read_result(Checking::Declaration(DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        }));
         let module = definition.module.index();
         if self.tables.module_checks[module]
             .declaration_type(definition.index)
@@ -575,7 +585,8 @@ impl Checker<'_, '_> {
                 self.error(diagnostics::INVALID_TYPE, message, span)
             }
             None => {
-                let symbols = self.visible_symbols(self.current_module());
+                let module = self.current_module();
+                let symbols = self.resolver().visible_symbols(module);
                 let types = symbols.filter(|&(_, symbol)| matches!(symbol, Symbol::Type(_)));
                 let builtin = semantic_types::builtin::builtin_names();
                 let meant = scope::nearest(name, builtin, types.map(|(declared, _)| declared));

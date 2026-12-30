@@ -7,13 +7,13 @@ mod loops;
 
 use std::num::NonZeroU32;
 
+use crate::observe::FactKind;
 use arena::Id;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Confidence;
 use diagnostics::fix::Fix;
 use ids::{ConstArguments, DeclarationCopy};
 use mir::constant;
-use model::editor_facts::FactKind;
 use model::semantic_types::{CheckedConstant, ConstArgument, Type, TypeId};
 use model::thir;
 use model::thir::{BindingSite, Block, Body, Expr, ExprKind, Local, Stmt, Symbol};

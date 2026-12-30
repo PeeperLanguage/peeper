@@ -17,8 +17,8 @@ use tree::ast;
 use tree::ast::{Ident, Tree};
 
 /// One source file, read and parsed. Its source file is `ast.file`. What
-/// `load` read never changes; what a compile finds, its scope included, is
-/// kept by the compile (`check::Tables`).
+/// `load` read never changes. Name resolution reads this module's imports,
+/// declarations and names directly.
 #[derive(Clone)]
 pub struct Module {
     pub path: String,         // import path, such as "myapp:utils/file" or "core:global"
@@ -34,6 +34,18 @@ pub struct Module {
     /// Its file on disk as it was before it was read, while the next load
     /// can tell a later write apart; `None` for an editor's text.
     pub stamp: Option<FileStamp>,
+}
+
+impl Module {
+    /// The prelude (`core:global`) of this module; `None` for the prelude
+    /// itself.
+    pub fn prelude(&self) -> Option<ModuleId> {
+        let prelude = self
+            .imports
+            .iter()
+            .find(|import| import.kind == ImportKind::Prelude);
+        prelude.map(|import| import.module)
+    }
 }
 
 /// A file on disk, as the next load sees it unchanged without reading it.

@@ -2,15 +2,15 @@
 
 use std::borrow::Cow;
 
+use crate::observe::FactKind;
 use ids::{DefId, ModuleId};
-use model::editor_facts;
 use model::entries;
 use model::semantic_types;
 use model::semantic_types::TypeId;
 use model::thir::Symbol;
+use resolve::Scope;
 
 use crate::Checker;
-use crate::scope::Owner;
 
 impl<'p> Checker<'_, 'p> {
     /// The names `resolve_global` finds in `definition`, with what each
@@ -34,7 +34,7 @@ impl<'p> Checker<'_, 'p> {
                 .expect("a built-in name names a type");
             names.push((name, Symbol::Builtin(ty)));
         }
-        names.extend(self.visible_symbols(definition.module));
+        names.extend(self.resolver().visible_symbols(definition.module));
         names
     }
 
@@ -42,18 +42,18 @@ impl<'p> Checker<'_, 'p> {
     /// as `resolve_path` finds them. Only exported names cross modules.
     pub fn path_names(
         &mut self,
-        head: editor_facts::Fact,
+        (span, head): (source::Span, FactKind),
         module: ModuleId,
     ) -> (Vec<(&'p str, Symbol)>, Option<TypeId>) {
-        let (symbol, given) = match head.kind {
-            editor_facts::FactKind::Name(symbol) => (Some(symbol), None),
-            editor_facts::FactKind::PathType(ty) => (None, Some(ty)),
+        let (symbol, given) = match head {
+            FactKind::Name(symbol) => (Some(symbol), None),
+            FactKind::PathType(ty) => (None, Some(ty)),
             _ => return (Vec::new(), None),
         };
-        let Some((holder, owner, ty)) = self.names_after(symbol, given, head.span) else {
+        let Some((scope, ty)) = self.names_after(symbol, given, span) else {
             return (Vec::new(), None);
         };
-        let names = self.visible_members(holder, owner, module).collect();
+        let names = self.resolver().visible_members(scope, module).collect();
         (names, ty)
     }
 
@@ -69,7 +69,7 @@ impl<'p> Checker<'_, 'p> {
         &mut self,
         ty: TypeId,
         module: ModuleId,
-    ) -> Vec<(Cow<'p, str>, Option<editor_facts::FactKind>)> {
+    ) -> Vec<(Cow<'p, str>, Option<FactKind>)> {
         let types = &self.tables.types;
         let modules = self.modules;
         let viewed = types[ty].pointee().unwrap_or(ty);
@@ -78,7 +78,7 @@ impl<'p> Checker<'_, 'p> {
             names.push((Cow::Borrowed("len"), None));
         } else if let semantic_types::Type::Tuple { parts } = &types[viewed] {
             names.extend((0..parts.len()).map(|place| {
-                let part = editor_facts::FactKind::Part {
+                let part = FactKind::Part {
                     tuple: viewed,
                     place: place as u32,
                 };
@@ -86,7 +86,7 @@ impl<'p> Checker<'_, 'p> {
             }));
         } else if let Some(owner) = types[viewed].definition() {
             let member = |(place, name)| {
-                let fact = editor_facts::FactKind::Member { owner, place };
+                let fact = FactKind::Member { owner, place };
                 (Cow::Borrowed(name), Some(fact))
             };
             match model::program::entry(modules, owner).kind {
@@ -108,8 +108,9 @@ impl<'p> Checker<'_, 'p> {
         }
         let receiver = types.identity(ty).pointee().unwrap_or(ty);
         if let Some(declared_in) = self.functions_of(receiver) {
-            let functions =
-                self.visible_members(declared_in.module, Owner::Type(declared_in), module);
+            let functions = self
+                .resolver()
+                .visible_members(Scope::Type(declared_in), module);
             names.extend(
                 functions
                     .filter(|&(_, symbol)| {
@@ -120,12 +121,7 @@ impl<'p> Checker<'_, 'p> {
                             .function()
                             .takes_self
                     })
-                    .map(|(name, symbol)| {
-                        (
-                            Cow::Borrowed(name),
-                            Some(editor_facts::FactKind::Name(symbol)),
-                        )
-                    }),
+                    .map(|(name, symbol)| (Cow::Borrowed(name), Some(FactKind::Name(symbol)))),
             );
         }
         names

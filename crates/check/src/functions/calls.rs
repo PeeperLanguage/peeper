@@ -7,11 +7,11 @@ use arena::{Id, List};
 use diagnostics::Diagnostic;
 use ids::{ConstArguments, DeclarationCopy, DefId};
 use model::Callee;
-use model::editor_facts;
 use model::entries::{FunctionEntry, ParameterKind};
 use model::semantic_types;
 use model::semantic_types::{Type, TypeId};
 use model::thir;
+use resolve::Scope;
 use source::Span;
 use tree::ast;
 
@@ -638,7 +638,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
             && let Some(definition) = self.checker.functions_of(target.unwrap_or(ty))
             && let text = name.text(&self.checker.module().ast.file)
             && (self.checker)
-                .name_in(definition.module, scope::Owner::Type(definition), text)
+                .resolver()
+                .lookup(Scope::Type(definition), text)
                 .is_none()
         {
             return self.interface_method(value, interface, name).map(Some);
@@ -663,12 +664,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return None;
         };
         let head = self.checker.type_text(ty);
-        let symbol = (self.checker).member(
-            definition.module,
-            scope::Owner::Type(definition),
-            &head,
-            name.span,
-        )?;
+        let symbol = (self.checker).member(Scope::Type(definition), &head, name.span)?;
         let (callee, signature) = self.function_called(Some(symbol), span)?;
         let Callee::Function(function) = callee else {
             unreachable!("a type's member is a function")
@@ -697,7 +693,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let Some(slot) = names().position(|method| method == text) else {
             let from = self.checker.current_module();
             let functions = (self.checker)
-                .visible_members(definition.module, scope::Owner::Type(definition), from)
+                .resolver()
+                .visible_members(Scope::Type(definition), from)
                 .map(|(function, _)| function);
             let meant = scope::nearest(text, names(), functions);
             let head = self.checker.type_text(interface);
@@ -707,11 +704,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return None;
         };
         let signature = methods[slot];
-        let member = editor_facts::FactKind::Member {
-            owner: definition,
-            place: slot as u32,
-        };
-        self.checker.record(name.span, member);
+        self.checker.member_at(definition, slot, name.span);
         let semantic_types::Type::Function { parameters, .. } =
             &self.checker.tables.types[signature]
         else {

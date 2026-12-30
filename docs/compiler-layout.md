@@ -58,23 +58,27 @@ syntax/parser       lib.rs engine; RULES (token → parse function, built once);
                     expression.rs, statement.rs, declaration.rs, types.rs:
                     the rules; concepts/: one file per concept (arrays.rs,
                     pipes.rs, ...)
+resolve             uses the loaded tables for module and type names,
+                    visibility and prelude fallback. The caller chooses
+                    whether to record each lookup.
 check               lib.rs defines Checker and Tables. builder, scope, stack,
                     results and reporting support the whole checker.
                     expression, statement and declaration dispatch to the
                     feature modules in concepts/ and their own submodules.
                     statement/locals.rs checks let statements. builder.rs
                     owns local scope. constants.rs checks compile-time
-                    expressions. editor.rs records optional source facts.
-                    reuse.rs tracks reads and validates saved results
+                    expressions. observe.rs emits semantic facts.
+                    incremental.rs tracks reads and validates saved results
                     after edits.
 driver/compile      schedules checks, lowering and flow, restores reusable
                     results and delivers requested output.
+driver/index        source_index stores program names or cursor details.
 driver/editor       selects the cursor scope, requests its facts and
                     answers queries for the language server.
 driver/lsp          owns document updates, freshness and protocol messages.
 driver/browser      runs the same server in a WebAssembly instance.
 model               loaded program and names, THIR, semantic types, layout,
-                    editor facts and arithmetic. semantic_types.rs defines
+                    and arithmetic. semantic_types.rs defines
                     the type table. Its submodules handle individual types
                     and conversions.
 mir                 MIR bodies, instructions and constant values
@@ -88,22 +92,41 @@ base, driver, tools shared pieces, the programs that run the phases, tools
 ## Which work does a compile request?
 
 [Compile](../crates/driver/compile/src/lib.rs) can check a program on its
-own. Its dependency tree excludes `editor`, `lsp` and `llvm`. The `peeper`
-executable bundles those tools. The caller of `compile::run` chooses what
-to keep.
+own. Build it with `cargo build -p compile`. Its normal dependencies exclude
+`source_index`, `editor`, `lsp` and `llvm`. The bundled `peeper` includes the
+language server, which enables `compile/incremental`. This Cargo feature
+makes reuse available. Only `Results::reusable()` requests it for a run.
+
+Choose `source_index::Index` once, when attaching an observer to plain
+results. Pass the returned results to the next run. Read the index through
+`results.observer()`. A plain compile stores `()` instead.
 
 | Initial results | Keep edit dependencies | Keep names for editor queries |
 | --- | --- | --- |
 | `Results::default()` | No | No |
 | `Results::reusable()` | Yes | No |
-| `Results::default().with_editor()` | No | Yes |
-| `Results::reusable().with_editor()` | Yes | Yes |
+| `Results::default().observe::<Index>()` | No | Yes |
+| `Results::reusable().observe::<Index>()` | Yes | Yes |
 
-As the checker resolves a name,
-[dependency tracking](../crates/check/src/reuse.rs) can record what the
-result read and [editor capture](../crates/check/src/editor.rs) can record
-what the name means at its source location. Neither needs a second pass.
-A constant waiting for a borrow check still has to wait in all four modes.
+The [checker](../crates/check/src/scope.rs) handles local bindings, type
+parameters and builtins. It asks [resolve](../crates/resolve/src/lib.rs)
+about module and type names. The [incremental compiler](../crates/check/src/incremental.rs)
+can record each answer, including misses. The [index](../crates/driver/index/src/lib.rs)
+can record the final meaning at its source location. Both use the original
+check. Restoring an import or validating an old lookup uses `resolve::untracked`.
+
+For example, use [`resolve_field`](../crates/check/src/scope.rs) for
+`p.left`. It reads the declaration even if the field is missing. On success
+it identifies the member for the editor and selects its type through
+[`member_type`](../crates/check/src/observe.rs). Struct literals and patterns
+use `listed_field` to supply the receiver type before that same lookup.
+These callers need no separate editor or incremental implementation.
+
+[`Tables`](../crates/check/src/lib.rs) keeps readers of unfinished constants
+because a failed borrow check can invalidate them in any mode. Only a
+reusable [session](../crates/driver/compile/src/session.rs) keeps
+[`Tracking`](../crates/check/src/incremental.rs) to decide what an edit
+invalidates. A nested check sees the same session.
 
 The [editor](../crates/driver/editor/src/lib.rs) uses the saved names for
 references. Hover needs more detail and checks the declaration at the
