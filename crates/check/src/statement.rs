@@ -126,9 +126,6 @@ impl Checker<'_, '_> {
             let mut builder =
                 builder::ThirBuilder::new(checker, body, outermost, tree.blocks.span(block));
             builder.declare_parameters(function.signature, &parameters);
-            if copy.arguments == ConstArguments::NONE {
-                builder.record_body_parameters(definition);
-            }
             // The `where` check has separate locals. Names after `in` in
             // the body's facts must refer to the body's bindings.
             for origin in tree.children.lists.items(function.signature.origins) {
@@ -670,9 +667,11 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             Local::Variable(id) => self.body.variables[id].visible_from = visible_from,
             Local::Constant(id) => self.body.constants[id].visible_from = visible_from,
         }
-        if matches!(site, BindingSite::Block) {
-            self.checker
-                .record(span, FactKind::Name(Symbol::Local(local)));
+        match site {
+            BindingSite::Parameter => self.checker.record_parameter(span, local),
+            BindingSite::Block => self
+                .checker
+                .record(span, FactKind::Name(Symbol::Local(local))),
         }
     }
 

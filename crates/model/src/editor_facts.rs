@@ -46,7 +46,7 @@ pub enum FactKind {
     Member { owner: DefId, place: u32 },
     /// A parameter that is not `const`, where it is declared, with or
     /// without a body: its type in the function's signature, invalid after
-    /// an error, and whether it is written `mut`. Replaced once bound.
+    /// an error, and whether it is written `mut`. A body may reject the name.
     Parameter { ty: TypeId, mutable: bool },
     /// A parameter shared by a function's signature, constraints and body.
     /// Both checks declare the same parameters before any block locals.

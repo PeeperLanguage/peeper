@@ -507,6 +507,37 @@ fn main() { let a = Twice(1); let b = Twice(a); }";
     assert_eq!(places(&reused), places(&fresh));
 }
 
+/// A type in the same module can prevent a parameter from binding
+/// without changing the signature that the next compile reuses.
+#[test]
+fn a_reused_signature_follows_the_new_parameter_bindings() {
+    let target = Machine::named("x86_64-linux").unwrap();
+    let text = "fn F(p: i32, q: i32) -> i32 { return p + q; }";
+    let clash = format!("{text}\nstruct q {{ x: i32 }}");
+    let mut results = compile::Results::reusable().with_editor();
+    for source in [&clash, text, &clash] {
+        let program = load(source, &[]);
+        let (_, module) = main_module(&program);
+        results = compile::run(&program, target, results, false, None);
+        if source == text {
+            assert!(
+                results.reused().next().is_some(),
+                "F should reuse its signature"
+            );
+        }
+        for name in ['p', 'q'] {
+            let start = text.find(name).unwrap();
+            let places = super::references(&program, &results, module, 1, start + 1, false);
+            let offsets: Vec<_> = places.iter().map(|(_, span)| span.start as usize).collect();
+            if name == 'q' && source != text {
+                assert!(offsets.is_empty(), "rejected parameter at {offsets:?}");
+            } else {
+                assert_eq!(offsets, [start, text.rfind(name).unwrap()], "{source}");
+            }
+        }
+    }
+}
+
 /// A hover's line past its width parts at its outermost lists, a `>>`
 /// closing two; a spaced `<`, and a `>` that closes nothing, compare; one
 /// item takes no `,`, and parts a line only when the line has no list.

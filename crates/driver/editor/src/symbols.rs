@@ -298,13 +298,8 @@ impl Found<'_> {
         let tree = &self.module().ast;
         let name = tree.children.params[parameter].name?;
         let fact = self.facts.iter().find(|fact| fact.span == name.span)?;
-        let (mutable, ty) = match fact.kind {
-            editor_facts::FactKind::Parameter { ty, mutable } => (mutable, ty),
-            editor_facts::FactKind::BoundParameter(thir::Local::Variable(variable)) => {
-                let variable = &self.body.variables[variable];
-                (variable.mutable, variable.ty)
-            }
-            _ => return None,
+        let editor_facts::FactKind::Parameter { ty, mutable } = fact.kind else {
+            return None;
         };
         let ty = self.known_type(ty);
         let shown = binding(mutable, name.text(&tree.file), ty.as_deref());

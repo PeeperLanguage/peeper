@@ -11,7 +11,6 @@ use model::thir::{Body, Local, Symbol};
 use rustc_hash::FxHashMap;
 use source::Span;
 
-use crate::builder;
 use crate::scope;
 use crate::{Checker, Checking, Tables};
 
@@ -235,46 +234,17 @@ impl Checker<'_, '_> {
             *kept = Some(Box::new(body));
         }
     }
-}
 
-impl builder::ThirBuilder<'_, '_, '_> {
-    /// Links signature facts to the parameters that actually bound in the
-    /// body, in source order, and records accepted `const` value parameters
-    /// that had no signature fact. Rejected parameters remain signature facts.
-    pub(crate) fn record_body_parameters(&mut self, definition: DefId) {
-        let Some(capture) = &mut self.checker.tables.editor else {
-            return;
-        };
-        // The signature's facts, which its own result found.
-        let signature = Checking::Declaration(DeclarationCopy {
-            definition,
-            arguments: ConstArguments::NONE,
-        });
-        if let Some(facts) = capture.current.modules[definition.module.index()].get_mut(&signature)
+    /// References need the binding accepted by this body, even when its
+    /// signature was reused. Cursor queries already have ordinary parameters
+    /// in the signature. Neither publishes a second binding from `where`.
+    pub(crate) fn record_parameter(&mut self, span: Span, local: Local) {
+        if let Some(capture) = &self.tables.editor
+            && matches!(self.frame().result, Checking::Body(_))
+            && (matches!(capture.request, Request::Program(_))
+                || matches!(local, Local::Constant(_)))
         {
-            let variables = self
-                .names
-                .iter()
-                .filter_map(|declared| match declared.local {
-                    local @ Local::Variable(_) => Some((self.body.declared_at(local), local)),
-                    Local::Constant(_) => None,
-                });
-            let mut variables = variables.peekable();
-            for fact in facts.iter_mut() {
-                if matches!(fact.kind, FactKind::Parameter { .. })
-                    && let Some(&(span, local)) = variables.peek()
-                    && fact.span == span
-                {
-                    fact.kind = FactKind::BoundParameter(local);
-                    variables.next();
-                }
-            }
-        }
-        for declared in &self.names {
-            if let local @ Local::Constant(_) = declared.local {
-                let span = self.body.declared_at(local);
-                self.checker.record(span, FactKind::BoundParameter(local));
-            }
+            self.record(span, FactKind::BoundParameter(local));
         }
     }
 }

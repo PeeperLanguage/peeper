@@ -50,6 +50,9 @@ requires a fresh check, even on an unchanged save.
 Each local's declaration and uses name its slot in one checked body.
 A `where` clause and the function body can use the same slot for unrelated
 locals. Value parameters (`BoundParameter`) share an identity across both.
+The signature keeps the parameter type even if its name fails to bind.
+The body publishes the names it accepted for references and rename, so a
+reused signature cannot preserve a binding that a later edit invalidates.
 For a type parameter, the generic's own check records the same `TypeId`
 at the declaration and each use. It identifies the declaration and the
 parameter's position, not its spelling or the type given by a caller.
