@@ -4,7 +4,8 @@
 //! file.
 
 use crate::builder;
-use crate::expression::expected::{CandidateTypes, Expected};
+use crate::expression::expected::TypeContext;
+use crate::expression::operators::CandidateTypes;
 use crate::expression::unsuffixed_literal;
 use arena::Id;
 use bigint::Limbs;
@@ -21,7 +22,7 @@ use tree::ast;
 fn check_range_step(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     step: Option<Id<ast::Expr>>,
-    step_type: Expected<'_>,
+    step_type: TypeContext<'_>,
     range_span: Span,
 ) -> Id<thir::Expr> {
     let Some(step) = step else {
@@ -41,8 +42,8 @@ fn check_range_step(
         return builder.body.add(one, range_span);
     };
     let step = match step_type {
-        Expected::Exact(semantic_types::TypeId::INVALID) => builder.add_expr(step, None),
-        Expected::Exact(ty) if ty != semantic_types::TypeId::UNDECIDED => {
+        TypeContext::Exact(semantic_types::TypeId::INVALID) => builder.add_expr(step, None),
+        TypeContext::Exact(ty) if ty != semantic_types::TypeId::UNDECIDED => {
             builder.add_required(step, ty)
         }
         _ => {
@@ -87,7 +88,7 @@ pub(crate) fn check_range(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     written: ast::WrittenRange,
     span: Span,
-    expected: Expected<'_>,
+    expected: TypeContext<'_>,
 ) -> thir::Expr {
     let ast::WrittenRange {
         inclusive,
@@ -117,7 +118,7 @@ pub(crate) fn check_range(
             widths.types = elements;
             widths.for_literals(types)
         }
-        None if matches!(expected, Expected::Unknown) => Expected::Unknown,
+        None if matches!(expected, TypeContext::Unknown) => TypeContext::Unknown,
         None => expected
             .target()
             .and_then(element_of)
@@ -131,20 +132,22 @@ pub(crate) fn check_range(
     // still constrains the step, even if an end has an error of its own.
     let step_type = match types[ty] {
         semantic_types::Type::Range { element } if !types[element].is_decided_per_copy() => {
-            Expected::Exact(types.range_step(element))
+            TypeContext::Exact(types.range_step(element))
         }
         _ if step.is_some() && !widths.types.is_empty() => {
             for element in &mut widths.types {
                 *element = types.range_step(*element);
             }
             match widths.types.as_slice() {
-                [first, rest @ ..] if rest.iter().all(|ty| ty == first) => Expected::Exact(*first),
+                [first, rest @ ..] if rest.iter().all(|ty| ty == first) => {
+                    TypeContext::Exact(*first)
+                }
                 _ => widths.for_literals(types),
             }
         }
-        semantic_types::Type::Range { .. } => Expected::Exact(semantic_types::TypeId::UNDECIDED),
-        _ if matches!(expected, Expected::Unknown) => Expected::Unknown,
-        _ => Expected::Exact(semantic_types::TypeId::INVALID),
+        semantic_types::Type::Range { .. } => TypeContext::Exact(semantic_types::TypeId::UNDECIDED),
+        _ if matches!(expected, TypeContext::Unknown) => TypeContext::Unknown,
+        _ => TypeContext::Exact(semantic_types::TypeId::INVALID),
     };
     let step = check_range_step(builder, step, step_type, span);
     if ty == semantic_types::TypeId::INVALID {
@@ -170,7 +173,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         start: Id<ast::Expr>,
         end: Id<ast::Expr>,
-        hint: impl Into<Expected<'t>>,
+        hint: impl Into<TypeContext<'t>>,
     ) -> (Id<thir::Expr>, Id<thir::Expr>, semantic_types::TypeId) {
         let tree = &self.checker.module().ast;
         let (written, second) = if unsuffixed_literal(tree, start).is_some() {
@@ -187,7 +190,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let open = self.checker.tables.types[ty].is_decided_per_copy();
         let second = if open || !self.checker.tables.types[ty].can_be_integer() {
             // Keep errors independent of a missing or generic first bound.
-            let target = if open { Expected::Exact(ty) } else { hint };
+            let target = if open { TypeContext::Exact(ty) } else { hint };
             let other = self.check_numeric_operand(second, target);
             let other = self.body.add(other, tree.exprs.span(second));
             let found = self.body.exprs[other].ty;

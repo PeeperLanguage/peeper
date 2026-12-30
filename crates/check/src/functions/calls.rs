@@ -19,7 +19,8 @@ use crate::Checker;
 use crate::builder;
 use crate::declaration::ArgumentRole;
 use crate::expression::entries::EntryTarget;
-use crate::expression::expected::{CandidateTypes, Expected, PartialType, Target};
+use crate::expression::expected::{PartialType, Target, TypeContext};
+use crate::expression::operators::CandidateTypes;
 use crate::functions::missing_arguments::ShortCall;
 use crate::reporting;
 use crate::scope;
@@ -399,7 +400,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 continue;
             }
             let value = match hint {
-                Expected::Exact(ty) if !short || ty != TypeId::INVALID => {
+                TypeContext::Exact(ty) if !short || ty != TypeId::INVALID => {
                     self.check_argument(argument, early, ty, source, position)
                 }
                 _ => early.unwrap_or_else(|| self.inferred_argument(argument, hint)),

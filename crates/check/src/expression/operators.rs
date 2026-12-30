@@ -1,6 +1,7 @@
 //! Checking operators: number literals, `as`, unary and binary operators,
 //! folded when their operands are constants.
 
+use std::cell::RefCell;
 use std::fmt;
 
 use arena::Id;
@@ -8,17 +9,69 @@ use bigint::Limbs;
 use diagnostics::Diagnostic;
 use mir::constant;
 use model::editor_facts::FactKind;
+use model::entries::ParameterKind;
 use model::semantic_types::{Conversion, Float, Type, TypeId, Types};
 use model::thir::{Expr, ExprKind};
+use rustc_hash::FxHashMap;
 use source::Span;
 use tree::ast;
 use tree::operators::{BinaryOp, UnaryOp};
 
-use super::expected::{CandidateTypes, Expected, PartialType, Target};
+use super::expected::{PartialType, Target, TypeContext};
+use super::literals;
+use crate::Checker;
 use crate::builder;
 use crate::fold::conversions;
 use crate::fold::operators;
 use crate::statement;
+
+/// The possible parameters are borrowed only while checking one unplaced argument.
+pub(crate) struct PendingOperators<'a> {
+    pub(crate) slots: &'a [(ParameterKind, Option<TypeId>)],
+    pub(crate) checks: &'a RefCell<Vec<(BinaryOp, Id<Expr>)>>,
+    pub(crate) outer: Option<&'a PartialType>,
+}
+
+/// Scratch space for one incomplete argument. A nested divisor may have a
+/// different value at each width. Recomputing it at every division is quadratic.
+#[derive(Default)]
+pub(crate) struct CandidateTypes {
+    pub(crate) types: Vec<TypeId>,
+    divisors: RefCell<FxHashMap<(usize, TypeId), Option<constant::Value>>>,
+}
+
+impl CandidateTypes {
+    pub(crate) fn reset(&mut self) -> &mut Vec<TypeId> {
+        self.divisors.get_mut().clear();
+        self.types.clear();
+        &mut self.types
+    }
+
+    /// In `(u8, ?u8, u16, u16)` all four positions matter for placement,
+    /// but a divisor only needs evaluation at u8 and u16.
+    pub(crate) fn for_literals(&mut self, types: &Types) -> TypeContext<'_> {
+        for ty in &mut self.types {
+            *ty = types.real(literals::literal_target(types, *ty));
+        }
+        self.types.sort_unstable();
+        self.types.dedup();
+        TypeContext::Candidates(self)
+    }
+}
+
+impl PendingOperators<'_> {
+    fn types(&self) -> impl Iterator<Item = TypeId> {
+        self.slots.iter().filter_map(|&(_, ty)| ty)
+    }
+
+    pub(super) fn common_width(&self, types: &Types) -> Option<TypeId> {
+        let mut widths = self.types().map(|ty| literals::literal_target(types, ty));
+        let first = widths.next()?;
+        widths
+            .try_fold(first, |a, b| types.common_spelling(a, b))
+            .filter(|&ty| types[ty].is_number())
+    }
+}
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// The number literal at `number`, or its negation written at `negated`
@@ -29,7 +82,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         number: Span,
         negated: Option<Span>,
-        expected: Expected<'_>,
+        expected: TypeContext<'_>,
     ) -> Expr {
         let tree = &self.checker.module().ast;
         let literal = literal::numeric::split(tree.file.slice(number));
@@ -124,18 +177,27 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         context: Target<'_>,
         input: PartialType,
-        hint: Expected<'_>,
+        hint: TypeContext<'_>,
         span: Span,
-        check: impl FnOnce(&mut Self, Expected<'_>) -> Expr,
+        check: impl FnOnce(&mut Self, TypeContext<'_>) -> Expr,
     ) -> Result<Expr, PartialType> {
         let types = &self.checker.tables.types;
         // When several widths remain, only report a requirement they share.
         let needs_float = hint.all_numbers(types, |ty| {
             matches!(types[ty], Type::Float(_)) && !input.fits(self.checker, ty)
         });
+        let outer;
         let expected = match hint {
-            Expected::Exact(ty) if !input.fits(self.checker, ty) => Expected::Infer(None),
-            _ if needs_float => Expected::Infer(None),
+            TypeContext::Exact(ty) if !input.fits(self.checker, ty) => TypeContext::Infer(None),
+            _ if needs_float => TypeContext::Infer(None),
+            // In `p + (1 * n)`, only the sum has to fit the parameter.
+            TypeContext::Pending(pending) if pending.outer.is_none() => {
+                outer = PendingOperators {
+                    outer: Some(&input),
+                    ..*pending
+                };
+                TypeContext::Pending(&outer)
+            }
             _ => hint,
         };
         let value =
@@ -157,7 +219,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         op: UnaryOp,
         operand: Id<ast::Expr>,
         span: Span,
-        expected: Expected<'_>,
+        expected: TypeContext<'_>,
     ) -> Expr {
         let tree = &self.checker.module().ast;
         let operand_span = tree.exprs.span(operand);
@@ -167,7 +229,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return self.check_number(operand_span, Some(span), expected);
         }
         let expected = match op {
-            UnaryOp::LogicalNot => Expected::Exact(TypeId::BOOL),
+            UnaryOp::LogicalNot => TypeContext::Exact(TypeId::BOOL),
             _ => expected,
         };
         let checked = self.check_numeric_operand(operand, expected);
@@ -187,7 +249,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         let result = if op == UnaryOp::LogicalNot && ty.is_decided_per_copy() {
             TypeId::BOOL
-        } else if matches!(expected, Expected::Candidates(_) | Expected::Pending(_))
+        } else if expected.has_alternatives()
             && ty.can_be_integer()
             && self.provisional_width(operand, &checked, expected)
         {
@@ -212,14 +274,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// shift count keeps its own integer type. The left operand takes the type
     /// the whole expression is expected to have, unless the operator gives a
     /// `bool` from other types (`==`, `<`), and the right operand takes the
-    /// left one's.
+    /// left one's. In `a && b` or `a || b` both operands must be boolean.
     pub(super) fn check_binary(
         &mut self,
         written: Id<ast::Expr>,
         op: BinaryOp,
         op_span: Span,
         operands: (Id<ast::Expr>, Id<ast::Expr>),
-        expected: Expected<'_>,
+        expected: TypeContext<'_>,
         placing: bool,
     ) -> Expr {
         let tree = &self.checker.module().ast;
@@ -236,15 +298,18 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         let left_span = tree.exprs.span(left_operand);
         let right_span = tree.exprs.span(right_operand);
+        let stop = op.short_circuit_value();
         let expected = if comparison {
-            Expected::Infer(None)
+            TypeContext::Infer(None)
+        } else if stop.is_some() {
+            TypeContext::Exact(TypeId::BOOL)
         } else {
             expected
         };
         let left = self.check_numeric_operand(left_operand, expected);
         let open = self.provisional_width(left_operand, &left, expected);
         // A deferred block can fix its peer's type without being ready for evaluation.
-        let right_hint = (open || matches!(expected, Expected::Infer(_)))
+        let right_hint = (open || matches!(expected, TypeContext::Infer(_)))
             .then_some(expected)
             .filter(|hint| {
                 !left.is_invalid()
@@ -276,7 +341,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         // In a constant's value, `false && x` and `true || x` are the left
         // operand: `x` is checked but, as when the program runs, not run.
-        let stop = op.short_circuit_value();
         let skips_right = !matches!(self.evaluation, builder::Evaluation::Runtime)
             && matches!(&left.kind, ExprKind::Constant(constant::Value::Bool(value)) if stop == Some(*value));
         let outer = skips_right
@@ -302,8 +366,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 (right, ty)
             }
             Ok(right) if open && !op.shifts() => {
-                // In `(if ok { 1 } else { 2 }) + 3` neither side chose a width.
-                let ty = if left.ty == TypeId::UNDECIDED
+                // In `bad + 0`, the default i32 of 0 cannot establish the result type.
+                let ty = if matches!(left.ty, TypeId::INVALID | TypeId::UNDECIDED)
                     && self.leading_number(right_operand).is_some()
                 {
                     left.ty
@@ -324,7 +388,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return Expr { ty, kind };
         }
         let pending = if open
-            && let Expected::Pending(pending) = expected
+            && let TypeContext::Pending(pending) = expected
             && (ty != TypeId::INVALID || left.ty == TypeId::INVALID && op.can_trap())
             && (matches!(right.kind, ExprKind::Constant(constant::Value::Integer(_)))
                 || right.ty == TypeId::UNDECIDED)
@@ -335,7 +399,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             if typed {
                 right = self.require(right, right_operand, TypeId::UNDECIDED);
             }
-            (typed || op.can_trap()).then_some(&pending.checks)
+            (typed || op.can_trap()).then_some(pending.checks)
         } else {
             None
         };
@@ -353,7 +417,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         || matches!(value.kind, ExprKind::Constant(constant::Value::Integer(_))))
             };
             if placing
-                || !matches!(expected, Expected::Candidates(_) | Expected::Pending(_))
+                || !expected.has_alternatives()
                 || ty == TypeId::INVALID
                 || !usable(left_id)
                 || !usable(right_id)
@@ -376,8 +440,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
 
     /// Only steps and divisors need an answer before placement. Keep a common
     /// result in the default literal type so an outer operation can reuse it.
-    pub(crate) fn common_integer(&self, expr: &Expr, hint: Expected<'_>) -> Option<Expr> {
-        let Expected::Candidates(choices) = hint else {
+    pub(crate) fn common_integer(&self, expr: &Expr, hint: TypeContext<'_>) -> Option<Expr> {
+        let TypeContext::Candidates(choices) = hint else {
             return None;
         };
         if expr.ty != TypeId::UNDECIDED {
@@ -434,19 +498,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
         right_operand: Id<ast::Expr>,
         op_span: Span,
         write_path: Option<bool>,
-        operation: Option<(Id<ast::Expr>, Expected<'_>, bool)>,
+        operation: Option<(Id<ast::Expr>, TypeContext<'_>, bool)>,
     ) -> Result<Expr, Expr> {
         // Only an inferred result can change type with a suffix on the left.
         // A required type (`let x: f32 = 1 + n`) needs the right operand converted.
-        let inferred = matches!(operation, Some((_, Expected::Infer(_), _)));
+        let inferred = matches!(operation, Some((_, TypeContext::Infer(_), _)));
         let operation = operation.filter(|_| !inferred);
-        let open = operation.map(|(_, hint, _)| hint);
+        let mut open = operation.map(|(_, hint, _)| hint);
         let left_span = self.checker.module().ast.exprs.span(left_operand);
         let shift = op.shifts();
         let types = &self.checker.tables.types;
         // An error on the left can leave the width open but still require a number on the right.
         if left == TypeId::INVALID
-            && open.is_some_and(|hint| shift || hint.only_numeric_targets(types, |_| true))
+            && open.is_some_and(|hint| shift || hint.requires_number(self.checker))
         {
             left = TypeId::UNDECIDED;
         }
@@ -468,35 +532,44 @@ impl builder::ThirBuilder<'_, '_, '_> {
             // Beside a left operand of no known type, the right one's is
             // not known either: a `none` there needs none.
             let hint = if left == TypeId::INVALID {
-                open.unwrap_or(Expected::Exact(TypeId::INVALID))
+                open.unwrap_or(TypeContext::Exact(TypeId::INVALID))
             } else {
-                Expected::Infer(None)
+                TypeContext::Infer(None)
             };
             self.check_expr(right_operand, hint)
         } else if op.short_circuit_value().is_some() {
             // It runs only when the left one does not decide: a way of a
             // choice, as an `if`'s.
-            self.check_way(right_operand, &mut Expected::Exact(left))
+            self.check_way(right_operand, &mut TypeContext::Exact(left))
         } else {
             let (checked, right_type) = if let Some((written, hint, placing)) = operation {
-                let checked = self.check_numeric_operand(right_operand, hint);
-                // Placement checks the result of `1 + x`. In `(if b { 1 } else { 2 }) + 1.5`
-                // the width is still open, so check the operands before losing their types.
-                let widths = if placing
-                    && matches!(hint, Expected::Pending(_))
-                    && left != TypeId::UNDECIDED
-                    && checked.ty != TypeId::UNDECIDED
-                {
-                    Expected::Unknown
+                // In `t + (1 * 1.5)`, T determines the product's width at
+                // instantiation. The right operand still has to be a number.
+                let right_hint = if left != TypeId::UNDECIDED && types.is_open(left) {
+                    TypeContext::Unknown
                 } else {
                     hint
                 };
+                let checked = self.check_numeric_operand(right_operand, right_hint);
+                // Placement checks the result of `1 + x`. In `(if b { 1 } else { 2 }) + 1.5`
+                // the width is still open, so check the operands before losing their types.
+                let widths = if placing
+                    && matches!(hint, TypeContext::Pending(_))
+                    && left != TypeId::UNDECIDED
+                    && checked.ty != TypeId::UNDECIDED
+                {
+                    TypeContext::Unknown
+                } else {
+                    hint
+                };
+                // A typed divisor can settle placement even when it is zero.
+                open = Some(widths);
                 let Some(input) = self.accepted_number(right_operand, &checked, widths) else {
                     let span = self.checker.module().ast.exprs.span(right_operand);
                     self.rejected_operand(op, checked.ty, span);
                     return Err(checked);
                 };
-                if matches!(widths, Expected::Candidates(_) | Expected::Pending(_))
+                if widths.has_alternatives()
                     && !self.shared_number(
                         written,
                         (left_operand, right_operand),
@@ -594,7 +667,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if !shift && let Some(hint) = open {
             right = self.common_integer(&right, hint).unwrap_or(right);
         }
-        if let Some(message) = self.trap_message(op, &right, open.unwrap_or(Expected::Exact(left)))
+        if let Some(message) =
+            self.trap_message(op, &right, open.unwrap_or(TypeContext::Exact(left)))
         {
             self.checker
                 .error(diagnostics::INVALID_OPERATION, message, right_span);
@@ -606,7 +680,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn check_pending_operators(
         &mut self,
         checks: Vec<(BinaryOp, Id<Expr>)>,
-        hint: Expected<'_>,
+        hint: TypeContext<'_>,
         argument_rejected: bool,
     ) {
         if checks.is_empty() {
@@ -614,11 +688,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         let mut single = CandidateTypes::default();
         let widths = match hint {
-            Expected::Exact(ty) => {
+            TypeContext::Exact(ty) => {
                 single.types.push(ty);
                 single.for_literals(&self.checker.tables.types)
             }
-            Expected::Candidates(_) => hint,
+            TypeContext::Candidates(_) => hint,
             _ => return,
         };
         for (op, right) in checks {
@@ -659,18 +733,22 @@ impl builder::ThirBuilder<'_, '_, '_> {
             .error(diagnostics::TYPE_MISMATCH, message, span);
     }
 
-    fn trap_message(&self, op: BinaryOp, right: &Expr, hint: Expected<'_>) -> Option<String> {
+    fn trap_message(&self, op: BinaryOp, right: &Expr, hint: TypeContext<'_>) -> Option<String> {
         let ExprKind::Constant(value) = &right.kind else {
             return None;
         };
         let types = &self.checker.tables.types;
         let trap = |ty| operators::known_trap(op, &types[ty], &types[right.ty], || value);
         match hint {
-            Expected::Exact(ty) => trap(ty),
+            TypeContext::Exact(ty) => trap(ty),
             _ if op.shifts() => hint
                 .all_numbers(types, |ty| trap(ty).is_some())
                 .then(|| "shift count is out of range for all matching types".to_owned()),
-            _ if hint.all_integers(types) => trap(right.ty),
+            _ if hint
+                .only_numeric_targets(self.checker, |ty| matches!(types[ty], Type::Integer(_))) =>
+            {
+                trap(right.ty)
+            }
             _ => None,
         }
     }
@@ -680,7 +758,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &self,
         written: Id<ast::Expr>,
         checked: &Expr,
-        hint: Expected<'_>,
+        hint: TypeContext<'_>,
     ) -> Option<PartialType> {
         let typed = PartialType::Typed(checked.ty);
         if checked.ty == TypeId::INVALID {
@@ -689,7 +767,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if !self.checker.tables.types[checked.ty].can_be_number() {
             return None;
         }
-        if !matches!(hint, Expected::Candidates(_) | Expected::Pending(_)) {
+        if !hint.has_alternatives() {
             return Some(typed);
         }
         let input = self.leading_number(written).unwrap_or(typed);
@@ -704,7 +782,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         (left, other): (Id<ast::Expr>, Id<ast::Expr>),
         ty: TypeId,
         right: PartialType,
-        hint: Expected<'_>,
+        hint: TypeContext<'_>,
     ) -> bool {
         let Some(first) = self.leading_number(left) else {
             return true;
@@ -728,18 +806,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         // Leave a fixed pair to ordinary conversion. Otherwise both sides
         // may still widen to a third type, e.g. u16 and i16 to i32.
-        matches!(hint, Expected::Candidates(_))
+        matches!(hint, TypeContext::Candidates(_))
             && first == PartialType::Typed(ty)
             && self.leading_number(other).is_none()
-            || !hint.only_numeric_targets(&self.checker.tables.types, |ty| {
+            || !hint.only_numeric_targets(self.checker, |ty| {
                 !first.fits(self.checker, ty) || !right.fits(self.checker, ty)
             })
     }
 
-    fn rejects_width(&self, input: PartialType, hint: Expected<'_>) -> bool {
-        hint.only_numeric_targets(&self.checker.tables.types, |ty| {
-            !input.fits(self.checker, ty)
-        })
+    fn rejects_width(&self, input: PartialType, hint: TypeContext<'_>) -> bool {
+        hint.only_numeric_targets(self.checker, |ty| !input.fits(self.checker, ty))
     }
 
     /// Would the already checked right operand work after adding `.*` on
@@ -927,7 +1003,7 @@ impl<'a> Target<'a> {
         &self,
         builder: &builder::ThirBuilder<'_, '_, '_>,
         written: Id<ast::Expr>,
-    ) -> Result<Expected<'a>, PartialType> {
+    ) -> Result<TypeContext<'a>, PartialType> {
         if let Self::Unplaced { width, .. } = self {
             return builder.leading_number(written).map_or(Ok(*width), Err);
         }
@@ -945,7 +1021,7 @@ impl<'a> Target<'a> {
         op: BinaryOp,
         left: Id<ast::Expr>,
         right: Id<ast::Expr>,
-    ) -> Result<(PartialType, Expected<'a>), PartialType> {
+    ) -> Result<(PartialType, TypeContext<'a>), PartialType> {
         let input = PartialType::Binary(op);
         if let Self::Unplaced { width, .. } = self {
             if op.compares() {
@@ -998,13 +1074,77 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 }
 
-impl Expected<'_> {
-    fn all_integers(self, types: &Types) -> bool {
-        self.literal_candidates()
-            .is_some_and(|mut choices| choices.all(|ty| matches!(types[ty], Type::Integer(_))))
+impl TypeContext<'_> {
+    /// Even if no parameter accepts `~x`, x must still be a number.
+    pub(super) fn requires_number(self, checker: &Checker<'_, '_>) -> bool {
+        if let Self::Pending(pending) = self
+            && let Some(PartialType::Unary(op)) = pending.outer
+        {
+            return match op {
+                UnaryOp::LogicalNot => false,
+                UnaryOp::Negate | UnaryOp::BitNot => true,
+            };
+        }
+        self.only_numeric_targets(checker, |_| true)
     }
 
-    pub(super) fn all_numbers(self, types: &Types, mut test: impl FnMut(TypeId) -> bool) -> bool {
+    /// In `take(bool, u8)`, only `u8` can receive a sum. An open type or a
+    /// nonnumeric alternative like `rawptr + usize` leaves the width unsettled.
+    fn only_numeric_targets(
+        self,
+        checker: &Checker<'_, '_>,
+        mut test: impl FnMut(TypeId) -> bool,
+    ) -> bool {
+        let types = &checker.tables.types;
+        let Self::Pending(pending) = self else {
+            return self.all_numbers(types, test);
+        };
+        let mut found = false;
+        for ty in pending.types() {
+            let target = literals::literal_target(types, ty);
+            if pending
+                .outer
+                .is_some_and(|input| !input.fits_target(checker, target))
+            {
+                continue;
+            }
+            if !types[target].is_number() || !test(target) {
+                return false;
+            }
+            found = true;
+        }
+        found
+    }
+
+    /// A missing argument leaves placement open even when every slot agrees
+    /// on the width of the literal inside a block or an operator.
+    pub(super) fn fixed_number(
+        self,
+        checker: &Checker<'_, '_>,
+        input: PartialType,
+    ) -> Option<TypeId> {
+        let Self::Pending(pending) = self else {
+            return None;
+        };
+        let types = &checker.tables.types;
+        if let Some(ty) = pending.common_width(types)
+            && input.takes_type(&types[ty])
+        {
+            return Some(ty);
+        }
+        // In `1.0 + { 1 / 0 }`, integer slots cannot make the division integer.
+        let fallback = match input {
+            PartialType::Number { integer: false, .. } => TypeId::F64,
+            PartialType::Typed(ty) if matches!(types[ty], Type::Float(_)) => ty,
+            _ => return None,
+        };
+        let alternative = pending
+            .types()
+            .any(|ty| !types.same(ty, fallback) && input.fits(checker, ty));
+        (!alternative).then_some(fallback)
+    }
+
+    fn all_numbers(self, types: &Types, mut test: impl FnMut(TypeId) -> bool) -> bool {
         self.literal_candidates()
             .is_some_and(|mut choices| choices.all(|ty| types[ty].is_number() && test(ty)))
     }
@@ -1104,6 +1244,25 @@ mod tests {
     #[test]
     fn unsettled_width_keeps_the_operand_error() {
         for (a, b, argument, blamed) in [
+            ("bool", "u8", "-(if ok { true } else { 1 })", "true"),
+            ("f32", "f64", "~(if ok { 1 } else { true })", "true"),
+            ("bool", "u8", "(if ok { true } else { 1 }) && true", "1"),
+            ("u8", "bool", "(if ok { 1 } else { false }) || true", "1"),
+            ("f64", "i32", "(if ok { 1 } else { true }) / 0", "true"),
+            (
+                "u8",
+                "bool",
+                "(match ok { true => 1, false => true }) + 0",
+                "true",
+            ),
+            ("bool", "u8", "(if ok { 1 } else { true }) + { 0 }", "true"),
+            ("bool", "u8", "(if ok { 1 } else { 2 }) + 1.5", "1.5"),
+            (
+                "u8",
+                "bool",
+                "(match ok { true => 1, false => 2 }) + 1.5",
+                "1.5",
+            ),
             ("u8", "u16", "1 + 2 + true + 4", "true"),
             ("u16", "u8", "1 + 2 + true + 4", "true"),
             ("u8", "f64", "1 + 2 + true + 4", "true"),

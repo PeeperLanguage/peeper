@@ -34,7 +34,7 @@ use crate::concepts::tuples;
 use crate::conformance::Conformance;
 use crate::declaration::ArgumentRole;
 use crate::fold::conversions;
-use expected::{Expected, PartialType, Target};
+use expected::{PartialType, Target, TypeContext};
 
 /// The value of a constant as an expression: each copy's, when only its
 /// type is known.
@@ -57,7 +57,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn add_expr<'t>(
         &mut self,
         expression: Id<ast::Expr>,
-        expected: impl Into<Expected<'t>>,
+        expected: impl Into<TypeContext<'t>>,
     ) -> Id<Expr> {
         let checked = self.check_expr(expression, expected);
         self.body
@@ -345,7 +345,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn check_expr<'t>(
         &mut self,
         expression: Id<ast::Expr>,
-        target: impl Into<Expected<'t>>,
+        target: impl Into<TypeContext<'t>>,
     ) -> Expr {
         let checked = self.check_may_leave(expression, target);
         self.value_or_exit(expression, checked)
@@ -371,7 +371,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn check_may_leave<'t>(
         &mut self,
         expression: Id<ast::Expr>,
-        hint: impl Into<Expected<'t>>,
+        hint: impl Into<TypeContext<'t>>,
     ) -> Expr {
         self.check_with_target(expression, hint.into())
             .expect("a supplied target resolves every expression")
@@ -395,7 +395,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let span = tree.exprs.span(expression);
             let accepts_type = context.accepts_type();
             let literal_hint = || context.literal_hint(&self.checker.tables.types);
-            let literal_type = || literal_hint().map(Expected::target);
+            let literal_type = || literal_hint().map(TypeContext::target);
             Ok(match tree.exprs[expression] {
                 ast::Expr::ArrayLiteral(entries) => {
                     let expected = literal_type().ok_or_else(|| {

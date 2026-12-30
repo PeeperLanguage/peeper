@@ -805,4 +805,223 @@
 121 |     wider((if b { 1 } else { 2 }) + (1 + 1i16 + 1u16)); //~ error[T0006]: `wider` takes 2 arguments, but 1 was given
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Compilation failed with 73 error(s)
+[T0006]: `optional` takes 2 arguments, but 1 was given
+    --> src/main.peep:129:5
+    |
+ 39 | fn ordered(a: u8, b: i64, flag: bool) {}
+ 40 | fn optional(flag: bool, value: ?u8) {}
+    |             ---------------------- an argument may be missing here
+...
+128 | fn mixed_widths<U>(b: bool, p: rawptr, t: U) {
+129 |     optional((if b { 1 } else { 2 }) + 1.5); //~ error[T0006]: `optional` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts `f64` as the right operand of `+`
+    --> src/main.peep:129:40
+    |
+128 | fn mixed_widths<U>(b: bool, p: rawptr, t: U) {
+129 |     optional((if b { 1 } else { 2 }) + 1.5); //~ error[T0006]: `optional` takes 2 arguments, but 1 was given
+    |                                        ^^^
+
+[T0006]: `ordered` takes 3 arguments, but 1 was given
+    --> src/main.peep:131:5
+    |
+ 38 | fn narrow(a: u8, b: i8) {}
+ 39 | fn ordered(a: u8, b: i64, flag: bool) {}
+    |            ------------------------- an argument may be missing here
+...
+130 |     //~ error[T0001]: no matching type accepts `f64` as the right operand of `+`
+131 |     ordered((if b { 1 } else { 2 }) + 1.5); //~ error[T0006]: `ordered` takes 3 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts `f64` as the right operand of `+`
+    --> src/main.peep:131:39
+    |
+130 |     //~ error[T0001]: no matching type accepts `f64` as the right operand of `+`
+131 |     ordered((if b { 1 } else { 2 }) + 1.5); //~ error[T0006]: `ordered` takes 3 arguments, but 1 was given
+    |                                       ^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:133:5
+    |
+126 | fn mixed<T>(a: T, b: u8) {}
+    |             ----------- an argument may be missing here
+...
+132 |     //~ error[T0001]: no matching type accepts `f64` as the right operand of `+`
+133 |     mixed::<&str>((if b { missing } else { true }) && true); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no parameter of `mixed` takes `bool`
+    --> src/main.peep:133:19
+    |
+132 |     //~ error[T0001]: no matching type accepts `f64` as the right operand of `+`
+133 |     mixed::<&str>((if b { missing } else { true }) && true); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0002]: unknown name `missing`
+    --> src/main.peep:133:27
+    |
+132 |     //~ error[T0001]: no matching type accepts `f64` as the right operand of `+`
+133 |     mixed::<&str>((if b { missing } else { true }) && true); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |                           ^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:136:5
+    |
+126 | fn mixed<T>(a: T, b: u8) {}
+    |             ----------- an argument may be missing here
+...
+135 |     //~ error[T0002]: unknown name `missing`
+136 |     mixed::<bool>((if b { t } else { t }) + (1 * 1.5)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:137:5
+    |
+126 | fn mixed<T>(a: T, b: u8) {}
+    |             ----------- an argument may be missing here
+...
+136 |     mixed::<bool>((if b { t } else { t }) + (1 * 1.5)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+137 |     mixed::<U>((if b { 1 } else { 2 }) + 1.5); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:138:5
+    |
+126 | fn mixed<T>(a: T, b: u8) {}
+    |             ----------- an argument may be missing here
+...
+137 |     mixed::<U>((if b { 1 } else { 2 }) + 1.5); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+138 |     mixed::<f32>((if b { 1 } else { 2 }) + 1.5); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:140:5
+    |
+126 | fn mixed<T>(a: T, b: u8) {}
+    |             ----------- an argument may be missing here
+...
+139 |     mixed::<f32>((if b { 1 } else { 2 }) + 1.5, 0);
+140 |     mixed::<rawptr>((if b { t } else { t }) + (if b { p } else { p })); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: no matching type accepts `rawptr` as the right operand of `+`
+    --> src/main.peep:140:47
+    |
+139 |     mixed::<f32>((if b { 1 } else { 2 }) + 1.5, 0);
+140 |     mixed::<rawptr>((if b { t } else { t }) + (if b { p } else { p })); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |                                               ^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:142:5
+    |
+126 | fn mixed<T>(a: T, b: u8) {}
+    |                   ----- missing argument
+...
+141 |     //~ error[T0001]: no matching type accepts `rawptr` as the right operand of `+`
+142 |     mixed::<rawptr>((if b { p } else { p }) + 1); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+142 |     mixed::<rawptr>((if b { p } else { p }) + 1, /* u8 */); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |                                                + ++ ++ ++
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:143:5
+    |
+126 | fn mixed<T>(a: T, b: u8) {}
+    |                   ----- missing argument
+...
+142 |     mixed::<rawptr>((if b { p } else { p }) + 1); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+143 |     mixed::<rawptr>((if b { p } else { p }) + (1 * 1u32)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: provide the missing argument
+    |
+143 |     mixed::<rawptr>((if b { p } else { p }) + (1 * 1u32), /* u8 */); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |                                                         + ++ ++ ++
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:148:5
+    |
+126 | fn mixed<T>(a: T, b: u8) {}
+    |             ----------- an argument may be missing here
+...
+147 | fn operator_context(b: bool) {
+148 |     mixed::<bool>(-(if b { true } else { 1 })); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected a number, found `bool`
+    --> src/main.peep:148:28
+    |
+147 | fn operator_context(b: bool) {
+148 |     mixed::<bool>(-(if b { true } else { 1 })); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |                            ^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:150:5
+    |
+126 | fn mixed<T>(a: T, b: u8) {}
+    |             ----------- an argument may be missing here
+...
+149 |     //~ error[T0001]: mismatched types: expected a number, found `bool`
+150 |     mixed::<bool>((if b { 1 } else { true }) + 0); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected a number, found `bool`
+    --> src/main.peep:150:38
+    |
+149 |     //~ error[T0001]: mismatched types: expected a number, found `bool`
+150 |     mixed::<bool>((if b { 1 } else { true }) + 0); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |                                      ^^^^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:152:5
+    |
+126 | fn mixed<T>(a: T, b: u8) {}
+    |             ----------- an argument may be missing here
+...
+151 |     //~ error[T0001]: mismatched types: expected a number, found `bool`
+152 |     mixed::<bool>((if b { true } else { 1 }) + (1 / 0)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected a number, found `bool`
+    --> src/main.peep:152:27
+    |
+151 |     //~ error[T0001]: mismatched types: expected a number, found `bool`
+152 |     mixed::<bool>((if b { true } else { 1 }) + (1 / 0)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |                           ^^^^
+
+[T0004]: division by zero
+    --> src/main.peep:152:53
+    |
+151 |     //~ error[T0001]: mismatched types: expected a number, found `bool`
+152 |     mixed::<bool>((if b { true } else { 1 }) + (1 / 0)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |                                                     ^
+
+[T0006]: `mixed` takes 2 arguments, but 1 was given
+    --> src/main.peep:155:5
+    |
+126 | fn mixed<T>(a: T, b: u8) {}
+    |             ----------- an argument may be missing here
+...
+154 |     //~ error[T0004]: division by zero
+155 |     mixed::<bool>(-((if b { true } else { 1 }) && true)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: operator `-` cannot be applied to `bool`
+    --> src/main.peep:155:19
+    |
+154 |     //~ error[T0004]: division by zero
+155 |     mixed::<bool>(-((if b { true } else { 1 }) && true)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+    --> src/main.peep:155:43
+    |
+154 |     //~ error[T0004]: division by zero
+155 |     mixed::<bool>(-((if b { true } else { 1 }) && true)); //~ error[T0006]: `mixed` takes 2 arguments, but 1 was given
+    |                                           ^
+
+Compilation failed with 97 error(s)

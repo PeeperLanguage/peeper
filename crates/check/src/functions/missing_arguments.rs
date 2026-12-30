@@ -17,9 +17,8 @@ use super::calls;
 use crate::Checker;
 use crate::builder;
 use crate::constants::DeferredCall;
-use crate::expression::expected::{
-    CandidateTypes, DeferredStep, Expected, PartialType, PendingOperators, Target,
-};
+use crate::expression::expected::{DeferredStep, PartialType, Target, TypeContext};
+use crate::expression::operators::{CandidateTypes, PendingOperators};
 
 pub(super) struct ShortCall<'a> {
     pub(super) arguments: &'a [Id<ast::Expr>],
@@ -117,17 +116,17 @@ impl ShortCall<'_> {
         checker: &Checker<'_, '_>,
         arg: Option<&Placement>,
         candidates: &'t mut CandidateTypes,
-    ) -> (ParameterKind, Expected<'t>, Option<usize>) {
+    ) -> (ParameterKind, TypeContext<'t>, Option<usize>) {
         let Some(arg) = arg else {
-            return (ParameterKind::Value, Expected::Unknown, None);
+            return (ParameterKind::Value, TypeContext::Unknown, None);
         };
         let position = (arg.first == arg.last).then_some(self.receiver + arg.first);
         let input = arg.input;
         if matches!(input, PartialType::TypeArgument(_)) {
-            return (ParameterKind::Type, Expected::Unknown, position);
+            return (ParameterKind::Type, TypeContext::Unknown, position);
         }
         if matches!(input, PartialType::Unresolved(_)) {
-            return (ParameterKind::Value, Expected::Unknown, None);
+            return (ParameterKind::Value, TypeContext::Unknown, None);
         }
         let (mut kind, first) = self.parameters[arg.first];
         let mut first = first.expect("a value fills a value parameter");
@@ -157,9 +156,9 @@ impl ShortCall<'_> {
             choices.push(ty);
         }
         let hint = match (all_known, choices.as_slice()) {
-            _ if broken => Expected::Exact(TypeId::INVALID),
-            (false, _) => Expected::Unknown,
-            (true, []) => Expected::Exact(first),
+            _ if broken => TypeContext::Exact(TypeId::INVALID),
+            (false, _) => TypeContext::Unknown,
+            (true, []) => TypeContext::Exact(first),
             (true, _) => candidates.for_literals(types),
         };
         (kind, hint, position)
@@ -193,26 +192,28 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut deferred = false;
         let mut check = |builder: &mut Self| {
             let mut saved_names = builder.names.len();
+            let checks = RefCell::default();
             let pending = PendingOperators {
                 slots,
-                checks: RefCell::default(),
+                checks: &checks,
+                outer: None,
             };
             let (input, value) = builder.check_partial(
                 written,
-                Expected::Pending(&pending),
+                TypeContext::Pending(&pending),
                 mixed,
                 accepts_type,
                 &mut arg.branches,
                 &mut saved_names,
             );
-            arg.operators = pending.checks.into_inner();
+            arg.operators = checks.into_inner();
             arg.input = input;
             let Some(mut value) = value else {
                 deferred = true;
                 return thir::Expr::UNDECIDED;
             };
             if value.ty.gives_no_value() && !arg.branches.is_empty() {
-                (value, _) = builder.finish_branches(value, &arg.branches, Expected::Unknown);
+                (value, _) = builder.finish_branches(value, &arg.branches, TypeContext::Unknown);
                 arg.branches.clear();
             }
             builder.argument_value(written, value)
@@ -457,7 +458,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         in_order: bool,
         early: &mut Option<thir::Expr>,
         choices: &'t mut CandidateTypes,
-    ) -> (ParameterKind, Expected<'t>, Option<usize>) {
+    ) -> (ParameterKind, TypeContext<'t>, Option<usize>) {
         let written = call.arguments[place];
         if matches!(arg.input, PartialType::Unresolved(_))
             && in_order
@@ -500,11 +501,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         if in_order && arg.misfit && arg.first != arg.last {
             // An exact target already checked each branch at its own location.
-            if arg.branches.is_empty() || !matches!(hint, Expected::Exact(_)) {
+            if arg.branches.is_empty() || !matches!(hint, TypeContext::Exact(_)) {
                 *early =
                     Some(self.check_misfit(call, written, arg.input, &arg.branches, early.take()));
             }
-            return (ParameterKind::Value, Expected::Unknown, None);
+            return (ParameterKind::Value, TypeContext::Unknown, None);
         }
         target
     }

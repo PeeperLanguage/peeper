@@ -18,7 +18,7 @@ use crate::builder::Binding;
 use crate::concepts::arrays;
 use crate::destructure;
 use crate::expression::borrows::Storage;
-use crate::expression::expected::{Expected, Target};
+use crate::expression::expected::{Target, TypeContext};
 use crate::statement::Paths;
 
 const LOOP_INDEX: Binding = Binding::ReadOnly("loop index");
@@ -39,7 +39,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             written,
             enclosing,
             first,
-            &mut Paths::new(Target::Known(Expected::Exact(TypeId::VOID))),
+            &mut Paths::new(Target::Known(TypeContext::Exact(TypeId::VOID))),
         );
         self.leave_targets.pop();
         body

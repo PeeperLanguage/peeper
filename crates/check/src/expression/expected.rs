@@ -1,20 +1,16 @@
 //! The type supplied by context, and what can be known before it is supplied.
 
-use std::cell::RefCell;
-
 use arena::Id;
-use mir::constant;
 use model::Callee;
 use model::entries::ParameterKind;
 use model::semantic_types::{Type, TypeId, Types};
 use model::thir;
 use model::thir::{Expr, ExprKind};
-use rustc_hash::FxHashMap;
 use tree::ast;
 use tree::operators::{BinaryOp, UnaryOp};
 
 use super::literals;
-use super::operators;
+use super::operators::{self, CandidateTypes, PendingOperators};
 use crate::Checker;
 use crate::builder;
 use crate::concepts::structs;
@@ -24,114 +20,21 @@ use crate::fold::conversions;
 /// the literal must fit `u8`. In `let n = 7` we can infer its type. If a missing
 /// argument leaves several types possible, choosing one could invent an error.
 #[derive(Clone, Copy)]
-pub(crate) enum Expected<'a> {
+pub(crate) enum TypeContext<'a> {
     /// For `sum(values: ...i64)`, `sum((1..3)...)` hints `range[i64]`.
     /// In `sum(({ a })...)` the same hint still lets `a` be an array.
     Infer(Option<TypeId>),
     Exact(TypeId),
-    /// Several positions may share a literal type without agreeing on a parameter.
-    Candidates(&'a CandidateTypes),
-    /// The width will arrive after placement. Keep only operations that need it.
+    /// Before matching, an argument can still rule out a parameter.
     Pending(&'a PendingOperators<'a>),
+    /// After matching, several possible types can remain.
+    Candidates(&'a CandidateTypes),
     Unknown,
 }
 
-/// The possible parameters are borrowed only while checking one unplaced argument.
-pub(crate) struct PendingOperators<'a> {
-    pub(crate) slots: &'a [(ParameterKind, Option<TypeId>)],
-    pub(crate) checks: RefCell<Vec<(BinaryOp, Id<Expr>)>>,
-}
-
-/// Scratch space for one incomplete argument. A nested divisor may have a
-/// different value at each width. Recomputing it at every division is quadratic.
-#[derive(Default)]
-pub(crate) struct CandidateTypes {
-    pub(crate) types: Vec<TypeId>,
-    pub(super) divisors: RefCell<FxHashMap<(usize, TypeId), Option<constant::Value>>>,
-}
-
-impl CandidateTypes {
-    pub(crate) fn reset(&mut self) -> &mut Vec<TypeId> {
-        self.divisors.get_mut().clear();
-        self.types.clear();
-        &mut self.types
-    }
-
-    /// In `(u8, ?u8, u16, u16)` all four positions matter for placement,
-    /// but a divisor only needs evaluation at u8 and u16.
-    pub(crate) fn for_literals(&mut self, types: &Types) -> Expected<'_> {
-        for ty in &mut self.types {
-            *ty = types.real(literals::literal_target(types, *ty));
-        }
-        self.types.sort_unstable();
-        self.types.dedup();
-        Expected::Candidates(self)
-    }
-}
-
-impl PendingOperators<'_> {
-    fn common_width(&self, types: &Types) -> Option<TypeId> {
-        let mut widths = self
-            .slots
-            .iter()
-            .filter_map(|&(_, slot)| slot)
-            .map(|ty| literals::literal_target(types, ty));
-        let first = widths.next()?;
-        widths
-            .try_fold(first, |a, b| types.common_spelling(a, b))
-            .filter(|&ty| types[ty].is_number())
-    }
-}
-
-impl<'a> Expected<'a> {
-    /// Before placement, only reject an operand if every possible slot rejects it.
-    pub(super) fn only_numeric_targets(
-        self,
-        types: &Types,
-        mut test: impl FnMut(TypeId) -> bool,
-    ) -> bool {
-        match self {
-            Self::Pending(pending) => pending.slots.iter().all(|&(_, ty)| {
-                ty.is_some_and(|ty| {
-                    let target = literals::literal_target(types, ty);
-                    types[target].is_number() && test(target)
-                })
-            }),
-            _ => self.all_numbers(types, test),
-        }
-    }
-
-    /// A missing argument leaves placement open even when every slot agrees
-    /// on the width of the literal inside a block or an operator.
-    pub(super) fn fixed_number(
-        self,
-        checker: &Checker<'_, '_>,
-        input: PartialType,
-    ) -> Option<TypeId> {
-        let Self::Pending(pending) = self else {
-            return None;
-        };
-        let types = &checker.tables.types;
-        if let Some(ty) = pending.common_width(types)
-            && input.takes_type(&types[ty])
-        {
-            return Some(ty);
-        }
-        // In `1.0 + { 1 / 0 }`, integer slots cannot make the division integer.
-        let fallback = match input {
-            PartialType::Number { integer: false, .. } => TypeId::F64,
-            PartialType::Typed(ty) if matches!(types[ty], Type::Float(_)) => ty,
-            _ => return None,
-        };
-        for &(_, slot) in pending.slots {
-            if let Some(ty) = slot
-                && !types.same(ty, fallback)
-                && input.fits(checker, ty)
-            {
-                return None;
-            }
-        }
-        Some(fallback)
+impl<'a> TypeContext<'a> {
+    pub(super) fn has_alternatives(self) -> bool {
+        matches!(self, Self::Candidates(_) | Self::Pending(_))
     }
 
     pub(crate) fn target(self) -> Option<TypeId> {
@@ -150,7 +53,7 @@ impl<'a> Expected<'a> {
     }
 }
 
-impl From<Option<TypeId>> for Expected<'_> {
+impl From<Option<TypeId>> for TypeContext<'_> {
     fn from(target: Option<TypeId>) -> Self {
         target.map_or(Self::Infer(None), Self::Exact)
     }
@@ -161,10 +64,10 @@ impl From<Option<TypeId>> for Expected<'_> {
 /// `either(read(n))` can fit both parameters. We can look up `read` once
 /// and wait to check `n` until we know whether a constant is required.
 pub(crate) enum Target<'a> {
-    Known(Expected<'a>),
+    Known(TypeContext<'a>),
     Resolved(Callee, TypeId, Option<TypeId>),
     Unplaced {
-        width: Expected<'a>,
+        width: TypeContext<'a>,
         mixed: Option<&'a [(ParameterKind, Option<TypeId>)]>,
         accepts_type: bool,
         /// A type established without relying on the caller's control flow.
@@ -177,10 +80,10 @@ pub(crate) enum Target<'a> {
 }
 
 impl<'a> Target<'a> {
-    pub(super) fn hint(&self) -> Option<Expected<'a>> {
+    pub(super) fn hint(&self) -> Option<TypeContext<'a>> {
         match self {
             Self::Known(hint) => Some(*hint),
-            Self::Resolved(..) => Some(Expected::Unknown),
+            Self::Resolved(..) => Some(TypeContext::Unknown),
             Self::Unplaced { .. } => None,
         }
     }
@@ -197,10 +100,10 @@ impl<'a> Target<'a> {
 
     /// A literal can supply the T in ?T. A choice passes the full target
     /// to its branches, so `none` still sees the optional.
-    pub(super) fn literal_hint(&self, types: &Types) -> Option<Expected<'a>> {
+    pub(super) fn literal_hint(&self, types: &Types) -> Option<TypeContext<'a>> {
         match self.hint() {
-            Some(Expected::Exact(ty) | Expected::Infer(Some(ty))) => {
-                Some(Expected::Exact(literals::literal_target(types, ty)))
+            Some(TypeContext::Exact(ty) | TypeContext::Infer(Some(ty))) => {
+                Some(TypeContext::Exact(literals::literal_target(types, ty)))
             }
             other => other,
         }
@@ -230,8 +133,8 @@ impl<'a> Target<'a> {
     }
 }
 
-impl<'a> From<Expected<'a>> for Target<'a> {
-    fn from(hint: Expected<'a>) -> Self {
+impl<'a> From<TypeContext<'a>> for Target<'a> {
+    fn from(hint: TypeContext<'a>) -> Self {
         Self::Known(hint)
     }
 }
@@ -315,6 +218,12 @@ impl PartialType {
         } else {
             to
         };
+        self.fits_target(checker, to)
+    }
+
+    /// For a sum going into `??u8`, the caller has already found `u8`.
+    pub(super) fn fits_target(self, checker: &Checker<'_, '_>, to: TypeId) -> bool {
+        let types = &checker.tables.types;
         match self {
             Self::TypeArgument(_) => false,
             _ if to == TypeId::INVALID || types.identity(to).is_decided_per_copy() => true,
@@ -469,7 +378,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn check_partial(
         &mut self,
         written: Id<ast::Expr>,
-        width: Expected<'_>,
+        width: TypeContext<'_>,
         mixed: Option<&[(ParameterKind, Option<TypeId>)]>,
         accepts_type: bool,
         steps: &mut Vec<DeferredStep>,
@@ -503,19 +412,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn check_numeric_operand(
         &mut self,
         written: Id<ast::Expr>,
-        hint: Expected<'_>,
+        hint: TypeContext<'_>,
     ) -> Expr {
-        if !matches!(
-            hint,
-            Expected::Pending(_) | Expected::Unknown | Expected::Candidates(_)
-        ) {
+        if matches!(hint, TypeContext::Infer(_) | TypeContext::Exact(_)) {
             return self.check_expr(written, hint);
         }
         let tree = &self.checker.module().ast;
         let source = super::value_source(tree, written);
         if source != written && super::unsuffixed_literal(tree, source).is_some()
-            || matches!(hint, Expected::Candidates(_) | Expected::Pending(_))
-                && self.leading_number(source).is_some()
+            || hint.has_alternatives() && self.leading_number(source).is_some()
         {
             return self.check_expr(source, hint);
         }
@@ -525,7 +430,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.check_partial(written, hint, None, false, &mut steps, &mut saved_names);
         let types = &self.checker.tables.types;
         let shared = match hint {
-            Expected::Pending(pending) if !steps.is_empty() => {
+            TypeContext::Pending(pending) if !steps.is_empty() => {
                 pending.common_width(types).filter(|&ty| {
                     DeferredStep::values(&steps).any(|(_, part, _)| part.takes_type(&types[ty]))
                 })
@@ -535,14 +440,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let (value, minimum) = match value {
             Some(value) if steps.is_empty() => return self.value_or_exit(written, value),
             Some(value) => {
-                self.finish_branches(value, &steps, shared.map_or(hint, Expected::Exact))
+                self.finish_branches(value, &steps, shared.map_or(hint, TypeContext::Exact))
             }
             None => (self.check_expr(written, hint), None),
         };
         // In `1 + if ok { 2 } else { true }` no common type survives. Only then
         // look for an offending leaf. Otherwise the operator checks the result.
         let types = &self.checker.tables.types;
-        if shared.is_none() && minimum.is_none() && hint.only_numeric_targets(types, |_| true) {
+        if shared.is_none() && minimum.is_none() && hint.requires_number(self.checker) {
             let non_numeric = |part| match part {
                 PartialType::None => true,
                 PartialType::Typed(ty) => ty != TypeId::INVALID && !types[ty].can_be_number(),
@@ -585,10 +490,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &self,
         written: Id<ast::Expr>,
         checked: &Expr,
-        hint: Expected<'_>,
+        hint: TypeContext<'_>,
     ) -> bool {
+        // A deferred branch can already have a fixed, nonnumeric type.
+        // For `(if b { p } else { p }) + 1`, a pointer requires a usize offset.
         self.unknown_part(hint.target()).is_some()
             && (checked.is_invalid() || self.leading_number(written).is_some())
+            && (checked.ty == TypeId::INVALID
+                || self.checker.tables.types[checked.ty].can_be_number())
     }
 
     /// A provisional number can take the other operand's type. Never fold

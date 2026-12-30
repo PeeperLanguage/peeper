@@ -21,7 +21,7 @@ use tree::ast;
 use crate::Checker;
 use crate::builder;
 use crate::declaration::ArgumentRole;
-use crate::expression::expected::Expected;
+use crate::expression::expected::TypeContext;
 use copies::SignatureCheck;
 
 impl Checker<'_, '_> {
@@ -293,7 +293,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 definition,
                 Some(first + place),
                 arguments[place],
-                Expected::Exact(ty),
+                TypeContext::Exact(ty),
                 checked_early.get_mut(place).and_then(Option::take),
             ) else {
                 failed = true; // reported
@@ -403,7 +403,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn inferred_argument<'t>(
         &mut self,
         argument: Id<ast::Expr>,
-        hint: impl Into<Expected<'t>>,
+        hint: impl Into<TypeContext<'t>>,
     ) -> thir::Expr {
         let checked = self.check_may_leave(argument, hint);
         self.argument_value(argument, checked)
@@ -431,19 +431,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
         definition: DefId,
         position: Option<usize>,
         argument: Id<ast::Expr>,
-        hint: Expected<'_>,
+        hint: TypeContext<'_>,
         checked_early: Option<thir::Expr>,
     ) -> Option<(semantic_types::CheckedConstant, Option<Id<thir::Expr>>)> {
-        let inferred = checked_early.is_some() || matches!(hint, Expected::Candidates(_));
+        let inferred = checked_early.is_some() || matches!(hint, TypeContext::Candidates(_));
         let checked = self.check_in_constant(|builder| {
             // A failed declaration has an invalid type. An open parameter can
             // still demand a constant checked with the argument's own type.
             let ty = match hint {
-                Expected::Exact(ty) => ty,
-                Expected::Infer(_)
-                | Expected::Unknown
-                | Expected::Pending(_)
-                | Expected::Candidates(_) => match &checked_early {
+                TypeContext::Exact(ty) => ty,
+                TypeContext::Infer(_)
+                | TypeContext::Unknown
+                | TypeContext::Pending(_)
+                | TypeContext::Candidates(_) => match &checked_early {
                     Some(value) => value.ty,
                     None => return builder.inferred_argument(argument, hint),
                 },

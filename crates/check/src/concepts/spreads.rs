@@ -15,7 +15,7 @@ use crate::Checker;
 use crate::builder;
 use crate::concepts::ranges;
 use crate::expression::entries::EntryCount;
-use crate::expression::expected::Expected;
+use crate::expression::expected::TypeContext;
 
 /// A lone spread of either type goes through the parameter's normal borrow check.
 fn by_reference(source: &Type) -> bool {
@@ -62,7 +62,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> ControlFlow<Expr, Option<(Id<Expr>, EntryCount)>> {
         // A conflicting peer (e.g. [1]bool) cannot choose the width of 0..3.
         let types = &mut self.checker.tables.types;
-        let hint = Expected::Infer(match element.and_then(|ty| types.range(ty)) {
+        let hint = TypeContext::Infer(match element.and_then(|ty| types.range(ty)) {
             None if *element == Some(TypeId::INVALID) || peers.is_some() => {
                 types.range(TypeId::UNDECIDED)
             }

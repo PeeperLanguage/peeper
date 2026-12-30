@@ -10,7 +10,7 @@ use model::thir::Expr;
 use source::Span;
 use tree::ast;
 
-use super::expected::Expected;
+use super::expected::TypeContext;
 use crate::builder;
 use crate::concepts::spreads::SpreadPeers;
 
@@ -225,7 +225,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         peer: &mut Option<(Id<ast::Expr>, TypeId)>,
     ) -> Id<Expr> {
         let tree = &self.checker.module().ast;
-        let checked = early.unwrap_or_else(|| self.check_expr(entry, Expected::Unknown));
+        let checked = early.unwrap_or_else(|| self.check_expr(entry, TypeContext::Unknown));
         let ty = self.checker.tables.types.identity(checked.ty);
         let span = tree.exprs.span(entry);
         if !ty.is_number() && !matches!(ty, Type::Bool) {

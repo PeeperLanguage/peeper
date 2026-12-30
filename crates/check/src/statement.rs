@@ -23,7 +23,7 @@ use crate::builder;
 use crate::builder::BindingSite;
 use crate::concepts::leaving;
 use crate::destructure;
-use crate::expression::expected::{DeferredStep, Expected, PartialType, Target};
+use crate::expression::expected::{DeferredStep, PartialType, Target, TypeContext};
 use crate::functions::Signature;
 use crate::results::Declaration;
 use crate::{Checker, Checking};
@@ -409,9 +409,9 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         if otherwise.is_none() {
             target = match target.result() {
                 Some(ty) if !ty.gives_no_value() && ty != TypeId::INVALID => {
-                    Target::Known(Expected::Infer(None))
+                    Target::Known(TypeContext::Infer(None))
                 }
-                _ => Target::Known(Expected::Exact(TypeId::VOID)),
+                _ => Target::Known(TypeContext::Exact(TypeId::VOID)),
             };
         }
         if let ExprKind::Constant(constant::Value::Bool(taken)) = self.body.exprs[condition].kind
@@ -448,14 +448,18 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
 
     /// The first branch that produces a value sets the inferred type.
     /// A branch that leaves never needs a conversion.
-    pub(crate) fn check_way(&mut self, value: Id<ast::Expr>, expected: &mut Expected<'_>) -> Expr {
+    pub(crate) fn check_way(
+        &mut self,
+        value: Id<ast::Expr>,
+        expected: &mut TypeContext<'_>,
+    ) -> Expr {
         let checked = self.check_may_leave(value, *expected);
         if checked.ty.gives_no_value() {
             return checked;
         }
         match expected.target() {
             None => {
-                *expected = Expected::Exact(checked.ty);
+                *expected = TypeContext::Exact(checked.ty);
                 checked
             }
             Some(ty) if ty != TypeId::INVALID => self.require(checked, value, ty),
@@ -533,7 +537,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         &mut self,
         mut value: Expr,
         steps: &[DeferredStep],
-        hint: Expected<'_>,
+        hint: TypeContext<'_>,
     ) -> (Expr, Option<PartialType>) {
         let ty = hint.target().unwrap_or(TypeId::INVALID);
         let mut minimum: Option<PartialType> = None;
