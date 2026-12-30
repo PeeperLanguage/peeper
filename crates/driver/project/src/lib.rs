@@ -174,6 +174,9 @@ const NEW_PROJECT_MAIN: &str = "fn main() {\n    println(\"Hello from Peeper!\")
 /// src/main.peep. The error is a full message naming the file it is about;
 /// an existing peeper.toml is one, and is left as it was, and so is a name
 /// that is not a package name or is taken by a library in `libraries`.
+///
+/// Requires exclusive access to these paths until return. Rollback removes by
+/// path, so a concurrent replacement could be removed instead of our file.
 pub fn create(dir: &Path, name: &str, libraries: &Path) -> Result<bool, String> {
     let manifest = dir.join(manifest::FILE_NAME);
     if !manifest::is_valid_name(name) {
@@ -184,20 +187,72 @@ pub fn create(dir: &Path, name: &str, libraries: &Path) -> Result<bool, String> 
             "project name `{name}` is taken by a bundled library"
         ));
     }
-    let write_new = |file: &Path, text: &str| {
-        std::fs::File::create_new(file).and_then(|mut file| file.write_all(text.as_bytes()))
-    };
-    write_new(&manifest, &manifest::new_program(name)).map_err(|error| match error.kind() {
-        ErrorKind::AlreadyExists => format!("{}: already exists", manifest.display()),
-        _ => format!("{}: {error}", manifest.display()),
-    })?;
     let source = dir.join(SOURCE_FOLDER);
-    std::fs::create_dir_all(&source).map_err(|error| format!("{}: {error}", source.display()))?;
     let main = entry(&source);
-    match write_new(&main, NEW_PROJECT_MAIN) {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(false),
-        Err(error) => Err(format!("{}: {error}", main.display())),
+    let mut init = Initialization::default();
+    if !init.write_new(&manifest, |file| {
+        file.write_all(manifest::new_program(name).as_bytes())
+    })? {
+        return Err(format!("{}: already exists", manifest.display()));
+    }
+    init.create_source(&source)?;
+    init.write_new(&main, |file| file.write_all(NEW_PROJECT_MAIN.as_bytes()))
+}
+
+enum Created<'a> {
+    File(&'a Path),
+    Directory(&'a Path),
+}
+
+#[derive(Default)]
+struct Initialization<'a> {
+    created: Vec<Created<'a>>,
+}
+
+impl<'a> Initialization<'a> {
+    fn write_new(
+        &mut self,
+        path: &'a Path,
+        write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+    ) -> Result<bool, String> {
+        let mut file = match std::fs::File::create_new(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(false),
+            Err(error) => return Err(self.rollback(path, error)),
+        };
+        self.created.push(Created::File(path));
+        let result = write(&mut file);
+        drop(file);
+        result
+            .map(|()| true)
+            .map_err(|error| self.rollback(path, error))
+    }
+
+    fn create_source(&mut self, path: &'a Path) -> Result<(), String> {
+        match std::fs::create_dir(path) {
+            Ok(()) => self.created.push(Created::Directory(path)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists && path.is_dir() => {}
+            Err(error) => return Err(self.rollback(path, error)),
+        }
+        Ok(())
+    }
+
+    fn rollback(&mut self, failed: &Path, error: std::io::Error) -> String {
+        use std::fmt::Write;
+
+        let mut message = format!("{}: {error}", failed.display());
+        while let Some(created) = self.created.pop() {
+            let (path, result) = match created {
+                Created::File(path) => (path, std::fs::remove_file(path)),
+                Created::Directory(path) => (path, std::fs::remove_dir(path)),
+            };
+            if let Err(error) = result
+                && error.kind() != ErrorKind::NotFound
+            {
+                write!(message, "; could not remove {}: {error}", path.display()).unwrap();
+            }
+        }
+        message
     }
 }
 

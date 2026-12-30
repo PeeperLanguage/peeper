@@ -1002,3 +1002,108 @@ fn a_key_keeps_its_slot_while_loads_follow_each_other() {
     let expected = expected.map(|(path, slot)| (path.to_string(), slot));
     assert_eq!(slots(&third), expected);
 }
+
+#[test]
+fn create_rolls_back_when_source_is_blocked() {
+    let root = write("create-source-blocked", &[("src", "keep")]).root;
+    let source = root.join(SOURCE_FOLDER);
+    let manifest = root.join(manifest::FILE_NAME);
+    let error = create(&root, "hello", &root.join("libs")).unwrap_err();
+    assert!(error.contains(&source.display().to_string()), "{error}");
+    assert!(!manifest.exists());
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), "keep");
+    std::fs::remove_file(&source).unwrap();
+    assert_eq!(create(&root, "hello", &root.join("libs")), Ok(true));
+}
+
+fn before_main<'a>(manifest: &'a Path, source: &'a Path) -> Initialization<'a> {
+    use std::io::Write;
+
+    let mut init = Initialization::default();
+    assert!(
+        init.write_new(manifest, |file| file.write_all(b"complete"))
+            .unwrap()
+    );
+    init.create_source(source).unwrap();
+    init
+}
+
+fn partial_write(file: &mut std::fs::File) -> std::io::Result<()> {
+    use std::io::Write;
+
+    file.write_all(b"partial").unwrap();
+    Err(std::io::Error::other("injected write failure"))
+}
+
+#[test]
+fn create_rolls_back_partial_writes_and_allows_retry() {
+    for fail_at in [manifest::FILE_NAME, "src/main.peep"] {
+        let root = write("create-partial", &[("src/keep.peep", "keep")]).root;
+        let manifest = root.join(manifest::FILE_NAME);
+        let source = root.join(SOURCE_FOLDER);
+        let failed = root.join(fail_at);
+        let mut init = if failed == manifest {
+            Initialization::default()
+        } else {
+            before_main(&manifest, &source)
+        };
+        let error = init.write_new(&failed, partial_write).unwrap_err();
+        assert_eq!(
+            error,
+            format!("{}: injected write failure", failed.display())
+        );
+        assert!(!manifest.exists());
+        assert!(!entry(&source).exists());
+        assert_eq!(
+            std::fs::read_to_string(root.join("src/keep.peep")).unwrap(),
+            "keep"
+        );
+        assert_eq!(create(&root, "hello", &root.join("libs")), Ok(true));
+    }
+}
+
+#[test]
+fn create_rolls_back_when_main_cannot_be_opened() {
+    for existing in [false, true] {
+        let root = write("create-main-open", &[]).root;
+        let source = root.join(SOURCE_FOLDER);
+        let manifest = root.join(manifest::FILE_NAME);
+        let main = source.join("missing/main.peep");
+        if existing {
+            std::fs::create_dir(&source).unwrap();
+        }
+        let mut init = before_main(&manifest, &source);
+        let error = init
+            .write_new(&main, |_| panic!("missing parent"))
+            .unwrap_err();
+        assert!(
+            error.starts_with(&format!("{}: ", main.display())),
+            "{error}"
+        );
+        assert!(!manifest.exists());
+        assert_eq!(source.is_dir(), existing);
+        assert_eq!(create(&root, "hello", &root.join("libs")), Ok(true));
+    }
+}
+
+#[test]
+fn create_keeps_original_error_and_continues_after_cleanup_failure() {
+    let root = write("create-cleanup", &[]).root;
+    let source = root.join(SOURCE_FOLDER);
+    let manifest = root.join(manifest::FILE_NAME);
+    let main = entry(&source);
+    let keep = source.join("keep.peep");
+    let mut init = before_main(&manifest, &source);
+    std::fs::write(&keep, "keep").unwrap();
+    let error = init.write_new(&main, partial_write).unwrap_err();
+    let prefix = format!(
+        "{}: injected write failure; could not remove {}: ",
+        main.display(),
+        source.display()
+    );
+    assert!(error.starts_with(&prefix), "{error}");
+    assert_eq!(std::fs::read_to_string(keep).unwrap(), "keep");
+    assert!(!main.exists());
+    assert!(!manifest.exists());
+    assert_eq!(create(&root, "hello", &root.join("libs")), Ok(true));
+}
