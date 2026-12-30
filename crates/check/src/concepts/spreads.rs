@@ -5,6 +5,7 @@ use std::ops::ControlFlow;
 
 use arena::Id;
 use diagnostics::Diagnostic;
+use diagnostics::fix::Confidence;
 use model::editor_facts::FactKind;
 use model::semantic_types::{CheckedConstant, Collection, Conversion, Type, TypeId};
 use model::thir::{Expr, ExprKind, Stmt};
@@ -377,20 +378,24 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         match writes {
             Some(mutable) if borrowed || (!mutable && types.is_copy(found)) => {
-                mismatch.candidate(spread, fixes)
+                mismatch.fix(spread, fixes, Confidence::Verify)
             }
-            None | Some(false) => mismatch.guess(spread, fixes),
+            None | Some(false) => mismatch.fix(spread, fixes, Confidence::Manual),
             Some(true) => {
                 let (_, Some(storage)) = self.place_root(value) else {
-                    return mismatch.candidate(spread, fixes);
+                    return mismatch.fix(spread, fixes, Confidence::Verify);
                 };
                 if !self.can_write(storage) {
-                    return mismatch.guess(spread, fixes);
+                    return mismatch.fix(spread, fixes, Confidence::Manual);
                 }
                 let tree = &self.checker.module().ast;
                 let span = tree.exprs.span(written);
                 let lend = (self.checker).fix(span, format!("&mut {}...", tree.file.slice(span)));
-                mismatch.candidate("add `&mut` and `...` to write to it", vec![lend])
+                mismatch.fix(
+                    "add `&mut` and `...` to write to it",
+                    vec![lend],
+                    Confidence::Verify,
+                )
             }
         }
     }

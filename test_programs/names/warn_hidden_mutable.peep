@@ -9,6 +9,7 @@ fn Hidden(ready: bool) -> i32 {
         let total = 5; //~ warning[W0018]: this `let` hides the outer `mut total`
         //~ label: a new `total`, only inside this block
         //~ help: to change the outer `total`, write `total = ...` without `let`
+        //~ fixed: total = 5;
     }
     return total;
 }
@@ -46,6 +47,11 @@ fn ReadBeforeHiding(ready: bool) -> i32 {
         return total;
     }
     return 0;
+}
+
+// Removing `let` would assign a boolean to an integer.
+fn DifferentType(mut count: i32) {
+    let count = true; //~ warning[W0018]: this `let` hides the outer `mut count`
 }
 
 // Shadowing stays silent in every other case.

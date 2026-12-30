@@ -307,7 +307,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         format!("declared as a shared {kind} here"),
                     );
                 }
-                error.help(help, Vec::new())
+                error.help(help)
             }
             Storage::Binding(variable) => {
                 let declared = self.body.variables.span(variable);

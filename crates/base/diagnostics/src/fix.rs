@@ -8,6 +8,17 @@ use std::path::Path;
 
 use crate::{Diagnostic, NoteKind};
 
+/// Confidence belongs to a whole correction, even when it changes several spans.
+#[derive(Clone, Copy, Debug)]
+pub enum Confidence {
+    /// Use when the intended edit is clear, like adding a missing `;`.
+    /// `peeper fix` and the editor's Fix All can apply it without asking.
+    Automatic,
+    Manual,
+    /// Only a successful check of the edited body can make this automatic.
+    Verify,
+}
+
 /// Replaces a place in the source with new text: an empty span inserts,
 /// empty text removes.
 #[derive(Clone, Debug)]
@@ -71,7 +82,7 @@ pub fn verify<F: Fn(&Owner) -> bool>(
             continue;
         };
         let help = &mut diagnostic.notes[index];
-        if matches!(help.kind, NoteKind::Candidate) && take(&help.shown_edits) {
+        if matches!(help.kind, NoteKind::Fix(Confidence::Verify)) && take(&help.shown_edits) {
             edits.extend(&help.shown_edits);
             pending.push((&mut help.kind, &help.shown_edits));
         }
@@ -82,7 +93,7 @@ pub fn verify<F: Fn(&Owner) -> bool>(
     let passed = check(&edits);
     for (kind, fixes) in pending {
         if fixes.iter().all(|fix| passed(&fix.at.owner)) {
-            *kind = NoteKind::Help;
+            *kind = NoteKind::Fix(Confidence::Automatic);
         }
     }
 }
@@ -199,6 +210,7 @@ mod tests {
 
     use source::{Origin, Owner, SourceFile, SourceMap, Span};
 
+    use super::Confidence;
     use super::Fix;
     use crate::Diagnostic;
     use crate::UNDEFINED_NAME;
@@ -221,21 +233,48 @@ mod tests {
         let code = UNDEFINED_NAME;
         let all = [
             Diagnostic::new(code, "")
-                .help("first", vec![fix(&file, 8, 12)])
-                .help("alternative", vec![fix(&file, 0, 3)]),
-            Diagnostic::new(code, "").help("overlaps", vec![fix(&file, 4, 5), fix(&file, 10, 10)]),
-            Diagnostic::new(code, "").help("same start", vec![fix(&file, 8, 8)]),
-            Diagnostic::new(code, "").help("library", vec![fix(&file, 0, 0), fix(&library, 0, 1)]),
-            Diagnostic::new(code, "").guess("a guess", vec![fix(&file, 0, 0)]),
-            Diagnostic::new(code, "").help("after", vec![fix(&file, 12, 12)]),
-            Diagnostic::new(code, "").help("same insertion", vec![fix(&file, 12, 12)]),
-            Diagnostic::new(code, "").help("before", vec![fix(&file, 0, 4)]),
-            Diagnostic::new(code, "").help("crosses right", vec![fix(&file, 6, 9)]),
-            Diagnostic::new(code, "").help("crosses left", vec![fix(&file, 3, 5)]),
+                .fix("first", vec![fix(&file, 8, 12)], Confidence::Automatic)
+                .fix("alternative", vec![fix(&file, 0, 3)], Confidence::Automatic),
+            Diagnostic::new(code, "").fix(
+                "overlaps",
+                vec![fix(&file, 4, 5), fix(&file, 10, 10)],
+                Confidence::Automatic,
+            ),
+            Diagnostic::new(code, "").fix(
+                "same start",
+                vec![fix(&file, 8, 8)],
+                Confidence::Automatic,
+            ),
+            Diagnostic::new(code, "").fix(
+                "library",
+                vec![fix(&file, 0, 0), fix(&library, 0, 1)],
+                Confidence::Automatic,
+            ),
+            Diagnostic::new(code, "").fix("a guess", vec![fix(&file, 0, 0)], Confidence::Manual),
+            Diagnostic::new(code, "").fix("after", vec![fix(&file, 12, 12)], Confidence::Automatic),
+            Diagnostic::new(code, "").fix(
+                "same insertion",
+                vec![fix(&file, 12, 12)],
+                Confidence::Automatic,
+            ),
+            Diagnostic::new(code, "").fix("before", vec![fix(&file, 0, 4)], Confidence::Automatic),
+            Diagnostic::new(code, "").fix(
+                "crosses right",
+                vec![fix(&file, 6, 9)],
+                Confidence::Automatic,
+            ),
+            Diagnostic::new(code, "").fix(
+                "crosses left",
+                vec![fix(&file, 3, 5)],
+                Confidence::Automatic,
+            ),
             // The rejected "overlaps" pair must leave 4..5 free.
-            Diagnostic::new(code, "").help("between", vec![fix(&file, 4, 8)]),
-            Diagnostic::new(code, "")
-                .help("other file", vec![fix(&other, 8, 12), fix(&other, 4, 8)]),
+            Diagnostic::new(code, "").fix("between", vec![fix(&file, 4, 8)], Confidence::Automatic),
+            Diagnostic::new(code, "").fix(
+                "other file",
+                vec![fix(&other, 8, 12), fix(&other, 4, 8)],
+                Confidence::Automatic,
+            ),
         ];
         let chosen = super::chosen(&all, Path::new("/app"), &SourceMap::new(Vec::new()));
         let helps: Vec<_> = chosen.iter().map(|&(_, help)| help).collect();

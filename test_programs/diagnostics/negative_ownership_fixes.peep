@@ -58,4 +58,39 @@ fn incomplete() {
     let used = held.*;
 }
 
+fn read_prefix(p: &i32) -> i32 {
+    return*p; //~ error[T0004]: `*p` is a type, not a value
+    //~ help: write `p.*` to use the value `p` points to
+    //~ fixed: return(p.*);
+}
+
+fn no_target(p: i32) -> i32 {
+    return *p; //~ error[T0004]: `*p` is a type, not a value
+}
+
+fn wrong_target(p: &i32) -> bool {
+    return *p; //~ error[T0004]: `*p` is a type, not a value
+}
+
+fn writes(p: &i32, q: &mut i32) {
+    *p = 5; //~ error[T0004]: `*p` is a type, not a value
+    *q = 6; //~ error[T0004]: `*q` is a type, not a value
+    //~ fixed: (q.*) = 6;
+}
+
+struct Item { value: i32 }
+
+fn would_move(p: &Item) -> Item {
+    return *p; //~ error[T0004]: `*p` is a type, not a value
+}
+
+type Id i32;
+
+fn suffix(x: i64) {
+    let a = 1 + x; //~ error[T0001]: mismatched types: expected `i32`, found `i64`
+    //~ help: write `1i64` to give the left literal that type
+    //~ fixed: let a = 1i64 + x;
+    let b = 1 / Id::(0); //~ error[T0001]: mismatched types: expected `i32`, found `Id`
+}
+
 fn main() {}

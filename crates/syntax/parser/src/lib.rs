@@ -33,6 +33,7 @@ use std::sync::Arc;
 
 use arena::{Id, List, Node};
 use diagnostics::Diagnostic;
+use diagnostics::fix::Confidence;
 use diagnostics::fix::Fix;
 use source::{Origin, Owner, SourceFile, Span};
 use token::{Token, TokenKind};
@@ -283,6 +284,15 @@ impl Parser {
         }
     }
 
+    /// Leave following comments and line breaks in place.
+    pub(crate) fn remove_keyword(&self, mut span: Span) -> Fix {
+        let bytes = self.tree.file.text.as_bytes();
+        while matches!(bytes.get(span.end as usize), Some(b' ' | b'\t')) {
+            span.end += 1;
+        }
+        self.fix(span, "")
+    }
+
     /// Adds `node`, spanning from `start`, where the token beginning it was, to
     /// the end of the last token read. A node that read nothing (its start lies
     /// past what was read) is an empty span at the read position.
@@ -380,9 +390,10 @@ impl Parser {
             return d;
         }
         let text = kind.text();
-        d.help(
+        d.fix(
             format!("add missing `{text}`"),
             vec![self.fix(self.here(), text)],
+            Confidence::Automatic,
         )
     }
 
@@ -515,7 +526,7 @@ impl Parser {
                 missing[0].at.span,
                 "",
             );
-            self.repair(d.help(help, missing));
+            self.repair(d.fix(help, missing, Confidence::Automatic));
         }
         if !semicolons.is_empty() {
             let d = Diagnostic::new(
@@ -523,7 +534,7 @@ impl Parser {
                 "expected `,` between items, found `;`",
             )
             .label(&self.tree.file, semicolons[0].at.span, "");
-            self.repair(d.help("separate items with `,`", semicolons));
+            self.repair(d.fix("separate items with `,`", semicolons, Confidence::Automatic));
         }
         self.finish_list(mark)
     }

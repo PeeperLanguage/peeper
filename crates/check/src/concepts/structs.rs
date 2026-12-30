@@ -234,7 +234,7 @@ pub(crate) fn struct_parts(
         builder.checker.report(
             Diagnostic::new(diagnostics::MISSING_FIELD, message)
                 .label(builder.checker.current_declaration(), span, "")
-                .help("name each, or add `...` for the rest", Vec::new()),
+                .help("name each, or add `...` for the rest"),
         );
         shape.complete = false;
     }

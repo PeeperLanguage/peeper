@@ -7,6 +7,7 @@
 
 use arena::{Id, List};
 use diagnostics::Diagnostic;
+use diagnostics::fix::Confidence;
 use source::Span;
 use token::TokenKind;
 use tree::ast::{Expr, Ident, Type};
@@ -209,13 +210,12 @@ impl Parser {
             "expected `==` in condition, found `=`",
         )
         .label(&self.tree.file, at, "");
-        let help = "compare with `==`";
-        let fixes = vec![self.fix(at, "==")];
-        let error = if whole {
-            error.help(help, fixes)
+        let confidence = if whole {
+            Confidence::Automatic
         } else {
-            error.guess(help, fixes)
+            Confidence::Manual
         };
+        let error = error.fix("compare with `==`", vec![self.fix(at, "==")], confidence);
         // Keep the operator error even if its right operand failed to parse.
         self.errors.insert(before, error);
         comparison
@@ -409,7 +409,11 @@ fn leading_plus(p: &mut Parser) -> Id<Expr> {
             "`+` is not a prefix operator",
         )
         .label(&p.tree.file, plus, "")
-        .help("remove it; `+x` is just `x`", vec![fix]),
+        .fix(
+            "remove it; `+x` is just `x`",
+            vec![fix],
+            Confidence::Automatic,
+        ),
     );
     p.expr(Precedence::Prefix)
 }

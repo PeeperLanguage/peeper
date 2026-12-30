@@ -487,6 +487,20 @@ fn a_left_literal_gets_help_if_it_can_have_the_type() {
             ),
         ]
     );
+    assert_eq!(
+        notes("fn f(y: f64) { let a = 1 & y; let b = 1 / 0i64; }"),
+        [(mismatch("f64"), cast("i32")), (mismatch("i64"), None)]
+    );
+    assert_eq!(
+        notes("fn f() { let a = 1.5 / 0i64; let b = 0xff / 0.1; }"),
+        [
+            (
+                "mismatched types: expected `f64`, found `i64`".to_string(),
+                cast("f64")
+            ),
+            (mismatch("f64"), None)
+        ]
+    );
 }
 
 /// A name of another module is guessed only among those it exports.

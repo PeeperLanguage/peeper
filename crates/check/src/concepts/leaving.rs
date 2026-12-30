@@ -251,7 +251,7 @@ pub(crate) fn report_never_value(
     if hidden > 0 {
         diagnostic = diagnostic.note(format!("{hidden} more way(s) like these are not shown"));
     }
-    let diagnostic = diagnostic.help(help, Vec::new());
+    let diagnostic = diagnostic.help(help);
     builder.checker.report(diagnostic);
 }
 

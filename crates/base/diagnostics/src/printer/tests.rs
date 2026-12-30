@@ -6,6 +6,7 @@ use crate::Code;
 use crate::IMPLICIT_RETURN;
 use crate::UNDEFINED_NAME;
 use crate::colors::BOLD_RED;
+use crate::fix::Confidence;
 
 fn span(file: &SourceFile, text: &str) -> Span {
     let start = file.text.find(text).unwrap();
@@ -91,8 +92,12 @@ fn fix_and_help_labels() {
     let at = span(&file, "cout");
     let d = Diagnostic::new(code("T0002", Severity::Error), "unknown name `cout`")
         .label(&file, at, "")
-        .guess("did you mean `count`?", vec![edit(&file, at, "count")])
-        .help("declare it first", Vec::new());
+        .fix(
+            "did you mean `count`?",
+            vec![edit(&file, at, "count")],
+            Confidence::Manual,
+        )
+        .help("declare it first");
     let got = render(&[d]);
     assert!(got.contains("= help: did you mean `count`?"), "{got}");
     assert!(got.contains("= help: declare it first"), "{got}");
@@ -111,7 +116,11 @@ fn fix_with_preview() {
         "trailing comma is unnecessary",
     )
     .label(&file, comma, "")
-    .help("remove this comma", vec![edit(&file, comma, "")]);
+    .fix(
+        "remove this comma",
+        vec![edit(&file, comma, "")],
+        Confidence::Automatic,
+    );
     let want = "[S0001]: trailing comma is unnecessary
   --> a.peep:2:15
   | 
@@ -135,7 +144,11 @@ fn inserted_text_is_marked() {
     let at = Span::at(9);
     let d = Diagnostic::new(code("P0002", Severity::Error), "expected `;`")
         .label(&file, at, "")
-        .help("add missing `;`", vec![edit(&file, at, ";")]);
+        .fix(
+            "add missing `;`",
+            vec![edit(&file, at, ";")],
+            Confidence::Automatic,
+        );
     let mut out = Vec::new();
     print(
         &mut out,
@@ -154,13 +167,14 @@ fn preview_marks_only_changed_cells_on_each_line() {
     let file = Arc::new(SourceFile::new("a.peep", "\t界 cout x y!z\n"));
     let d = Diagnostic::new(code("T0002", Severity::Error), "unknown names")
         .label(&file, span(&file, "cout"), "")
-        .guess(
+        .fix(
             "rename",
             vec![
                 edit(&file, span(&file, "x y"), "a\t界"),
                 edit(&file, span(&file, "!"), " "),
                 edit(&file, span(&file, "cout"), "count"),
             ],
+            Confidence::Manual,
         );
     let got = render(&[d]);
     let preview = "  |     界 cout x y!z
@@ -383,7 +397,11 @@ fn never_fails_on_bad_spans() {
     for at in [Span::new(1, 99), Span::at(2)] {
         let d = Diagnostic::new(code("L0001", Severity::Error), "outside")
             .label(&file, Span::new(40, 2), "")
-            .help("broken fix is not drawn", vec![edit(&file, at, "y")]);
+            .fix(
+                "broken fix is not drawn",
+                vec![edit(&file, at, "y")],
+                Confidence::Automatic,
+            );
         let got = render(&[d]);
         assert!(got.contains("[L0001]: outside"), "{got}");
         assert!(got.contains("= fix: broken fix is not drawn"), "{got}");

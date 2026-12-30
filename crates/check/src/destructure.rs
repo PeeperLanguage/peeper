@@ -210,7 +210,7 @@ pub(crate) fn placed_parts(
             } else {
                 "name each, or add `...` for the rest"
             };
-            return Err(Diagnostic::new(diagnostics::TYPE_MISMATCH, message).help(help, Vec::new()));
+            return Err(Diagnostic::new(diagnostics::TYPE_MISMATCH, message).help(help));
         }
         Some(count) => count - named,
         None => 0,

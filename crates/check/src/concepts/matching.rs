@@ -316,10 +316,7 @@ fn check_arms(
         builder.checker.report(
             Diagnostic::new(diagnostics::MISSING_CASE, message)
                 .label(builder.checker.current_declaration(), subject_span, "")
-                .help(
-                    "handle the missing values or add a final `_` arm",
-                    Vec::new(),
-                ),
+                .help("handle the missing values or add a final `_` arm"),
         );
     } else if let Some(last) = checked.last_mut() {
         last.test = None;

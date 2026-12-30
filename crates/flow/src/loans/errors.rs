@@ -209,7 +209,7 @@ impl<'b> Loans<'b> {
                     let message = format!("returns {returned} {name}, which `in` does not name");
                     Diagnostic::new(diagnostics::INVALID_RETURN, message)
                         .label(owner, span, "")
-                        .help(format!("add {name} to `in`"), Vec::new())
+                        .help(format!("add {name} to `in`"))
                 }
             };
             reported.set(loan);
@@ -435,7 +435,7 @@ impl<'b> Loans<'b> {
         if body.slots[slot].name.is_none() {
             let help = "a temporary lasts until its statement ends, \
                         or as long as the variable a `let` or `=` gives it to";
-            error = error.help(help, Vec::new());
+            error = error.help(help);
         }
         error
     }

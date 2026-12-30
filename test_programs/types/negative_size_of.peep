@@ -21,7 +21,6 @@ fn main() {
     size_of(Missing); //~ error[T0002]: unknown type `Missing`
     let q = *Node; //~ error[T0004]: `*Node` is a type, not a value
     println(*p); //~ error[T0004]: `*p` is a type, not a value
-    //~ help: write `p.*` to use the value `p` points to
     let r = rawptr + 1; //~ error[T0004]: `rawptr` is a type, not a value
     let s = [4]i32; //~ error[T0004]: `[4]i32` is a type, not a value
     *p = 5; //~ error[T0004]: `*p` is a type, not a value

@@ -10,6 +10,7 @@ pub(crate) mod operators;
 pub(crate) mod places;
 
 use arena::Id;
+use diagnostics::fix::Confidence;
 use diagnostics::fix::Fix;
 use diagnostics::{Code, Diagnostic};
 use mir::constant;
@@ -94,13 +95,17 @@ impl builder::ThirBuilder<'_, '_, '_> {
         to: TypeId,
     ) -> Result<Expr, (Diagnostic, Conversion)> {
         let span = self.checker.module().ast.exprs.span(expression);
-        let (found, conversion) = match self.convert_implicitly(expr, span, to) {
-            Ok(converted) => return Ok(converted),
-            Err((original, conversion)) => (original.ty, conversion),
-        };
+        self.convert_implicitly(expr, span, to)
+            .map_err(|(original, conversion)| {
+                (self.coercion_error(expression, original.ty, to), conversion)
+            })
+    }
+
+    fn coercion_error(&self, expression: Id<ast::Expr>, found: TypeId, to: TypeId) -> Diagnostic {
+        let span = self.checker.module().ast.exprs.span(expression);
         let message = self.mismatch_message(to, found);
         let types = &self.checker.tables.types;
-        let mismatch = self.type_error(
+        self.type_error(
             diagnostics::TYPE_MISMATCH,
             message,
             span,
@@ -111,8 +116,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     .read_conversion(ty, to)
                     .is_some_and(Conversion::is_implicit)
             },
-        );
-        Err((mismatch, conversion))
+        )
     }
 
     /// On failure keep the original value. Two operands may still have
@@ -189,7 +193,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             Conversion::Retype => format!("add `as {target}` to change the type explicitly"),
             _ => format!("add `as {target}` to convert, which can change the value"),
         };
-        mismatch.guess(help, fixes)
+        mismatch.fix(help, fixes, Confidence::Manual)
     }
 
     /// Construction and explicit conversion produce a value. Keeping the
@@ -570,21 +574,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     if accepts_type {
                         return Err(PartialType::TypeArgument(self.checker.resolve_type(ty)));
                     }
-                    let message = format!("`{}` is a type, not a value", tree.file.slice(span));
-                    let mut diagnostic = Diagnostic::new(diagnostics::INVALID_OPERATION, message)
-                        .label(self.checker.current_declaration(), span, "");
-                    // `*p` of a variable `p` reads as C's dereference, which
-                    // is written `p.*`.
-                    if let ast::Type::Pointer {
-                        target: Some(target),
-                    } = tree.types[ty]
-                        && let ast::Type::Name = tree.types[target]
-                        && let name = tree.file.slice(tree.types.span(target))
-                        && self.local_binding(name).is_some()
-                    {
-                        let help = format!("write `{name}.*` to use the value `{name}` points to");
-                        diagnostic = diagnostic.help(help, Vec::new());
-                    }
+                    let types = &self.checker.tables.types;
+                    let diagnostic = self.type_as_value(ty, span, |target, _| {
+                        match context.hint().and_then(TypeContext::target) {
+                            Some(to) => types
+                                .read_conversion(target, to)
+                                .is_some_and(Conversion::is_implicit),
+                            None => !types.is_open(target) && types.is_copy(target),
+                        }
+                    });
                     self.checker.report(diagnostic);
                     Expr::INVALID
                 }
@@ -784,7 +782,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let Some(fixes) = self.append_fixes(operand, ".*", Precedence::Call) else {
             return diagnostic;
         };
-        diagnostic.candidate("add `.*` to use the value it points to", fixes)
+        diagnostic.fix(
+            "add `.*` to use the value it points to",
+            fixes,
+            Confidence::Verify,
+        )
     }
 
     /// The fixes that write `suffix`, an operator of the precedence

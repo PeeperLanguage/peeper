@@ -32,5 +32,8 @@
    |                 ^^^^^ `for` takes each element of this `[1]Box<T>`, and `Box<T>` moves
    |
    = help: loop over `&boxes` for a reference to each element
+   |
+19 |     for item in &boxes {} //~ error[T0035]: cannot move an element out of its array
+   |                 +
 
 Compilation failed with 4 error(s)

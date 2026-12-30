@@ -3,6 +3,7 @@
 
 use arena::Id;
 use diagnostics::Diagnostic;
+use diagnostics::fix::Confidence;
 use source::Span;
 use token::{Token, TokenKind};
 use tree::ast::Pattern;
@@ -48,7 +49,11 @@ impl Parser {
                                 "a destructure field is renamed with `as`",
                             )
                             .label(&p.tree.file, t.span, "")
-                            .help(help, vec![fix]),
+                            .fix(
+                                help,
+                                vec![fix],
+                                Confidence::Automatic,
+                            ),
                         );
                     }
                     pattern = Some(p.pattern(site, None));
@@ -102,7 +107,7 @@ impl Parser {
                     "one `...` stands for all the parts left out",
                 )
                 .label(&self.tree.file, span, "")
-                .help("remove this `...`", vec![fix]),
+                .fix("remove this `...`", vec![fix], Confidence::Automatic),
             );
         }
         *has_rest = true;
@@ -132,7 +137,11 @@ impl Parser {
                     Diagnostic::new(diagnostics::INVALID_EXPRESSION, message)
                         .label(&self.tree.file, marker, "")
                         .label(&self.tree.file, name.span, "binds no name")
-                        .help("remove `mut`", Vec::new()),
+                        .fix(
+                            "remove `mut`",
+                            vec![self.remove_keyword(marker)],
+                            Confidence::Automatic,
+                        ),
                 );
                 return false;
             }
@@ -146,10 +155,15 @@ impl Parser {
                     Diagnostic::new(diagnostics::INVALID_EXPRESSION, message)
                         .label(&self.tree.file, marker, "already mutable")
                         .label(&self.tree.file, outer, "makes all bindings mutable")
-                        .help("remove the inner `mut` to keep all bindings mutable", Vec::new())
-                        .help(
+                        .fix(
+                            "remove the inner `mut` to keep all bindings mutable",
+                            vec![self.remove_keyword(marker)],
+                            Confidence::Manual,
+                        )
+                        .fix(
                             "remove the outer `mut` to make only explicitly marked bindings mutable",
-                            Vec::new(),
+                            vec![self.remove_keyword(outer)],
+                            Confidence::Manual,
                         ),
                 );
                 return true;
@@ -217,7 +231,7 @@ impl Parser {
                             "`let` only takes values apart",
                         )
                         .label(&self.tree.file, span, "")
-                        .help("to test a value, use `match`", Vec::new()),
+                        .help("to test a value, use `match`"),
                     );
                     self.add(t.span.start, Pattern::Invalid)
                 }
@@ -225,7 +239,7 @@ impl Parser {
                     self.fail(
                         Diagnostic::new(diagnostics::EXPECTED_TOKEN, "expected a name")
                             .label(&self.tree.file, t.span, "")
-                            .help("write a name, `_`, `( )`, `[ ]` or `.{ }`", Vec::new()),
+                            .help("write a name, `_`, `( )`, `[ ]` or `.{ }`"),
                     );
                     self.add(self.here().start, Pattern::Invalid)
                 }
@@ -257,10 +271,7 @@ impl Parser {
                             "expected a pattern",
                         )
                         .label(&self.tree.file, t.span, "")
-                        .help(
-                            "write `_`, a name, a literal, `.{ field }`, `none`, `?pattern`, or a case",
-                            Vec::new(),
-                        ),
+                        .help("write `_`, a name, a literal, `.{ field }`, `none`, `?pattern`, or a case"),
                     );
                     self.add(self.here().start, Pattern::Invalid)
                 }

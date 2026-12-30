@@ -25,7 +25,7 @@ pub(crate) fn file_name_error(path: &str) -> Diagnostic {
     let message = format!("file name `{file}` cannot contain dots before `{SOURCE_EXTENSION}`");
     let name = stem.replace('.', "_");
     let help = format!("use `_` instead, for example `{name}{SOURCE_EXTENSION}`");
-    Diagnostic::new(diagnostics::INVALID_IMPORT_PATH, message).help(help, Vec::new())
+    Diagnostic::new(diagnostics::INVALID_IMPORT_PATH, message).help(help)
 }
 
 /// The import path of the source file at `file`: its package and its path in

@@ -8,6 +8,7 @@ use crate::declaration;
 use crate::is_name;
 use arena::Id;
 use diagnostics::Diagnostic;
+use diagnostics::fix::Confidence;
 use token::TokenKind;
 use tree::ast;
 use tree::operators;
@@ -88,7 +89,7 @@ fn literal(p: &mut Parser, start: u32) -> Id<ast::Expr> {
             "expected `=` after struct literal field name",
         )
         .label(&p.tree.file, colons[0].at.span, "");
-        p.repair(d.help("set a field with `=`", colons));
+        p.repair(d.fix("set a field with `=`", colons, Confidence::Automatic));
     }
     p.add(start, ast::Expr::StructLiteral { fields })
 }

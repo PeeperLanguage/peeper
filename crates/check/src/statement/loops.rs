@@ -6,12 +6,14 @@ use std::num::NonZeroU32;
 use arena::Id;
 use bigint::Limbs;
 use diagnostics::Diagnostic;
+use diagnostics::fix::Confidence;
 use mir::constant;
 use model::semantic_types::{Type, TypeId};
 use model::thir::{Block, Expr, ExprKind, Stmt};
 use source::Span;
 use tree::ast;
 use tree::ast::Ident;
+use tree::operators::Precedence;
 
 use crate::builder;
 use crate::builder::Binding;
@@ -86,7 +88,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         index: Option<Ident>,
         value: Ident,
-        iterable: Id<Expr>,
+        (written, iterable): (Id<ast::Expr>, Id<Expr>),
         body: Id<ast::Block>,
     ) -> Stmt {
         let items_type = self.body.exprs[iterable].ty;
@@ -174,7 +176,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             _ => None,
         };
         if lends.is_none() && !self.checker.tables.types.is_copy(element) {
-            self.report_element_move(viewed, element, span);
+            self.report_element_move(viewed, element, written);
         }
         let binds = destructure::Binds {
             lends,
@@ -201,8 +203,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
         Stmt::Expression(self.body.add(holder, whole))
     }
 
-    fn report_element_move(&mut self, array: TypeId, element: TypeId, span: Span) {
+    fn report_element_move(&mut self, array: TypeId, element: TypeId, written: Id<ast::Expr>) {
         let owner = self.checker.current_declaration();
+        let tree = &self.checker.module().ast;
+        let span = tree.exprs.span(written);
+        let source = tree.file.slice(span);
+        let borrow = if tree.exprs[written].precedence() < Precedence::Prefix {
+            format!("&({source})")
+        } else {
+            format!("&{source}")
+        };
         let array_text = self.checker.type_text(array);
         let element_text = self.checker.type_text(element);
         let diagnostic = Diagnostic::new(
@@ -214,12 +224,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
             span,
             format!("`for` takes each element of this `{array_text}`, and `{element_text}` moves"),
         )
-        .help(
-            format!(
-                "loop over `&{}` for a reference to each element",
-                self.checker.module().ast.file.slice(span)
-            ),
-            Vec::new(),
+        .fix(
+            format!("loop over `{borrow}` for a reference to each element"),
+            vec![self.checker.fix(span, borrow)],
+            Confidence::Manual,
         );
         self.checker.report(diagnostic);
     }

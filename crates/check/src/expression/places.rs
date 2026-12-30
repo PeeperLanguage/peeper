@@ -8,8 +8,11 @@
 
 use arena::Id;
 use diagnostics::Diagnostic;
+use diagnostics::fix::Confidence;
+use diagnostics::fix::Fix;
 use model::editor_facts::FactKind;
 use model::semantic_types::{Type, TypeId};
+use model::thir::Local;
 use model::thir::{Expr, ExprKind};
 use source::Span;
 use tree::ast;
@@ -22,6 +25,43 @@ use crate::concepts::structs;
 use crate::concepts::tuples;
 
 impl builder::ThirBuilder<'_, '_, '_> {
+    /// In `*p`, suggest `p.*` only if the caller can read or write through this reference.
+    pub(crate) fn type_as_value(
+        &self,
+        ty: Id<ast::Type>,
+        span: Span,
+        accepts: impl FnOnce(TypeId, bool) -> bool,
+    ) -> Diagnostic {
+        let tree = &self.checker.module().ast;
+        let owner = self.checker.current_declaration();
+        let message = format!("`{}` is a type, not a value", tree.file.slice(span));
+        let error = Diagnostic::new(diagnostics::INVALID_OPERATION, message).label(owner, span, "");
+        if let ast::Type::Pointer {
+            target: Some(target),
+        } = tree.types[ty]
+            && let ast::Type::Name = tree.types[target]
+            && let name = tree.file.slice(tree.types.span(target))
+            && let Some(binding) = self.local_binding(name)
+            && let Local::Variable(variable) = binding.local
+            && let Type::Reference { target, mutable } =
+                self.checker.tables.types[self.body.variables[variable].ty]
+            && accepts(target, mutable)
+        {
+            // Keep adjacent tokens separate in `return*p`.
+            let star = Span {
+                start: span.start,
+                end: span.start + 1,
+            };
+            let edits = vec![
+                self.checker.fix(star, "(".to_owned()),
+                Fix::insert(owner, span.end, ".*)"),
+            ];
+            let help = format!("write `{name}.*` to use the value `{name}` points to");
+            return error.fix(help, edits, Confidence::Manual);
+        }
+        error
+    }
+
     /// `value.field`: a field of a struct, or of the struct a reference or
     /// typed raw pointer points to; or `len`, an array's, a slice's or a
     /// `&str`'s, read without going through a reference to it.
@@ -173,7 +213,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut error =
             Diagnostic::new(diagnostics::INVALID_OPERATION, message).label(owner, span, "");
         if let Some(help) = help {
-            error = error.help(help, Vec::new());
+            error = error.help(help);
         }
         self.checker.report(error);
         Expr::INVALID

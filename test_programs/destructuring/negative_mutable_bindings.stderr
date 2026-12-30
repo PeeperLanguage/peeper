@@ -8,83 +8,105 @@
   |         makes all bindings mutable
   |
   = help: remove the inner `mut` to keep all bindings mutable
+  |
+  |     let mut (mut a, b) = pair; //~ error[P0003]: redundant `mut` on binding `a`
+  |              ---
+4 |     let mut (a, b) = pair; //~ error[P0003]: redundant `mut` on binding `a`
+  |
   = help: remove the outer `mut` to make only explicitly marked bindings mutable
+  |
+  |     let mut (mut a, b) = pair; //~ error[P0003]: redundant `mut` on binding `a`
+  |         ---
+4 |     let (mut a, b) = pair; //~ error[P0003]: redundant `mut` on binding `a`
 
 [P0003]: cannot make `_` mutable
-   --> src/main.peep:10:10
+   --> src/main.peep:12:10
    |
- 9 |     b = 2;
-10 |     let (mut _, c) = pair; //~ error[P0003]: cannot make `_` mutable
+11 |     b = 2;
+12 |     let (mut _, c) = pair; //~ error[P0003]: cannot make `_` mutable
    |          ^^^ - binds no name
    |
-   = help: remove `mut`
+   = fix: remove `mut`
+   |
+   |     let (mut _, c) = pair; //~ error[P0003]: cannot make `_` mutable
+   |          ---
+12 |     let (_, c) = pair; //~ error[P0003]: cannot make `_` mutable
 
 [P0003]: redundant `mut` on binding `width`
-   --> src/main.peep:13:21
+   --> src/main.peep:16:21
    |
-12 |     //~ help: remove `mut`
-13 |     let mut .{ x as mut width, ... } = p; //~ error[P0003]: redundant `mut` on binding `width`
+15 |     //~ fixed: let (_, c) = pair;
+16 |     let mut .{ x as mut width, ... } = p; //~ error[P0003]: redundant `mut` on binding `width`
    |         ---         ^^^ already mutable
    |         |
    |         makes all bindings mutable
    |
    = help: remove the inner `mut` to keep all bindings mutable
+   |
+   |     let mut .{ x as mut width, ... } = p; //~ error[P0003]: redundant `mut` on binding `width`
+   |                     ---
+16 |     let mut .{ x as width, ... } = p; //~ error[P0003]: redundant `mut` on binding `width`
+   |
    = help: remove the outer `mut` to make only explicitly marked bindings mutable
+   |
+   |     let mut .{ x as mut width, ... } = p; //~ error[P0003]: redundant `mut` on binding `width`
+   |         ---
+16 |     let .{ x as mut width, ... } = p; //~ error[P0003]: redundant `mut` on binding `width`
 
 [T0007]: cannot assign to immutable `b`
-   --> src/main.peep:20:5
+   --> src/main.peep:23:5
    |
-16 | fn Selected(pair: (i32, i32)) {
-17 |     let (mut a, b) = pair;
+19 | fn Selected(pair: (i32, i32)) {
+20 |     let (mut a, b) = pair;
    |                 - declared without `mut` here
 ...
-19 |     a = 1;
-20 |     b = 2; //~ error[T0007]: cannot assign to immutable `b`
+22 |     a = 1;
+23 |     b = 2; //~ error[T0007]: cannot assign to immutable `b`
    |     ^
    |
    = help: make `b` mutable
    |
-17 |     let (mut a, mut b) = pair;
+20 |     let (mut a, mut b) = pair;
    |                 +++
 
 [T0007]: cannot assign to `r.*` through shared reference `r`
-   --> src/main.peep:23:5
+   --> src/main.peep:26:5
    |
-21 |     //~ help: make `b` mutable
-22 |     let mut (r, _) = &pair;
+24 |     //~ help: make `b` mutable
+25 |     let mut (r, _) = &pair;
    |              - declared as a shared reference here
-23 |     r.* = 3; //~ error[T0007]: cannot assign to `r.*` through shared reference `r`
+26 |     r.* = 3; //~ error[T0007]: cannot assign to `r.*` through shared reference `r`
    |     ^^^
    |
    = help: make `r` a `&mut` reference
 
 [T0007]: cannot assign to immutable `first`
-   --> src/main.peep:26:13
+   --> src/main.peep:29:13
    |
-24 |     match pair {
-25 |         (first, _) => { //~ label: this `match` binding is read-only
+27 |     match pair {
+28 |         (first, _) => { //~ label: this `match` binding is read-only
    |          ----- this `match` binding is read-only
-26 |             first = 3; //~ error[T0007]: cannot assign to immutable `first`
+29 |             first = 3; //~ error[T0007]: cannot assign to immutable `first`
    |             ^^^^^
 
 [T0010]: `Point` has no field `bad`
-   --> src/main.peep:32:28
+   --> src/main.peep:35:28
    |
-31 | fn Missing(p: Point) {
-32 |     let .{ x as mut width, bad as mut height, ... } = p; //~ error[T0010]: `Point` has no field `bad`
+34 | fn Missing(p: Point) {
+35 |     let .{ x as mut width, bad as mut height, ... } = p; //~ error[T0010]: `Point` has no field `bad`
    |                            ^^^
 
 [P0005]: `mut` is repeated
-   --> src/main.peep:38:14
+   --> src/main.peep:41:14
    |
-37 | fn main() {
-38 |     let [mut mut /* pixels */ width] = [1]; //~ error[P0005]: `mut` is repeated
+40 | fn main() {
+41 |     let [mut mut /* pixels */ width] = [1]; //~ error[P0005]: `mut` is repeated
    |              ^^^
    |
    = fix: remove the extra `mut`
    |
    |     let [mut mut /* pixels */ width] = [1]; //~ error[P0005]: `mut` is repeated
    |              ---
-38 |     let [mut /* pixels */ width] = [1]; //~ error[P0005]: `mut` is repeated
+41 |     let [mut /* pixels */ width] = [1]; //~ error[P0005]: `mut` is repeated
 
 Compilation failed with 8 error(s)

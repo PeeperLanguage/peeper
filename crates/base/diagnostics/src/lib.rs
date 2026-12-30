@@ -3,6 +3,7 @@
 
 use source::{Origin, Owner, Span};
 
+use crate::fix::Confidence;
 use crate::fix::Fix;
 
 mod colors;
@@ -130,39 +131,26 @@ pub struct Note {
     pub shown_edits: Vec<Fix>,
 }
 
-/// What a note line is, and how sure a help line is that its fixes make the
-/// code mean what was intended; `peeper fix` applies only the sure ones.
 #[derive(Clone, Debug)]
 enum NoteKind {
-    /// A fact about the problem, with no fixes.
     Note,
-    /// Help whose fixes, if any, are sure: the compiler already read the
-    /// code as if fixed, as after a missing `;`.
     Help,
-    /// The replacement fits locally. It stays manual until the edited
-    /// body passes the normal compiler checks.
-    Candidate,
-    /// Help whose fixes are one likely meaning of several, as a name that is
-    /// close to an unknown one.
-    Guess,
-    /// Help that shows edits still to be filled in, as `/* i32 */`. They
-    /// are drawn and never applied.
-    Example,
+    Fix(Confidence),
 }
 
 impl Note {
-    /// The edits that can be applied.
+    /// Examples can display placeholders such as `/* i32 */` but never offer edits.
     pub fn fixes(&self) -> &[Fix] {
         match self.kind {
-            NoteKind::Note | NoteKind::Example => &[],
-            NoteKind::Help | NoteKind::Candidate | NoteKind::Guess => &self.shown_edits,
+            NoteKind::Fix(_) => &self.shown_edits,
+            NoteKind::Note | NoteKind::Help => &[],
         }
     }
 
-    /// Whether it carries fixes that are sure: what `peeper fix` applies, an
-    /// editor prefers and the printer labels `fix`.
+    /// The printer labels this action `fix`, the editor prefers it and
+    /// both Fix All and `peeper fix` may apply it.
     pub fn has_sure_fix(&self) -> bool {
-        matches!(self.kind, NoteKind::Help) && !self.shown_edits.is_empty()
+        matches!(self.kind, NoteKind::Fix(Confidence::Automatic))
     }
 }
 
@@ -209,7 +197,11 @@ impl Diagnostic {
         let declared_in = owner.into();
         let insert = Fix::insert(declared_in.clone(), declared.start, "mut ");
         self.label(declared_in, declared, "declared without `mut` here")
-            .guess(format!("make `{name}` mutable"), vec![insert])
+            .fix(
+                format!("make `{name}` mutable"),
+                vec![insert],
+                Confidence::Manual,
+            )
     }
 
     /// `name`, a type's name, given at `span` in the text of `owner` to
@@ -299,22 +291,24 @@ impl Diagnostic {
         self.with_note(NoteKind::Note, text, Vec::new())
     }
 
-    /// Adds a help line whose `fixes`, if any, are sure.
-    pub fn help(self, text: impl Into<String>, fixes: Vec<Fix>) -> Diagnostic {
-        self.with_note(NoteKind::Help, text, fixes)
+    /// Advice without a source edit.
+    pub fn help(self, text: impl Into<String>) -> Diagnostic {
+        self.with_note(NoteKind::Help, text, Vec::new())
     }
 
-    pub fn candidate(self, text: impl Into<String>, fixes: Vec<Fix>) -> Diagnostic {
-        self.with_note(NoteKind::Candidate, text, fixes)
+    /// One action per call. Its edits are shown and applied together.
+    pub fn fix(
+        self,
+        title: impl Into<String>,
+        edits: Vec<Fix>,
+        confidence: Confidence,
+    ) -> Diagnostic {
+        assert!(!edits.is_empty(), "use help for advice without an edit");
+        self.with_note(NoteKind::Fix(confidence), title, edits)
     }
 
-    /// Adds a help line whose `fixes` are a guess.
-    pub fn guess(self, text: impl Into<String>, fixes: Vec<Fix>) -> Diagnostic {
-        self.with_note(NoteKind::Guess, text, fixes)
-    }
-
-    /// Adds a help line whose `edits` are only shown.
+    /// A preview that the programmer still needs to fill in.
     pub fn example(self, text: impl Into<String>, edits: Vec<Fix>) -> Diagnostic {
-        self.with_note(NoteKind::Example, text, edits)
+        self.with_note(NoteKind::Help, text, edits)
     }
 }

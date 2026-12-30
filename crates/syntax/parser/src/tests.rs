@@ -387,6 +387,31 @@ fn ambiguous_parameter_separators_are_guesses() {
     }
 }
 
+#[test]
+fn removing_mut_preserves_comments_and_keeps_alternatives_separate() {
+    for (pattern, automatic, expected) in [
+        ("(mut /* keep */ _, x)", true, &["(/* keep */ _, x)"][..]),
+        ("[x, mut\t...]", true, &["[x, ...]"]),
+        ("mut (mut x, y)", false, &["mut (x, y)", "(mut x, y)"]),
+    ] {
+        let text = format!("fn f() {{ let {pattern} = pair; }}");
+        let (_, errors) = testing::parse_text(&text);
+        assert_eq!(errors.len(), 1, "{text}");
+        let notes = &errors[0].notes;
+        assert_eq!(notes.len(), expected.len(), "{text}");
+        for (note, wanted) in notes.iter().zip(expected) {
+            assert_eq!(note.has_sure_fix(), automatic, "{text}");
+            let [edit] = note.fixes() else {
+                panic!("{note:?}")
+            };
+            let mut edited = text.clone();
+            edited.replace_range(edit.at.span.range(), &edit.new_text);
+            assert_eq!(edited, text.replace(pattern, wanted));
+            assert!(testing::parse_text(&edited).1.is_empty(), "{edited}");
+        }
+    }
+}
+
 /// A missing closer on a later line points back at what is still open.
 #[test]
 fn unclosed_marks_the_opener() {

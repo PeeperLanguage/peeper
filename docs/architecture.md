@@ -243,8 +243,8 @@ Every step reports problems, so this must be right before more steps exist.
 - A primary place and secondary places, each with a short message, and they may
   be in **different files** (an error in `main.peep` with "defined here" in
   `global.peep`).
-- Notes and help lines; help may carry fixes (insert, remove or replace text),
-  shown as the fixed line. Several alternative fixes are just several help lines.
+- Notes, advice and corrections. Each correction shows the proposed source
+  change and can contain several edits that must go together.
 - No place at all (a file that cannot be read, an import cycle summary).
 - The terminal shows errors, warnings and style notes such as `S0004`.
   Its summary counts errors and warnings.
@@ -262,13 +262,13 @@ Diagnostic
   Notes    []Note
 
 Code    ID string, Severity Severity     e.g. Code{"L0002", Error}
-Label   File *source.File, Span source.Span, Message string
-Note    Help bool, Text string, Fixes []Fix
-Fix     File *source.File, Span source.Span, NewText string
+Label   at Origin, message String
+Note    kind NoteKind, text String, shown_edits Vec<Fix>
+Fix     at Origin, new_text String
 ```
 
-- **Self-contained.** A label names its own file, so a diagnostic can point into
-  any module, and printing needs no lookups. The pointer is shared, not copied.
+- **Source locations.** An origin identifies a file or declaration and a
+  span. The source map locates it in the current version of the file.
 - **Severity is declared with the code.** Each code is one declaration holding
   its ID and its severity; a diagnostic holds the code. Renaming or renumbering
   an ID cannot change a severity, and no diagnostic can carry a severity that
@@ -294,23 +294,23 @@ Fix     File *source.File, Span source.Span, NewText string
 - **Suggestions.** The "did you mean" helper (`nearest_name`, from the old Go
   compiler's `suggest.go`) comes back as part of `diagnostics`.
 
-### Editor quick fixes
+### Diagnostic fixes
 
-The fixes are the data an editor needs for clickable quick fixes (LSP code
-actions):
+Call `Diagnostic::fix(title, edits, confidence)` once per alternative. The
+terminal draws those edits and the editor offers them as one Quick Fix.
 
-- each help note with fixes is one action: its text is the title, and all its
-  fixes are applied together, possibly in several files;
-- several help notes are alternatives the user picks from;
-- when a diagnostic has exactly one help note with fixes, that action is the
-  preferred one (an editor may apply it with one key or "fix all"); this is
-  derived, not stored, and alternatives are never preferred;
-- a fix's spans must lie inside its file's text and must not overlap; a broken
-  fix is dropped and reported as an internal error, never applied;
-- the LSP converts byte offsets to its UTF-16 positions with one `source.File`
-  function, added with the LSP;
-- a `peeper fix` command can later apply all preferred fixes from the command
-  line, using the same data.
+- `Confidence::Automatic` allows bulk application, as for a missing `;`.
+- `Confidence::Manual` leaves the decision to the user. A cast may change
+  the value even when the edited code compiles.
+- `Confidence::Verify` starts manual. A successful check of the edited
+  function can promote the action for this report, as for a reborrow.
+
+Editor Fix All and `peeper fix` use `fix::chosen`. They consider only the
+first action per diagnostic and skip it unless it is automatic, stays
+inside the project and fits alongside the edits already selected.
+
+Use `help` for advice without edits. Use `example` for a preview that
+needs filling in. Placeholders such as `/* i32 */` never become actions.
 
 ### Not now
 

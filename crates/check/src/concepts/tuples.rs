@@ -98,7 +98,7 @@ pub(crate) fn check_tuple_part(
         builder.checker.report(
             diagnostics::Diagnostic::new(diagnostics::UNKNOWN_FIELD, message)
                 .label(builder.checker.current_declaration(), field.span, "")
-                .help(format!("its parts are `.0` to `.{last}`"), Vec::new()),
+                .help(format!("its parts are `.0` to `.{last}`")),
         );
         return thir::Expr::INVALID;
     };

@@ -65,7 +65,7 @@ pub fn report_missing_return(
     } else {
         "add a `return` at the end of the function, or make each path shown return a value"
     };
-    diagnostics.push(error.help(help, Vec::new()));
+    diagnostics.push(error.help(help));
 }
 
 /// Where each path arrives at `end`, a reachable block, and the label for it:

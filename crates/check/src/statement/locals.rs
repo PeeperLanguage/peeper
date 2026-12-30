@@ -2,9 +2,11 @@
 
 use arena::Id;
 use diagnostics::Diagnostic;
+use diagnostics::fix::Confidence;
 use model::semantic_types;
 use model::thir;
 use model::thir::{BindingSite, Variable};
+use source::Span;
 use tree::ast;
 
 use crate::builder;
@@ -12,15 +14,14 @@ use crate::builder::Binding;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `let mut name: ty = value;`. The variable is declared after its value is
-    /// checked, so the value cannot use it, and is visible from
-    /// `visible_from` (`thir::Variable::visible_from`).
+    /// checked, and becomes visible at the end of a complete statement.
     pub(super) fn check_let_statement(
         &mut self,
         mutable: bool,
         name: ast::Ident,
         ty: Option<Id<ast::Type>>,
         value: Option<Id<ast::Expr>>,
-        visible_from: Option<u32>,
+        statement: Option<Span>,
     ) -> thir::Stmt {
         let declared = ty.map(|ty| self.checker.resolve_value_type(ty));
         let initialized = value.is_some();
@@ -51,35 +52,49 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let hidden = self.bind(
             thir::Local::Variable(variable),
             BindingSite::Block,
-            visible_from,
+            statement.map(|span| span.end),
             None,
         );
         if let Some(thir::Local::Variable(outer)) = hidden
             && self.body.variables[outer].mutable
         {
             // Likely meant as `x = ...`: the outer local stays unchanged.
-            let text = name.text(&self.checker.module().ast.file);
+            let file = &self.checker.module().ast.file;
+            let text = name.text(file);
             let owner = self.checker.current_declaration();
-            self.checker.report(
-                Diagnostic::new(
-                    diagnostics::HIDDEN_MUTABLE,
-                    format!("this `let` hides the outer `mut {text}`"),
-                )
-                .label(
-                    owner,
-                    name.span,
-                    format!("a new `{text}`, only inside this block"),
-                )
-                .label(
-                    owner,
-                    self.body.variables.span(outer),
-                    format!("the outer `{text}`, declared `mut` here"),
-                )
-                .help(
-                    format!("to change the outer `{text}`, write `{text} = ...` without `let`"),
-                    Vec::new(),
-                ),
+            let mut warning = Diagnostic::new(
+                diagnostics::HIDDEN_MUTABLE,
+                format!("this `let` hides the outer `mut {text}`"),
+            )
+            .label(
+                owner,
+                name.span,
+                format!("a new `{text}`, only inside this block"),
+            )
+            .label(
+                owner,
+                self.body.variables.span(outer),
+                format!("the outer `{text}`, declared `mut` here"),
             );
+            if let Some(statement) = statement
+                && declared.is_none()
+                && ty != semantic_types::TypeId::INVALID
+                && ty == self.body.variables[outer].ty
+                && let prefix = (Span {
+                    start: statement.start,
+                    end: name.span.start,
+                })
+                && file.slice(prefix).trim_end() == "let"
+            {
+                let help =
+                    format!("to change the outer `{text}`, write `{text} = ...` without `let`");
+                warning = warning.fix(
+                    help,
+                    vec![self.checker.fix(prefix, String::new())],
+                    Confidence::Manual,
+                );
+            }
+            self.checker.report(warning);
         }
         thir::Stmt::Let { variable, value }
     }

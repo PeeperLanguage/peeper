@@ -7,6 +7,7 @@ use tree::operators;
 
 use arena::{Id, List};
 use diagnostics::Diagnostic;
+use diagnostics::fix::Confidence;
 use token::TokenKind;
 
 use crate::pattern;
@@ -73,7 +74,7 @@ fn match_pattern(p: &mut Parser) -> Id<ast::Pattern> {
                 "expected `=>` after match case",
             )
             .label(&p.tree.file, at, "")
-            .help("add missing `=>`", vec![fix]),
+            .fix("add missing `=>`", vec![fix], Confidence::Automatic),
         );
     } else if p.expect(TokenKind::FatArrow).is_none() {
         p.sync();

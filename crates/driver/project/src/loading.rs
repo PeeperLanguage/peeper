@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use diagnostics::Diagnostic;
+use diagnostics::fix::Confidence;
 use diagnostics::fix::Fix;
 use diagnostics::suggest::nearest_name;
 use ids::ModuleId;
@@ -281,7 +282,7 @@ impl Loaded {
                         },
                         new_text: literal,
                     };
-                    diagnostic.guess(message, vec![fix])
+                    diagnostic.fix(message, vec![fix], Confidence::Manual)
                 }
                 _ => diagnostic,
             };

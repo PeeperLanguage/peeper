@@ -98,51 +98,47 @@
 22 |     let q = *Node; //~ error[T0004]: `*Node` is a type, not a value
 23 |     println(*p); //~ error[T0004]: `*p` is a type, not a value
    |             ^^
-   |
-   = help: write `p.*` to use the value `p` points to
 
 [T0004]: `rawptr` is a type, not a value
-   --> src/main.peep:25:13
+   --> src/main.peep:24:13
    |
-24 |     //~ help: write `p.*` to use the value `p` points to
-25 |     let r = rawptr + 1; //~ error[T0004]: `rawptr` is a type, not a value
+23 |     println(*p); //~ error[T0004]: `*p` is a type, not a value
+24 |     let r = rawptr + 1; //~ error[T0004]: `rawptr` is a type, not a value
    |             ^^^^^^
 
 [T0004]: `[4]i32` is a type, not a value
-   --> src/main.peep:26:13
+   --> src/main.peep:25:13
    |
-25 |     let r = rawptr + 1; //~ error[T0004]: `rawptr` is a type, not a value
-26 |     let s = [4]i32; //~ error[T0004]: `[4]i32` is a type, not a value
+24 |     let r = rawptr + 1; //~ error[T0004]: `rawptr` is a type, not a value
+25 |     let s = [4]i32; //~ error[T0004]: `[4]i32` is a type, not a value
    |             ^^^^^^
 
 [T0004]: `*p` is a type, not a value
-   --> src/main.peep:27:5
+   --> src/main.peep:26:5
    |
-26 |     let s = [4]i32; //~ error[T0004]: `[4]i32` is a type, not a value
-27 |     *p = 5; //~ error[T0004]: `*p` is a type, not a value
+25 |     let s = [4]i32; //~ error[T0004]: `[4]i32` is a type, not a value
+26 |     *p = 5; //~ error[T0004]: `*p` is a type, not a value
    |     ^^
-   |
-   = help: write `p.*` to use the value `p` points to
 
 [P0011]: a range's values must be integers, found `(i32, bool)`
-   --> src/main.peep:30:13
+   --> src/main.peep:29:13
    |
-29 |     // a declaration.
-30 |     size_of(range[(i32, bool)]); //~ error[P0011]: a range's values must be integers, found `(i32, bool)`
+28 |     // a declaration.
+29 |     size_of(range[(i32, bool)]); //~ error[P0011]: a range's values must be integers, found `(i32, bool)`
    |             ^^^^^^^^^^^^^^^^^^
 
 [T0021]: `1` is a value, not a type
-   --> src/main.peep:31:19
+   --> src/main.peep:30:19
    |
-30 |     size_of(range[(i32, bool)]); //~ error[P0011]: a range's values must be integers, found `(i32, bool)`
-31 |     size_of((i32, 1)); //~ error[T0021]: `1` is a value, not a type
+29 |     size_of(range[(i32, bool)]); //~ error[P0011]: a range's values must be integers, found `(i32, bool)`
+30 |     size_of((i32, 1)); //~ error[T0021]: `1` is a value, not a type
    |                   ^
 
 [T0021]: `[2]&i32` is a value, not a type
-   --> src/main.peep:32:13
+   --> src/main.peep:31:13
    |
-31 |     size_of((i32, 1)); //~ error[T0021]: `1` is a value, not a type
-32 |     size_of([2]&i32); //~ error[T0021]: `[2]&i32` is a value, not a type
+30 |     size_of((i32, 1)); //~ error[T0021]: `1` is a value, not a type
+31 |     size_of([2]&i32); //~ error[T0021]: `[2]&i32` is a value, not a type
    |             ^^^^^^^
 
 Compilation failed with 18 error(s)

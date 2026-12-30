@@ -4,12 +4,15 @@ fn Mixed(pair: (i32, i32), p: Point) {
     let mut (mut a, b) = pair; //~ error[P0003]: redundant `mut` on binding `a`
     //~ label: makes all bindings mutable
     //~ help: remove the inner `mut` to keep all bindings mutable
+    //~ fixed: let mut (a, b) = pair;
     //~ help: remove the outer `mut` to make only explicitly marked bindings mutable
+    //~ fixed: let (mut a, b) = pair;
     a = 1;
     b = 2;
     let (mut _, c) = pair; //~ error[P0003]: cannot make `_` mutable
     //~ label: binds no name
-    //~ help: remove `mut`
+    //~ fix: remove `mut`
+    //~ fixed: let (_, c) = pair;
     let mut .{ x as mut width, ... } = p; //~ error[P0003]: redundant `mut` on binding `width`
 }
 

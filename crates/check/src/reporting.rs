@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 
+use diagnostics::fix::Confidence;
 use diagnostics::fix::Fix;
 use diagnostics::{Code, Diagnostic};
 use ids::{DeclarationCopy, DefId};
@@ -296,8 +297,10 @@ impl Checker<'_, '_> {
         let mut diagnostic = Diagnostic::new(code, message).label(owner, span, "");
         if let Some(meant) = meant {
             let text = format!("did you mean `{meant}`?");
-            let fixes = replace.map(|at| self.fix(at, meant)).into_iter().collect();
-            diagnostic = diagnostic.guess(text, fixes);
+            diagnostic = match replace {
+                Some(at) => diagnostic.fix(text, vec![self.fix(at, meant)], Confidence::Manual),
+                None => diagnostic.help(text),
+            };
         }
         diagnostic
     }

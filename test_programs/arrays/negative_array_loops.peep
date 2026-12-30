@@ -8,8 +8,14 @@ fn MovesElements() {
     let points: [2]Point = [Point::{ x = 1, y = 2 }, Point::{ x = 3, y = 4 }];
     for point in points { //~ error[T0035]: cannot move an element out of its array
     //~ help: loop over `&points` for a reference to each element
+    //~ fixed: for point in &points {
         let x: bool = point.x; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     }
+}
+
+fn Choose(a: ?[1]Point, b: [1]Point) {
+    for point in a orelse b {} //~ error[T0035]: cannot move an element out of its array
+    //~ fixed: for point in &(a orelse b) {}
 }
 
 fn ChangedWhileBorrowed() {

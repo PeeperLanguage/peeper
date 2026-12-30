@@ -7,6 +7,8 @@ use std::fmt;
 use arena::Id;
 use bigint::Limbs;
 use diagnostics::Diagnostic;
+use diagnostics::fix::Confidence;
+use diagnostics::fix::Fix;
 use mir::constant;
 use model::editor_facts::FactKind;
 use model::semantic_types::{Conversion, Float, Type, TypeId, Types};
@@ -651,10 +653,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 let target = right_target(&self.checker.tables.types, op, left);
                 (self.check_expr(right_operand, Some(target)), target)
             };
-            let found = checked.ty;
-            match self.coerce(checked, right_operand, right_type) {
+            let span = self.checker.module().ast.exprs.span(right_operand);
+            match self.convert_implicitly(checked, span, right_type) {
                 Ok(right) => right,
-                Err((mut mismatch, conversion)) => {
+                Err((right, conversion)) => {
+                    let found = right.ty;
+                    let mut mismatch = self.coercion_error(right_operand, found, right_type);
                     let checker = &self.checker;
                     let tree = &checker.module().ast;
                     if inferred
@@ -662,15 +666,32 @@ impl builder::ThirBuilder<'_, '_, '_> {
                             PartialType::number(literal)
                                 .takes_type(checker.tables.types.identity(found))
                         })
+                        && unsupported_part(&checker.tables.types, op, found).is_none()
+                        && self
+                            .trap_message(op, &right, TypeContext::Exact(found))
+                            .is_none()
                     {
                         // The suffix names the type itself, not an alias.
                         let literal = tree.file.slice(left_span);
                         let found = checker.type_text(checker.tables.types.real(found));
                         let help =
                             format!("write `{literal}{found}` to give the left literal that type");
-                        mismatch = mismatch.help(help, Vec::new());
+                        let edit = Fix::insert(checker.current_declaration(), left_span.end, found);
+                        mismatch = mismatch.fix(help, vec![edit], Confidence::Manual);
                     } else {
-                        mismatch = self.help_cast(mismatch, right_operand, conversion, right_type);
+                        let traps = match conversion {
+                            Conversion::NeedsCast(cast) => {
+                                self.cast_traps(op, &right, right_type, cast)
+                            }
+                            Conversion::Retype => self
+                                .trap_message(op, &right, TypeContext::Exact(right_type))
+                                .is_some(),
+                            _ => false,
+                        };
+                        if !traps {
+                            mismatch =
+                                self.help_cast(mismatch, right_operand, conversion, right_type);
+                        }
                     }
                     self.checker.report(mismatch);
                     Expr::INVALID
@@ -903,12 +924,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
             | Conversion::Refused
             | Conversion::Undecided => return false,
         };
-        value.is_none_or(|v| {
-            operators::known_trap(op, &types[left], &types[target], || {
-                conversions::convert(cast, &types[right.ty], &types[target], v)
-            })
-            .is_none()
+        !self.cast_traps(op, right, target, cast)
+    }
+
+    /// `0.1 as i32` makes a zero divisor even though `0.1` is nonzero.
+    fn cast_traps(&self, op: BinaryOp, right: &Expr, target: TypeId, cast: mir::Cast) -> bool {
+        let ExprKind::Constant(value) = &right.kind else {
+            return false;
+        };
+        let types = &self.checker.tables.types;
+        operators::known_trap(op, &types[target], &types[target], || {
+            conversions::convert(cast, &types[right.ty], &types[target], value)
         })
+        .is_some()
     }
 
     /// An unsuffixed literal may take a different type after an edit.
@@ -978,7 +1006,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         let note = format!("its part `{path}` is of the type `{part}`, which does not define `==`");
         let help = "compare the parts that can be compared, one by one";
-        diagnostic.note(note).help(help, Vec::new())
+        diagnostic.note(note).help(help)
     }
 
     /// The message for the operator `op` used on a value of the type `ty`,

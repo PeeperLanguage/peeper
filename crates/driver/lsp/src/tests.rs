@@ -103,7 +103,7 @@ fn converts_labels_and_notes() {
         .label(&file, Span::new(4, 5), "")
         .label(&file, Span::new(4, 5), "used later here")
         .note("a note")
-        .help("a help line", Vec::new());
+        .help("a help line");
     let map = SourceMap::new(Vec::new());
     assert!(convert::quick_fixes(&diagnostic, &map, &HashMap::new(), true).is_empty());
     let uri = Url::from_file_path(MAIN_FILE).unwrap();

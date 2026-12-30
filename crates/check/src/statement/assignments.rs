@@ -96,9 +96,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 let (symbol, _) = self.checker.resolve_value_path(path)?;
                 self.assigned_variable(symbol, span)?
             }
-            // `*p = x;`: reported as a type, with the `p.*` help.
-            ast::Expr::Type(_) => {
-                self.add_expr(target, None);
+            ast::Expr::Type(ty) => {
+                let error = self.type_as_value(ty, span, |_, mutable| mutable);
+                self.checker.report(error);
                 return None;
             }
             ast::Expr::Number

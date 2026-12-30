@@ -85,4 +85,79 @@
 55 |     bump(&mut data...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
    |          ++++ +++++++
 
-Compilation failed with 7 error(s)
+[T0004]: `*p` is a type, not a value
+   --> src/main.peep:62:11
+   |
+61 | fn read_prefix(p: &i32) -> i32 {
+62 |     return*p; //~ error[T0004]: `*p` is a type, not a value
+   |           ^^
+   |
+   = help: write `p.*` to use the value `p` points to
+   |
+   |     return*p; //~ error[T0004]: `*p` is a type, not a value
+   |           -
+62 |     return(p.*); //~ error[T0004]: `*p` is a type, not a value
+   |           + +++
+
+[T0004]: `*p` is a type, not a value
+   --> src/main.peep:68:12
+   |
+67 | fn no_target(p: i32) -> i32 {
+68 |     return *p; //~ error[T0004]: `*p` is a type, not a value
+   |            ^^
+
+[T0004]: `*p` is a type, not a value
+   --> src/main.peep:72:12
+   |
+71 | fn wrong_target(p: &i32) -> bool {
+72 |     return *p; //~ error[T0004]: `*p` is a type, not a value
+   |            ^^
+
+[T0004]: `*p` is a type, not a value
+   --> src/main.peep:76:5
+   |
+75 | fn writes(p: &i32, q: &mut i32) {
+76 |     *p = 5; //~ error[T0004]: `*p` is a type, not a value
+   |     ^^
+
+[T0004]: `*q` is a type, not a value
+   --> src/main.peep:77:5
+   |
+76 |     *p = 5; //~ error[T0004]: `*p` is a type, not a value
+77 |     *q = 6; //~ error[T0004]: `*q` is a type, not a value
+   |     ^^
+   |
+   = help: write `q.*` to use the value `q` points to
+   |
+   |     *q = 6; //~ error[T0004]: `*q` is a type, not a value
+   |     -
+77 |     (q.*) = 6; //~ error[T0004]: `*q` is a type, not a value
+   |     + +++
+
+[T0004]: `*p` is a type, not a value
+   --> src/main.peep:84:12
+   |
+83 | fn would_move(p: &Item) -> Item {
+84 |     return *p; //~ error[T0004]: `*p` is a type, not a value
+   |            ^^
+
+[T0001]: mismatched types: expected `i32`, found `i64`
+   --> src/main.peep:90:17
+   |
+89 | fn suffix(x: i64) {
+90 |     let a = 1 + x; //~ error[T0001]: mismatched types: expected `i32`, found `i64`
+   |                 ^
+   |
+   = help: write `1i64` to give the left literal that type
+   |
+90 |     let a = 1i64 + x; //~ error[T0001]: mismatched types: expected `i32`, found `i64`
+   |              +++
+
+[T0001]: mismatched types: expected `i32`, found `Id`
+   --> src/main.peep:93:17
+   |
+92 |     //~ fixed: let a = 1i64 + x;
+93 |     let b = 1 / Id::(0); //~ error[T0001]: mismatched types: expected `i32`, found `Id`
+   |                 ^^^^^^^
+
+Compilation failed with 15 error(s)

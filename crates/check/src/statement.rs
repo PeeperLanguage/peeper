@@ -9,6 +9,7 @@ use std::num::NonZeroU32;
 
 use arena::Id;
 use diagnostics::Diagnostic;
+use diagnostics::fix::Confidence;
 use diagnostics::fix::Fix;
 use ids::{ConstArguments, DeclarationCopy};
 use mir::constant;
@@ -271,7 +272,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         "write `return` to make the function result explicit",
                     )
                     .label(owner, span, "")
-                    .help("add `return` and a trailing `;`", fixes),
+                    .fix(
+                        "add `return` and a trailing `;`",
+                        fixes,
+                        Confidence::Automatic,
+                    ),
                 );
             }
             let value = self.body.add(checked, span);
@@ -286,7 +291,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 self.checker.report(
                     Diagnostic::new(diagnostics::INVALID_RETURN, message)
                         .label(owner, span, "")
-                        .help("end it with `;` to drop the value", vec![fix]),
+                        .fix(
+                            "end it with `;` to drop the value",
+                            vec![fix],
+                            Confidence::Automatic,
+                        ),
                 );
             }
             checked
@@ -631,9 +640,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let tree = &self.checker.module().ast;
             let span = tree.stmts.span(statement);
             // A statement cut short makes no name visible.
-            let visible_after = |value: Option<Id<ast::Expr>>| {
+            let complete_span = |value: Option<Id<ast::Expr>>| {
                 let cut_short = value.is_some_and(|value| tree.ends_in_hole(value));
-                (!cut_short).then_some(span.end)
+                (!cut_short).then_some(span)
             };
             let checked_statement = match tree.stmts[statement] {
                 // The statement itself, so a name it declares stays visible.
@@ -648,7 +657,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     name,
                     ty,
                     value,
-                } => self.check_let_statement(mutable, name, ty, value, visible_after(value)),
+                } => self.check_let_statement(mutable, name, ty, value, complete_span(value)),
                 ast::Stmt::Const(declaration) => {
                     let (value, uses) = match self.check_const_initializer(declaration) {
                         Some((value, uses)) => (Some(value), uses),
@@ -670,7 +679,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         visible_from: None,
                     };
                     let local = Local::Constant(self.body.constants.push(constant, name.span));
-                    self.bind(local, BindingSite::Block, visible_after(written), None);
+                    let visible_from = complete_span(written).map(|span| span.end);
+                    self.bind(local, BindingSite::Block, visible_from, None);
                     Stmt::Expression(uses?)
                 }
                 ast::Stmt::Expression(value) => {
@@ -728,8 +738,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     iterable,
                     body,
                 } => {
-                    let iterable = self.add_expr(iterable, None);
-                    self.check_for_in(index, value, iterable, body?)
+                    let checked = self.add_expr(iterable, None);
+                    self.check_for_in(index, value, (iterable, checked), body?)
                 }
             };
             Some(self.body.add(checked_statement, span))

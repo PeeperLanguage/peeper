@@ -3,6 +3,7 @@
 
 use arena::{Id, List};
 use diagnostics::Diagnostic;
+use diagnostics::fix::Confidence;
 use source::Span;
 use token::TokenKind;
 use tree::ast::{
@@ -88,7 +89,7 @@ impl Parser {
                             "top-level `let` not allowed",
                         )
                         .label(&self.tree.file, keyword.span, "")
-                        .help("use `const` for module-scope values", Vec::new()),
+                        .help("use `const` for module-scope values"),
                     );
                     self.binding();
                 }
@@ -101,7 +102,7 @@ impl Parser {
                             "module scope expects declaration",
                         )
                         .label(&self.tree.file, t.span, "expected a declaration here")
-                        .help("move this statement into a function", Vec::new()),
+                        .help("move this statement into a function"),
                     );
                     while !self.at(TokenKind::Eof) && !starts_declaration(self.tok().kind) {
                         self.next();
@@ -320,16 +321,11 @@ impl Parser {
         let keyword = self.next().span;
         while self.at(TokenKind::Mut) {
             let extra = self.next();
-            let mut removed = extra.span;
-            let bytes = self.tree.file.text.as_bytes();
-            while matches!(bytes.get(removed.end as usize), Some(b' ' | b'\t')) {
-                removed.end += 1;
-            }
-            let fix = self.fix(removed, "");
+            let fix = self.remove_keyword(extra.span);
             self.repair(
                 Diagnostic::new(diagnostics::INVALID_DECLARATION, "`mut` is repeated")
                     .label(&self.tree.file, extra.span, "")
-                    .help("remove the extra `mut`", vec![fix]),
+                    .fix("remove the extra `mut`", vec![fix], Confidence::Automatic),
             );
         }
         keyword
@@ -475,8 +471,16 @@ impl Parser {
                 self.tok().span,
                 "treated as a second parameter",
             )
-            .guess("name the parameter with `:`", vec![self.fix(at, ":")])
-            .guess("separate two parameters with `,`", vec![self.fix(at, ",")]),
+            .fix(
+                "name the parameter with `:`",
+                vec![self.fix(at, ":")],
+                Confidence::Manual,
+            )
+            .fix(
+                "separate two parameters with `,`",
+                vec![self.fix(at, ",")],
+                Confidence::Manual,
+            ),
         );
         true
     }
@@ -514,7 +518,7 @@ impl Parser {
                     "expected `->` before the return type",
                 )
                 .label(&self.tree.file, at, "")
-                .help("add missing `->`", vec![fix]),
+                .fix("add missing `->`", vec![fix], Confidence::Automatic),
             );
             result = Some(self.type_expr());
         }

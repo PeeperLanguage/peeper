@@ -9,6 +9,7 @@ use std::ops::Range;
 
 use arena::Id;
 use diagnostics::Diagnostic;
+use diagnostics::fix::Confidence;
 use diagnostics::fix::Fix;
 use mir::{AccessKind, InstructionKind, PlaceRef, Root, Slot, Step};
 use source::Span;
@@ -642,12 +643,9 @@ fn unset_use(
     Diagnostic::new(diagnostics::USED_BEFORE_SET, message)
         .label(owner, span, format!("`{name}` {state}"))
         .label(owner, declared, "declared here without a value")
-        .help(
-            format!(
-                "set `{name}` on every path before this use, or give it a value where it is declared"
-            ),
-            Vec::new(),
-        )
+        .help(format!(
+            "set `{name}` on every path before this use, or give it a value where it is declared"
+        ))
 }
 
 /// The error for `slot`, used at `span` where some path moved it at one of
@@ -692,10 +690,9 @@ fn moved_use(
     }
     error
         .note("a value moves when used by value, unless its type copies")
-        .help(
-            format!("set {name} again before this use, or stop moving it"),
-            Vec::new(),
-        )
+        .help(format!(
+            "set {name} again before this use, or stop moving it"
+        ))
 }
 
 /// A reference cannot give up its target, and a runtime index cannot
@@ -726,7 +723,7 @@ fn partial_move(
         "this value's type moves",
     );
     let Some(step) = lent_again else {
-        return error.help(help, Vec::new());
+        return error.help(help);
     };
     let lend = |reference: &str| {
         vec![
@@ -735,8 +732,12 @@ fn partial_move(
         ]
     };
     error
-        .guess("lend it again with `&mut`", lend("&mut "))
-        .guess("or with `&`, to only read", lend("&"))
+        .fix(
+            "lend it again with `&mut`",
+            lend("&mut "),
+            Confidence::Manual,
+        )
+        .fix("or with `&`, to only read", lend("&"), Confidence::Manual)
 }
 
 /// Tuple elements are fields in MIR.
