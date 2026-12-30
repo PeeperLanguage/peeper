@@ -402,6 +402,83 @@ fn main() {
 }
 
 #[test]
+fn fixes_wait_for_a_pending_dependency() {
+    let root = Path::new(MAIN_FILE).parent().unwrap();
+    let main = root.join("src/main.peep");
+    let util = Url::from_file_path(root.join("src/util.peep")).unwrap();
+    let caller = "import \"app:util\";\nfn main() { let mut data = [1, 2]; util::Bump(data); }";
+    let manifest = "name = \"app\"\nbuild = \"program\"\n";
+    let files = HashMap::from([
+        (root.join("peeper.toml"), manifest.into()),
+        (main.clone(), caller.into()),
+    ]);
+    let mut server = Server::new(Machine::host().unwrap(), HashMap::new(), files);
+    let open = json!({ "textDocument": {
+        "uri": util, "languageId": "peeper", "version": 1,
+        "text": "fn Bump(values: ...mut i32) {}",
+    }});
+    let notification = Notification::new("textDocument/didOpen".into(), open);
+    let diagnostics = published_diagnostics(&mut server, notification);
+    let params = json!({
+        "textDocument": { "uri": Url::from_file_path(main).unwrap() },
+        "range": diagnostics[0].range,
+        "context": { "diagnostics": diagnostics },
+    });
+    let actions = |server: &Server| {
+        server
+            .answer_code_actions(RequestId::from(1), params.clone())
+            .result
+            .unwrap()
+    };
+    let before = actions(&server);
+    assert_eq!(before[0]["kind"], "quickfix");
+    assert_eq!(before[1]["kind"], "source.fixAll");
+
+    let change = json!({
+        "textDocument": { "uri": util, "version": 2 },
+        "contentChanges": [{ "text": "fn Bump(values: [2]i32) {}" }],
+    });
+    server.receive(Notification::new("textDocument/didChange".into(), change).into());
+    assert_eq!(actions(&server), json!([]));
+    server.check_pending();
+    assert_eq!(actions(&server), json!([]));
+}
+
+#[test]
+fn a_pending_sibling_keeps_standalone_parser_fixes() {
+    let mut server = started(Path::new("no-libraries"), json!({}));
+    let uri = Url::from_file_path(MAIN_FILE).unwrap();
+    let sibling = uri.join("other.peep").unwrap();
+    let open = |uri: &Url, text: &str| {
+        let params = json!({ "textDocument": {
+            "uri": uri, "languageId": "peeper", "version": 1, "text": text,
+        }});
+        Notification::new("textDocument/didOpen".into(), params)
+    };
+    server.receive(open(&sibling, "fn main() {}").into());
+    // A standalone file cannot import, but the parser can still add the semicolon.
+    let text = "import \"app:absent\";\nfn main() { let n = 1\n}";
+    let diagnostics = published_diagnostics(&mut server, open(&uri, text));
+    let change = json!({
+        "textDocument": { "uri": sibling, "version": 2 },
+        "contentChanges": [{ "text": "fn main() { let n = 2; }" }],
+    });
+    server.receive(Notification::new("textDocument/didChange".into(), change).into());
+    let params = json!({
+        "textDocument": { "uri": uri }, "range": diagnostics[0].range,
+        "context": { "diagnostics": diagnostics },
+    });
+    let actions = server
+        .answer_code_actions(RequestId::from(1), params)
+        .result
+        .unwrap();
+    assert_eq!(actions[0]["kind"], "quickfix");
+    assert_eq!(actions[1]["kind"], "source.fixAll");
+    let edits = &actions[1]["edit"]["changes"][uri.as_str()];
+    assert_eq!(edits[0]["newText"], ";");
+}
+
+#[test]
 fn only_current_fixes_survive_a_save() {
     for capabilities in [json!({}), versioned_edits()] {
         let mut server = started(Path::new("no-libraries"), capabilities);
@@ -2100,7 +2177,16 @@ fn kept_facts_require_current_project_text() {
         .unwrap();
     assert_eq!(usage["range"]["start"]["line"], 2);
 
+    // An edit can introduce a source file before its first load.
+    let added = Url::from_file_path(src.join("added.peep")).unwrap();
+    change(&mut server, &added, 1, used);
+    let adding = rename(&server, original);
+    server.check_pending();
+    let complete = rename(&server, original).result.unwrap();
+    assert_eq!(complete["changes"].as_object().unwrap().len(), 3);
+
     _ = std::fs::remove_dir_all(&folder);
+    assert!(adding.error.is_some(), "{adding:?}");
     assert!(broken_refs.as_array().unwrap().is_empty(), "{broken_refs}");
     assert!(broken_rename.error.is_some(), "{broken_rename:?}");
     assert!(pending.error.is_some(), "{pending:?}");

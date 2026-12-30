@@ -194,16 +194,29 @@ impl Server {
         })
     }
 
-    /// A graph with current kept facts. A failed load retains results only
-    /// for reuse. A pending edit anywhere in this project can add uses that
-    /// are absent from the current results.
-    fn checked_program<'a>(&self, checked: &'a Checked) -> Option<&'a model::program::Program> {
+    /// An edit in a dependency can invalidate both uses and suggested fixes
+    /// in a file whose own text has not changed.
+    fn current_program<'a>(&self, checked: &'a Checked) -> Option<&'a model::program::Program> {
         let program = checked.program.as_ref()?;
-        let has_pending_edit = self
-            .pending
-            .iter()
-            .any(|file| file.starts_with(&program.root) || program.module_of(file).is_some());
-        (program.checkable && !has_pending_edit).then_some(program)
+        let has_pending_edit = self.pending.iter().any(|file| {
+            if program.module_id(file).is_some() {
+                return true;
+            }
+            // A manifest or a new source has no module. Use the nearest
+            // known project key, which for a standalone file is the file itself.
+            let key = file
+                .ancestors()
+                .find(|path| self.checked.contains_key(*path));
+            key == Some(program.root.as_path())
+        });
+        (!has_pending_edit).then_some(program)
+    }
+
+    /// A failed load can publish parser fixes, but retains old compiler
+    /// results only for reuse.
+    fn checked_program<'a>(&self, checked: &'a Checked) -> Option<&'a model::program::Program> {
+        self.current_program(checked)
+            .filter(|program| program.checkable)
     }
 
     /// Look up the IDs in the current publication for this file. A request
@@ -219,6 +232,7 @@ impl Server {
         };
         let published: Vec<_> = self
             .modules_of(&file)
+            .filter(|(checked, _)| self.current_program(checked).is_some())
             .filter_map(|(checked, _)| checked.published.get(&file))
             .collect();
         let only = params.context.only.as_ref();
