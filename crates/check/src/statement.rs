@@ -361,7 +361,6 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 saved_names,
                 ..
             } => (*width, steps, saved_names),
-            Target::Resolved(..) => unreachable!("only calls resume with a resolved callee"),
         };
         let start = steps.len();
         let (input, value) = self.check_partial(written, width, None, false, steps, saved_names);

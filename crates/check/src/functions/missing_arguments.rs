@@ -17,23 +17,24 @@ use super::calls;
 use crate::Checker;
 use crate::builder;
 use crate::constants::DeferredCall;
-use crate::expression::expected::{DeferredStep, PartialType, Target, TypeContext};
+use crate::expression::expected::{DeferredStep, PartialType, TypeContext};
 use crate::expression::operators::{CandidateTypes, PendingOperators};
 
+/// The possible parameters can change as generic types become known.
+/// The call being matched stays the same.
 pub(super) struct ShortCall<'a> {
-    pub(super) arguments: &'a [Id<ast::Expr>],
+    pub(super) written: &'a calls::Call,
     pub(super) source: (DefId, Option<u32>),
     pub(super) parameters: Vec<(ParameterKind, Option<TypeId>)>,
-    pub(super) receiver: usize,
-    pub(super) callee: Span,
-    pub(super) span: Span,
 }
 
 pub(super) struct Placement {
     input: PartialType,
     branches: Vec<DeferredStep>,
+    /// Operands still need checking in their original `unsafe` scope.
+    pending_call: Option<Box<(calls::Call, bool)>>,
     operators: Vec<(BinaryOp, Id<thir::Expr>)>,
-    calls: Vec<DeferredCall>,
+    required_bodies: Vec<DeferredCall>,
     /// No parameter in the ordered window fits. Only the final signature
     /// can tell us whether the argument fits elsewhere.
     misfit: bool,
@@ -59,21 +60,31 @@ fn common_role(left: ParameterKind, right: ParameterKind) -> ParameterKind {
     }
 }
 
-impl Checker<'_, '_> {
-    /// In a call mixing const and runtime parameters, only the slots that fit count.
-    /// An open parameter or deferred call can still change the answer.
-    pub(crate) fn argument_requires_constant(
-        &self,
-        input: PartialType,
-        slots: &[(ParameterKind, Option<TypeId>)],
-    ) -> Result<bool, PartialType> {
-        let role = slots
+/// Given `fn either(x: i32, const y: i32)`, the result of `read(n)` in
+/// `either(read(n))` fits both slots. Its arguments need the chosen scope.
+pub(crate) struct MixedArgument<'a> {
+    slots: &'a [(ParameterKind, Option<TypeId>)],
+    pub(super) call: &'a mut Option<Box<(calls::Call, bool)>>,
+}
+
+impl MixedArgument<'_> {
+    pub(super) fn requires_constant(&self, checker: &Checker<'_, '_>, input: PartialType) -> bool {
+        self.slots
             .iter()
-            .filter_map(|&(kind, ty)| ty.is_some_and(|ty| input.fits(self, ty)).then_some(kind))
-            .reduce(common_role);
-        if role == Some(ParameterKind::Constant) {
+            .filter_map(|&(kind, ty)| ty.is_some_and(|ty| input.fits(checker, ty)).then_some(kind))
+            .reduce(common_role)
+            == Some(ParameterKind::Constant)
+    }
+
+    /// An open parameter can still change which slots fit an operand.
+    pub(crate) fn operand_scope(
+        &self,
+        checker: &Checker<'_, '_>,
+        input: PartialType,
+    ) -> Result<bool, PartialType> {
+        if self.requires_constant(checker, input) {
             Ok(true)
-        } else if matches!(input, PartialType::Call(..)) || has_open_parameter(self, slots) {
+        } else if has_open_parameter(checker, self.slots) {
             Err(input)
         } else {
             Ok(false)
@@ -120,7 +131,8 @@ impl ShortCall<'_> {
         let Some(arg) = arg else {
             return (ParameterKind::Value, TypeContext::Unknown, None);
         };
-        let position = (arg.first == arg.last).then_some(self.receiver + arg.first);
+        let position =
+            (arg.first == arg.last).then_some(self.written.first_parameter() + arg.first);
         let input = arg.input;
         if matches!(input, PartialType::TypeArgument(_)) {
             return (ParameterKind::Type, TypeContext::Unknown, position);
@@ -188,7 +200,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
             arg.input = PartialType::TypeArgument(self.written_type_argument(written));
             return None;
         }
-        let mixed = (constant && runtime).then_some(slots);
         let mut deferred = false;
         let mut check = |builder: &mut Self| {
             let mut saved_names = builder.names.len();
@@ -201,7 +212,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let (input, value) = builder.check_partial(
                 written,
                 TypeContext::Pending(&pending),
-                mixed,
+                (constant && runtime).then_some(MixedArgument {
+                    slots,
+                    call: &mut arg.pending_call,
+                }),
                 accepts_type,
                 &mut arg.branches,
                 &mut saved_names,
@@ -225,7 +239,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 self.check_before_demand(|builder| builder.check_for_evaluation(check));
             match checked {
                 Ok(value) => {
-                    arg.calls = found;
+                    arg.required_bodies = found;
                     value
                 }
                 Err(_) => thir::Expr::INVALID,
@@ -258,7 +272,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let last = if variadic { required } else { place + gaps };
             if let Some(early) = &mut early {
                 early[place] = self.check_unplaced(
-                    call.arguments[place],
+                    call.written.arguments[place],
                     &call.parameters[earliest..=last],
                     arg,
                 );
@@ -322,6 +336,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         early: &mut [Option<thir::Expr>],
     ) -> (bool, TypeId) {
         let (definition, method) = call.source;
+        let first = call.written.first_parameter();
         let function = method
             .is_none()
             .then(|| model::program::entry(self.checker.modules, definition).function());
@@ -338,10 +353,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             };
             call.parameters.clear();
             call.parameters.extend(calls::fixed_parameters(
-                function,
-                parameters,
-                call.receiver,
-                required,
+                function, parameters, first, required,
             ));
             if *variadic {
                 let slice = parameters.last().expect("a variadic parameter");
@@ -356,11 +368,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 break;
             }
             let supplied = |position| {
-                let i = given.partition_point(|arg| call.receiver + arg.first < position);
+                let i = given.partition_point(|arg| first + arg.first < position);
                 let arg = given.get(i)?;
                 match arg.input {
                     PartialType::TypeArgument(ty)
-                        if arg.first == arg.last && call.receiver + arg.first == position =>
+                        if arg.first == arg.last && first + arg.first == position =>
                     {
                         Some(ty)
                     }
@@ -376,9 +388,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 // cannot justify a cast or a parameter-specific diagnostic.
                 Err(()) => return (false, initial),
                 Ok(true) => {
-                    let next = self
-                        .checker
-                        .recover_signature(definition, initial, bindings, call.span);
+                    let next = self.checker.recover_signature(
+                        definition,
+                        initial,
+                        bindings,
+                        call.written.span,
+                    );
                     if next == signature {
                         break;
                     }
@@ -418,8 +433,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         given.resize_with(tail, || Placement {
             input: PartialType::Typed(TypeId::UNDECIDED),
             branches: Vec::new(),
+            pending_call: None,
             operators: Vec::new(),
-            calls: Vec::new(),
+            required_bodies: Vec::new(),
             misfit: false,
             first: required,
             last: required,
@@ -431,7 +447,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             self.report_missing(call, &given, required, message);
             tail = given.partition_point(|arg| arg.first < required);
         } else {
-            self.report_argument_count(message, call.span, "", call.source);
+            self.report_argument_count(message, call.written.span, "", call.source);
         }
         // A call can move into the variadic tail. Finish its operands
         // before handing those values to the ordinary spread checker.
@@ -459,7 +475,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         early: &mut Option<thir::Expr>,
         choices: &'t mut CandidateTypes,
     ) -> (ParameterKind, TypeContext<'t>, Option<usize>) {
-        let written = call.arguments[place];
+        let written = call.written.arguments[place];
         if matches!(arg.input, PartialType::Unresolved(_))
             && in_order
             && (arg.first..=arg.last)
@@ -471,14 +487,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let target = call.target(self.checker, placed.then_some(&arg), choices);
         let (kind, hint, _) = target;
         let constant = kind == ParameterKind::Constant;
-        if !arg.branches.is_empty() || matches!(arg.input, PartialType::Call(..)) {
-            let mut finish = |builder: &mut Self| {
-                if let PartialType::Call(callee, signature, owner) = arg.input {
-                    let target = Target::Resolved(callee, signature, owner);
-                    let value = builder
-                        .check_with_target(written, target)
-                        .expect("resolved call");
-                    builder.argument_value(written, value)
+        if !arg.branches.is_empty() || arg.pending_call.is_some() {
+            let finish = |builder: &mut Self| {
+                if let Some(pending) = arg.pending_call {
+                    let (call, in_unsafe) = *pending;
+                    let outer = std::mem::replace(&mut builder.in_unsafe, in_unsafe);
+                    let value = source::grow_stack(|| builder.call_found(call));
+                    builder.in_unsafe = outer;
+                    builder.body.has_errors |= value.is_invalid();
+                    // The signature placed the call. Only a value it actually
+                    // supplied can justify a type mismatch.
+                    let argument = builder.argument_value(written, value);
+                    arg.input = PartialType::Typed(argument.ty);
+                    argument
                 } else {
                     let value = early.take().expect("choice with checked branches");
                     builder.finish_branches(value, &arg.branches, hint).0
@@ -491,12 +512,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
             });
         }
         self.check_pending_operators(arg.operators, hint, arg.misfit);
-        if !arg.calls.is_empty() {
+        if !arg.required_bodies.is_empty() {
             if constant {
                 let value = early.take().expect("checked argument with deferred calls");
-                *early = Some(self.require_calls(value, arg.calls));
+                *early = Some(self.require_calls(value, arg.required_bodies));
             } else {
-                self.defer_calls(arg.calls);
+                self.defer_calls(arg.required_bodies);
             }
         }
         if in_order && arg.misfit && arg.first != arg.last {
@@ -519,7 +540,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         early: Option<thir::Expr>,
     ) -> thir::Expr {
         let tree = &self.checker.module().ast;
-        let name = tree.file.slice(call.callee);
+        let name = tree.file.slice(call.written.callee_span);
         let value = early.unwrap_or_else(|| {
             self.inferred_argument(written, input.literal_form().map(|_| TypeId::INVALID))
         });
@@ -563,12 +584,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let tree = &self.checker.module().ast;
         let report = Diagnostic::new(diagnostics::WRONG_ARGUMENT_COUNT, message);
         let owner = self.checker.current_declaration();
-        let shifted =
-            (0..call.arguments.len()).find(|&i| given.get(i).is_none_or(|arg| arg.first != i));
-        let at = shifted.map_or(call.span, |i| tree.exprs.span(call.arguments[i]));
+        let shifted = (0..call.written.arguments.len())
+            .find(|&i| given.get(i).is_none_or(|arg| arg.first != i));
+        let at = shifted.map_or(call.written.span, |i| {
+            tree.exprs.span(call.written.arguments[i])
+        });
         let mut report = report.label(owner, at, "");
         let mut missing = Vec::new();
         let mut unclear: Option<(usize, Span)> = None;
+        let first = call.written.first_parameter();
         for at in 0..required {
             let start = given.partition_point(|arg| arg.last < at);
             let fits = given[start..]
@@ -579,9 +603,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             if fits.is_some_and(|arg| arg.first == arg.last) {
                 continue;
             }
-            let place =
-                self.checker
-                    .parameter_span(call.source.0, call.source.1, call.receiver + at);
+            let place = self
+                .checker
+                .parameter_span(call.source.0, call.source.1, first + at);
             if fits.is_some() {
                 // Neighbors that could each be the missing one share a label.
                 let run = match unclear {
@@ -599,10 +623,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
         }
         let ordinary = call
+            .written
             .arguments
             .first()
-            .is_none_or(|&id| tree.exprs.span(id).start >= call.callee.end);
-        if unclear.is_none() && ordinary && tree.file.slice(call.span).ends_with(')') {
+            .is_none_or(|&id| tree.exprs.span(id).start >= call.written.callee_span.end);
+        if unclear.is_none() && ordinary && tree.file.slice(call.written.span).ends_with(')') {
             let help = if missing.len() == 1 {
                 "provide the missing argument"
             } else {
@@ -630,10 +655,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 })
                 .collect();
             let text = texts.join(", ");
-            let (at, text) = match (call.arguments.get(position), call.arguments.last()) {
+            let (at, text) = match (
+                call.written.arguments.get(position),
+                call.written.arguments.last(),
+            ) {
                 (Some(&next), _) => (tree.exprs.span(next).start, format!("{text}, ")),
                 (None, Some(&last)) => (tree.exprs.span(last).end, format!(", {text}")),
-                (None, None) => (call.span.end - 1, text), // before the `)`
+                (None, None) => (call.written.span.end - 1, text), // before the `)`
             };
             self.checker.fix(Span::at(at as usize), text)
         })

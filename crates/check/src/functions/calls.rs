@@ -26,6 +26,25 @@ use crate::reporting;
 use crate::scope;
 use crate::stack::Frame;
 
+/// The inputs to one call after name lookup. If argument placement needs
+/// its result first, the same call can be checked later in its original scope.
+pub(crate) struct Call {
+    pub(crate) found: Option<(Callee, TypeId)>,
+    pub(crate) receiver: Option<Id<thir::Expr>>,
+    pub(crate) written_owner: Option<TypeId>,
+    pub(crate) callee_span: Span,
+    pub(crate) type_arguments: List<ast::Type>,
+    pub(crate) arguments: Vec<Id<ast::Expr>>,
+    pub(crate) span: Span,
+}
+
+impl Call {
+    /// In `shape.Scale(2, true)`, `self` already fills parameter zero.
+    pub(super) fn first_parameter(&self) -> usize {
+        usize::from(self.receiver.is_some())
+    }
+}
+
 /// Interface methods have only value parameters. A declared function may
 /// also have types in its written parameter list.
 pub(super) fn fixed_parameters<'a>(
@@ -91,7 +110,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         &mut self,
         callee: Id<ast::Expr>,
         type_arguments: List<ast::Type>,
-        arguments: &[Id<ast::Expr>],
+        arguments: Vec<Id<ast::Expr>>,
         span: Span,
         context: Target<'_>,
     ) -> Result<thir::Expr, PartialType> {
@@ -100,10 +119,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut receiver = None;
         let mut written_owner = None;
         let found = match tree.exprs[callee] {
-            _ if let Target::Resolved(callee, signature, owner) = context => {
-                written_owner = owner;
-                Some((callee, signature))
-            }
             ast::Expr::Name { .. } => {
                 let symbol = match self.resolve(callee_span) {
                     // Their errors were reported.
@@ -137,7 +152,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     for ty in tree.children.lists.items(type_arguments) {
                         self.checker.resolve_type(ty);
                     }
-                    for &argument in arguments {
+                    for argument in arguments {
                         self.unbound_argument(argument);
                     }
                     return Ok(thir::Expr::UNDECIDED);
@@ -150,53 +165,63 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 None
             }
         };
-        self.check_operands(
-            context,
-            |checker| {
-                let (callee, signature) = found?;
-                let Type::Function { result, .. } = checker.tables.types[signature] else {
-                    return None;
-                };
-                // A receiver has already been checked in the caller's scope.
-                (receiver.is_none() && !checker.tables.types.is_open(result))
-                    .then_some(PartialType::Call(callee, signature, written_owner))
-            },
-            |builder| {
-                builder.call_found(
-                    found,
-                    receiver,
-                    written_owner,
-                    callee_span,
-                    type_arguments,
-                    arguments,
-                    span,
-                )
-            },
-        )
+        let call = Call {
+            found,
+            receiver,
+            written_owner,
+            callee_span,
+            type_arguments,
+            arguments,
+            span,
+        };
+        // A receiver was already checked in the caller's scope. Only a fixed
+        // result can place a call before checking its arguments.
+        if let Target::Unplaced {
+            mixed,
+            independent_type,
+            ..
+        } = context
+            && receiver.is_none()
+            && let Some((_, signature)) = found
+            && let Type::Function { result, .. } = self.checker.tables.types[signature]
+            && !self.checker.tables.types.is_open(result)
+        {
+            let mut check = |builder: &mut Self, call| {
+                let value = builder.call_found(call);
+                *independent_type = Some(PartialType::Typed(value.ty));
+                value
+            };
+            if let Some(arg) = mixed {
+                let input = PartialType::Typed(result);
+                if arg.requires_constant(self.checker, input) {
+                    return Ok(self.check_in_constant(|builder| check(builder, call)));
+                }
+                *arg.call = Some(Box::new((call, self.in_unsafe)));
+                return Err(input);
+            }
+            return Ok(check(self, call));
+        }
+        Ok(self.call_found(call))
     }
 
-    /// The call at `span` of `found`, the callee written at `callee_span`
-    /// and its type, with `type_arguments` and the written `arguments`,
-    /// after `receiver`'s for a method (`check_call`), or after
-    /// `written_owner`, the type written before a path's function
-    /// (`Box::<i32>::name`). `None` was reported.
-    #[expect(clippy::too_many_arguments, reason = "each is one fact of the call")]
-    pub(crate) fn call_found(
-        &mut self,
-        found: Option<(Callee, TypeId)>,
-        receiver: Option<Id<thir::Expr>>,
-        written_owner: Option<TypeId>,
-        callee_span: Span,
-        mut type_arguments: List<ast::Type>,
-        arguments: &[Id<ast::Expr>],
-        span: Span,
-    ) -> thir::Expr {
+    /// Check the operands of a function, method or constraint. A missing
+    /// callee was already reported, but its arguments can have their own errors.
+    pub(crate) fn call_found(&mut self, call: Call) -> thir::Expr {
+        let Call {
+            found,
+            receiver,
+            written_owner,
+            callee_span,
+            mut type_arguments,
+            span,
+            ..
+        } = call;
         let Some((target, pattern)) = found else {
-            return self.recover_call(arguments, &[], &[], TypeId::INVALID);
+            return self.recover_call(&call.arguments, &[], &[], TypeId::INVALID);
         };
         let tree = &self.checker.module().ast;
         let text = tree.file.slice(callee_span);
-        let first = usize::from(receiver.is_some());
+        let first = call.first_parameter();
         let declaration = match target {
             Callee::Function(copy) => {
                 let entry = model::program::entry(self.checker.modules, copy.definition);
@@ -221,19 +246,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 let count = function.map_or(parameters.len(), |f| f.parameters.len());
                 (count - usize::from(*variadic) - first, *variadic)
             }
-            _ => (arguments.len(), false), // recover_call checks each argument
+            _ => (call.arguments.len(), false), // recover_call checks each argument
         };
         // A spread starts the variadic tail even when a fixed argument is missing.
         let spread = if variadic {
-            arguments
+            call.arguments
                 .iter()
                 .take(required)
                 .position(|&id| matches!(tree.exprs[id], ast::Expr::Spread(_)))
         } else {
             None
         };
-        let supplied = spread.unwrap_or(arguments.len());
-        let (mut fixed, mut rest) = arguments.split_at(required.min(supplied));
+        let supplied = spread.unwrap_or(call.arguments.len());
+        let (mut fixed, mut rest) = call.arguments.split_at(required.min(supplied));
         let short = supplied < required;
         let mut checked_early = Vec::new();
         let mut folded_uses = Vec::new();
@@ -287,16 +312,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
             message
         };
         let mut recovered = if short {
-            let mut call = ShortCall {
-                arguments,
+            let mut short_call = ShortCall {
+                written: &call,
                 source: source(&self.checker.tables.types),
                 parameters: Vec::with_capacity(required + usize::from(variadic)),
-                receiver: first,
-                callee: callee_span,
-                span,
             };
             let (given, in_order, resolved) = self.place_arguments(
-                &mut call,
+                &mut short_call,
                 required,
                 fixed.len(),
                 (signature, &mut bindings),
@@ -304,9 +326,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 count_error(),
             );
             signature = resolved;
-            (fixed, rest) = arguments.split_at(given.len());
+            (fixed, rest) = call.arguments.split_at(given.len());
             callee = None;
-            Some((call, given.into_iter(), in_order))
+            Some((short_call, given.into_iter(), in_order))
         } else {
             None
         };
@@ -316,7 +338,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         else {
             self.body.has_errors = true;
             let kinds = function.map_or(&[][..], |f| &f.parameters[first..]);
-            return self.recover_call(arguments, kinds, &checked_early, pattern);
+            return self.recover_call(&call.arguments, kinds, &checked_early, pattern);
         };
         if !self.in_unsafe && function.is_some_and(|f| f.unsafe_to_call()) {
             let message = format!("calling `{text}` is allowed only in `unsafe` code");
@@ -357,10 +379,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // Retain the alternatives only while checking one argument.
         let mut choices = CandidateTypes::default();
         for (place, &argument) in fixed.iter().enumerate() {
-            let (kind, hint, position) = if let Some((call, given, in_order)) = &mut recovered {
+            let (kind, hint, position) = if let Some((short_call, given, in_order)) = &mut recovered
+            {
                 let arg = given.next().expect("one placement per fixed argument");
                 self.finish_argument(
-                    call,
+                    short_call,
                     place,
                     arg,
                     *in_order,

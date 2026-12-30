@@ -50,7 +50,7 @@ pub(crate) fn check_pipe(
     };
     let mut given = vec![value];
     given.extend(tree.children.lists.items(arguments));
-    builder.check_call(callee, type_arguments, &given, span, context)
+    builder.check_call(callee, type_arguments, given, span, context)
 }
 
 #[cfg(test)]

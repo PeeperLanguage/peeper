@@ -1,8 +1,6 @@
 //! The type supplied by context, and what can be known before it is supplied.
 
 use arena::Id;
-use model::Callee;
-use model::entries::ParameterKind;
 use model::semantic_types::{Type, TypeId, Types};
 use model::thir;
 use model::thir::{Expr, ExprKind};
@@ -15,6 +13,7 @@ use crate::Checker;
 use crate::builder;
 use crate::concepts::structs;
 use crate::fold::conversions;
+use crate::functions::missing_arguments::MixedArgument;
 
 /// What the surrounding code tells us about a value's type. In `let n: u8 = 7`
 /// the literal must fit `u8`. In `let n = 7` we can infer its type. If a missing
@@ -59,16 +58,13 @@ impl From<Option<TypeId>> for TypeContext<'_> {
     }
 }
 
-/// How to check an expression when its parameter is still in doubt.
-/// Given `fn either(x: i32, const y: i32)`, the type of `read(n)` in
-/// `either(read(n))` can fit both parameters. We can look up `read` once
-/// and wait to check `n` until we know whether a constant is required.
+/// Given `fn take(a: u8, b: u16)`, `take(1, 2)` supplies both widths.
+/// In `take(1)` the literal could belong to either parameter.
 pub(crate) enum Target<'a> {
     Known(TypeContext<'a>),
-    Resolved(Callee, TypeId, Option<TypeId>),
     Unplaced {
         width: TypeContext<'a>,
-        mixed: Option<&'a [(ParameterKind, Option<TypeId>)]>,
+        mixed: Option<MixedArgument<'a>>,
         accepts_type: bool,
         /// A type established without relying on the caller's control flow.
         /// It can locate even an argument whose evaluation failed.
@@ -83,7 +79,6 @@ impl<'a> Target<'a> {
     pub(super) fn hint(&self) -> Option<TypeContext<'a>> {
         match self {
             Self::Known(hint) => Some(*hint),
-            Self::Resolved(..) => Some(TypeContext::Unknown),
             Self::Unplaced { .. } => None,
         }
     }
@@ -113,7 +108,6 @@ impl<'a> Target<'a> {
         match self {
             Self::Known(hint) => hint.target(),
             Self::Unplaced { .. } => Some(TypeId::UNDECIDED),
-            Self::Resolved(..) => unreachable!("only calls resume with a resolved callee"),
         }
     }
 
@@ -145,8 +139,6 @@ impl<'a> From<TypeContext<'a>> for Target<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PartialType {
     TypeArgument(TypeId),
-    /// Its result can locate the argument before its operands have a scope.
-    Call(Callee, TypeId, Option<TypeId>),
     /// An unknown name could stand for either a type or a value.
     Unresolved(TypeId),
     /// The operator constrains the result before its operands have a scope.
@@ -199,11 +191,10 @@ impl PartialType {
 
     /// In `1 + n`, the number or operator constrains the result before
     /// checking the operands can settle its type.
-    fn depends_on_operands(self) -> bool {
+    pub(super) fn depends_on_operands(self) -> bool {
         match self {
             Self::Number { .. } | Self::Unary(_) | Self::Binary(_) => true,
             Self::TypeArgument(_)
-            | Self::Call(..)
             | Self::Unresolved(_)
             | Self::Typed(_)
             | Self::None
@@ -227,12 +218,6 @@ impl PartialType {
         match self {
             Self::TypeArgument(_) => false,
             _ if to == TypeId::INVALID || types.identity(to).is_decided_per_copy() => true,
-            Self::Call(_, signature, _) => {
-                let Type::Function { result, .. } = types[signature] else {
-                    unreachable!("only a resolved function can be deferred")
-                };
-                Self::Typed(result).fits(checker, to)
-            }
             Self::Typed(ty) | Self::Unresolved(ty) => {
                 ty == TypeId::INVALID || types.conversion(ty, to).1.is_implicit()
             }
@@ -329,57 +314,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         fallback
     }
 
-    /// A known result can settle the scope before any operand is checked.
-    #[inline(always)]
-    pub(crate) fn check_operands(
-        &mut self,
-        target: Target<'_>,
-        result: impl FnOnce(&Checker<'_, '_>) -> Option<PartialType>,
-        check: impl FnOnce(&mut Self) -> Expr,
-    ) -> Result<Expr, PartialType> {
-        let Target::Unplaced {
-            mixed,
-            independent_type,
-            ..
-        } = target
-        else {
-            return Ok(check(self));
-        };
-        let Some(input) = result(self.checker) else {
-            return Ok(check(self));
-        };
-        // An unsettled width still rules out a boolean slot for arithmetic.
-        // After an operand error, trust only an established result type.
-        let check = |builder: &mut Self| {
-            let value = if input.depends_on_operands() {
-                match builder.check_for_evaluation(check) {
-                    Ok(value) if matches!(value.ty, TypeId::INVALID | TypeId::UNDECIDED) => {
-                        *independent_type = Some(input);
-                        return value;
-                    }
-                    Ok(value) | Err(value) => value,
-                }
-            } else {
-                check(builder)
-            };
-            *independent_type = Some(PartialType::Typed(value.ty));
-            value
-        };
-        if let Some(slots) = mixed
-            && self.checker.argument_requires_constant(input, slots)?
-        {
-            return Ok(self.check_in_constant(check));
-        }
-        Ok(check(self))
-    }
-
     /// An argument and each of its branches can establish a type before
     /// the surrounding call tells us how to check the value.
     pub(crate) fn check_partial(
         &mut self,
         written: Id<ast::Expr>,
         width: TypeContext<'_>,
-        mixed: Option<&[(ParameterKind, Option<TypeId>)]>,
+        mixed: Option<MixedArgument<'_>>,
         accepts_type: bool,
         steps: &mut Vec<DeferredStep>,
         saved_names: &mut usize,

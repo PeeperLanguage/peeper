@@ -3,7 +3,7 @@
 
 pub(crate) mod builtin;
 pub(crate) mod calls;
-mod missing_arguments;
+pub(crate) mod missing_arguments;
 
 use arena::Id;
 use diagnostics::Diagnostic;
@@ -610,6 +610,43 @@ mod tests {
                 "{choice}: {errors:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_call_keeps_its_scope_until_the_missing_argument_is_known() {
+        let (_, errors) = testing::bodies(
+            "fn read(n: i32) -> i32 { return n; }
+             fn take(const a: i32, b: i32, flag: bool) {}
+             fn f(opt: ?i32, p: *i32, q: *i32) -> i32 {
+                 take(read(opt orelse return true), 1);
+                 take(unsafe (p.* |> read()));
+                 take(q.* |> read());
+                 return 0;
+             }",
+        );
+        assert_eq!(errors.len(), 5, "{errors:?}");
+        let independent: Vec<_> = errors
+            .iter()
+            .filter(|(code, _, _)| *code != "T0006")
+            .map(|(code, _, at)| (*code, at.as_str()))
+            .collect();
+        assert_eq!(independent, [("T0016", "return true"), ("T0045", "q")]);
+    }
+
+    #[test]
+    fn a_missing_value_does_not_also_mismatch_the_parameter_type() {
+        let (_, errors) = testing::bodies(
+            "fn nothing() {}
+             fn take(const a: i32, b: i32) {}
+             fn f() { take(nothing()); }",
+        );
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(errors.iter().any(|(code, _, _)| *code == "T0006"));
+        assert!(
+            errors
+                .iter()
+                .any(|(code, _, at)| *code == "T0004" && at == "nothing()")
+        );
     }
 
     #[test]

@@ -200,8 +200,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
             _ => hint,
         };
-        let value =
-            self.check_operands(context, |_| Some(input), |builder| check(builder, expected))?;
+        let value = self.check_operands(context, input, |builder| check(builder, expected))?;
         if needs_float && !value.is_invalid() {
             let found = self.checker.type_text(value.ty);
             let message =
@@ -211,6 +210,47 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return Ok(Expr::INVALID);
         }
         Ok(value)
+    }
+
+    /// A known result can settle the scope before any operand is checked.
+    #[inline(always)]
+    fn check_operands(
+        &mut self,
+        target: Target<'_>,
+        input: PartialType,
+        check: impl FnOnce(&mut Self) -> Expr,
+    ) -> Result<Expr, PartialType> {
+        let Target::Unplaced {
+            mixed,
+            independent_type,
+            ..
+        } = target
+        else {
+            return Ok(check(self));
+        };
+        // An unsettled width still rules out a boolean slot for arithmetic.
+        // After an operand error, trust only an established result type.
+        let check = |builder: &mut Self| {
+            let value = if input.depends_on_operands() {
+                match builder.check_for_evaluation(check) {
+                    Ok(value) if matches!(value.ty, TypeId::INVALID | TypeId::UNDECIDED) => {
+                        *independent_type = Some(input);
+                        return value;
+                    }
+                    Ok(value) | Err(value) => value,
+                }
+            } else {
+                check(builder)
+            };
+            *independent_type = Some(PartialType::Typed(value.ty));
+            value
+        };
+        if let Some(arg) = mixed
+            && arg.operand_scope(self.checker, input)?
+        {
+            return Ok(self.check_in_constant(check));
+        }
+        Ok(check(self))
     }
 
     /// `op operand`, written at `span`.

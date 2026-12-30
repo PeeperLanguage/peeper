@@ -14,6 +14,7 @@ use tree::ast;
 use crate::Checker;
 use crate::builder;
 use crate::constants::FunctionUse;
+use crate::functions::calls::Call;
 
 impl Checker<'_, '_> {
     /// Whether the constraints of `signature`, after `where`, hold for what
@@ -113,18 +114,17 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         let bound_type = match resolved {
             Some((symbol @ thir::Symbol::Function(_), written_owner)) => {
-                let given: Vec<_> = inputs.collect();
                 let checked = self.check_in_constant(|builder| {
                     let found = builder.function_called(Some(symbol), bound_span);
-                    builder.call_found(
+                    builder.call_found(Call {
                         found,
-                        None,
+                        receiver: None,
                         written_owner,
-                        bound_span,
-                        List::EMPTY,
-                        &given,
+                        callee_span: bound_span,
+                        type_arguments: List::EMPTY,
+                        arguments: inputs.collect(),
                         span,
-                    )
+                    })
                 });
                 if checked.ty == semantic_types::TypeId::INVALID {
                     return None; // reported

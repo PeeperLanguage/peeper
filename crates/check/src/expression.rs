@@ -610,9 +610,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     type_arguments,
                     arguments,
                 } => {
-                    let arguments: Vec<Id<ast::Expr>> =
-                        tree.children.lists.items(arguments).collect();
-                    self.check_call(callee, type_arguments, &arguments, span, context)?
+                    let arguments = tree.children.lists.items(arguments).collect();
+                    self.check_call(callee, type_arguments, arguments, span, context)?
                 }
                 ast::Expr::Selector { value, field } => self.check_field(value, field),
                 ast::Expr::Spread(values) => {
