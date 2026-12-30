@@ -309,6 +309,17 @@ impl<'p> Checker<'_, 'p> {
             .filter(|&owner| model::program::entry(self.modules, owner).is_type())
     }
 
+    /// Suggestions and completion may offer only members visible from the use site.
+    pub(crate) fn visible_members(
+        &mut self,
+        module: ModuleId,
+        owner: Owner,
+        from: ModuleId,
+    ) -> impl Iterator<Item = (&'p str, Symbol)> + 'p {
+        self.names_in(module, owner)
+            .filter(move |&(name, _)| member_visible(name, module, from))
+    }
+
     /// What the name written at `span` stands for among the names of `owner`
     /// in `module`: the module's own names, or the functions of a type.
     /// `head` names where, for messages: "module `utils`", "type `Point`".
@@ -323,14 +334,12 @@ impl<'p> Checker<'_, 'p> {
     ) -> Option<Symbol> {
         let file = &self.module().ast.file;
         let name = file.slice(span);
-        let elsewhere = module != self.current_module();
+        let from = self.current_module();
         let Some(found) = self.name_in(module, owner, name) else {
-            let declared = self.names_in(module, owner).map(|(declared, _)| declared);
-            let meant = nearest(
-                name,
-                std::iter::empty(),
-                declared.filter(|declared| !elsewhere || model::program::is_exported(declared)),
-            );
+            let declared = self
+                .visible_members(module, owner, from)
+                .map(|(name, _)| name);
+            let meant = nearest(name, std::iter::empty(), declared);
             let kind = match owner {
                 Owner::Module => "module",
                 Owner::Type(_) => "type",
@@ -340,7 +349,7 @@ impl<'p> Checker<'_, 'p> {
             return None;
         };
         self.record(span, editor_facts::FactKind::named(found));
-        if elsewhere && !model::program::is_exported(name) {
+        if !member_visible(name, module, from) {
             self.report(
                 Diagnostic::new(
                     diagnostics::NOT_EXPORTED,
@@ -473,6 +482,10 @@ fn imports_of(
         };
         Some((import.name()?, Symbol::Module(resolved)))
     })
+}
+
+fn member_visible(name: &str, module: ModuleId, from: ModuleId) -> bool {
+    module == from || model::program::is_exported(name)
 }
 
 /// Whether every module sees the prelude's `name`, which stands for

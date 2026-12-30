@@ -692,12 +692,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .expect("an interface declaration has methods")
         };
         let Some(slot) = names().position(|method| method == text) else {
-            // Another module's private ones cannot be called from here.
-            let elsewhere = definition.module != self.checker.current_module();
+            let from = self.checker.current_module();
             let functions = (self.checker)
-                .names_in(definition.module, scope::Owner::Type(definition))
-                .map(|(function, _)| function)
-                .filter(|function| !elsewhere || model::program::is_exported(function));
+                .visible_members(definition.module, scope::Owner::Type(definition), from)
+                .map(|(function, _)| function);
             let meant = scope::nearest(text, names(), functions);
             let head = self.checker.type_text(interface);
             let message = format!("unknown name `{text}` in interface `{head}`");

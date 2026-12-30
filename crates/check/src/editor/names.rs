@@ -53,10 +53,7 @@ impl<'p> Checker<'_, 'p> {
         let Some((holder, owner, ty)) = self.names_after(symbol, given, head.span) else {
             return (Vec::new(), None);
         };
-        let names = self
-            .names_in(holder, owner)
-            .filter(|&(name, _)| holder == module || model::program::is_exported(name))
-            .collect();
+        let names = self.visible_members(holder, owner, module).collect();
         (names, ty)
     }
 
@@ -111,18 +108,17 @@ impl<'p> Checker<'_, 'p> {
         }
         let receiver = types.identity(ty).pointee().unwrap_or(ty);
         if let Some(declared_in) = self.functions_of(receiver) {
-            let elsewhere = declared_in.module != module;
-            let functions = self.names_in(declared_in.module, Owner::Type(declared_in));
+            let functions =
+                self.visible_members(declared_in.module, Owner::Type(declared_in), module);
             names.extend(
                 functions
-                    .filter(|&(name, symbol)| {
+                    .filter(|&(_, symbol)| {
                         let Symbol::Function(function) = symbol else {
                             return false;
                         };
-                        let takes_self = model::program::entry(modules, function)
+                        model::program::entry(modules, function)
                             .function()
-                            .takes_self;
-                        takes_self && (!elsewhere || model::program::is_exported(name))
+                            .takes_self
                     })
                     .map(|(name, symbol)| {
                         (
