@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 
+use ids::DeclarationCopy;
 use machine::Machine;
 use mir::Class;
 
@@ -11,16 +12,16 @@ use crate::link;
 /// The LLVM text of the module `app:main` holding `text`, for the target
 /// named `target` (`program_ll`).
 fn ll(text: &str, target: &str) -> String {
-    program_ll(text, target)
+    program_ll(text, &[], target)
         .remove("app:main")
         .expect("the program has `app:main`")
 }
 
 /// The LLVM text of each module, by import path, of the program whose
 /// module `app:main` holds `text`, for the target named `target`, with a
-/// prelude declaring the runtime's `Exit` and the library `lib:half`, which
-/// is outside the project folder as the bundled libraries are.
-fn program_ll(text: &str, target: &str) -> HashMap<String, String> {
+/// prelude declaring the runtime's `Exit`. The files of `lib` live outside
+/// the project folder as the bundled libraries do.
+fn program_ll(text: &str, lib: &[(&str, &str)], target: &str) -> HashMap<String, String> {
     let target = Machine::named(target).unwrap();
     let folder = PathBuf::from("/peeper-llvm-test");
     let library = PathBuf::from("/peeper-llvm-libs/lib");
@@ -35,14 +36,13 @@ fn program_ll(text: &str, target: &str) -> HashMap<String, String> {
         root: folder.clone(),
         name: "app".to_string(),
     };
-    let open_files = HashMap::from([
+    let mut open_files = HashMap::from([
         (folder.join("src/main.peep"), text.to_string()),
         (folder.join("core/global.peep"), prelude.to_string()),
-        (
-            library.join("half.peep"),
-            "fn Half(a: i32, b: i32) -> i32 { return a / b; }\n".to_string(),
-        ),
     ]);
+    for &(file, source) in lib {
+        open_files.insert(library.join(file), source.to_string());
+    }
     let program = project::load(&project, &open_files, project::Load::Fresh);
     assert!(program.checkable);
     let (modules, results) = super::write::write_modules(
@@ -57,21 +57,21 @@ fn program_ll(text: &str, target: &str) -> HashMap<String, String> {
                 compile::Results::default(),
                 true, // a debug build
                 Some(compile::Output::Mir(&mut |checked| {
+                    let modules = &program.modules;
+                    let debug_name = |copy: DeclarationCopy| {
+                        let (name, _) = model::program::declared_name(modules, copy.definition);
+                        (
+                            model::program::copy_name(modules, checked.types, copy),
+                            name.span,
+                        )
+                    };
                     queue.add(
                         checked.module,
                         checked.function,
                         checked.mir.unwrap(),
-                        |copy| model::program::copy_symbol(&program.modules, checked.types, copy),
-                        || {
-                            let definition = checked.function.definition;
-                            let (name, _) =
-                                model::program::declared_name(&program.modules, definition);
-                            let modules = &program.modules;
-                            let shown =
-                                model::program::copy_name(modules, checked.types, checked.function);
-                            (shown, name.span)
-                        },
-                        checked.debug_types,
+                        checked.imported_mir,
+                        |copy| model::program::copy_symbol(modules, checked.types, copy),
+                        checked.debug_types.map(|types| (types, debug_name)),
                     );
                 })),
             )
@@ -126,6 +126,10 @@ fn traps_continue_in_a_new_block() {
 fn panics_name_files_from_the_project_folder() {
     let text = program_ll(
         "fn f(a: i32, b: i32) -> i32 { return a / b; }",
+        &[(
+            "half.peep",
+            "fn Half(a: i32, b: i32) -> i32 { return a / b; }",
+        )],
         "x86_64-linux",
     );
     let (main, library) = (&text["app:main"], &text["lib:half"]);
@@ -133,6 +137,51 @@ fn panics_name_files_from_the_project_folder() {
     assert!(
         library.contains("  - at /peeper-llvm-libs/lib/half.peep:1:"),
         "{library}"
+    );
+}
+
+#[test]
+fn each_module_defines_shared_copies_once_including_transitive_calls() {
+    let half = "type Num = i32;
+         fn Id<T>(x: T) -> T { return x; }
+         fn Left<T>(x: T) -> T { return Id(x); }
+         fn Right<T>(x: T) -> T { return Id(x); }
+         fn Both<T>(x: T) -> T { Left(x); return Right(x); }
+         fn Make() { Both(3); }";
+    let other = "import \"lib:half\"; fn Use() { half::Both(4); }";
+    let text = program_ll(
+        "import \"lib:half\";
+         import \"lib:other\";
+         fn First() { half::Both::<half::Num>(1); }
+         fn Again() { half::Both(2); other::Use(); }",
+        &[("half.peep", half), ("other.peep", other)],
+        "x86_64-linux",
+    );
+    for module in [&text["lib:half"], &text["lib:other"], &text["app:main"]] {
+        for name in ["Both", "Right", "Id", "Left"] {
+            let definition = format!("define linkonce_odr i32 @\"lib:half.{name}<i32>\"");
+            assert_eq!(module.matches(&definition).count(), 1, "{module}");
+            let debug = format!(
+                "!DISubprogram(name: \"{name}<i32>\", linkageName: \"lib:half.{name}<i32>\""
+            );
+            assert!(module.contains(&debug), "{module}");
+        }
+    }
+    let definitions: Vec<_> = text["app:main"]
+        .lines()
+        .filter(|line| line.starts_with("define "))
+        .map(|line| line.split('"').nth(1).unwrap())
+        .collect();
+    assert_eq!(
+        definitions,
+        [
+            "app:main.First",
+            "lib:half.Both<i32>",
+            "lib:half.Right<i32>",
+            "lib:half.Id<i32>",
+            "lib:half.Left<i32>",
+            "app:main.Again",
+        ]
     );
 }
 

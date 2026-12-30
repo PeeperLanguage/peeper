@@ -40,10 +40,6 @@ pub struct Session<'p> {
     /// The compile's debug types, in a debug build alone.
     debug_types: Option<TableDebugTypes>,
     output: Option<Output<'p>>,
-    /// Each copy given to the output of a module other than the one that
-    /// built it, which calls it: a module's machine code holds each copy it
-    /// calls, and holds it once.
-    handed: FxHashSet<(ModuleId, DeclarationCopy)>,
     /// Waiting callers and subsequent output, in source order.
     pub(super) deferred: Vec<DeclarationCopy>,
 }
@@ -97,7 +93,6 @@ impl<'p> Session<'p> {
             pending_flow: Vec::new(),
             rejected: FxHashMap::default(),
             debug_types: debug_info.then(TableDebugTypes::default),
-            handed: FxHashSet::default(),
             deferred: Vec::new(),
         }
     }
@@ -139,7 +134,7 @@ impl<'p> Session<'p> {
         built
     }
 
-    /// Build once, then hand on the checked body and its cross-module copies.
+    /// Build once, then hand on the checked body.
     /// A constant may already have built the body before its turn.
     pub(crate) fn hand_on(
         &mut self,
@@ -165,77 +160,37 @@ impl<'p> Session<'p> {
                 self.validate_constants(tables, Some((function, thir)));
             }
         }
-        if self.output.is_none() {
+        let Some(output) = &mut self.output else {
             return;
-        }
-        // Output includes copies from other modules whose checks may still be pending.
+        };
+        // A caller can need copies whose checks are still pending.
         if !self.deferred.is_empty() || !self.loans.is_settled() {
             self.keep_for_output(module, function, thir);
             self.defer(function);
             return;
         }
-        let mir = self.bodies[module.index()][&function].mir.clone();
-        let calls = mir.iter().flat_map(|mir| mir.named_functions()).collect();
-        self.emit(tables, module, function, Some(thir), mir);
-        self.hand_on_copies(tables, module, calls);
-    }
-
-    fn emit(
-        &mut self,
-        tables: &Tables,
-        module: ModuleId,
-        function: DeclarationCopy,
-        thir: Option<&thir::Body>,
-        mir: Option<Arc<mir::Body>>,
-    ) {
-        let (write, thir) = match &mut self.output {
-            Some(Output::Mir(write)) => (write, None),
-            Some(Output::WithThir(write)) => (write, thir),
-            None => return,
+        let (write, thir) = match output {
+            Output::Mir(write) => (write, None),
+            Output::WithThir(write) => (write, Some(&*thir)),
         };
         write(CheckedFunction {
             function,
             module,
             thir,
-            mir,
+            mir: self.bodies[module.index()][&function].mir.clone(),
+            imported_mir: &|copy| {
+                let owner = tables.instance_module(copy)?;
+                if owner == module {
+                    return None;
+                }
+                self.bodies[owner.index()].get(&copy)?.mir.as_ref()
+            },
             types: &tables.types,
             debug_types: self
                 .debug_types
                 .as_ref()
                 .map(|debug_types| &debug_types.table),
         });
-    }
-
-    /// Gives each copy of `calls`, and each copy those call, that a module
-    /// other than `module` built, to the output for `module` too, once:
-    /// built once for the program, a copy is written into each module that
-    /// calls it (docs/reuse-per-declaration.md, 3.3).
-    fn hand_on_copies(
-        &mut self,
-        tables: &Tables,
-        module: ModuleId,
-        mut calls: Vec<DeclarationCopy>,
-    ) {
-        while let Some(copy) = calls.pop() {
-            if copy.arguments == ConstArguments::NONE {
-                continue;
-            }
-            let Some(built_by) = tables.instance_module(copy) else {
-                continue;
-            };
-            if built_by == module {
-                continue;
-            }
-            let built = self.bodies[built_by.index()].get(&copy);
-            let Some(mir) = built.and_then(|built| built.mir.as_ref()) else {
-                continue; // a later caller may find the body
-            };
-            if !self.handed.insert((module, copy)) {
-                continue;
-            }
-            calls.extend(mir.named_functions());
-            self.emit(tables, module, copy, None, Some(Arc::clone(mir)));
-        }
     }
 
     /// Editor requests and generic declarations need only the checked tree.

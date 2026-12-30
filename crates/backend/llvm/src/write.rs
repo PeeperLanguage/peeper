@@ -8,10 +8,10 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use ids::{DeclarationCopy, ModuleId};
+use ids::{ConstArguments, DeclarationCopy, ModuleId};
 use machine::Machine;
 use mir::DebugTypes;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use source::{SourceMap, Span};
 
 use crate::body::Defined;
@@ -33,6 +33,8 @@ struct Batch {
 /// module's LLVM text.
 pub struct FunctionQueue {
     pending: Option<Batch>,
+    /// Copies built elsewhere that the pending module already defines.
+    imported: FxHashSet<DeclarationCopy>,
     sent: Vec<bool>, // by module: whether its functions went to a worker
     batches: mpsc::Sender<Batch>,
 }
@@ -40,20 +42,20 @@ pub struct FunctionQueue {
 impl FunctionQueue {
     /// Adds the function `copy`, whose MIR is `body`, to the LLVM module of
     /// `module`, the module whose compile built it: its own, or one that
-    /// calls a copy of another module's function. `symbol_of` names a
-    /// copy for the linker; `debug_name` gives, for a debugger, the name
-    /// this one is shown by and where its name is declared; `debug_types`,
-    /// in a debug build alone, are those of `module`'s type table so far. A
+    /// calls a copy of another module's function. Define each imported copy
+    /// it needs too, including those named in method tables. `symbol_of` names
+    /// each function for the linker. Debug builds also give the types so far
+    /// and the name and declaration span of each function for the debugger. A
     /// program's functions come module by module, so a function of another
     /// module sends the one before to a worker.
-    pub fn add(
+    pub fn add<'a>(
         &mut self,
         module: ModuleId,
         copy: DeclarationCopy,
         body: Arc<mir::Body>,
+        imported_mir: impl Fn(DeclarationCopy) -> Option<&'a Arc<mir::Body>>,
         symbol_of: impl Fn(DeclarationCopy) -> String,
-        debug_name: impl FnOnce() -> (String, Span),
-        debug_types: Option<&DebugTypes>,
+        debug: Option<(&DebugTypes, impl Fn(DeclarationCopy) -> (String, Span))>,
     ) {
         let batch = match &mut self.pending {
             Some(batch) if batch.module == module => batch,
@@ -71,29 +73,48 @@ impl FunctionQueue {
                 })
             }
         };
-        let mut name = |copy: DeclarationCopy| {
+        let debug_name = debug.map(|(types, name)| {
+            batch.debug_types.copy_new(types);
+            name
+        });
+        let mut name = |copy| {
             batch.symbols.entry(copy).or_insert_with(|| symbol_of(copy));
         };
-        name(copy);
-        body.named_functions().for_each(name);
-        let (shown_name, declared_at) = match debug_types {
-            Some(debug_types) => {
-                batch.debug_types.copy_new(debug_types);
-                debug_name()
+        let mut define = |copy, body: Arc<mir::Body>, calls: &mut Vec<_>| {
+            name(copy);
+            for called in body.named_functions() {
+                name(called);
+                if called.arguments != ConstArguments::NONE {
+                    calls.push(called);
+                }
             }
-            None => (String::new(), Span::default()),
+            let (shown_name, declared_at) = debug_name
+                .as_ref()
+                .map(|name| name(copy))
+                .unwrap_or_default();
+            batch.functions.push(Defined {
+                copy,
+                shown_name,
+                declared_at,
+                body,
+            });
         };
-        batch.functions.push(Defined {
-            copy,
-            shown_name,
-            declared_at,
-            body,
-        });
+        let mut calls = Vec::new();
+        define(copy, body, &mut calls);
+        while let Some(copy) = calls.pop() {
+            let Some(body) = imported_mir(copy) else {
+                continue; // A later caller may find the body.
+            };
+            if self.imported.insert(copy) {
+                define(copy, Arc::clone(body), &mut calls);
+            }
+        }
     }
 
     /// Sends the functions kept so far, with what they name, to a worker.
     fn send(&mut self) {
         if let Some(batch) = self.pending.take() {
+            self.imported.clear();
             self.sent[batch.module.index()] = true;
             _ = self.batches.send(batch);
         }
@@ -140,6 +161,7 @@ pub fn write_modules<'p, T>(
             .collect(); // every worker starts before any is waited for
         let mut queue = FunctionQueue {
             pending: None,
+            imported: FxHashSet::default(),
             sent: vec![false; count],
             batches: sender,
         };

@@ -798,23 +798,29 @@ fn output_waits_for_copies_built_in_a_later_module() {
         (library, &["T0043", "T0037", "T0043"][..], 0),
     ] {
         let program = load(&[("app:lib", text), ("app:main", main)]);
-        let mut sent = 0;
+        let mut available = 0;
         let results = run(
             &program,
             x86_64(),
             Results::default(),
             true,
             Some(Output::WithThir(&mut |checked| {
-                let (name, file) =
-                    model::program::declared_name(&program.modules, checked.function.definition);
-                if checked.thir.is_none() && name.text(file) == "Read" {
-                    assert!(checked.mir.is_some());
-                    sent += 1;
+                assert!(checked.thir.is_some());
+                if Some(checked.module) != program.entry {
+                    return;
                 }
+                let calls = checked.mir.iter().flat_map(|body| body.named_functions());
+                available += calls
+                    .filter(|&called| {
+                        let (name, file) =
+                            model::program::declared_name(&program.modules, called.definition);
+                        name.text(file) == "Read" && (checked.imported_mir)(called).is_some()
+                    })
+                    .count();
             })),
         );
         assert_eq!(reported_codes(&program, &results), expected);
-        assert_eq!(sent, copies);
+        assert_eq!(available, copies);
     }
 }
 
@@ -1527,38 +1533,44 @@ fn wrapping(wrap_body: &str) -> [(&'static str, String); 3] {
     ]
 }
 
-/// Two modules call one copy: it is checked and built once, and its body is
-/// given to the other module too, which writes it without checking it.
+/// Two modules call one copy. Only the builder receives it, but the other
+/// module can look up the same body, including after editing just that caller.
 #[test]
 fn a_copy_used_by_two_modules_is_made_once() {
     let modules = wrapping("return .{ value = value };");
-    let modules: Vec<(&str, &str)> = modules
+    let mut files: Vec<(&str, &str)> = modules
         .iter()
         .map(|(path, text)| (*path, text.as_str()))
         .collect();
-    let program = load(&modules);
-    let (mut checked, mut handed) = (0, Vec::new());
-    run(
-        &program,
-        x86_64(),
-        Results::reusable(),
-        false,
-        Some(Output::WithThir(&mut |function: CheckedFunction| {
-            if function.function.arguments == ConstArguments::NONE {
-                return;
-            }
-            match function.thir {
-                Some(_) => checked += 1,
-                None => handed.push(function.module),
-            }
-        })),
-    );
-    assert_eq!(checked, 1, "`Wrap<i32>` is checked once");
-    assert_eq!(
-        handed.len(),
-        1,
-        "and given to the second module that calls it"
-    );
+    files.push(("app:main", "fn main() {}"));
+    let mut results = Results::reusable();
+    let mut checked = Vec::new();
+    for right in [&modules[2].1, &modules[2].1.replace("300", "301")] {
+        files[2].1 = right;
+        let program = load(&files);
+        let mut imported = Vec::new();
+        results = run(
+            &program,
+            x86_64(),
+            results,
+            false,
+            Some(Output::WithThir(&mut |function| {
+                assert!(function.thir.is_some());
+                let body = function.mir.unwrap();
+                if function.function.arguments == ConstArguments::NONE {
+                    let bodies = body.named_functions().filter_map(function.imported_mir);
+                    imported.extend(bodies.cloned());
+                } else {
+                    checked.push(body);
+                }
+            })),
+        );
+        let found = messages(&program, &results);
+        assert!(found.is_empty(), "{found:?}");
+        assert_eq!(checked.len(), 1, "`Wrap<i32>` is checked once");
+        assert_eq!(imported.len(), 1);
+        assert!(Arc::ptr_eq(&checked[0], &imported[0]));
+    }
 }
 
 /// Editing a generic's body checks its copy again, not the modules that

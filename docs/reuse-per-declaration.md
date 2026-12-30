@@ -267,9 +267,9 @@ writes it, `linkonce_odr` (`llvm/src/body.rs:110`).
   An interrupted check may have a signature without a body or an error
   specific to the original chain. It stays available to later importers
   in this compile. The next compile must request it again.
-- **One body, handed to each user.** The session builds a copy's body once
-  (`builder` keys it by the copy alone) and hands its MIR on to each module
-  that uses it, which writes it `linkonce_odr` as now.
+- **One body, written in each calling module.** The session builds a
+  copy's body once. LLVM looks up its MIR and writes it `linkonce_odr`
+  in each module that needs it.
 - `deferred_signatures` and `open_part_types` become the session's
   tables too, keyed by the copy.
 
@@ -282,8 +282,8 @@ the same; the endless-copies fixtures report as now.
 
 **Pieces:** 1. `Checking` and `Read` name copies, with 2, which reads
 them: a respelling alone has no reader. 2. One copy table and copy
-results, diagnostics at the first use. 3. One body per copy, handed to each
-user.
+results, diagnostics at the first use. 3. One body per copy, written in
+each calling module.
 
 ### 3.4 Bodies kept with their results
 
@@ -544,11 +544,12 @@ Built as planned, with these differences:
 - **A copy reads its arguments' types,** a value argument's too.
 - **The generic's face no longer hashes its whole text**: its copies'
   results do.
-- **One body per copy, written into each module that calls it**
-  (`Session::hand_on_copies`): LLVM drops an unused `linkonce_odr`
-  function, so the module that built it alone is not enough.
-  `CheckedFunction::thir` is `None` for such a hand-off, so a copy is dumped
-  once.
+- **One body per copy, written into each module that calls it.** LLVM
+  drops an unused `linkonce_odr` function. While naming functions,
+  `FunctionQueue::add` looks up checked copies built in other modules
+  and defines them once per calling module, including transitive calls.
+  The interpreter and dumps receive each checked body once. Only a THIR
+  dump keeps its checked tree until delivery.
 - **Each active frame names its result.** `Tables::building` reads the
   top frame. A cycle belongs to its first frame's result, so a cycle
   through a copy is labeled at the copy's use.

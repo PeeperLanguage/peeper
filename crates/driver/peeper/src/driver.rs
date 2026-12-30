@@ -268,15 +268,17 @@ fn compile<'p>(
     links: bool,
 ) -> (Report, Vec<llvm::Module<'p>>, Dumps<'p>) {
     let mut dumped = Dumps::new(program, dumps);
-    let (ll, results) = if links || dumped.wants_ll() {
-        let mut dump = |checked: &compile::CheckedFunction| dumped.add(checked);
-        let bodies = dumps
-            .iter()
-            .any(|kind| matches!(kind, Dump::Thir | Dump::Mir));
-        peeper::write_program(program, target, mode, links, bodies.then_some(&mut dump))
+    let mut dump = |checked: compile::CheckedFunction| dumped.add(&checked);
+    let output = if dumps.contains(&Dump::Thir) {
+        Some(compile::Output::WithThir(&mut dump))
+    } else if dumps.contains(&Dump::Mir) {
+        Some(compile::Output::Mir(&mut dump))
     } else {
-        let mut dump = |checked: compile::CheckedFunction| dumped.add(&checked);
-        let output = (!dumps.is_empty()).then_some(compile::Output::WithThir(&mut dump));
+        None
+    };
+    let (ll, results) = if links || dumps.contains(&Dump::Ll) {
+        peeper::write_program(program, target, mode, links, output)
+    } else {
         let results = compile::run(program, target, compile::Results::default(), false, output);
         (Vec::new(), results)
     };

@@ -82,16 +82,18 @@ pub enum Output<'a> {
     WithThir(&'a mut dyn FnMut(CheckedFunction)),
 }
 
-/// A function body or one of its copies, ready for `run` to hand on.
+/// One checked body, delivered once even if several modules call it.
+#[derive(Clone)]
 pub struct CheckedFunction<'c> {
     pub function: DeclarationCopy,
-    /// The module whose output it goes in: its own, or, for a copy, the one
-    /// that built it and each other that calls it.
+    /// The module that built it.
     pub module: ModuleId,
-    /// The checked tree when requested, only on the first hand-off.
+    /// The checked tree when requested.
     pub thir: Option<&'c thir::Body>,
     /// Its path-checked MIR, `None` when checking it found an error.
     pub mir: Option<Arc<mir::Body>>,
+    /// Checked MIR of a body built by another module, when available.
+    pub imported_mir: &'c dyn Fn(DeclarationCopy) -> Option<&'c Arc<mir::Body>>,
     pub types: &'c Types, // the compile's types so far, which the bodies name
     /// The compile's debug types so far, which `mir` names; only in a debug
     /// build.

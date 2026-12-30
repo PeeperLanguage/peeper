@@ -8,7 +8,7 @@ use std::path::Path;
 use model::semantic_types::Naming;
 
 /// An IR `peeper -dump` writes, one file per module.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Dump {
     Thir,
     Mir,
@@ -47,13 +47,9 @@ impl<'p> Dumps<'p> {
         }
     }
 
-    pub fn wants_ll(&self) -> bool {
-        self.kinds.iter().any(|kind| matches!(kind, Dump::Ll))
-    }
-
     /// Dump each body once, even when multiple modules need its MIR.
     pub fn add(&mut self, checked: &compile::CheckedFunction) {
-        let (Some(thir), Some(mir)) = (checked.thir, &checked.mir) else {
+        let Some(mir) = &checked.mir else {
             return;
         };
         let modules = &self.program.modules;
@@ -66,7 +62,10 @@ impl<'p> Dumps<'p> {
         let texts = &mut self.texts[module];
         for (text, kind) in texts.iter_mut().zip(self.kinds) {
             let body = match kind {
-                Dump::Thir => thir.text(checked.types, name),
+                Dump::Thir => checked
+                    .thir
+                    .expect("requested THIR")
+                    .text(checked.types, name),
                 Dump::Mir => mir.text(copy_name),
                 Dump::Ll => continue,
             };

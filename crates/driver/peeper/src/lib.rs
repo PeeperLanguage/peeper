@@ -3,6 +3,7 @@
 //! benchmark times the work a build does.
 
 use compile::{CheckedFunction, Output};
+use ids::DeclarationCopy;
 use llvm::BuildMode;
 use machine::Machine;
 use model::program::Program;
@@ -10,13 +11,13 @@ use model::program::Program;
 /// Checks and lowers `program` for `target` and writes each module's LLVM
 /// text, in the program's order, built in `mode`. With `require_main`, the
 /// entry file must declare a `main` (`compile::run_hosted`) and gets a C
-/// `main` that starts it. Only a requested body dump needs the checked tree.
+/// `main` that starts it. Only a requested THIR dump needs the checked tree.
 pub fn write_program<'p>(
     program: &'p Program,
     target: &'static Machine,
     mode: BuildMode,
     require_main: bool,
-    mut dump: Option<&mut dyn FnMut(&CheckedFunction)>,
+    dump: Option<Output>,
 ) -> (Vec<llvm::Module<'p>>, compile::Results) {
     // Only a debug build's machine code holds what a debugger reads.
     let debug_info = mode == llvm::BuildMode::Debug;
@@ -26,36 +27,33 @@ pub fn write_program<'p>(
         target,
         mode,
         |queue| {
-            let include_thir = dump.is_some();
+            let (include_thir, mut dump) = match dump {
+                Some(Output::WithThir(write)) => (true, Some(write)),
+                Some(Output::Mir(write)) => (false, Some(write)),
+                None => (false, None),
+            };
             let mut write = |checked: CheckedFunction| {
                 if let Some(dump) = &mut dump {
-                    dump(&checked);
+                    dump(checked.clone());
                 }
-                let CheckedFunction {
-                    function,
-                    module,
-                    mir,
-                    types,
-                    debug_types,
-                    ..
-                } = checked;
-                let Some(body) = mir else {
+                let Some(body) = checked.mir else {
                     return; // it has errors
                 };
+                let modules = &program.modules;
+                let debug_name = |copy: DeclarationCopy| {
+                    let (name, _) = model::program::declared_name(modules, copy.definition);
+                    (
+                        model::program::copy_name(modules, checked.types, copy),
+                        name.span,
+                    )
+                };
                 queue.add(
-                    module,
-                    function,
+                    checked.module,
+                    checked.function,
                     body,
-                    |copy| model::program::copy_symbol(&program.modules, types, copy),
-                    || {
-                        let (name, _) =
-                            model::program::declared_name(&program.modules, function.definition);
-                        (
-                            model::program::copy_name(&program.modules, types, function),
-                            name.span,
-                        )
-                    },
-                    debug_types,
+                    checked.imported_mir,
+                    |copy| model::program::copy_symbol(modules, checked.types, copy),
+                    checked.debug_types.map(|types| (types, debug_name)),
                 );
             };
             let output = Some(if include_thir {
