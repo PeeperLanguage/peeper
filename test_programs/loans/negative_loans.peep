@@ -211,3 +211,19 @@ fn RepointOnOnePath(flag: bool) -> i32 {
     s.* = 3;
     return b;
 }
+
+// A byte comparison checks both places but reports only the first conflict.
+fn CompareBorrowedRight(a: [4]u16, mut b: [4]u16) -> bool {
+    let right = &mut b[0];
+    let same = a == b; //~ error[T0037]: `b` is read while a `&mut` reference to it is still in use
+    right.* = 0;
+    return same;
+}
+
+fn CompareBothBorrowed(mut a: [4]u16, mut b: [4]u16) -> bool {
+    let left = &mut a[0];
+    let right = &mut b[0];
+    let same = a == b; //~ error[T0037]: `a` is read while a `&mut` reference to it is still in use
+    left.* = right.*;
+    return same;
+}

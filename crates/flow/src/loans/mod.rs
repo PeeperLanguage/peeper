@@ -644,7 +644,7 @@ impl<'b> Loans<'b> {
                     flips.pop();
                 }
                 let defined = self.holders.defines(id);
-                for mut access in self.accesses(id).into_iter().flatten() {
+                let error = self.accesses(id, |mut access| {
                     // A copy can overwrite a pointer that carries a conflicting loan.
                     // Take the source before that write. Parts only move together at the end.
                     let source = moving.is_some() && matches!(access.kind, mir::AccessKind::Read);
@@ -658,24 +658,24 @@ impl<'b> Loans<'b> {
                                 && reported_returns.has(loan))
                     };
                     let mut broken = self.broken_loans(&access, &held, &live, &skip, &mut reported);
-                    if source || matches!(access.kind, mir::AccessKind::Move) {
-                        // A loan can end between two parts. Keep its actual last use.
-                        conflicts.extend(broken.map(|(holder, borrow)| (holder, borrow, after)));
-                        if source {
-                            continue;
-                        }
-                        if !conflicts.is_empty() {
-                            let error = self.loan_error(&access, &conflicts);
-                            errors.push((body.instructions.span(id).start, error));
-                            conflicts.clear();
-                        }
-                        transfers.pop();
-                        moving = None;
-                    } else if let Some((holder, borrow)) = broken.next() {
-                        let error = self.loan_error(&access, &[(holder, borrow, after)]);
-                        errors.push((body.instructions.span(id).start, error));
-                        break;
+                    if !source && !matches!(access.kind, mir::AccessKind::Move) {
+                        let (holder, borrow) = broken.next()?;
+                        return Some(self.loan_error(&access, &[(holder, borrow, after)]));
                     }
+                    // A loan can end between two parts. Keep its actual last use.
+                    conflicts.extend(broken.map(|(holder, borrow)| (holder, borrow, after)));
+                    if source {
+                        return None;
+                    }
+                    transfers.pop();
+                    moving = None;
+                    let error =
+                        (!conflicts.is_empty()).then(|| self.loan_error(&access, &conflicts));
+                    conflicts.clear();
+                    error
+                });
+                if let Some(error) = error {
+                    errors.push((body.instructions.span(id).start, error));
                 }
                 let indirect = self.holders.step_held(&mut held, id);
                 self.check_stores(&indirect, id, &mut errors, &mut stores);

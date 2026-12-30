@@ -287,15 +287,20 @@ impl<'b> Loans<'b> {
         }
     }
 
-    /// What the instruction `id` does to places: a copy reads one and
-    /// changes another. A reserved `&mut` borrow only reserves its place,
-    /// so it is checked as a shared borrow.
-    pub(super) fn accesses(&self, id: Id<mir::Instruction>) -> [Option<Access<'b>>; 2] {
-        let span = self.holders.body.instructions.span(id);
-        let kind = &self.holders.body.instructions[id].kind;
-        let mut accesses = [None, None];
-        let mut next = accesses.iter_mut();
-        kind.accesses(|access| {
+    /// Check places in MIR order until the first error. A reserved `&mut`
+    /// borrow acts as a shared borrow until its call.
+    pub(super) fn accesses(
+        &self,
+        id: Id<mir::Instruction>,
+        mut check: impl FnMut(Access<'b>) -> Option<Diagnostic>,
+    ) -> Option<Diagnostic> {
+        let instructions = &self.holders.body.instructions;
+        let span = instructions.span(id);
+        let mut error = None;
+        instructions[id].kind.accesses(|access| {
+            if error.is_some() {
+                return;
+            }
             let on = |event, reads, own_storage| Access {
                 kind: access.kind,
                 place: access.place,
@@ -338,11 +343,9 @@ impl<'b> Loans<'b> {
                     ..on("", false, false)
                 },
             };
-            *next
-                .next()
-                .expect("an instruction touches at most two places") = Some(found);
+            error = check(found);
         });
-        accesses
+        error
     }
 
     /// A loan may have several live holders. Report its origin only once.
@@ -451,18 +454,17 @@ impl<'b> Loans<'b> {
         after: Path<'_>,
     ) -> Option<Diagnostic> {
         for &(reservation, instruction) in waiting {
-            let borrowed = self.holders.borrowed(instruction);
-            let [Some(mut access), None] = self.accesses(instruction) else {
-                unreachable!("a borrow accesses its place")
-            };
-            access.reads = false; // it takes hold now
             let own = self.holders.value_holder(instruction);
             let skip = |holder, _| holder == own || Some(holder) == reservation.carrier;
-            if let Some((holder, borrow)) = self
-                .broken_loans(&access, held, live, &skip, reported)
-                .next()
-            {
-                let error = self.loan_error(&access, &[(holder, borrow, after)]);
+            let error = self.accesses(instruction, |mut access| {
+                access.reads = false; // it takes hold now
+                let (holder, borrow) = self
+                    .broken_loans(&access, held, live, &skip, reported)
+                    .next()?;
+                Some(self.loan_error(&access, &[(holder, borrow, after)]))
+            });
+            if let Some(error) = error {
+                let borrowed = self.holders.borrowed(instruction);
                 let note = format!(
                     "a {} argument takes hold when the call starts",
                     borrowed.words.writable

@@ -227,4 +227,27 @@
 211 |     s.* = 3;
     |     ------- reference used later here
 
-Compilation failed with 20 error(s)
+[T0037]: `b` is read while a `&mut` reference to it is still in use
+    --> src/main.peep:218:16
+    |
+216 | fn CompareBorrowedRight(a: [4]u16, mut b: [4]u16) -> bool {
+217 |     let right = &mut b[0];
+    |                 --------- reference made here
+218 |     let same = a == b; //~ error[T0037]: `b` is read while a `&mut` reference to it is still in use
+    |                ^^^^^^ read here
+219 |     right.* = 0;
+    |     ----------- reference used later here
+
+[T0037]: `a` is read while a `&mut` reference to it is still in use
+    --> src/main.peep:226:16
+    |
+223 | fn CompareBothBorrowed(mut a: [4]u16, mut b: [4]u16) -> bool {
+224 |     let left = &mut a[0];
+    |                --------- reference made here
+225 |     let right = &mut b[0];
+226 |     let same = a == b; //~ error[T0037]: `a` is read while a `&mut` reference to it is still in use
+    |                ^^^^^^ read here
+227 |     left.* = right.*;
+    |     ---------------- reference used later here
+
+Compilation failed with 22 error(s)
