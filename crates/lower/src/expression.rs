@@ -40,18 +40,37 @@ pub(super) enum Length {
 }
 
 impl<'t> Lowering<'t> {
-    /// The value of `expression`, computed in the block being filled.
+    /// Compute an operand whose type fits in a register.
+    pub(super) fn lower_register(&mut self, expression: Id<thir::Expr>) -> Option<mir::Operand> {
+        Some(self.lower_expr(expression, &mut None)?.register())
+    }
+
+    /// Compute a value in the current block. Take the fresh destination
+    /// only when constructing the value there. Otherwise `lower_into` stores it.
     #[deny(
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
-    pub(super) fn lower_expr(&mut self, expression: Id<thir::Expr>) -> Option<Value> {
+    pub(super) fn lower_expr(
+        &mut self,
+        expression: Id<thir::Expr>,
+        destination: &mut Option<mir::Place>,
+    ) -> Option<Value> {
         // A long chain of operators, calls or parentheses is a deep recursion.
         source::grow_stack(|| {
             let span = self.thir.exprs.span(expression);
             let expr = &self.thir.exprs[expression];
             let ty = expr.ty;
-            Some(match &expr.kind {
+            // A constructor needs storage even when the caller only needs a value.
+            let mut temporary = None;
+            let mut output = |this: &mut Self| {
+                destination.take().unwrap_or_else(|| {
+                    let slot = this.temporary(ty, span);
+                    temporary = Some(slot);
+                    mir::Place::whole(slot)
+                })
+            };
+            let value = match &expr.kind {
                 _ if ty == semantic_types::TypeId::INVALID => return None,
                 thir::ExprKind::Invalid(_) => {
                     unreachable!("lowering skips operations with invalid operands")
@@ -59,8 +78,14 @@ impl<'t> Lowering<'t> {
                 thir::ExprKind::Undecided => {
                     unreachable!("only a generic declaration's own check, never lowered, has it")
                 }
-                thir::ExprKind::Constant(_) if self.types[ty].is_slice_shaped() => {
-                    self.in_temporary(expression, ty, span)?
+                thir::ExprKind::Constant(value) if self.types[ty].is_slice_shaped() => {
+                    let place = output(self);
+                    let (global, Some(length)) = self.constant_pointed(value, ty) else {
+                        unreachable!("a slice or string has a length")
+                    };
+                    let count = mir::Operand::integer(self.usize, length as u64);
+                    self.slice_words(mir::Operand::Global(global), count, place, span);
+                    Value::Nothing
                 }
                 thir::ExprKind::Constant(value) if self.class(ty).is_none() => {
                     Value::Memory(self.constant_place(value, ty))
@@ -100,10 +125,7 @@ impl<'t> Lowering<'t> {
                 // Payload reads precede the move of their tagged owner.
                 thir::ExprKind::Part { .. } => {
                     let part = self.place_of(expression)?;
-                    match self.class(ty) {
-                        Some(class) => Value::Register(self.load(class, part, span)),
-                        None => Value::Memory(part),
-                    }
+                    self.read_without_move(part, ty, span)
                 }
                 thir::ExprKind::IsCase { value, case } => {
                     let (tag, _) = layout::enum_placed(self.types, self.thir.exprs[*value].ty);
@@ -138,17 +160,24 @@ impl<'t> Lowering<'t> {
                 thir::ExprKind::Binary { op, left, right } => {
                     let left_type = self.thir.exprs[*left].ty;
                     let right_type = self.thir.exprs[*right].ty;
-                    let left = self.lower_expr(*left)?.register();
-                    let right = self.lower_expr(*right)?.register();
+                    let left = self.lower_register(*left)?;
+                    let right = self.lower_register(*right)?;
                     Value::Register(self.binary(*op, left_type, right_type, left, right, span))
                 }
                 thir::ExprKind::Unary { op, value } => self.lower_unary(*op, *value, ty, span)?,
-                thir::ExprKind::Convert(value) => self.lower_convert(*value, ty, span)?,
+                // An aggregate conversion can only change its type.
+                thir::ExprKind::Convert(value) => {
+                    if let Some(place) = destination.take_if(|_| self.class(ty).is_none()) {
+                        self.lower_into(*value, place, self.thir.exprs.span(*value))?;
+                        return Some(Value::Nothing);
+                    }
+                    self.lower_convert(*value, ty, span)?
+                }
                 thir::ExprKind::Call {
                     callee,
                     signature,
                     arguments,
-                } => self.lower_call(*callee, *signature, *arguments, ty, None, span)?,
+                } => self.lower_call(*callee, *signature, *arguments, ty, destination, span)?,
                 thir::ExprKind::Borrow(borrowed) if self.class(ty).is_some() => {
                     let Some(mutable) = self.types[ty].borrows() else {
                         unreachable!("a borrow's type is a reference, slice or interface reference")
@@ -163,13 +192,52 @@ impl<'t> Lowering<'t> {
                         span,
                     ))
                 }
-                thir::ExprKind::ToInterface { .. }
-                | thir::ExprKind::Variant { .. }
-                | thir::ExprKind::RecordLiteral(_)
-                | thir::ExprKind::ArrayLiteral(_)
-                | thir::ExprKind::Range { .. }
-                | thir::ExprKind::Borrow(_)
-                | thir::ExprKind::Slice { .. } => self.in_temporary(expression, ty, span)?,
+                thir::ExprKind::ToInterface {
+                    reference,
+                    implementation,
+                } => {
+                    let place = output(self);
+                    let reference = self.lower_register(*reference)?;
+                    self.lower_to_interface(reference, *implementation, ty, place, span);
+                    Value::Nothing
+                }
+                thir::ExprKind::Variant { case, payload } => {
+                    let place = output(self);
+                    let (tag, payload_offset) = layout::enum_placed(self.types, ty);
+                    let class = self.class(tag).expect("a tag is an integer");
+                    let case = mir::Operand::integer(class, u64::from(*case));
+                    self.store(class, place.clone(), case, span);
+                    if let Some(payload) = payload {
+                        let at = place.then(mir::Step::Offset(payload_offset));
+                        self.lower_into(*payload, at, self.thir.exprs.span(*payload))?;
+                    }
+                    Value::Nothing
+                }
+                thir::ExprKind::RecordLiteral(fields) => {
+                    let place = output(self);
+                    self.lower_struct_literal(*fields, ty, place)?;
+                    Value::Nothing
+                }
+                thir::ExprKind::ArrayLiteral(parts) => {
+                    let place = output(self);
+                    self.lower_array_literal(*parts, ty, place, span)?;
+                    Value::Nothing
+                }
+                thir::ExprKind::Range { .. } => {
+                    let place = output(self);
+                    self.lower_range(expression, place)?;
+                    Value::Nothing
+                }
+                thir::ExprKind::Borrow(borrowed) => {
+                    let place = output(self);
+                    self.lower_borrow(*borrowed, ty, place, span)?;
+                    Value::Nothing
+                }
+                thir::ExprKind::Slice { .. } => {
+                    let place = output(self);
+                    self.lower_slice(expression, place)?;
+                    Value::Nothing
+                }
                 thir::ExprKind::Address {
                     place: addressed, ..
                 } => {
@@ -177,14 +245,10 @@ impl<'t> Lowering<'t> {
                     let (size, _) = layout::layout(self.types, self.thir.exprs[*addressed].ty);
                     Value::Register(self.emit(mir::InstructionKind::Address { place, size }, span))
                 }
-                thir::ExprKind::Block(_) | thir::ExprKind::If { .. } if ty.gives_no_value() => {
-                    self.lower_block_or_if(expression, None)?;
-                    Value::Nothing
-                }
                 thir::ExprKind::Block(_) | thir::ExprKind::If { .. } => {
-                    let result = mir::Place::whole(self.temporary(ty, span));
-                    self.lower_block_or_if(expression, Some(result.clone()))?;
-                    self.read(result, ty, span)
+                    let place = (!ty.gives_no_value()).then(|| output(self));
+                    self.lower_block_or_if(expression, place)?;
+                    Value::Nothing
                 }
                 thir::ExprKind::Assign {
                     target, op, value, ..
@@ -226,22 +290,25 @@ impl<'t> Lowering<'t> {
                     self.finish_and_leave(mir::Terminator::Jump(target), span);
                     Value::Nothing
                 }
-            })
+            };
+            if let Some(slot) = temporary {
+                return Some(self.read_without_move(mir::Place::whole(slot), ty, span));
+            }
+            Some(value)
         })
     }
 
-    /// The value of `expression`, of the type `ty`, built in a new
-    /// temporary by `lower_into`, which builds each kind `lower_expr` sends
-    /// here at a place (a kind it does not would come back here).
-    fn in_temporary(
+    /// Neither a fresh temporary nor a payload read moves a variable here.
+    fn read_without_move(
         &mut self,
-        expression: Id<thir::Expr>,
+        place: mir::Place,
         ty: semantic_types::TypeId,
         span: Span,
-    ) -> Option<Value> {
-        let slot = self.temporary(ty, span);
-        self.lower_into(expression, mir::Place::whole(slot))?;
-        Some(Value::Memory(mir::Place::whole(slot)))
+    ) -> Value {
+        match self.class(ty) {
+            Some(class) => Value::Register(self.load(class, place, span)),
+            None => Value::Memory(place),
+        }
     }
 
     /// The constant `value`, of the type `ty`, as a register.
@@ -445,7 +512,7 @@ impl<'t> Lowering<'t> {
                 &thir::ExprKind::Temporary { variable, value } => {
                     let span = self.thir.exprs.span(outer);
                     let ty = self.thir.exprs[value].ty;
-                    let value = self.lower_expr(value)?;
+                    let value = self.lower_expr(value, &mut None)?;
                     let temporary = self.slot_of(variable);
                     self.put(mir::Place::whole(temporary), value, ty, span);
                     // A kept one is in `declared` with its variable (`declare`).
@@ -464,7 +531,7 @@ impl<'t> Lowering<'t> {
                 }
                 // A value not in a variable: computed into memory, or a
                 // reference in a register, gone through.
-                _ => match self.lower_expr(outer)? {
+                _ => match self.lower_expr(outer, &mut None)? {
                     Value::Memory(place) => break place,
                     Value::Moving(..) => unreachable!("a variable's value is read in place"),
                     Value::Register(address) => {
@@ -544,7 +611,7 @@ impl<'t> Lowering<'t> {
                 element, length, ..
             } => {
                 let (element, length) = (*element, length.laid_out_length());
-                let value = self.lower_expr(index)?.register();
+                let value = self.lower_register(index)?;
                 let message = messages::array_index_message(length);
                 let checked = self.checked_usize(
                     value,
@@ -557,7 +624,7 @@ impl<'t> Lowering<'t> {
                 (element, checked, Some(length))
             }
             &semantic_types::Type::Slice { element, .. } => {
-                let value = self.lower_expr(index)?.register();
+                let value = self.lower_register(index)?;
                 // The slice's words are the place before its elements' step.
                 let slice = mir::Place {
                     root: elements.root,
@@ -796,7 +863,7 @@ impl<'t> Lowering<'t> {
         ty: semantic_types::TypeId,
         span: Span,
     ) -> Option<Value> {
-        let operand = self.lower_expr(value)?.register();
+        let operand = self.lower_register(value)?;
         let result = match (op, &self.types[ty]) {
             (operators::UnaryOp::Negate, &semantic_types::Type::Integer(integer)) => {
                 let zero = self.integer_constant(integer, 0, span);
@@ -846,7 +913,7 @@ impl<'t> Lowering<'t> {
         span: Span,
     ) -> Option<Value> {
         let from = self.thir.exprs[value].ty;
-        let operand = self.lower_expr(value)?;
+        let operand = self.lower_expr(value, &mut None)?;
         let converted = match (&self.types[from], &self.types[to]) {
             (&semantic_types::Type::Integer(from), &semantic_types::Type::Integer(to)) => {
                 self.convert_integer(operand.register(), from, to, span)
@@ -893,89 +960,6 @@ impl<'t> Lowering<'t> {
         self.emit(kind, span)
     }
 
-    /// Puts the value of `expression` at `place`, a place nothing the
-    /// expression reads can see: a new variable, an argument's copy, the
-    /// result, or a field of one of them. A literal, or a call giving its
-    /// value in memory, is built right there, with no copy; an assignment's
-    /// target may be read by its value, so it is not such a place.
-    pub(super) fn lower_into(
-        &mut self,
-        expression: Id<thir::Expr>,
-        place: mir::Place,
-    ) -> Option<()> {
-        // Literals nest as deep as the source.
-        source::grow_stack(|| {
-            let span = self.thir.exprs.span(expression);
-            let expr = &self.thir.exprs[expression];
-            let ty = expr.ty;
-            match &expr.kind {
-                _ if ty == semantic_types::TypeId::INVALID => None,
-                // A conversion with an aggregate result can only change its
-                // type. Build the value directly in the caller's destination.
-                thir::ExprKind::Convert(value) if self.class(ty).is_none() => {
-                    self.lower_into(*value, place)
-                }
-                thir::ExprKind::RecordLiteral(fields) => {
-                    self.lower_struct_literal(*fields, ty, place)
-                }
-                thir::ExprKind::Variant { case, payload } => {
-                    let (tag, payload_offset) = layout::enum_placed(self.types, ty);
-                    let class = self.class(tag).expect("a tag is an integer");
-                    let case = mir::Operand::integer(class, u64::from(*case));
-                    self.store(class, place.clone(), case, span);
-                    match payload {
-                        Some(payload) => {
-                            let at = place.then(mir::Step::Offset(payload_offset));
-                            self.lower_into(*payload, at)
-                        }
-                        None => Some(()),
-                    }
-                }
-                thir::ExprKind::Constant(value) if self.types[ty].is_slice_shaped() => {
-                    let (global, Some(length)) = self.constant_pointed(value, ty) else {
-                        unreachable!("a slice or string has a length")
-                    };
-                    let count = mir::Operand::integer(self.usize, length as u64);
-                    self.slice_words(mir::Operand::Global(global), count, place, span);
-                    Some(())
-                }
-                thir::ExprKind::ToInterface {
-                    reference,
-                    implementation,
-                } => {
-                    let reference = self.lower_expr(*reference)?.register();
-                    self.lower_to_interface(reference, *implementation, ty, place, span);
-                    Some(())
-                }
-                thir::ExprKind::Borrow(borrowed) if self.class(ty).is_none() => {
-                    self.lower_borrow(*borrowed, ty, place, span)
-                }
-                thir::ExprKind::Slice { .. } => self.lower_slice(expression, place),
-                thir::ExprKind::Range { .. } => self.lower_range(expression, place),
-                thir::ExprKind::ArrayLiteral(parts) => {
-                    self.lower_array_literal(*parts, ty, place, span)
-                }
-                thir::ExprKind::Block(_) | thir::ExprKind::If { .. } => {
-                    self.lower_block_or_if(expression, Some(place))
-                }
-                thir::ExprKind::Call {
-                    callee,
-                    signature,
-                    arguments,
-                } if matches!(self.result_passing(ty), Some(mir::Passing::Memory { .. })) => {
-                    let destination = Some(place);
-                    self.lower_call(*callee, *signature, *arguments, ty, destination, span)?;
-                    Some(())
-                }
-                _ => {
-                    let value = self.lower_expr(expression)?;
-                    self.put(place, value, ty, span);
-                    Some(())
-                }
-            }
-        })
-    }
-
     /// A folded call or discarded calculation leaves only the variable use.
     pub(super) fn read_in_place(
         &mut self,
@@ -1019,7 +1003,7 @@ impl<'t> Lowering<'t> {
         signature: semantic_types::TypeId,
         arguments: arena::List<thir::Expr>,
         ty: semantic_types::TypeId,
-        destination: Option<mir::Place>,
+        destination: &mut Option<mir::Place>,
         span: Span,
     ) -> Option<Value> {
         let origins = self.types.origins(signature);
@@ -1036,8 +1020,9 @@ impl<'t> Lowering<'t> {
         let result = self.result_passing(ty);
         let result_place = match result {
             Some(mir::Passing::Memory { size, .. }) => {
-                let place =
-                    destination.unwrap_or_else(|| mir::Place::whole(self.temporary(ty, span)));
+                let place = destination
+                    .take()
+                    .unwrap_or_else(|| mir::Place::whole(self.temporary(ty, span)));
                 Some((place, size))
             }
             _ => None,
@@ -1053,7 +1038,7 @@ impl<'t> Lowering<'t> {
                 let receiver = pending.next().expect("a method call has its receiver");
                 // An owned interface taken by value moves once its words
                 // are read.
-                let (view, moved_at) = match self.lower_expr(receiver)? {
+                let (view, moved_at) = match self.lower_expr(receiver, &mut None)? {
                     Value::Moving(place, read) => (place, Some(read)),
                     value => (value.memory(), None),
                 };
@@ -1084,7 +1069,7 @@ impl<'t> Lowering<'t> {
         for argument in pending {
             let expr = &self.thir.exprs[argument];
             if matches!(expr.kind, thir::ExprKind::CaptureUses(_)) {
-                self.lower_expr(argument)?;
+                self.lower_expr(argument, &mut None)?;
                 continue;
             }
             let argument_type = expr.ty;
@@ -1122,9 +1107,13 @@ impl<'t> Lowering<'t> {
                 };
                 self.defer_read(source);
             } else if let Some((to, _)) = copy {
-                self.lower_into(argument, mir::Place::whole(to))?;
+                self.lower_into(
+                    argument,
+                    mir::Place::whole(to),
+                    self.thir.exprs.span(argument),
+                )?;
             } else {
-                passed.push(self.lower_expr(argument)?.register());
+                passed.push(self.lower_register(argument)?);
             }
             if let Some((slot, size)) = copy {
                 let place = mir::Place::whole(slot);
@@ -1335,7 +1324,7 @@ impl<'t> Lowering<'t> {
             self.thir.exprs.span(fallback),
         );
         // What `holds` stores in its temporary, `value` reads again.
-        let holds = self.lower_expr(holds)?.register();
+        let holds = self.lower_register(holds)?;
         // A choice that gives no value has no place for one.
         let result = (!ty.gives_no_value()).then(|| mir::Place::whole(self.temporary(ty, span)));
         let held_block = self.new_block(value_span);
@@ -1349,7 +1338,7 @@ impl<'t> Lowering<'t> {
         });
         self.block = held_block;
         if let Some(result) = &result {
-            let held = self.lower_expr(value)?;
+            let held = self.lower_expr(value, &mut None)?;
             self.put(result.clone(), held, ty, value_span);
         }
         self.finish(mir::Terminator::Jump(join));
@@ -1422,7 +1411,7 @@ impl<'t> Lowering<'t> {
     /// The value of `branch`, one way of a choice; `None` inside when it
     /// never arrives, as a `return`, so the way stores nothing.
     pub(super) fn lower_branch(&mut self, branch: Id<thir::Expr>) -> Option<Option<Value>> {
-        let value = self.lower_expr(branch)?;
+        let value = self.lower_expr(branch, &mut None)?;
         Some((!self.thir.never_arrives(branch)).then_some(value))
     }
 
@@ -1453,7 +1442,7 @@ impl<'t> Lowering<'t> {
     ) -> Option<(mir::Operand, Span)> {
         let span = self.thir.exprs.span(value);
         let temporaries = self.declared.len();
-        let condition = self.lower_expr(value)?.register();
+        let condition = self.lower_register(value)?;
         self.close_scopes(temporaries, span);
         Some((condition, span))
     }
@@ -1489,7 +1478,7 @@ impl<'t> Lowering<'t> {
             match into {
                 _ if self.lower_incomplete(otherwise)? => {}
                 Some(place) if !self.thir.never_arrives(otherwise) => {
-                    self.lower_store(otherwise, place, otherwise_span)?;
+                    self.lower_into(otherwise, place, otherwise_span)?;
                 }
                 _ => {
                     self.lower_branch(otherwise)?;
@@ -1511,7 +1500,7 @@ impl<'t> Lowering<'t> {
         span: Span,
     ) -> Option<()> {
         let right_type = self.thir.exprs[value].ty;
-        let value = self.lower_expr(value)?;
+        let value = self.lower_expr(value, &mut None)?;
         // The value is read before the target's code runs.
         let value = self.settled(value, right_type, self.thir.has_call(target), span);
         let place = self.place_of(target)?;

@@ -33,7 +33,7 @@ impl Lowering<'_> {
             let temporaries = self.declared.len();
             match into {
                 Some(place) if !self.thir.never_arrives(tail) => {
-                    self.lower_store(tail, place, self.thir.exprs.span(tail))?;
+                    self.lower_into(tail, place, self.thir.exprs.span(tail))?;
                 }
                 _ => self.lower_dropped(tail, temporaries)?,
             }
@@ -45,23 +45,23 @@ impl Lowering<'_> {
         Some(())
     }
 
-    /// Stores the value of `value` at `place`, with one store at `span`
-    /// for a value in a register that is not a block's or an `if`'s, whose
-    /// ways store their own.
-    pub(super) fn lower_store(
+    /// A fresh variable, argument, result or field can be built in place.
+    /// An assignment may read its own target, so it evaluates the value first.
+    pub(super) fn lower_into(
         &mut self,
-        value: Id<thir::Expr>,
+        expression: Id<thir::Expr>,
         place: mir::Place,
-        span: Span,
+        store_span: Span,
     ) -> Option<()> {
-        let thir::Expr { ty, kind } = &self.thir.exprs[value];
-        if self.class(*ty).is_none()
-            || matches!(kind, thir::ExprKind::Block(_) | thir::ExprKind::If { .. })
-        {
-            return self.lower_into(value, place);
+        let mut destination = Some(place);
+        let value = self.lower_expr(expression, &mut destination)?;
+        if let Some(place) = destination {
+            let span = match value {
+                Value::Register(_) => store_span,
+                _ => self.thir.exprs.span(expression),
+            };
+            self.put(place, value, self.thir.exprs[expression].ty, span);
         }
-        let value = Value::Register(self.lower_expr(value)?.register());
-        self.put(place, value, *ty, span);
         Some(())
     }
 
@@ -153,10 +153,10 @@ impl Lowering<'_> {
                 root: mir::Root::Result,
                 steps: Box::default(),
             };
-            self.lower_into(value, result)?;
+            self.lower_into(value, result, self.thir.exprs.span(value))?;
             return Some(None);
         }
-        match self.lower_expr(value)? {
+        match self.lower_expr(value, &mut None)? {
             Value::Register(operand) => Some(Some(operand)),
             Value::Nothing => Some(None),
             Value::Memory(_) | Value::Moving(..) => {
@@ -204,7 +204,7 @@ impl Lowering<'_> {
                     if let Some(value) = value {
                         // The statement's span, as an assignment's: a
                         // warning underlines the whole `let`.
-                        self.lower_store(value, mir::Place::whole(declared), span)?;
+                        self.lower_into(value, mir::Place::whole(declared), span)?;
                     }
                     self.close_scopes(temporaries, span);
                     return Some(());

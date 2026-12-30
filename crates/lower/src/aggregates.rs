@@ -59,7 +59,7 @@ impl Lowering<'_> {
         for field in self.thir.children.lists.items(fields) {
             let thir::FieldValue { index, value } = self.thir.children.field_values[field];
             let (at, _) = self.field(place.clone(), ty, index as usize);
-            self.lower_into(value, at)?;
+            self.lower_into(value, at, self.thir.exprs.span(value))?;
         }
         Some(())
     }
@@ -107,7 +107,7 @@ impl Lowering<'_> {
                     .1
             });
             let lower = |this: &mut Self| {
-                let value = this.lower_expr(part)?;
+                let value = this.lower_expr(part, &mut None)?;
                 let called_later = last_call.is_some_and(|last| index < last);
                 Some(this.settled(value, part_type, called_later, span))
             };
@@ -412,9 +412,9 @@ impl Lowering<'_> {
         };
         let step_type = self.thir.exprs[step].ty;
         let step_span = self.thir.exprs.span(step);
-        let start = self.lower_expr(start)?.register();
-        let end = self.lower_expr(end)?.register();
-        let step = self.lower_expr(step)?.register();
+        let start = self.lower_register(start)?;
+        let end = self.lower_register(end)?;
+        let step = self.lower_register(step)?;
         if !matches!(step, mir::Operand::Constant { .. }) {
             let semantic_types::Type::Integer(step_integer) = self.types[step_type] else {
                 unreachable!("a step is an integer")
@@ -444,7 +444,7 @@ impl Lowering<'_> {
             mir::Class::integer(step_integer.bits),
         );
         if !matches!(self.thir.exprs[range].kind, thir::ExprKind::Range { .. }) {
-            let place = self.lower_expr(range)?.memory();
+            let place = self.lower_expr(range, &mut None)?.memory();
             let field = |lowering: &mut Self, index: usize| {
                 let (at, field_type) = lowering.field(place.clone(), range_type, index);
                 let class = lowering
@@ -890,7 +890,7 @@ impl Lowering<'_> {
         length: expression::Length,
     ) -> Option<mir::Operand> {
         let span = self.thir.exprs.span(end);
-        let value = self.lower_expr(end)?.register();
+        let value = self.lower_register(end)?;
         Some(self.checked_usize(
             value,
             self.thir.exprs[end].ty,

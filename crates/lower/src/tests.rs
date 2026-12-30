@@ -325,6 +325,21 @@ fn main() -> i64 { let p = Point::{ x = 1, y = 2 }; return p.y; }",
 }
 
 #[test]
+fn a_literal_uses_fresh_storage_but_an_assignment_reads_its_old_target() {
+    let text = lowered(
+        "struct Pair { x: i32, y: i32 }
+struct Data { pair: Pair }
+fn main() -> i32 {
+    let mut p = Data::{ pair = Pair::{ x = 1, y = 2 } };
+    p = Data::{ pair = Pair::{ x = p.pair.y, y = p.pair.x } };
+    return p.pair.y;
+}",
+    );
+    assert_eq!(text.matches("copy ").count(), 1, "{text}");
+    assert!(text.contains("copy 8 p.0, .1"), "{text}");
+}
+
+#[test]
 fn a_struct_argument_is_a_copy_passed_by_address() {
     let text = lowered(
         "struct Point { x: i32, y: i64 }

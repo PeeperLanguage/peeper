@@ -60,7 +60,7 @@ impl Lowering<'_> {
         if names_place(&self.thir.exprs[operand].kind) {
             return self.place_of(operand);
         }
-        let value = self.lower_expr(operand)?;
+        let value = self.lower_expr(operand, &mut None)?;
         Some(self.in_memory(value, ty, span))
     }
 
