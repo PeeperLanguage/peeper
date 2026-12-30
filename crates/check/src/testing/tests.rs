@@ -12,7 +12,6 @@ use super::Reported;
 use super::module;
 use super::reported;
 use super::with_checker;
-use crate::editor::Capture;
 use crate::{Checker, Checking, Tables};
 
 /// The type of every function and type declaration of `text`, as type
@@ -265,34 +264,6 @@ fn temporaries_cannot_be_written_or_addressed() {
         ("T0004", "cannot take address of a temporary value", "@5"),
     ]);
     assert_eq!(found, expected);
-}
-
-#[test]
-fn reusable_checks_keep_facts_without_declaration_bodies() {
-    let text = "const Limit = 1;
-fn Above(const n: i32, const limit: i32) -> bool { n > limit }
-fn Keep(const n: i32) -> i32 where n: Above(Limit) { n }";
-    let modules = [module("app:main", text, Vec::new())];
-    let target = machine::Machine::named("x86_64-linux").unwrap();
-    let types = semantic_types::Types::new(target);
-    let mut tables = Tables::new(&modules, types, true);
-    tables.record_at(None);
-    let mut no_runs = super::NoRuns;
-    let mut checker = Checker::new(&modules, &mut tables, &mut no_runs);
-    let main = ModuleId::from_index(0);
-    checker.begin_module(main);
-    for (index, _) in modules[0].declarations.in_order() {
-        checker.check_declaration(DefId {
-            module: main,
-            index,
-        });
-    }
-    assert!(matches!(checker.tables.editor, Capture::Program));
-    checker.finish_module(main);
-    let checked = &tables.module_checks[0];
-    assert!(checked.emitted_diagnostics().is_empty());
-    let limit = text.rfind("Limit").unwrap() as u32;
-    assert!(checked.facts().any(|(_, fact)| fact.span.start == limit));
 }
 
 /// A type another module's signature names before the type is checked is

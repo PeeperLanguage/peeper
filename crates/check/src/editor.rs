@@ -8,70 +8,110 @@ use model::editor_facts::{Fact, FactKind};
 use model::program::{ImportId, Module};
 use model::semantic_types;
 use model::thir::{Body, Local, Symbol};
+use rustc_hash::FxHashMap;
 use source::Span;
 
 use crate::builder;
 use crate::scope;
-use crate::{Checker, Checking, ModuleChecks, Tables};
+use crate::{Checker, Checking, Tables};
 
-pub(super) enum Capture {
-    Disabled,
-    Program,
-    Cursor {
-        definition: DefId,
-        offset: u32,
-        /// Only a cursor query needs locals from a constant or a `where` clause.
-        body: Option<Box<Body>>,
-    },
+/// Facts for source queries, grouped by the check that can replace them.
+/// A compile without a reader never allocates the per-module maps.
+#[derive(Default)]
+pub struct Index {
+    modules: Box<[FxHashMap<Checking, Vec<Fact>>]>,
+}
+
+impl Index {
+    /// A module's facts in their original results, or all reached modules.
+    pub fn facts(&self, only: Option<ModuleId>) -> impl Iterator<Item = (Checking, &Fact)> {
+        let modules = match only {
+            Some(id) => self
+                .modules
+                .get(id.index()..=id.index())
+                .unwrap_or_default(),
+            None => &self.modules,
+        };
+        modules
+            .iter()
+            .flatten()
+            .flat_map(|(&by, facts)| facts.iter().map(move |fact| (by, fact)))
+    }
+}
+
+pub(super) struct Capture {
+    current: Index,
+    request: Request,
+    body: Option<Box<Body>>,
+}
+
+pub enum Request {
+    Program(Index),
+    Cursor { definition: DefId, offset: u32 },
 }
 
 impl Tables {
-    /// Record the program's facts. A cursor inside a declaration also
-    /// needs its local body and the types of patterns and receivers.
-    pub fn record_at(&mut self, cursor: Option<(DefId, u32)>) {
-        self.editor = match cursor {
-            None => Capture::Program,
-            Some((definition, offset)) => Capture::Cursor {
-                definition,
-                offset,
-                body: None,
+    /// Only results approved for reuse can take facts from the previous index.
+    pub fn record(&mut self, request: Request) {
+        self.editor = Some(Box::new(Capture {
+            current: Index {
+                modules: self
+                    .module_checks
+                    .iter()
+                    .map(|_| FxHashMap::default())
+                    .collect(),
             },
-        };
+            request,
+            body: None,
+        }));
+    }
+
+    pub fn take_index(&mut self) -> Option<Index> {
+        self.editor.take().map(|capture| capture.current)
     }
 
     /// A retry must replace both the facts and any body they refer to.
     pub(super) fn discard_facts(&mut self, by: Checking) {
-        self.module_checks[by.definition().module.index()]
-            .facts
-            .remove(&by);
-        if let Capture::Cursor {
-            definition, body, ..
-        } = &mut self.editor
+        let Some(capture) = &mut self.editor else {
+            return;
+        };
+        capture.current.modules[by.definition().module.index()].remove(&by);
+        if let Request::Cursor { definition, .. } = &capture.request
             && let Checking::Declaration(copy) = by
             && copy.definition == *definition
             && copy.arguments == ConstArguments::NONE
         {
-            *body = None;
+            capture.body = None;
         }
     }
-}
 
-impl ModuleChecks {
-    /// Each recorded fact with the signature or body that found it.
-    pub fn facts(&self) -> impl Iterator<Item = (Checking, &Fact)> {
-        self.facts
-            .iter()
-            .flat_map(|(&by, facts)| facts.iter().map(move |fact| (by, fact)))
+    /// Reuse decisions for this module are final. Release the facts of
+    /// changed declarations before checking the next module.
+    pub(super) fn release_previous_facts(&mut self, module: ModuleId) {
+        if let Some(capture) = &mut self.editor
+            && let Request::Program(previous) = &mut capture.request
+            && let Some(old) = previous.modules.get_mut(module.index())
+        {
+            *old = FxHashMap::default();
+        }
     }
 
     pub(super) fn restore_facts(
         &mut self,
         modules: &[Module],
-        previous: &ModuleChecks,
         by: Checking,
         relocate: impl Fn(&mut Span),
     ) {
-        let Some(mut facts) = previous.facts.get(&by).cloned() else {
+        let Some(Capture {
+            current,
+            request: Request::Program(previous),
+            ..
+        }) = self.editor.as_deref_mut()
+        else {
+            return;
+        };
+        let module = by.definition().module.index();
+        let Some(mut facts) = previous.modules[module].remove(&by) else {
             return;
         };
         for fact in &mut facts {
@@ -80,7 +120,7 @@ impl ModuleChecks {
                 FactKind::Name(Symbol::TypeArgument { declared, .. }) => relocate(declared),
                 FactKind::Name(Symbol::Module(import)) => {
                     // Reuse checked the target, but the alias can move to another slot.
-                    let name = self.file.slice(fact.span);
+                    let name = modules[module].ast.file.slice(fact.span);
                     let imports = &modules[import.importer.index()].imports;
                     if imports
                         .get(import.index as usize)
@@ -99,26 +139,27 @@ impl ModuleChecks {
                 _ => {}
             }
         }
-        self.facts.insert(by, facts);
+        current.modules[module].insert(by, facts);
     }
 }
 
 impl Checker<'_, '_> {
     /// Only a cursor query reads these facts.
     pub(crate) fn record_queried(&mut self, span: Span, kind: FactKind) {
-        if matches!(self.tables.editor, Capture::Cursor { .. }) {
+        if let Some(capture) = &self.tables.editor
+            && matches!(capture.request, Request::Cursor { .. })
+        {
             self.record(span, kind);
         }
     }
 
     /// Only the declaration's own check publishes facts for its text.
     pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
-        if !matches!(self.tables.editor, Capture::Disabled)
+        if let Some(capture) = &mut self.tables.editor
             && let Some(frame) = self.tables.stack.last()
             && frame.is_original()
         {
-            self.tables.module_checks[frame.result.definition().module.index()]
-                .facts
+            capture.current.modules[frame.result.definition().module.index()]
                 .entry(frame.result)
                 .or_default()
                 .push(Fact { span, kind });
@@ -139,9 +180,10 @@ impl Checker<'_, '_> {
             return;
         }
         let by = frame.result;
-        let Some(facts) = self.tables.module_checks[by.definition().module.index()]
-            .facts
-            .get_mut(&by)
+        let Some(capture) = &mut self.tables.editor else {
+            return;
+        };
+        let Some(facts) = capture.current.modules[by.definition().module.index()].get_mut(&by)
         else {
             return; // none are recorded
         };
@@ -163,11 +205,11 @@ impl Checker<'_, '_> {
     /// A constant initializer or a `where` clause owns its locals
     /// independently of the function body and any copies.
     pub(crate) fn record_declaration_body(&mut self, span: Span, body: Body) {
-        if let Capture::Cursor {
-            definition,
-            offset,
+        if let Some(Capture {
+            request: Request::Cursor { definition, offset },
             body: kept,
-        } = &mut self.tables.editor
+            ..
+        }) = self.tables.editor.as_deref_mut()
             && span.start <= *offset
             && *offset <= span.end
             && let Some(frame) = self.tables.stack.last()
@@ -180,20 +222,18 @@ impl Checker<'_, '_> {
 
     /// Takes the declaration's own facts and the checked body at the cursor.
     pub fn declaration_facts(&mut self, body: &mut Body) -> Vec<Fact> {
-        let Capture::Cursor {
-            definition,
-            body: declared,
-            ..
-        } = std::mem::replace(&mut self.tables.editor, Capture::Disabled)
-        else {
+        let Some(mut capture) = self.tables.editor.take() else {
             return Vec::new();
         };
-        let facts = &mut self.tables.module_checks[definition.module.index()].facts;
+        let Request::Cursor { definition, .. } = capture.request else {
+            return Vec::new();
+        };
+        let facts = &mut capture.current.modules[definition.module.index()];
         let own = DeclarationCopy {
             definition,
             arguments: ConstArguments::NONE,
         };
-        if let Some(declared) = declared {
+        if let Some(declared) = capture.body {
             *body = *declared;
         }
         let mut found = facts
@@ -209,29 +249,27 @@ impl Checker<'_, '_> {
     /// standing for a local, as no body that declares one is given; then
     /// each import's alias, naming the module the loader found for it.
     pub fn other_facts(&mut self, module: ModuleId) -> Vec<Fact> {
-        let mut rest: Vec<_> = self.tables.module_checks[module.index()]
-            .facts
-            .drain()
-            .collect();
+        let Some(capture) = &mut self.tables.editor else {
+            return Vec::new();
+        };
+        let mut rest: Vec<_> = capture.current.modules[module.index()].drain().collect();
         // A declaration's own facts before its body's, as they were found.
         rest.sort_unstable_by_key(|(by, _)| {
             (by.definition().index, matches!(by, Checking::Body(_)))
         });
         let checked = &self.modules[module.index()];
-        let aliases = (checked.imports.iter().enumerate())
-            .filter(|_| !matches!(self.tables.editor, Capture::Disabled))
-            .filter_map(|(index, import)| {
-                let alias = import.kind.declaration(&checked.ast)?.alias?;
-                let resolved = ImportId {
-                    importer: module,
-                    index: index as u32,
-                };
-                let kind = FactKind::Name(Symbol::Module(resolved));
-                Some(Fact {
-                    span: alias.span,
-                    kind,
-                })
-            });
+        let aliases = (checked.imports.iter().enumerate()).filter_map(|(index, import)| {
+            let alias = import.kind.declaration(&checked.ast)?.alias?;
+            let resolved = ImportId {
+                importer: module,
+                index: index as u32,
+            };
+            let kind = FactKind::Name(Symbol::Module(resolved));
+            Some(Fact {
+                span: alias.span,
+                kind,
+            })
+        });
         (rest.into_iter())
             .flat_map(|(_, facts)| facts)
             .filter(|fact| {
@@ -250,17 +288,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// body, in source order, and records accepted `const` value parameters
     /// that had no signature fact. Rejected parameters remain signature facts.
     pub(crate) fn record_body_parameters(&mut self, definition: DefId) {
-        if matches!(self.checker.tables.editor, Capture::Disabled) {
+        let Some(capture) = &mut self.checker.tables.editor else {
             return;
-        }
+        };
         // The signature's facts, which its own result found.
         let signature = Checking::Declaration(DeclarationCopy {
             definition,
             arguments: ConstArguments::NONE,
         });
-        if let Some(facts) = self.checker.tables.module_checks[definition.module.index()]
-            .facts
-            .get_mut(&signature)
+        if let Some(facts) = capture.current.modules[definition.module.index()].get_mut(&signature)
         {
             let variables = self
                 .names
@@ -287,4 +323,35 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
         }
     }
+}
+
+#[test]
+fn reusable_checks_keep_facts_without_declaration_bodies() {
+    use crate::testing;
+
+    let text = "const Limit = 1;
+fn Above(const n: i32, const limit: i32) -> bool { n > limit }
+fn Keep(const n: i32) -> i32 where n: Above(Limit) { n }";
+    let modules = [testing::module("app:main", text, Vec::new())];
+    let target = machine::Machine::named("x86_64-linux").unwrap();
+    let types = semantic_types::Types::new(target);
+    let mut tables = Tables::new(&modules, types, true);
+    tables.record(Request::Program(Index::default()));
+    let mut no_runs = testing::NoRuns;
+    let mut checker = Checker::new(&modules, &mut tables, &mut no_runs);
+    let main = ModuleId::from_index(0);
+    checker.begin_module(main);
+    for (index, _) in modules[0].declarations.in_order() {
+        checker.check_declaration(DefId {
+            module: main,
+            index,
+        });
+    }
+    assert!(checker.tables.editor.as_ref().unwrap().body.is_none());
+    checker.finish_module(main);
+    let checked = &tables.module_checks[0];
+    assert!(checked.emitted_diagnostics().is_empty());
+    let limit = text.rfind("Limit").unwrap() as u32;
+    let index = tables.take_index().unwrap();
+    assert!(index.facts(None).any(|(_, fact)| fact.span.start == limit));
 }

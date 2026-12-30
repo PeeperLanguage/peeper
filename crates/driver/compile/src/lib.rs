@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use check::editor::{Index, Request};
 use check::{Checker, Checking, ModuleChecks, Tables};
 use diagnostics::Diagnostic;
 use diagnostics::fix;
@@ -46,7 +47,7 @@ pub struct Results {
     /// A startup error from `run_hosted`, outside the reusable modules.
     entry_error: Option<Diagnostic>,
     reuse: ReuseMode,
-    editor: bool,
+    editor: Option<Index>,
 }
 
 /// A one-off build records no reads. An editor can reuse individual
@@ -73,11 +74,11 @@ impl Results {
     /// Collect editor facts, with or without reuse. Enabling this on a
     /// previous compile without facts requires a fresh check of its text.
     pub fn with_editor(self) -> Results {
-        if self.editor {
+        if self.editor.is_some() {
             return self;
         }
         Results {
-            editor: true,
+            editor: Some(Index::default()),
             reuse: self.reuse,
             ..Results::default()
         }
@@ -86,14 +87,7 @@ impl Results {
     /// Facts written in one module, or the whole program for `None`.
     /// Only the original check records facts, even for an imported generic.
     pub fn facts(&self, only: Option<ModuleId>) -> impl Iterator<Item = (Checking, &Fact)> {
-        let modules = match only {
-            Some(id) => {
-                let index = id.index();
-                self.modules.get(index..=index).unwrap_or_default()
-            }
-            None => &self.modules,
-        };
-        (modules.iter().flatten()).flat_map(|module| module.checks.facts())
+        self.editor.iter().flat_map(move |index| index.facts(only))
     }
 
     /// The declarations with a result this compile reused instead of
@@ -360,7 +354,7 @@ pub fn run<'p>(
     let reusable = previous.reuse != ReuseMode::Disabled;
     if !program.checkable {
         return Results {
-            editor: previous.editor,
+            editor: previous.editor.map(|_| Index::default()),
             reuse: previous.reuse,
             ..Results::default()
         };
@@ -386,8 +380,12 @@ pub fn run<'p>(
         _ => (Types::new(target), Vec::new()),
     };
     let mut tables = Tables::new(modules, types, reusable);
-    if previous.editor {
-        tables.record_at(None);
+    if let Some(index) = previous.editor {
+        tables.record(Request::Program(if reuse == ReuseMode::Declarations {
+            index
+        } else {
+            Index::default()
+        }));
     }
     let mut session = Session::new(modules, debug_info, output);
     // One THIR body for every function, so its memory is reused.
@@ -405,6 +403,7 @@ pub fn run<'p>(
         );
         Checker::new(modules, &mut tables, &mut session).finish_module(id);
     }
+    let editor = tables.take_index();
     let (checks, types) = tables.into_checks_and_types();
     // A compile no other follows keeps no bodies.
     let bodies = session
@@ -423,7 +422,7 @@ pub fn run<'p>(
         },
         types: Some(types),
         entry_error: None,
-        editor: previous.editor,
+        editor,
         reuse: if reusable {
             ReuseMode::Declarations
         } else {

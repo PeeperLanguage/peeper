@@ -384,6 +384,7 @@ impl<'p> Checker<'_, 'p> {
         if !self.tables.records_reads() {
             return;
         }
+        self.tables.release_previous_facts(module);
         let reads = std::mem::take(&mut self.tables.dependencies[module.index()].reads);
         for (result, keys) in reads {
             // Keep interrupted checks settled for later importers in this
@@ -509,10 +510,10 @@ impl<'p> Checker<'_, 'p> {
             reused: true,
         };
         let module = self.tables.result_module(result).index();
-        let checks = &mut self.tables.module_checks[module];
-        checks.restore_facts(self.modules, previous, result, |span| {
+        self.tables.restore_facts(self.modules, result, |span| {
             move_span(result.definition(), span, &shifts);
         });
+        let checks = &mut self.tables.module_checks[module];
         match result {
             Checking::Declaration(copy) if copy.arguments == ConstArguments::NONE => {
                 let index = copy.definition.index as usize;

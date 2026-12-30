@@ -8,7 +8,7 @@ mod conformance;
 mod constants;
 mod declaration;
 mod destructure;
-mod editor;
+pub mod editor;
 mod expression;
 pub mod fold;
 mod functions;
@@ -30,7 +30,6 @@ use arena::Id;
 use eval::interpreter;
 use generics::uses::GenericUse;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
-use model::editor_facts::Fact;
 use model::semantic_types::{TypeId, Types};
 use model::thir;
 use reporting::Diagnostics;
@@ -67,7 +66,7 @@ pub struct Tables {
     /// Open arguments need checked parts only for this compile. Each user
     /// inherits their reads instead of keeping a result for every nesting.
     open_part_types: FxHashMap<DeclarationCopy, reuse::OpenParts>,
-    editor: editor::Capture,
+    editor: Option<Box<editor::Capture>>,
     /// Outermost first. A declaration asked for again while on it depends
     /// on itself.
     stack: Vec<Frame>,
@@ -142,8 +141,6 @@ pub struct ModuleChecks {
     declarations: Vec<Option<Declaration>>,
     /// Each result checked or reused in the module.
     results: FxHashMap<Checking, reuse::Kept>,
-    /// Facts about the current text, including checks that cannot be reused.
-    facts: FxHashMap<Checking, Vec<Fact>>,
     /// Checked fields or payloads without a layout, in declaration order.
     open_parts: FxHashMap<u32, Arc<[Option<TypeId>]>>,
     diagnostics: Diagnostics,
@@ -159,7 +156,7 @@ impl Tables {
     /// Nothing checked yet of `modules`, in the type table `types`, for its
     /// target: a new one, or the one an earlier compile of the program kept,
     /// whose results this compile may reuse. A reusable compile records
-    /// each result's reads. Editor queries opt in separately with `record_at`.
+    /// each result's reads. Source observations are opt-in.
     pub fn new(modules: &[model::program::Module], types: Types, reusable: bool) -> Tables {
         let module_checks = (0..modules.len())
             .map(|index| {
@@ -169,7 +166,6 @@ impl Tables {
                     resolution: None,
                     declarations: vec![None; declarations],
                     results: FxHashMap::default(),
-                    facts: FxHashMap::default(),
                     open_parts: FxHashMap::default(),
                     diagnostics: Diagnostics::default(),
                     generic_uses: FxHashMap::default(),
@@ -195,7 +191,7 @@ impl Tables {
             expansions: generics::copies::GenericExpansions::default(),
             deferred_signatures: FxHashMap::default(),
             open_part_types: FxHashMap::default(),
-            editor: editor::Capture::Disabled,
+            editor: None,
             stack: Vec::new(),
         }
     }

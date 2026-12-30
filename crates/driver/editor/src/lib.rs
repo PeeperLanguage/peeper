@@ -19,6 +19,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use arena::Id;
+use check::editor::Request;
 use check::{Checker, Tables};
 use compile::session::Session;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
@@ -593,7 +594,10 @@ impl<'p> Found<'p> {
         });
         let types = semantic_types::Types::new(target);
         let mut tables = Tables::new(modules, types, false);
-        tables.record_at(declaration.map(|definition| (definition, offset)));
+        tables.record(match declaration {
+            Some(definition) => Request::Cursor { definition, offset },
+            None => Request::Program(Default::default()),
+        });
         let mut session = Session::new(modules, false, None);
         let mut checker = Checker::new(modules, &mut tables, &mut session);
         checker.begin_module(module);
