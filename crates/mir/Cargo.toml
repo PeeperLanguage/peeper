@@ -3,6 +3,7 @@ name = "mir"
 description = "The MIR: a function as blocks over registers and slots of bytes, and the constant values a run takes and gives"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 

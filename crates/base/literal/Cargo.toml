@@ -3,6 +3,7 @@ name = "literal"
 description = "The rules of literal text shared by the phases: string and character escapes and values, and number literals"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 

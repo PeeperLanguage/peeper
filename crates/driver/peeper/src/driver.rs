@@ -181,17 +181,40 @@ impl<W: Write> Command<W> {
         if !self.print(&report) {
             return 1;
         }
-        let output = std::env::temp_dir().join(format!(
-            "peeper-run-{}{}",
-            std::process::id(),
-            self.target.executable_suffix()
-        ));
-        if !self.link(&ll, mode, &output) {
+        let run_dir = match RunDirectory::create() {
+            Ok(dir) => dir,
+            Err(error) => {
+                let _ = writeln!(
+                    self.out,
+                    "peeper: cannot create temporary run directory: {error}"
+                );
+                return 1;
+            }
+        };
+        let output = run_dir
+            .path
+            .join(format!("peeper-run{}", self.target.executable_suffix()));
+        let run_dir = match run_dir.link_or_close(&output, |output| self.link(&ll, mode, output)) {
+            Ok(Some(dir)) => dir,
+            Ok(None) => return 1,
+            Err(error) => {
+                let _ = writeln!(
+                    self.out,
+                    "peeper: cannot remove temporary run directory: {error}"
+                );
+                return 1;
+            }
+        };
+
+        let _ = self.out.flush();
+        let status = std::process::Command::new(&output).args(arguments).status();
+        if let Err(error) = run_dir.close() {
+            let _ = writeln!(
+                self.out,
+                "peeper: cannot remove temporary run directory: {error}"
+            );
             return 1;
         }
-        _ = self.out.flush();
-        let status = std::process::Command::new(&output).args(arguments).status();
-        _ = std::fs::remove_file(&output);
         match status {
             Ok(status) => exit_code_of(status),
             Err(error) => {
@@ -310,6 +333,70 @@ pub fn installation_dir() -> Result<PathBuf, String> {
             "{}: not in a bin folder of an installation",
             exe.display()
         )),
+    }
+}
+
+struct RunDirectory {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl RunDirectory {
+    fn create() -> std::io::Result<Self> {
+        use std::sync::atomic::AtomicU64;
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self::create_in(&std::env::temp_dir(), &NEXT)
+    }
+    fn create_in(parent: &Path, next: &std::sync::atomic::AtomicU64) -> std::io::Result<Self> {
+        use std::sync::atomic::Ordering;
+        for _ in 0..1024 {
+            let path = parent.join(format!(
+                "peeper-run-{}-{}",
+                std::process::id(),
+                next.fetch_add(1, Ordering::Relaxed)
+            ));
+            let builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            let mut builder = builder;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&path) {
+                Ok(()) => return Ok(Self { path, armed: true }),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "cannot create a unique run directory",
+        ))
+    }
+    fn link_or_close(
+        self,
+        output: &Path,
+        link: impl FnOnce(&Path) -> bool,
+    ) -> std::io::Result<Option<Self>> {
+        if link(output) {
+            Ok(Some(self))
+        } else {
+            self.close()?;
+            Ok(None)
+        }
+    }
+    fn close(mut self) -> std::io::Result<()> {
+        self.armed = false;
+        std::fs::remove_dir_all(&self.path)
+    }
+}
+
+impl Drop for RunDirectory {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
     }
 }
 
@@ -657,5 +744,112 @@ fn main() { let mut /* keep */ x = 1; get(S::{ x = x }); }
                 "{file}: check needs no main"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod run_directory_tests {
+    use super::RunDirectory;
+
+    #[test]
+    fn removes_partial_output_on_drop() {
+        let dir = RunDirectory::create().unwrap();
+        let path = dir.path.clone();
+        std::fs::write(path.join("partial"), b"partial").unwrap();
+        drop(dir);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn reports_cleanup_failure() {
+        let dir = RunDirectory::create().unwrap();
+        std::fs::remove_dir(&dir.path).unwrap();
+        assert!(dir.close().is_err());
+    }
+
+    #[test]
+    fn creates_distinct_directories() {
+        let first = RunDirectory::create().unwrap();
+        let second = RunDirectory::create().unwrap();
+        let first_path = first.path.clone();
+        let second_path = second.path.clone();
+        assert_ne!(first_path, second_path);
+        first.close().unwrap();
+        second.close().unwrap();
+        assert!(!first_path.exists());
+        assert!(!second_path.exists());
+    }
+    #[test]
+    fn skips_preexisting_entries_without_modifying_them() {
+        use std::sync::atomic::AtomicU64;
+        let parent = RunDirectory::create().unwrap();
+        let pid = std::process::id();
+        let file = parent.path.join(format!("peeper-run-{pid}-0"));
+        let dir = parent.path.join(format!("peeper-run-{pid}-1"));
+        std::fs::write(&file, b"keep").unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        let marker = dir.join("keep");
+        std::fs::write(&marker, b"keep").unwrap();
+        let next = AtomicU64::new(0);
+        let created = RunDirectory::create_in(&parent.path, &next).unwrap();
+        assert_eq!(
+            created.path,
+            parent.path.join(format!("peeper-run-{pid}-2"))
+        );
+        created.close().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"keep");
+        assert_eq!(std::fs::read(&marker).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn creates_directories_concurrently() {
+        use std::sync::{Arc, Barrier};
+        let count = 16;
+        let barrier = Arc::new(Barrier::new(count));
+        let mut threads = Vec::new();
+        for _ in 0..count {
+            let barrier = Arc::clone(&barrier);
+            threads.push(std::thread::spawn(move || {
+                barrier.wait();
+                RunDirectory::create().unwrap()
+            }));
+        }
+        let dirs: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        let paths: std::collections::HashSet<_> = dirs.iter().map(|d| d.path.clone()).collect();
+        assert_eq!(paths.len(), count);
+        assert!(paths.iter().all(|p| p.is_dir()));
+        drop(dirs);
+        assert!(paths.iter().all(|p| !p.exists()));
+    }
+    #[test]
+    fn cleans_partial_output_when_link_fails() {
+        let dir = RunDirectory::create().unwrap();
+        let path = dir.path.clone();
+        let output = path.join("peeper-run");
+        let result = dir
+            .link_or_close(&output, |output| {
+                std::fs::write(output, b"partial").unwrap();
+                false
+            })
+            .unwrap();
+        assert!(result.is_none());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn keeps_output_after_successful_link() {
+        let dir = RunDirectory::create().unwrap();
+        let path = dir.path.clone();
+        let output = path.join("peeper-run");
+        let dir = dir
+            .link_or_close(&output, |output| {
+                std::fs::write(output, b"built").unwrap();
+                true
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"built");
+        dir.close().unwrap();
+        assert!(!path.exists());
     }
 }

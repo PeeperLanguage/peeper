@@ -3,6 +3,7 @@ name = "llvm"
 description = "LLVM IR text for a module, from each function's MIR, and linking it into an executable with clang"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 

@@ -3,6 +3,7 @@ name = "compile"
 description = "A compile of a program up to MIR: checks every declaration once, in the order they ask for each other, and builds each function"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 

@@ -3,6 +3,7 @@ name = "parser"
 description = "Builds the syntax tree of one Peeper file"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 

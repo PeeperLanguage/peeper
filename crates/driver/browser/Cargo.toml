@@ -3,6 +3,7 @@ name = "browser"
 description = "The language server a web page runs: LSP messages in and out through one wasm export"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 

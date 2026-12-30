@@ -3,6 +3,7 @@ name = "project"
 description = "Reads a program's source files in parallel and orders its modules"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 

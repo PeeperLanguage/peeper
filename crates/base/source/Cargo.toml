@@ -3,6 +3,7 @@ name = "source"
 description = "Source files, spans, and the stack guard for deep source"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 

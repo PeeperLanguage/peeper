@@ -3,6 +3,7 @@ name = "editor"
 description = "What an editor asks of a check, for the language server and the web page: hover and go to definition"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 

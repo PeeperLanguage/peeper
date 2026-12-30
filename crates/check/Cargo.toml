@@ -3,6 +3,7 @@ name = "check"
 description = "Semantic analysis: names, types and constants of a program, into THIR"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 

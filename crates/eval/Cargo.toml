@@ -3,6 +3,7 @@ name = "eval"
 description = "Evaluation: running MIR at compile time, and what each MIR operation gives"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 
