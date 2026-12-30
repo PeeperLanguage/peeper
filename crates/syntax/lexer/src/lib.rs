@@ -486,10 +486,10 @@ const WORDS: [TokenKind; KEYWORDS.len() + NAMES.len()] = {
 };
 const WORDS_BY_FIRST: [(u8, u8); 128] = by_first_byte(&WORDS);
 
-/// The keyword or name kind of the ASCII name `text`, or None for any other
-/// name.
-fn word_kind(text: &str) -> Option<TokenKind> {
-    let (first, count) = WORDS_BY_FIRST[text.as_bytes()[0] as usize];
+/// The kind of `text` if it spells a keyword or a name with a fixed meaning.
+pub fn word_kind(text: &str) -> Option<TokenKind> {
+    let &byte = text.as_bytes().first()?;
+    let &(first, count) = WORDS_BY_FIRST.get(byte as usize)?;
     WORDS[first as usize..(first + count) as usize]
         .iter()
         .copied()

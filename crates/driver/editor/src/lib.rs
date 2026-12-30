@@ -324,12 +324,8 @@ pub fn name_classes(
         EntryKind::Alias | EntryKind::Distinct => NameClass::Type,
     };
     let written = &modules[module.index()].ast.file;
-    let is_word = |span: Span| {
-        let text = written.slice(span);
-        (token::KEYWORDS.iter().chain(token::NAMES)).any(|word| word.text() == text)
-    };
     let used = results.facts(Some(module)).filter_map(|(_, fact)| {
-        if is_word(fact.span) {
+        if lexer::word_kind(written.slice(fact.span)).is_some() {
             return None;
         }
         let class = match fact.kind {

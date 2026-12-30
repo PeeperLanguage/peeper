@@ -5,7 +5,9 @@ fn keywords_and_names() {
     for &kind in KEYWORDS.iter().chain(NAMES) {
         assert_eq!(word_kind(kind.text()), Some(kind));
     }
-    for name in ["name", "f", "fns", "_x", "while", "selfish", "Self"] {
+    for name in [
+        "name", "f", "fns", "_x", "while", "selfish", "Self", "", "é", "ifé",
+    ] {
         assert_eq!(word_kind(name), None, "{name}");
     }
     let (tokens, _) = scan_text("self true false");
