@@ -7,7 +7,7 @@ use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::editor_facts::{Fact, FactKind};
 use model::program::Module;
 use model::semantic_types;
-use model::thir::{Body, Local, Symbol};
+use model::thir::{BindingSite, Body, Local, Symbol};
 use rustc_hash::FxHashMap;
 use source::Span;
 
@@ -238,14 +238,21 @@ impl Checker<'_, '_> {
     /// References need the binding accepted by this body, even when its
     /// signature was reused. Cursor queries already have ordinary parameters
     /// in the signature. Neither publishes a second binding from `where`.
-    pub(crate) fn record_parameter(&mut self, span: Span, local: Local) {
-        if let Some(capture) = &self.tables.editor
-            && matches!(self.frame().result, Checking::Body(_))
-            && (matches!(capture.request, Request::Program(_))
-                || matches!(local, Local::Constant(_)))
-        {
-            self.record(span, FactKind::BoundParameter(local));
+    pub(crate) fn record_binding(&mut self, span: Span, local: Local, site: BindingSite) {
+        let Some(capture) = &self.tables.editor else {
+            return;
+        };
+        if matches!(site, BindingSite::Parameter) {
+            if !matches!(self.frame().result, Checking::Body(_)) {
+                return;
+            }
+            if matches!(capture.request, Request::Query { .. })
+                && matches!(local, Local::Variable(_))
+            {
+                return;
+            }
         }
+        self.record(span, FactKind::Binding { local, site });
     }
 }
 

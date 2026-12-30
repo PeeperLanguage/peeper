@@ -15,12 +15,11 @@ use mir::constant;
 use model::editor_facts::FactKind;
 use model::semantic_types::{CheckedConstant, ConstArgument, Type, TypeId};
 use model::thir;
-use model::thir::{Block, Body, Expr, ExprKind, Local, Stmt, Symbol};
+use model::thir::{BindingSite, Block, Body, Expr, ExprKind, Local, Stmt, Symbol};
 use source::Span;
 use tree::ast;
 
 use crate::builder;
-use crate::builder::BindingSite;
 use crate::concepts::leaving;
 use crate::destructure;
 use crate::expression::expected::{DeferredStep, PartialType, Target, TypeContext};
@@ -667,12 +666,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             Local::Variable(id) => self.body.variables[id].visible_from = visible_from,
             Local::Constant(id) => self.body.constants[id].visible_from = visible_from,
         }
-        match site {
-            BindingSite::Parameter => self.checker.record_parameter(span, local),
-            BindingSite::Block => self
-                .checker
-                .record(span, FactKind::Name(Symbol::Local(local))),
-        }
+        self.checker.record_binding(span, local, site);
     }
 
     /// What the name written at `span` stands for: a name of the current

@@ -1,7 +1,7 @@
 //! Semantic facts recorded for hover, definition and completion.
 
 use crate::semantic_types::TypeId;
-use crate::thir::{Local, Symbol};
+use crate::thir::{BindingSite, Local, Symbol};
 use ids::{DeclarationCopy, DefId};
 use source::Span;
 
@@ -48,8 +48,9 @@ pub enum FactKind {
     /// without a body: its type in the function's signature, invalid after
     /// an error, and whether it is written `mut`. A body may reject the name.
     Parameter { ty: TypeId, mutable: bool },
-    /// A parameter shared by a function's signature, constraints and body.
-    /// Both checks declare the same parameters before any block locals.
+    /// A name accepted in its scope. The same span may also use a field.
+    Binding { local: Local, site: BindingSite },
+    /// A parameter used in the signature's constraints or the body.
     BoundParameter(Local),
 }
 

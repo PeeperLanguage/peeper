@@ -107,6 +107,14 @@ impl Symbol {
     }
 }
 
+/// Parameters are shared by the signature's constraints and the body.
+/// A block's locals belong only to the body that declares them.
+#[derive(Clone, Copy, Debug)]
+pub enum BindingSite {
+    Parameter,
+    Block,
+}
+
 /// A name declared in a body, by its kind: checked in place with the
 /// body, never asked for on its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

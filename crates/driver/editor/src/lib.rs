@@ -29,6 +29,7 @@ use model::entries::EntryKind;
 use model::program::{ImportId, Module, Program};
 use model::semantic_types;
 use model::thir;
+use model::thir::BindingSite;
 use source::{SourceFile, Span};
 use token::TokenKind;
 use tree::ast;
@@ -111,10 +112,16 @@ fn named(by: Checking, fact: &editor_facts::Fact) -> Option<Named> {
                 ty,
             })
         }
-        editor_facts::FactKind::Name(thir::Symbol::Local(local)) => {
-            Some(Named::Local { owner: by, local })
-        }
-        editor_facts::FactKind::BoundParameter(local) => Some(Named::Local {
+        editor_facts::FactKind::Name(thir::Symbol::Local(local))
+        | editor_facts::FactKind::Binding {
+            local,
+            site: BindingSite::Block,
+        } => Some(Named::Local { owner: by, local }),
+        editor_facts::FactKind::BoundParameter(local)
+        | editor_facts::FactKind::Binding {
+            local,
+            site: BindingSite::Parameter,
+        } => Some(Named::Local {
             owner: Checking::Declaration(by.copy()),
             local,
         }),
@@ -122,10 +129,8 @@ fn named(by: Checking, fact: &editor_facts::Fact) -> Option<Named> {
     }
 }
 
-/// Every place the name at the 1-based `line` and UTF-16 `column` of `module`
-/// is written, its declaration included, in `program` as `results`, a
-/// reusable compile of it, found it. Highlights stay in the requested file.
-/// Ordered by file and place, empty for a built-in or no name.
+/// References to a name at a 1-based line and UTF-16 column, ordered by
+/// file and position. Document highlights stay within the requested file.
 pub fn references<'p>(
     program: &'p Program,
     results: &compile::Results,
@@ -133,12 +138,13 @@ pub fn references<'p>(
     line: usize,
     column: usize,
     only_this_file: bool,
+    include_declaration: bool,
 ) -> Vec<(&'p Arc<SourceFile>, Span)> {
     let Some(target) = named_at(program, results, module, line, column) else {
         return Vec::new();
     };
     let only = only_this_file.then_some(module);
-    let (places, _) = places_of(program, results, target, only, None);
+    let (places, _) = places_of(program, results, target, only, include_declaration, None);
     places
         .map(|(module, span)| (&module.ast.file, span))
         .collect()
@@ -167,7 +173,8 @@ pub fn rename<'p>(
     else {
         return Err("no name here to rename".to_string());
     };
-    let (locations, written_there) = places_of(program, results, target, None, Some(new_name));
+    let (locations, written_there) =
+        places_of(program, results, target, None, true, Some(new_name));
     let mut places = Vec::with_capacity(locations.len());
     for (module, span) in locations {
         let file = &module.ast.file;
@@ -344,12 +351,21 @@ pub fn name_classes(
                 NameClass::TypeParameter
             }
             editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(_)))
-            | editor_facts::FactKind::BoundParameter(thir::Local::Constant(_)) => {
-                NameClass::Constant
-            }
-            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(_))) => {
-                NameClass::Variable
-            }
+            | editor_facts::FactKind::BoundParameter(thir::Local::Constant(_))
+            | editor_facts::FactKind::Binding {
+                local: thir::Local::Constant(_),
+                ..
+            } => NameClass::Constant,
+            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(_)))
+            | editor_facts::FactKind::Binding {
+                site: BindingSite::Block,
+                ..
+            } => NameClass::Variable,
+            // The signature already supplies ordinary parameter names.
+            editor_facts::FactKind::Binding {
+                site: BindingSite::Parameter,
+                ..
+            } => return None,
             editor_facts::FactKind::Member { owner, .. } => {
                 match model::program::entry(modules, owner).kind {
                     EntryKind::Interface { .. } => NameClass::Method,
@@ -411,6 +427,24 @@ fn named_at(
     })
 }
 
+/// In `let .{ x } = p` the same span declares a local and uses a field.
+fn declares(modules: &[Module], by: Checking, fact: &editor_facts::Fact) -> bool {
+    match fact.kind {
+        editor_facts::FactKind::Binding { .. } => true,
+        editor_facts::FactKind::Name(thir::Symbol::TypeArgument { declared, .. }) => {
+            fact.span == declared
+        }
+        editor_facts::FactKind::Member { owner, place } => {
+            by.definition() == owner
+                && model::program::entry(modules, owner)
+                    .members()
+                    .get(place as usize)
+                    .is_some_and(|name| name.span == fact.span)
+        }
+        _ => false,
+    }
+}
+
 /// Find each use and, for a rename, whether a declaration containing a
 /// use already mentions the new name. A signature and body share names.
 fn places_of<'p>(
@@ -418,6 +452,7 @@ fn places_of<'p>(
     results: &compile::Results,
     target: Named,
     only: Option<ModuleId>,
+    include_declaration: bool,
     new_name: Option<&str>,
 ) -> (impl ExactSizeIterator<Item = (&'p Module, Span)>, bool) {
     let modules = program.modules.as_slice();
@@ -430,7 +465,7 @@ fn places_of<'p>(
             continue;
         };
         let owner = by.definition();
-        if name == target {
+        if name == target && (include_declaration || !declares(modules, by, fact)) {
             places.push((owner, fact.span));
         }
         if let Some(new_name) = new_name
@@ -445,7 +480,8 @@ fn places_of<'p>(
             .iter()
             .any(|&(owner, _)| taken.binary_search(&key(owner)).is_ok());
     // A declaration's own name is not a use. Include it in the ordered places.
-    if let Named::Declaration(definition) = target
+    if include_declaration
+        && let Named::Declaration(definition) = target
         && only.is_none_or(|module| module == definition.module)
         && let Some(entry) = module(definition).declarations.get(definition.index)
     {
@@ -675,6 +711,7 @@ impl<'p> Found<'p> {
                     fact.kind,
                     editor_facts::FactKind::Name(thir::Symbol::Local(_))
                         | editor_facts::FactKind::BoundParameter(_)
+                        | editor_facts::FactKind::Binding { .. }
                 )
             })
             .chain(aliases)
@@ -833,6 +870,7 @@ impl<'p> Found<'p> {
         match fact.kind {
             editor_facts::FactKind::Name(thir::Symbol::Local(_))
             | editor_facts::FactKind::BoundParameter(_)
+            | editor_facts::FactKind::Binding { .. }
             | editor_facts::FactKind::Parameter { .. } => {
                 Some((&self.module().ast.file, fact.span))
             }
@@ -856,11 +894,9 @@ impl<'p> Found<'p> {
             }
             editor_facts::FactKind::Member { owner, place } => {
                 let tree = &self.program.modules[owner.module.index()].ast;
-                let name = match member(&self.program.modules, owner, place)? {
-                    Member::Field(field) => tree.children.fields[field].name,
-                    Member::Method(method) => tree.decls[method].name(),
-                    Member::Case(case) => tree.children.variants[case].name,
-                };
+                let name = model::program::entry(&self.program.modules, owner)
+                    .members()
+                    .get(place as usize)?;
                 Some((&tree.file, name.span))
             }
             editor_facts::FactKind::Name(thir::Symbol::Module(import)) => {
@@ -891,7 +927,11 @@ impl<'p> Found<'p> {
                 unreachable!("a case's fact is a member (`FactKind::named`)")
             }
             editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable)))
-            | editor_facts::FactKind::BoundParameter(thir::Local::Variable(variable)) => {
+            | editor_facts::FactKind::BoundParameter(thir::Local::Variable(variable))
+            | editor_facts::FactKind::Binding {
+                local: thir::Local::Variable(variable),
+                ..
+            } => {
                 let variable = &self.body.variables[variable];
                 let ty = self.known_type(variable.ty);
                 Some(self.binding_hover(variable.mutable, span, ty.as_deref()))
@@ -901,7 +941,11 @@ impl<'p> Found<'p> {
                 Some(self.binding_hover(mutable, span, ty.as_deref()))
             }
             editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(constant)))
-            | editor_facts::FactKind::BoundParameter(thir::Local::Constant(constant)) => {
+            | editor_facts::FactKind::BoundParameter(thir::Local::Constant(constant))
+            | editor_facts::FactKind::Binding {
+                local: thir::Local::Constant(constant),
+                ..
+            } => {
                 let text = match &self.body.constants[constant].value {
                     Some(semantic_types::CheckedConstant::Known(constant)) => Some(
                         markdown::ConstantText::new(modules, constant, &self.tables.types),

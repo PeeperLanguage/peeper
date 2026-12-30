@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use arena::Id;
 use model::semantic_types::TypeId;
-use model::thir::{Block, Body, Local, Variable};
+use model::thir::{BindingSite, Block, Body, Local, Variable};
 use rustc_hash::FxHashMap;
 use source::Span;
 use tree::ast::Ident;
@@ -18,12 +18,6 @@ use crate::expression::expected::PartialType;
 pub(crate) enum Binding {
     Declared { mutable: bool },
     ReadOnly(&'static str),
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum BindingSite {
-    Parameter,
-    Block,
 }
 
 /// A name declared in a block, and what it stands for.

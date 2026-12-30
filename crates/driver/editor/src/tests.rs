@@ -500,7 +500,7 @@ fn main() { let a = Twice(1); let b = Twice(a); }";
     );
     assert!(reused.reused().next().is_some(), "the edit reuses results");
     let places = |results: &compile::Results| {
-        let found = super::references(&program, results, program.entry.unwrap(), 3, 4, false);
+        let found = super::references(&program, results, program.entry.unwrap(), 3, 4, false, true);
         found.into_iter().map(|(_, span)| span).collect::<Vec<_>>()
     };
     assert_eq!(places(&reused).len(), 3, "the declaration and two calls");
@@ -527,7 +527,7 @@ fn a_reused_signature_follows_the_new_parameter_bindings() {
         }
         for name in ['p', 'q'] {
             let start = text.find(name).unwrap();
-            let places = super::references(&program, &results, module, 1, start + 1, false);
+            let places = super::references(&program, &results, module, 1, start + 1, false, true);
             let offsets: Vec<_> = places.iter().map(|(_, span)| span.start as usize).collect();
             if name == 'q' && source != text {
                 assert!(offsets.is_empty(), "rejected parameter at {offsets:?}");

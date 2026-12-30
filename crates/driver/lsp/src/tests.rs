@@ -2148,16 +2148,27 @@ fn closing_unsaved_standalone_clears_its_diagnostics() {
 fn references_respect_include_declaration() {
     let uri = Url::from_file_path(MAIN_FILE).unwrap();
     let text = "const Value: i32 = 1;\nfn main() { let local = Value; let other = local; }\n\
-                fn Identity<T>(value: T) -> T { return value; }\n";
+                fn Identity<T>(value: T) -> T { return value; }\n\
+                struct Pair { slot: i32 }\n\
+                fn Read(pair: Pair) -> i32 { let .{ slot } = pair; return slot + pair.slot; }\n\
+                fn Borrow(held: &i32) -> &i32 in held { return held; }\n";
     let mut server = started(Path::new("no-libraries"), json!({}));
     let open = json!({
         "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": text }
     });
     server.receive(Notification::new("textDocument/didOpen".to_string(), open).into());
-    for (name, uses) in [("Value", 1), ("local", 1), ("T", 2)] {
+    // The shorthand 'slot' uses the field and declares the local.
+    for (name, at, occurrences) in [
+        ("Value", 1, &[0, 1][..]),
+        ("local", 1, &[0, 1]),
+        ("T", 1, &[0, 1, 2]),
+        ("slot", 1, &[0, 1, 3]),
+        ("slot", 2, &[1, 2]),
+        ("held", 1, &[0, 1, 2]),
+    ] {
         for include_declaration in [false, true] {
-            let expected = uses + usize::from(include_declaration);
-            let mut params = place(&uri, text, name, 1);
+            let expected = &occurrences[usize::from(!include_declaration)..];
+            let mut params = place(&uri, text, name, at);
             params["context"] = json!({ "includeDeclaration": include_declaration });
             let response = server.answer_request(Request::new(
                 RequestId::from(1),
@@ -2166,15 +2177,15 @@ fn references_respect_include_declaration() {
             ));
             assert!(response.error.is_none());
             let places = response.result.unwrap();
-            assert_eq!(
-                places.as_array().unwrap().len(),
-                expected,
-                "{name}: {places}"
-            );
-            assert_eq!(
-                places[expected - 1]["range"]["start"],
-                place(&uri, text, name, uses)["position"]
-            );
+            let places = places.as_array().unwrap();
+            assert_eq!(places.len(), expected.len(), "{name}: {places:?}");
+            for (found, &index) in places.iter().zip(expected) {
+                assert_eq!(
+                    found["range"]["start"],
+                    place(&uri, text, name, index)["position"],
+                    "{name} at {at}"
+                );
+            }
         }
     }
 }

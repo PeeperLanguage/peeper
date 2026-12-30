@@ -81,16 +81,15 @@ impl Server {
                 let Some(program) = self.checked_program(checked) else {
                     continue;
                 };
-                let mut found =
-                    editor::references(program, &checked.results, module, line, column, highlight);
-                if !include_declaration
-                    && !found.is_empty()
-                    && let Some((declared, at)) =
-                        editor::definition(&[(program, module)], line, column, self.target)
-                {
-                    found.retain(|(written, span)| written.path != declared.path || *span != at);
-                }
-                places.extend(found);
+                places.extend(editor::references(
+                    program,
+                    &checked.results,
+                    module,
+                    line,
+                    column,
+                    highlight,
+                    include_declaration,
+                ));
             }
             // Programs sharing a library each find its places.
             places.sort_by(|a, b| {

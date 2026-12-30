@@ -4,11 +4,11 @@ use arena::Id;
 use diagnostics::Diagnostic;
 use model::semantic_types;
 use model::thir;
-use model::thir::Variable;
+use model::thir::{BindingSite, Variable};
 use tree::ast;
 
 use crate::builder;
-use crate::builder::{Binding, BindingSite};
+use crate::builder::Binding;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `let mut name: ty = value;`. The variable is declared after its value is
