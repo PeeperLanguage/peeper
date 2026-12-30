@@ -11,7 +11,7 @@ use crate::driver::Command;
 /// Does what the arguments ask, printing to stderr, and gives the exit code.
 /// Arguments that make no sense print what is wrong and the usage.
 pub fn run() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
     let args = match args::parse(&args) {
         Ok(args) => args,
         Err(error) => {

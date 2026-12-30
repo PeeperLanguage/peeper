@@ -1,6 +1,8 @@
 //! The command line: what `peeper` is asked to do, and the usage text shown
 //! when the arguments make no sense.
 
+use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use llvm::BuildMode;
@@ -75,7 +77,7 @@ pub enum Args {
 /// dump. The words left, in order, are the command and its value; `run`
 /// gives the words after `--` to the program. With no command, `-dump`
 /// means `check`.
-pub fn parse(args: &[String]) -> Result<Args, String> {
+pub fn parse(args: &[OsString]) -> Result<Args, String> {
     let (compiler_args, program_args) = match args.iter().position(|arg| arg == "--") {
         Some(at) => (&args[..at], Some(&args[at + 1..])),
         None => (args, None),
@@ -88,17 +90,22 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     let mut help = false;
     let mut dumps: Option<[bool; Dump::ALL.len()]> = None; // which were asked for, by -dump
     let mut words = Vec::new();
-    let mut args = compiler_args.iter().map(String::as_str).peekable();
+    let is_flag = |arg: &OsStr| arg.as_encoded_bytes().starts_with(b"-");
+    let mut args = compiler_args.iter().map(OsString::as_os_str).peekable();
     while let Some(arg) = args.next() {
-        match arg {
+        if !is_flag(arg) {
+            words.push(arg);
+            continue;
+        }
+        match text(arg, "flag")? {
             "-o" if output.is_some() => return Err("-o is given twice".to_string()),
-            "-o" => match args.next_if(|value| !value.starts_with('-')) {
+            "-o" => match args.next_if(|value| !is_flag(value)) {
                 Some(value) => output = Some(PathBuf::from(value)),
                 None => return Err("-o needs the program's path after it".to_string()),
             },
             "-target" if target.is_some() => return Err("-target is given twice".to_string()),
-            "-target" => match args.next_if(|value| !value.starts_with('-')) {
-                Some(name) => target = Some(Machine::named(name)?),
+            "-target" => match args.next_if(|value| !is_flag(value)) {
+                Some(name) => target = Some(Machine::named(text(name, "target name")?)?),
                 None => return Err("-target needs a target's name after it".to_string()),
             },
             "-release" if release => return Err("-release is given twice".to_string()),
@@ -109,7 +116,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             "-help" => help = true,
             "-dump" => {
                 let asked = dumps.get_or_insert([false; Dump::ALL.len()]);
-                match args.peek().and_then(|name| kind(name)) {
+                match args.peek().and_then(|name| name.to_str()).and_then(kind) {
                     Some(index) => {
                         asked[index] = true;
                         args.next();
@@ -117,8 +124,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                     None => *asked = [true; Dump::ALL.len()],
                 }
             }
-            flag if flag.starts_with('-') => return Err(format!("unknown flag {flag}")),
-            word => words.push(word),
+            flag => return Err(format!("unknown flag {flag}")),
         }
     }
     let mode = if release {
@@ -143,14 +149,16 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         Some(target) => target,
         None => Machine::host()?,
     };
-    let path = |value: Option<&str>| PathBuf::from(value.unwrap_or("."));
-    let check = |values: &[&str], apply_fixes: bool| -> Result<Args, String> {
+    let path = |values: &[&OsStr]| -> Result<PathBuf, String> {
+        Ok(PathBuf::from(value(values)?.unwrap_or(OsStr::new("."))))
+    };
+    let check = |values: &[&OsStr], apply_fixes: bool| -> Result<Args, String> {
         let dumps = Dump::ALL
             .into_iter()
             .zip(dumps.unwrap_or_default())
             .filter_map(|(dump, asked)| asked.then_some(dump))
             .collect();
-        let path = path(value(values)?);
+        let path = path(values)?;
         let goal = Goal::Check {
             dumps,
             apply_fixes,
@@ -161,43 +169,51 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     // `-dump` lets `check` and `fix` take `-release` for the LLVM IR dump.
     let dump_bit = if dumps.is_some() { DUMP } else { 0 };
     // The command, its arguments and the bitmask of flags it takes.
-    let (command, args, mask) = match words.split_first() {
-        Some((&command @ ("check" | "fix"), values)) => {
+    let (command, values) = match words.split_first() {
+        Some((word, values)) if dumps.is_some() => (word.to_str(), values),
+        Some((word, values)) => (Some(text(word, "command")?), values),
+        None => (None, &[][..]),
+    };
+    let (command, args, mask) = match command {
+        Some(command @ ("check" | "fix")) => {
             let bit = if command == "fix" { FIX } else { CHECK };
             (command, check(values, command == "fix")?, bit | dump_bit)
         }
-        Some((&command @ "build", values)) => {
-            let path = path(value(values)?);
+        Some(command @ "build") => {
+            let path = path(values)?;
             let goal = Goal::Build { output, mode };
             (command, Args::Program { path, goal, target }, BUILD)
         }
-        Some((&"run", values)) if interpret => {
-            let path = path(value(values)?);
+        Some("run") if interpret => {
+            let path = path(values)?;
             let goal = Goal::Interpret;
             let args = Args::Program { path, goal, target };
             ("run -interpret", args, INTERPRET)
         }
-        Some((&command @ "run", values)) => {
-            let path = path(value(values)?);
+        Some(command @ "run") => {
+            let path = path(values)?;
             let goal = Goal::Run {
                 arguments: program_args.unwrap_or_default().to_vec(),
                 mode,
             };
             (command, Args::Program { path, goal, target }, RUN)
         }
-        Some((&command @ "init", values)) => {
-            let name = value(values)?.map(str::to_string);
+        Some(command @ "init") => {
+            let name = value(values)?
+                .map(|name| text(name, "project name").map(str::to_owned))
+                .transpose()?;
             (command, Args::Init { name }, INIT)
         }
-        Some((&command @ "lsp", values)) => match values.first() {
-            Some(extra) => return Err(format!("unexpected `{extra}`")),
+        Some(command @ "lsp") => match values.first() {
+            Some(extra) => return Err(unexpected(extra)),
             None => (command, Args::Lsp, LSP),
         },
         // `-dump` alone means `check`: every word is its own.
         _ if dumps.is_some() => ("check", check(&words, false)?, DUMP),
+        Some(word) if help => return Err(unexpected(OsStr::new(word))),
+        Some(word) => return Err(format!("unknown command `{word}`")),
+
         None if help => ("-help", Args::Help, HELP),
-        Some((word, _)) if help => return Err(format!("unexpected `{word}`")),
-        Some((word, _)) => return Err(format!("unknown command `{word}`")),
         None => return Err("no command given".to_string()),
     };
     for (flag, given, allowed) in given {
@@ -208,18 +224,29 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     Ok(args)
 }
 
+fn text<'a>(word: &'a OsStr, role: &str) -> Result<&'a str, String> {
+    word.to_str()
+        .ok_or_else(|| format!("{role} must be valid Unicode"))
+}
+
 /// A command's value, given in `values`: one word at most, a path or
 /// `init`'s name.
-fn value<'a>(values: &[&'a str]) -> Result<Option<&'a str>, String> {
+fn value<'a>(values: &[&'a OsStr]) -> Result<Option<&'a OsStr>, String> {
     match *values {
         [] => Ok(None),
         [value] => Ok(Some(value)),
-        [_, extra, ..] => Err(format!("unexpected `{extra}`")),
+        [_, extra, ..] => Err(unexpected(extra)),
     }
+}
+
+fn unexpected(word: &OsStr) -> String {
+    format!("unexpected `{}`", word.display())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+
     use super::Args;
     use super::parse;
     use llvm::BuildMode;
@@ -227,14 +254,100 @@ mod tests {
 
     use crate::driver::Goal;
 
+    fn arguments(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn native_arguments() {
+        #[cfg(unix)]
+        let native = {
+            use std::os::unix::ffi::OsStringExt;
+            OsString::from_vec(vec![0xff])
+        };
+        #[cfg(windows)]
+        let native = {
+            use std::os::windows::ffi::OsStringExt;
+            OsString::from_wide(&[0xd800])
+        };
+        let mut flag = OsString::from("-");
+        flag.push(&native);
+        let mut destination = OsString::from("out-");
+        destination.push(&native);
+        let build = [
+            "build".into(),
+            native.clone(),
+            "-o".into(),
+            destination.clone(),
+        ];
+        let Args::Program {
+            path,
+            goal:
+                Goal::Build {
+                    output: Some(output),
+                    ..
+                },
+            ..
+        } = parse(&build).unwrap()
+        else {
+            panic!("expected build")
+        };
+        assert_eq!(path.as_os_str(), native);
+        assert_eq!(output.as_os_str(), destination);
+        let Args::Program {
+            path,
+            goal: Goal::Check { .. },
+            ..
+        } = parse(&["-dump".into(), native.clone()]).unwrap()
+        else {
+            panic!("expected implicit check")
+        };
+        assert_eq!(path.as_os_str(), native);
+        let run = [
+            "run".into(),
+            "app".into(),
+            "--".into(),
+            "ok".into(),
+            flag.clone(),
+            native.clone(),
+        ];
+        let Args::Program {
+            goal: Goal::Run { arguments, .. },
+            ..
+        } = parse(&run).unwrap()
+        else {
+            panic!("expected run")
+        };
+        assert_eq!(arguments, run[3..]);
+        for (args, role) in [
+            (vec![native.clone()], "command"),
+            (vec!["run".into(), flag], "flag"),
+            (
+                vec![
+                    "check".into(),
+                    native.clone(),
+                    "-target".into(),
+                    native.clone(),
+                ],
+                "target name",
+            ),
+            (vec!["init".into(), native], "project name"),
+        ] {
+            assert_eq!(
+                parse(&args).err(),
+                Some(format!("{role} must be valid Unicode"))
+            );
+        }
+    }
+
     /// The path and dump extensions `args` ask for, with "fix" added for
     /// `peeper fix`, `("lsp", [])` for `peeper lsp`, `("init", [name])` for
     /// `peeper init`, or `None`. `build` and
     /// `run` give "build" or "run", "release" for -release, then -o's value
     /// or the arguments.
     fn parsed(args: &[&str]) -> Option<(String, Vec<String>)> {
-        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-        let (path, goal) = match parse(&args).ok()? {
+        let (path, goal) = match parse(&arguments(args)).ok()? {
             Args::Program { path, goal, .. } => (path, goal),
             Args::Lsp => return Some(("lsp".to_string(), Vec::new())),
             Args::Help => return Some(("help".to_string(), Vec::new())),
@@ -267,7 +380,7 @@ mod tests {
                 let asked = ["run".to_string()]
                     .into_iter()
                     .chain(release)
-                    .chain(arguments)
+                    .chain(arguments.into_iter().map(|arg| arg.into_string().unwrap()))
                     .collect();
                 Some((path.display().to_string(), asked))
             }
@@ -357,12 +470,9 @@ mod tests {
     /// without it.
     #[test]
     fn targets() {
-        let target = |args: &[&str]| {
-            let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-            match parse(&args) {
-                Ok(Args::Program { target, .. }) => target,
-                _ => panic!("{args:?} names a program"),
-            }
+        let target = |args: &[&str]| match parse(&arguments(args)) {
+            Ok(Args::Program { target, .. }) => target,
+            _ => panic!("{args:?} names a program"),
         };
         let i686 = Machine::named("i686-linux").unwrap();
         assert_eq!(target(&["check", "-target", "i686-linux"]), i686);
@@ -429,10 +539,7 @@ mod tests {
     /// Each mistake is named.
     #[test]
     fn errors() {
-        let error = |args: &[&str]| {
-            let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-            parse(&args).err()
-        };
+        let error = |args: &[&str]| parse(&arguments(args)).err();
         // It lists every target, so a new one changes it.
         let unknown = Machine::named("arm").unwrap_err();
         assert!(unknown.starts_with("unknown target `arm`; the targets are x86_64-linux, "));

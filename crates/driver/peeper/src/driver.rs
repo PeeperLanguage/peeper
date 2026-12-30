@@ -3,6 +3,7 @@
 //! for, and build or run it.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -35,7 +36,7 @@ pub enum Goal {
     /// Link it, built in `mode`, to a temporary file and run it with
     /// `arguments`.
     Run {
-        arguments: Vec<String>,
+        arguments: Vec<OsString>,
         mode: BuildMode,
     },
     /// Run it on the interpreter, with no backend or linker.
@@ -174,7 +175,7 @@ impl<W: Write> Command<W> {
     fn execute_run(
         &mut self,
         program: &model::program::Program,
-        arguments: &[String],
+        arguments: &[OsString],
         mode: BuildMode,
     ) -> u8 {
         let (report, ll, _) = compile(program, &[], mode, self.target, true);
