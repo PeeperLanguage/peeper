@@ -315,29 +315,10 @@ impl Checker<'_, '_> {
         used_at: Span,
         kept_in: ModuleId,
     ) -> semantic_types::TypeId {
-        // Its own check is a result of its own, which a later compile may
-        // reuse whole (docs/reuse-per-declaration.md, 3.3).
-        // What it is given is part of it: each argument's type, a value's
-        // too, and what that type reaches.
-        let given: Vec<semantic_types::TypeId> = (self
-            .tables
-            .types
-            .arguments(copy.arguments)
-            .iter())
-        .map(|argument| match argument {
-            semantic_types::ConstArgument::Type(ty)
-            | semantic_types::ConstArgument::Value(semantic_types::CheckedConstant::PerCopy(ty))
-            | semantic_types::ConstArgument::Value(semantic_types::CheckedConstant::Known(
-                semantic_types::Constant { ty, .. },
-            )) => *ty,
-        })
-        .collect();
         // A type's copies are checked inside each other's fields.
         let ty = source::grow_stack(|| {
             self.in_result(Checking::Declaration(copy), used_at, |checker| {
-                for ty in given {
-                    checker.read_types(Some(ty));
-                }
+                checker.tables.read_copy_arguments(copy, kept_in);
                 match model::program::entry(checker.modules, copy.definition).kind {
                     entries::EntryKind::Function(_) => checker.check_function_copy(copy),
                     _ => checker.check_type_declaration(copy.definition),

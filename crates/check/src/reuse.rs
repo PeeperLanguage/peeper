@@ -10,7 +10,7 @@ use arena::Id;
 use diagnostics::Diagnostic;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::program::{Import, Module};
-use model::semantic_types::{Type, TypeId};
+use model::semantic_types::{CheckedConstant, ConstArgument, Constant, Type, TypeId, Types};
 use model::thir::Symbol;
 use rustc_hash::{FxHashMap, FxHashSet};
 use source::{Origin, Owner, Span};
@@ -148,6 +148,35 @@ impl Snapshot {
     }
 }
 
+/// Both current and future reads of an open generic depend on its declaration.
+fn declaration_result(types: &Types, mut copy: DeclarationCopy) -> Checking {
+    if types.arguments_open(copy.arguments) {
+        copy.arguments = ConstArguments::NONE;
+    }
+    Checking::Declaration(copy)
+}
+
+impl Dependencies {
+    fn read_type(&mut self, types: &Types, by: Checking, root: TypeId) {
+        let Some(reads) = self.reads.get_mut(&by) else {
+            return;
+        };
+        let mut pending = Vec::new();
+        let mut next = Some(root);
+        while let Some(ty) = next {
+            if self.read_types.insert((by, ty)) {
+                // Returning `&I` depends on I for the next edit. Only using
+                // its methods depends on their pending constraints now.
+                if let Some(copy) = types.written_declaration(ty) {
+                    reads.insert(Read::Result(declaration_result(types, copy)));
+                }
+                pending.extend(types.reached(ty));
+            }
+            next = pending.pop();
+        }
+    }
+}
+
 impl Tables {
     /// Enable dependency collection before checking the first module.
     pub fn track_dependencies(&mut self) {
@@ -225,6 +254,23 @@ impl Tables {
             let module = self.result_module(result).index();
             // A retry must still depend on what invalidated the first result.
             self.dependencies[module].reads.entry(result).or_default();
+        }
+    }
+
+    /// A concrete copy can be reused independently of its caller. It depends
+    /// on the types it was given, including the types of constant values.
+    pub(crate) fn read_copy_arguments(&mut self, copy: DeclarationCopy, kept_in: ModuleId) {
+        if !self.records_reads() {
+            return;
+        }
+        let dependencies = &mut self.dependencies[kept_in.index()];
+        for argument in self.types.arguments(copy.arguments) {
+            let ty = match argument {
+                ConstArgument::Type(ty)
+                | ConstArgument::Value(CheckedConstant::PerCopy(ty))
+                | ConstArgument::Value(CheckedConstant::Known(Constant { ty, .. })) => *ty,
+            };
+            dependencies.read_type(&self.types, Checking::Declaration(copy), ty);
         }
     }
 
@@ -326,32 +372,12 @@ impl<'p> Checker<'_, 'p> {
             return;
         };
         let module = self.tables.result_module(by).index();
-        let mut pending = vec![ty];
-        while let Some(ty) = pending.pop() {
-            if !self.tables.dependencies[module].read_types.insert((by, ty)) {
-                continue;
-            }
-            if let Some(copy) = self.tables.types.written_declaration(ty) {
-                // Returning `&I` depends on I for the next edit. Only using
-                // its methods depends on their pending constraints now.
-                self.tables
-                    .read(Read::Result(self.declaration_result(copy)));
-            }
-            pending.extend(self.tables.types.reached(ty));
-        }
-    }
-
-    /// An open generic has no concrete result. Both kinds of read use
-    /// the declaration that supplied its shape.
-    fn declaration_result(&self, mut copy: DeclarationCopy) -> Checking {
-        if self.tables.types.arguments_open(copy.arguments) {
-            copy.arguments = ConstArguments::NONE;
-        }
-        Checking::Declaration(copy)
+        self.tables.dependencies[module].read_type(&self.tables.types, by, ty);
     }
 
     pub(crate) fn read_declaration(&mut self, copy: DeclarationCopy) {
-        self.tables.read_result(self.declaration_result(copy));
+        self.tables
+            .read_result(declaration_result(&self.tables.types, copy));
     }
 
     /// Keep a declaration by its stable slot. Other lookups, including
