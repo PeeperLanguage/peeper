@@ -34,6 +34,13 @@ pub enum FactKind {
     /// The type matched by `_` or a pattern whose shape fits the value.
     /// Hover can show what `...` leaves out even if one field name is wrong.
     Matched(TypeId),
+    /// The parameter receiving `a...`. An interface method has no standalone function.
+    SpreadArgument {
+        function: Option<DefId>,
+        parameter: TypeId,
+    },
+    /// The operand as written in `[(0..3)...]` and its checked type.
+    SpreadEntry { values: Span, ty: TypeId },
     /// The name of a function with type or `const` parameters, where it is
     /// called. The arguments and signature keep the caller's aliases.
     Copy {
@@ -68,6 +75,8 @@ impl FactKind {
             | Self::PathType(_)
             | Self::Part { .. }
             | Self::MemberOf(_)
+            | Self::SpreadArgument { .. }
+            | Self::SpreadEntry { .. }
             | Self::Matched(_) => false,
         }
     }

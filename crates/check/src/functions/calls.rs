@@ -448,7 +448,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
             let (argument, at) = self.check_entries(
                 values,
                 Some(element),
-                EntryTarget::Variadic(parameter),
+                EntryTarget::Variadic {
+                    parameter,
+                    function: declaration.map(|(definition, _)| definition),
+                },
                 span,
             );
             let slice = self.body.add(argument, at);

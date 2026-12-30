@@ -389,6 +389,8 @@ pub fn name_classes(
             | editor_facts::FactKind::PathType(_)
             | editor_facts::FactKind::Part { .. }
             | editor_facts::FactKind::MemberOf(_)
+            | editor_facts::FactKind::SpreadArgument { .. }
+            | editor_facts::FactKind::SpreadEntry { .. }
             | editor_facts::FactKind::Matched(_) => {
                 return None;
             }
@@ -790,6 +792,12 @@ impl<'p> Found<'p> {
         let (tokens, _) = lexer::scan(&tree.file);
         let mut tokens = tokens.iter();
         let token = tokens.find(|token| token.span.start <= offset && offset < token.span.end)?;
+        match token.kind {
+            TokenKind::Ellipsis => return self.ellipsis_hover(*token),
+            TokenKind::DotDot | TokenKind::DotDotEqual => return self.range_hover(*token),
+            TokenKind::Underscore => return self.underscore_hover(*token),
+            _ => {}
+        }
         // Which operator a token is (`-` subtracts or negates) the tree
         // tells: a binary one is where the tree wrote it, a unary one starts
         // its expression. It wins over the token's own doc, which is for its
@@ -835,12 +843,6 @@ impl<'p> Found<'p> {
             let comma = if parts.len() == 1 { "," } else { "" };
             let shown = format!("({}{comma})", shown.join(", "));
             return Some(markdown::peeper_block(&shown));
-        }
-        match token.kind {
-            TokenKind::Ellipsis => return self.ellipsis_hover(*token),
-            TokenKind::DotDot | TokenKind::DotDotEqual => return self.range_hover(*token),
-            TokenKind::Underscore => return self.underscore_hover(*token),
-            _ => {}
         }
         let doc = token.kind.doc()?;
         let fact = self.facts.iter().find(|fact| fact.span == token.span);
@@ -913,6 +915,8 @@ impl<'p> Found<'p> {
             | editor_facts::FactKind::PathType(_)
             | editor_facts::FactKind::Part { .. }
             | editor_facts::FactKind::MemberOf(_)
+            | editor_facts::FactKind::SpreadArgument { .. }
+            | editor_facts::FactKind::SpreadEntry { .. }
             | editor_facts::FactKind::Matched(_) => {
                 unreachable!("`name_at` gives only names")
             }
@@ -1023,6 +1027,8 @@ impl<'p> Found<'p> {
             | editor_facts::FactKind::PathType(_)
             | editor_facts::FactKind::Part { .. }
             | editor_facts::FactKind::MemberOf(_)
+            | editor_facts::FactKind::SpreadArgument { .. }
+            | editor_facts::FactKind::SpreadEntry { .. }
             | editor_facts::FactKind::Matched(_) => {
                 unreachable!("`name_at` gives only names")
             }

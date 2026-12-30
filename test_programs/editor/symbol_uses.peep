@@ -44,4 +44,6 @@ fn main() {
         _ => "some",
       //^ hover
     };
+    let wrapped = (5 |> Sum(a...));
+    //                        ^ hover
 }

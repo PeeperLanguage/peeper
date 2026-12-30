@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use std::ops::ControlFlow;
 
 use arena::Id;
+use ids::DefId;
 use model::semantic_types::{Type, TypeId};
 use model::thir::Expr;
 use source::Span;
@@ -16,7 +17,19 @@ use crate::concepts::spreads::SpreadPeers;
 
 pub(crate) enum EntryTarget {
     Array(Option<(TypeId, u64)>),
-    Variadic(TypeId),
+    Variadic {
+        parameter: TypeId,
+        function: Option<DefId>,
+    },
+}
+
+impl EntryTarget {
+    pub(crate) fn length(&self) -> Option<(TypeId, u64)> {
+        match *self {
+            Self::Array(length) => length,
+            Self::Variadic { .. } => None,
+        }
+    }
 }
 
 /// The part of a length known now, plus entries counted later. Keep the
@@ -70,9 +83,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
         target: EntryTarget,
         span: Span,
     ) -> (Expr, Span) {
-        let (length, lend_to) = match target {
-            EntryTarget::Array(length) => (length, None),
-            EntryTarget::Variadic(parameter) => (None, (entries.len() == 1).then_some(parameter)),
+        let length = target.length();
+        let lend_to = match target {
+            EntryTarget::Variadic { parameter, .. } if entries.len() == 1 => Some(parameter),
+            _ => None,
         };
         let destination = length.map(|(ty, _)| ty).or(lend_to);
         let infer_length = length.is_none();
@@ -88,14 +102,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut total = Some(EntryCount::known(0));
         for (entry, early) in entries {
             let (part, count) = if let ast::Expr::Spread(values) = tree.exprs[entry] {
-                let values = tree.unparenthesized(values);
+                let input = tree.unparenthesized(values);
                 let mut check = |builder: &mut Self| {
                     builder.check_spread(
-                        values,
+                        (input, tree.exprs.span(values)),
                         tree.exprs.span(entry),
                         &mut element,
                         peers.as_mut(),
-                        infer_length,
+                        &target,
                         lend_to,
                     )
                 };
@@ -107,7 +121,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     check(self)
                 };
                 match spread {
-                    ControlFlow::Break(loan) => return (loan, tree.exprs.span(values)),
+                    ControlFlow::Break(loan) => return (loan, tree.exprs.span(input)),
                     ControlFlow::Continue(Some(part)) => part,
                     ControlFlow::Continue(None) => {
                         total = None;
@@ -176,7 +190,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // variadic argument always needs a count, even with an open type.
         let (length, needs_count) = match target {
             EntryTarget::Array(length) => (length, length.is_none() && element != TypeId::INVALID),
-            EntryTarget::Variadic(_) => (None, true),
+            EntryTarget::Variadic { .. } => (None, true),
         };
         let built = match count {
             Some(EntryCount {
@@ -187,7 +201,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     EntryTarget::Array(_) => {
                         format!("{reason}; give the array a type with its length")
                     }
-                    EntryTarget::Variadic(_) => format!(
+                    EntryTarget::Variadic { .. } => format!(
                         "{reason}, so a call cannot build an array around it; pass a slice as the \
                          only argument for `...`"
                     ),
@@ -208,11 +222,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 };
                 self.body.failed_expr(ty, parts)
             }
-            (EntryTarget::Variadic(parameter), Some(array)) => {
+            (EntryTarget::Variadic { parameter, .. }, Some(array)) => {
                 let place = self.body.add(array, span);
                 self.borrow_as(parameter, place)
             }
-            (EntryTarget::Variadic(_), None) => Expr::INVALID,
+            (EntryTarget::Variadic { .. }, None) => Expr::INVALID,
         }
     }
 

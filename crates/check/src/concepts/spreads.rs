@@ -5,6 +5,7 @@ use std::ops::ControlFlow;
 
 use arena::Id;
 use diagnostics::Diagnostic;
+use model::editor_facts::FactKind;
 use model::semantic_types::{CheckedConstant, Collection, Conversion, Type, TypeId};
 use model::thir::{Expr, ExprKind, Stmt};
 use source::Span;
@@ -14,7 +15,7 @@ use tree::operators::Precedence;
 use crate::Checker;
 use crate::builder;
 use crate::concepts::ranges;
-use crate::expression::entries::EntryCount;
+use crate::expression::entries::{EntryCount, EntryTarget};
 use crate::expression::expected::TypeContext;
 
 /// A lone spread of either type goes through the parameter's normal borrow check.
@@ -53,11 +54,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// A lone loan completes the argument list without packing an array.
     pub(crate) fn check_spread(
         &mut self,
-        values: Id<ast::Expr>,
+        (values, written): (Id<ast::Expr>, Span),
         entry: Span,
         element: &mut Option<TypeId>,
         peers: Option<&mut SpreadPeers>,
-        infer_length: bool,
+        target: &EntryTarget,
         lend_to: Option<TypeId>,
     ) -> ControlFlow<Expr, Option<(Id<Expr>, EntryCount)>> {
         // A conflicting peer (e.g. [1]bool) cannot choose the width of 0..3.
@@ -69,6 +70,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             other => other,
         });
         let span = self.checker.module().ast.exprs.span(values);
+        let infer_length = target.length().is_none();
         let operand = if infer_length {
             self.check_for_evaluation(|builder| builder.check_expr(values, hint))
                 .unwrap_or_else(|value| {
@@ -80,6 +82,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
         } else {
             self.check_expr(values, hint)
         };
+        let fact = match *target {
+            EntryTarget::Array(_) => FactKind::SpreadEntry {
+                values: written,
+                ty: operand.ty,
+            },
+            EntryTarget::Variadic {
+                parameter,
+                function,
+            } => FactKind::SpreadArgument {
+                function,
+                parameter,
+            },
+        };
+        self.checker.record(entry, fact);
         if let Some(parameter) = lend_to
             && by_reference(&self.checker.tables.types[operand.ty])
         {

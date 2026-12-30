@@ -3,7 +3,7 @@
 //! there.
 
 use arena::Id;
-use model::Callee;
+use ids::DefId;
 use model::editor_facts;
 use model::semantic_types;
 use model::thir;
@@ -251,6 +251,28 @@ impl Found<'_> {
     /// out, else after an error just `...`; then what it does there.
     pub(crate) fn ellipsis_hover(&self, token: Token) -> Option<String> {
         let tree = &self.module().ast;
+        for fact in &self.facts {
+            if fact.span.end != token.span.end {
+                continue;
+            }
+            let (shown, doc) = match fact.kind {
+                editor_facts::FactKind::SpreadArgument {
+                    function,
+                    parameter,
+                } => (
+                    self.variadic_parameter(function, parameter),
+                    SPREAD_ARGUMENT,
+                ),
+                editor_facts::FactKind::SpreadEntry { values, ty } => {
+                    let shown = self
+                        .known_type(ty)
+                        .map(|ty| format!("{}: {ty}", one_line(&tree.file, values)));
+                    (shown, SPREAD_ENTRY)
+                }
+                _ => continue,
+            };
+            return Some(markdown::doc_hover(shown.as_deref().unwrap_or("..."), doc));
+        }
         let params = &tree.children.params;
         let variadic = (params.ids()).find(|&parameter| {
             let ty = params[parameter].ty;
@@ -265,24 +287,19 @@ impl Found<'_> {
             (self.variadic_binding(parameter), VARIADIC_PARAMETER)
         } else if let Some(spread) = spread {
             let lists = &tree.children.lists;
-            let call = (tree.exprs.ids()).find(|&expression| {
-                let ast::Expr::Call { arguments, .. } = tree.exprs[expression] else {
-                    return false;
-                };
-                lists.items(arguments).any(|argument| argument == spread)
+            // A failed lookup can leave the spread unchecked.
+            let argument = tree.exprs.ids().any(|id| {
+                matches!(tree.exprs[id], ast::Expr::Call { arguments, .. }
+                    if lists.items(arguments).any(|item| item == spread))
             });
-            if let Some(call) = call {
-                let shown = self.variadic_parameter(tree.exprs.span(call));
-                (shown, SPREAD_ARGUMENT)
-            } else {
-                let ast::Expr::Spread(values) = tree.exprs[spread] else {
-                    unreachable!("found as a spread")
-                };
-                let written = tree.exprs.span(values);
-                let ty = self.checked_type(written);
-                let shown = ty.map(|ty| format!("{}: {ty}", one_line(&tree.file, written)));
-                (shown, SPREAD_ENTRY)
-            }
+            (
+                None,
+                if argument {
+                    SPREAD_ARGUMENT
+                } else {
+                    SPREAD_ENTRY
+                },
+            )
         } else {
             let rest = (tree.patterns.ids()).find(|&pattern| {
                 matches!(tree.patterns[pattern], ast::Pattern::Rest)
@@ -306,39 +323,25 @@ impl Found<'_> {
         Some(format!("let {shown}"))
     }
 
-    /// The `...` parameter of the call written at `call`, as the call's
-    /// function takes it: `values: ...i32`.
-    fn variadic_parameter(&self, call: Span) -> Option<String> {
-        let exprs = &self.body.exprs;
-        let checked = (exprs.ids()).find(|&expression| {
-            exprs.span(expression) == call
-                && matches!(exprs[expression].kind, thir::ExprKind::Call { .. })
-        })?;
-        let thir::ExprKind::Call {
-            callee, signature, ..
-        } = exprs[checked].kind
-        else {
-            unreachable!("found as a call")
-        };
-        let types = &self.tables.types;
-        let semantic_types::Type::Function { parameters, .. } = &types[signature] else {
-            unreachable!("a call's signature is a function type")
-        };
-        let semantic_types::Type::Slice { mutable, element } = types[*parameters.last()?] else {
+    /// `Sum(a...)` shows `values: ...i32`, even inside a pipe or parentheses.
+    fn variadic_parameter(
+        &self,
+        function: Option<DefId>,
+        parameter: semantic_types::TypeId,
+    ) -> Option<String> {
+        let semantic_types::Type::Slice { mutable, element } = self.tables.types[parameter] else {
             return None;
         };
         let mutable = if mutable { "mut " } else { "" };
         let element = self.known_type(element)?;
         let modules = self.program.modules.as_slice();
-        let Callee::Function(function) = callee else {
+        let Some(definition) = function else {
             return Some(format!("...{mutable}{element}"));
         };
-        let ast::Decl::Function(declared) =
-            model::program::declaration(modules, function.definition)
-        else {
+        let ast::Decl::Function(declared) = model::program::declaration(modules, definition) else {
             unreachable!("a called function is declared as one")
         };
-        let tree = &modules[function.definition.module.index()].ast;
+        let tree = &modules[definition.module.index()].ast;
         let last = tree
             .children
             .lists
@@ -348,17 +351,6 @@ impl Found<'_> {
             .name
             .map_or("_", |name| name.text(&tree.file));
         Some(format!("{name}: ...{mutable}{element}"))
-    }
-
-    /// The type of the widest checked value written within `written`: the
-    /// value itself, or what its parentheses hold.
-    fn checked_type(&self, written: Span) -> Option<String> {
-        let exprs = &self.body.exprs;
-        let within = |span: Span| written.start <= span.start && span.end <= written.end;
-        let widest = (exprs.ids())
-            .filter(|&expression| within(exprs.span(expression)))
-            .max_by_key(|&expression| exprs.span(expression).end - exprs.span(expression).start)?;
-        self.known_type(exprs[widest].ty)
     }
 
     /// What the `...` pattern `rest` leaves out of the value its shape

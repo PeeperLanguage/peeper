@@ -205,3 +205,18 @@ let name = match count {
     _ => "many",
 };
 ```
+== main.peep:47:31 hover
+```peeper
+values: ...i32
+```
+
+---
+
+Passes each value of the array, slice or range on its left as one more argument for the `...` parameter.
+
+`f(1, 2, a...)` passes a slice of a new array of those values, as `f(&[1, 2, a...])` would, so each value moves or copies into it, and a write through `...mut T` reaches that array only. `f(s...)` with a slice passes the slice itself, so writes through it reach what it views, and `f(&mut a...)` lends the array, so writes reach `a`; a slice or a reference spread must then be the only argument for the parameter.
+
+```peeper
+let a = [1, 2];
+sum(5, a...); // 8
+```
