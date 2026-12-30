@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ids::ModuleId;
 use machine::Machine;
@@ -499,12 +500,40 @@ fn main() { let a = Twice(1); let b = Twice(a); }";
         None,
     );
     assert!(reused.reused().next().is_some(), "the edit reuses results");
+    let module = program.entry.unwrap();
     let places = |results: &compile::Results| {
-        let found = super::references(&program, results, program.entry.unwrap(), 3, 4, false, true);
+        let found = super::references([(&program, results, module)], 3, 4, false, true);
         found.into_iter().map(|(_, span)| span).collect::<Vec<_>>()
     };
     assert_eq!(places(&reused).len(), 3, "the declaration and two calls");
     assert_eq!(places(&reused), places(&fresh));
+}
+
+#[test]
+fn shared_references_keep_the_first_programs_file() {
+    let text = "const N: i32 = 1; fn main() { let a = N + N; }";
+    let target = Machine::named("x86_64-linux").unwrap();
+    let programs = [load(text, &[]), load(text, &[])];
+    let checks = programs.each_ref().map(|program| {
+        compile::run(
+            program,
+            target,
+            compile::Results::default().with_editor(),
+            false,
+            None,
+        )
+    });
+    let modules = programs
+        .iter()
+        .zip(&checks)
+        .map(|(program, results)| (program, results, program.entry.unwrap()));
+    let first = &programs[0].module_of(Path::new(MAIN)).unwrap().ast.file;
+    let places = super::references(modules, 1, 7, false, true);
+    assert_eq!(places.len(), 3);
+    for ((file, span), (start, _)) in places.iter().zip(text.match_indices('N')) {
+        assert!(Arc::ptr_eq(file, first));
+        assert_eq!(span.start as usize, start);
+    }
 }
 
 /// A type in the same module can prevent a parameter from binding
@@ -527,7 +556,8 @@ fn a_reused_signature_follows_the_new_parameter_bindings() {
         }
         for name in ['p', 'q'] {
             let start = text.find(name).unwrap();
-            let places = super::references(&program, &results, module, 1, start + 1, false, true);
+            let places =
+                super::references([(&program, &results, module)], 1, start + 1, false, true);
             let offsets: Vec<_> = places.iter().map(|(_, span)| span.start as usize).collect();
             if name == 'q' && source != text {
                 assert!(offsets.is_empty(), "rejected parameter at {offsets:?}");

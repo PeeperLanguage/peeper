@@ -129,22 +129,29 @@ fn named(by: Checking, fact: &editor_facts::Fact) -> Option<Named> {
 /// References to a name at a 1-based line and UTF-16 column, ordered by
 /// file and position. Document highlights stay within the requested file.
 pub fn references<'p>(
-    program: &'p Program,
-    results: &compile::Results,
-    module: ModuleId,
+    modules: impl IntoIterator<Item = (&'p Program, &'p compile::Results, ModuleId)>,
     line: usize,
     column: usize,
     only_this_file: bool,
     include_declaration: bool,
 ) -> Vec<(&'p Arc<SourceFile>, Span)> {
-    let Some(target) = named_at(program, results, module, line, column) else {
-        return Vec::new();
-    };
-    let only = only_this_file.then_some(module);
-    let (places, _) = places_of(program, results, target, only, include_declaration, None);
+    let mut places = Vec::new();
+    for (program, results, module) in modules {
+        let Some(target) = named_at(program, results, module, line, column) else {
+            continue;
+        };
+        let only = only_this_file.then_some(module);
+        let (found, _) = places_of(program, results, target, only, include_declaration, None);
+        places.extend(
+            found
+                .into_iter()
+                .map(|(owner, span)| (&program.modules[owner.module.index()].ast.file, span)),
+        );
+    }
+    // Keep the first program's copy of a shared location.
+    places.sort_by_key(|&(file, span)| place_key(file, span));
+    places.dedup_by_key(|(file, span)| place_key(file, *span));
     places
-        .map(|(module, span)| (&module.ast.file, span))
-        .collect()
 }
 
 /// The places `references` gives, to be written as `new_name`, or why the
@@ -170,10 +177,15 @@ pub fn rename<'p>(
     else {
         return Err("no name here to rename".to_string());
     };
-    let (locations, written_there) =
+    let (mut locations, written_there) =
         places_of(program, results, target, None, true, Some(new_name));
+    let modules = program.modules.as_slice();
+    let module_of = |owner: DefId| &modules[owner.module.index()];
+    locations.sort_by_key(|&(owner, span)| place_key(&module_of(owner).ast.file, span));
+    locations.dedup_by_key(|(owner, span)| (owner.module, *span));
     let mut places = Vec::with_capacity(locations.len());
-    for (module, span) in locations {
+    for (owner, span) in locations {
+        let module = module_of(owner);
         let file = &module.ast.file;
         // A lone file belongs to the project and has no package prefix.
         if module
@@ -189,7 +201,6 @@ pub fn rename<'p>(
         }
         places.push((file, span));
     }
-    let modules = program.modules.as_slice();
     // A type's function is a separate declaration, not a member fact.
     let member_of = match target {
         Named::Member { owner, .. } => Some(owner),
@@ -444,14 +455,14 @@ fn declares(modules: &[Module], by: Checking, fact: &editor_facts::Fact) -> bool
 
 /// Find each use and, for a rename, whether a declaration containing a
 /// use already mentions the new name. A signature and body share names.
-fn places_of<'p>(
-    program: &'p Program,
+fn places_of(
+    program: &Program,
     results: &compile::Results,
     target: Named,
     only: Option<ModuleId>,
     include_declaration: bool,
     new_name: Option<&str>,
-) -> (impl ExactSizeIterator<Item = (&'p Module, Span)>, bool) {
+) -> (Vec<(DefId, Span)>, bool) {
     let modules = program.modules.as_slice();
     let module = |owner: DefId| &modules[owner.module.index()];
     let key = |owner: DefId| (owner.module.index(), owner.index);
@@ -476,7 +487,7 @@ fn places_of<'p>(
         && places
             .iter()
             .any(|&(owner, _)| taken.binary_search(&key(owner)).is_ok());
-    // A declaration's own name is not a use. Include it in the ordered places.
+    // A declaration's own name is not a use. Include it when requested.
     if include_declaration
         && let Named::Declaration(definition) = target
         && only.is_none_or(|module| module == definition.module)
@@ -484,11 +495,11 @@ fn places_of<'p>(
     {
         places.push((definition, entry.name.span));
     }
-    places
-        .sort_by_key(|&(owner, span)| (module(owner).ast.file.path.as_str(), span.start, span.end));
-    places.dedup_by_key(|(owner, span)| (owner.module, *span));
-    let locations = (places.into_iter()).map(move |(owner, span)| (module(owner), span));
-    (locations, collision)
+    (places, collision)
+}
+
+fn place_key(file: &SourceFile, span: Span) -> (&str, u32, u32) {
+    (&file.path, span.start, span.end)
 }
 
 /// Suggestions at one source position and the text they replace.

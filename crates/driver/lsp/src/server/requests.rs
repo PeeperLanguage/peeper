@@ -76,26 +76,10 @@ impl Server {
         );
         let highlight = method == "textDocument/documentHighlight";
         if method == "textDocument/references" || highlight {
-            let mut places = Vec::new();
-            for (checked, module) in self.modules_of(&file) {
-                let Some(program) = self.checked_program(checked) else {
-                    continue;
-                };
-                places.extend(editor::references(
-                    program,
-                    &checked.results,
-                    module,
-                    line,
-                    column,
-                    highlight,
-                    include_declaration,
-                ));
-            }
-            // Programs sharing a library each find its places.
-            places.sort_by(|a, b| {
-                (&a.0.path, a.1.start, a.1.end).cmp(&(&b.0.path, b.1.start, b.1.end))
+            let modules = self.modules_of(&file).filter_map(|(checked, module)| {
+                Some((self.checked_program(checked)?, &checked.results, module))
             });
-            places.dedup_by(|a, b| a.0.path == b.0.path && a.1 == b.1);
+            let places = editor::references(modules, line, column, highlight, include_declaration);
             if !highlight {
                 let locations: Vec<Location> = (places.into_iter())
                     .filter_map(|(written, span)| {

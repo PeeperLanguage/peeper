@@ -1352,7 +1352,7 @@ fn merges_places_found_by_two_projects() {
     assert_eq!(modules.len(), 2);
     assert_ne!(modules[0], modules[1]);
     // `Value` where the library declares it.
-    let count = |method: &str, include_declaration: bool| {
+    let positions = |method: &str, include_declaration: bool| {
         let place = json!({
             "textDocument": { "uri": Url::from_file_path(&library).unwrap() },
             "position": { "line": 0, "character": 7 },
@@ -1360,11 +1360,37 @@ fn merges_places_found_by_two_projects() {
         });
         let request = Request::new(RequestId::from(1), method.to_string(), place);
         let Response { result, .. } = server.answer_request(request);
-        result.unwrap().as_array().unwrap().len()
+        result
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|place| (place["uri"].clone(), place["range"]["start"].clone()))
+            .collect::<Vec<_>>()
     };
-    assert_eq!(count("textDocument/references", true), 5);
-    assert_eq!(count("textDocument/references", false), 4);
-    assert_eq!(count("textDocument/documentHighlight", true), 3);
+    let at = |file: &Path, text, nth| {
+        let uri = Url::from_file_path(file).unwrap();
+        let position = place(&uri, text, "Value", nth)["position"].clone();
+        (json!(uri), position)
+    };
+    let mut expected = vec![
+        at(&folder.join("first/src/main.peep"), uses, 0),
+        at(&library, values, 0),
+        at(&library, values, 1),
+        at(&library, values, 2),
+        at(&folder.join("second/src/main.peep"), &with_extra, 0),
+    ];
+    assert_eq!(positions("textDocument/references", true), expected);
+    let highlights: Vec<_> = expected[1..4]
+        .iter()
+        .map(|(_, pos)| (json!(null), pos.clone()))
+        .collect();
+    assert_eq!(
+        positions("textDocument/documentHighlight", true),
+        highlights
+    );
+    expected.remove(1);
+    assert_eq!(positions("textDocument/references", false), expected);
     _ = std::fs::remove_dir_all(&folder);
 }
 
