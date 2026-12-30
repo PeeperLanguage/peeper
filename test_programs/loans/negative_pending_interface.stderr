@@ -1,0 +1,19 @@
+[T0037]: `y` is changed while a reference to it is still in use
+   --> src/main.peep:12:5
+   |
+10 |     let mut r = &z;
+11 |     Put(&mut r, &y, false);
+   |                 -- reference made here
+12 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |     ^^^^^ changed here
+13 |     r.*
+   |     --- reference used later here
+
+[T0004]: division by zero
+   --> src/main.peep:32:15
+   |
+31 | };
+32 | const D = 1 / (Y - 7); //~ error[T0004]: division by zero
+   |               ^^^^^^^
+
+Compilation failed with 2 error(s)

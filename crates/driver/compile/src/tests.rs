@@ -3907,6 +3907,17 @@ fn pending_module_constant_waits_for_its_readers() {
 }
 
 #[test]
+fn tracking_a_type_for_reuse_does_not_read_its_method_constraints() {
+    let text = include_str!("../../../../test_programs/loans/negative_pending_interface.peep");
+    let call = text.replace("let ignored = Give();", "Give().f();");
+    let named = [("app:main", text)];
+    let found = messages_kept_as_fresh(&[&named, &[("app:main", &call)], &named]);
+    assert_eq!(found[0], [STORE_CHANGED, "division by zero"]);
+    assert_eq!(found[1], [STORE_CHANGED]);
+    assert_eq!(found[2], found[0]);
+}
+
+#[test]
 fn pending_reads_reach_constraints_and_failed_calls() {
     let text = include_str!("../../../../test_programs/loans/run_pending_module.peep");
     for (reader, error) in [

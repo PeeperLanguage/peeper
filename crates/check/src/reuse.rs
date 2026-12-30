@@ -323,25 +323,26 @@ impl<'p> Checker<'_, 'p> {
                 continue;
             }
             if let Some(copy) = self.tables.types.written_declaration(ty) {
-                self.read_declaration(copy);
+                // Returning `&I` depends on I for the next edit. Only using
+                // its methods depends on their pending constraints now.
+                self.tables
+                    .read(Read::Result(self.declaration_result(copy)));
             }
             pending.extend(self.tables.types.reached(ty));
         }
     }
 
-    /// Records that the result being built read `copy`, made or not; one
-    /// given open arguments, which no copy is made for, reads its
-    /// declaration.
-    pub(crate) fn read_declaration(&mut self, copy: DeclarationCopy) {
+    /// An open generic has no concrete result. Both kinds of read use
+    /// the declaration that supplied its shape.
+    fn declaration_result(&self, mut copy: DeclarationCopy) -> Checking {
         if self.tables.types.arguments_open(copy.arguments) {
-            let own = DeclarationCopy {
-                arguments: ConstArguments::NONE,
-                ..copy
-            };
-            self.tables.read_result(Checking::Declaration(own));
-        } else {
-            self.tables.read_result(Checking::Declaration(copy));
+            copy.arguments = ConstArguments::NONE;
         }
+        Checking::Declaration(copy)
+    }
+
+    pub(crate) fn read_declaration(&mut self, copy: DeclarationCopy) {
+        self.tables.read_result(self.declaration_result(copy));
     }
 
     /// Keep a declaration by its stable slot. Other lookups, including
