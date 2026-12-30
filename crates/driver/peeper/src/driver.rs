@@ -154,6 +154,17 @@ impl<W: Write> Command<W> {
             return 1;
         }
         let output = output.map_or_else(|| default_output(project, self.target), Path::to_path_buf);
+        if let Some(entry) = &project.entry
+            && let Ok(destination) = output.canonicalize()
+            && entry.canonicalize().is_ok_and(|path| path == destination)
+        {
+            _ = writeln!(
+                self.out,
+                "peeper: {} would overwrite the entry file; use -o to choose another output",
+                output.display()
+            );
+            return 1;
+        }
         if !self.link(&ll, mode, &output) {
             return 1;
         }

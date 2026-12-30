@@ -91,6 +91,26 @@ fn libraries_must_be_a_directory() {
 }
 
 #[test]
+fn build_rejects_output_that_would_replace_the_input() {
+    installation("output-conflict", "bin", |root, compiler| {
+        fs::create_dir(root.join("libs")).unwrap();
+        let input = root.join("app");
+        let text = "fn main() {}\n";
+        fs::write(&input, text).unwrap();
+        for args in [
+            ["build", "-target", "i686-linux", "app"],
+            ["build", "-o", "./app", "app"],
+        ] {
+            let error = run(compiler, root, &args, 1);
+            assert!(error.contains("would overwrite the entry file"), "{error}");
+            assert_eq!(fs::read_to_string(&input).unwrap(), text);
+        }
+        let error = run(compiler, root, &["build", "-o", "other", "app"], 1);
+        assert!(error.contains("runtime library is missing"), "{error}");
+    });
+}
+
+#[test]
 fn only_linking_needs_native_resources() {
     installation("no-backend", "bin", |root, compiler| {
         fs::create_dir(root.join("libs")).unwrap();
