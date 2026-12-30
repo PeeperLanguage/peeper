@@ -62,48 +62,50 @@ scheduled per declaration, on demand (Zig, Rust), not module by module.
 ## Pipeline and walks
 
 ```
-project ──► modules (AST)            1 parse per file
+project ──► modules (AST)            parse or reuse each tree
               │
 check ────────┤ per declaration:     function type: walk its header once
               │                      body: 1 walk, AST -> THIR (+ constants)
               ▼
 lower ────────┤ per function:        1 walk, THIR -> MIR
-              │                      path checks: dataflow over the graph
-              │                      (init, move, borrow, return) in one pass where they agree
-              ▼                      cleanup: 3 walks, drops what only the checks needed
-llvm ─────────┘ per module:          1 walk over each function's MIR -> .ll text -> clang
+flow ─────────┤ per function:        path checks over MIR (init, move, borrow, return)
+              ▼
+llvm ─────────┘ per module:          collect symbols and copies, write .ll text -> clang
 ```
 
-A body is walked by three single passes (build THIR, build MIR, emit LLVM) and
-by the path checks. The path checks are dataflow: they visit the blocks until
-nothing changes, which in reverse postorder is two or three rounds for the
-usual graph, more for deep loop nests. Constants and comptime add no walk of
-their own: constants fold during the THIR walk; a comptime call interprets MIR
-that is built once and kept.
+The checker folds constants while building THIR. A compile-time call can
+request a callee's MIR early. The session keeps that MIR for later calls
+and [output](#function-output). Flow checks can revisit blocks until the
+facts they track stop changing.
 
 ## Crates
 
+Selected dependencies, with arrows from each caller to the crates it uses.
+
 ```
-peeper ─► compile ─► project ─► parser ─► tree ─► arena
-   │          │                    └─► model ─► mir ─► ids
-   │          ├─► check ─► tree, model, eval   AST -> THIR, signatures, folding
-   │          ├─► lower ─► model, mir          THIR -> MIR
-   │          ├─► flow ──► mir                 path checks
-   │          └─► eval ──► mir, runtime_abi    what each MIR operation gives; the MIR interpreter
-   └─► llvm ──► mir, runtime_abi               MIR -> LLVM text; clang
+browser ─► lsp ─► editor ─► compile
+            └─────────────► compile
+peeper ──► lsp, llvm, compile
+
+compile ─► project ─► parser ─► tree
+    │          └────► model ──► tree, mir
+    ├────► check ───► tree, model, eval
+    ├────► lower ───► model, mir
+    ├────► flow ────► mir
+    └────► eval ────► mir, runtime_abi
+llvm ───────────────► mir, runtime_abi
 ```
 
-The parser writes the tree in `tree`; the checker and lowering read and
-write their data in `model`, and the phases after lowering read only `mir`;
-only `lower` reads THIR, and `llvm` and the interpreter read MIR and its
-signatures. Signatures (struct fields,
-enum variants, function types) are `model` data, written by check.
+The parser builds the syntax tree in `tree`. The checker writes signatures
+and THIR in `model`. Lowering translates checked types and operations into
+the MIR that flow, LLVM and the interpreter read.
 
 | crate | owns |
 |---|---|
 | `tree` | the syntax tree (`ast`) and operator kinds (`operators`: `BinaryOp`, `UnaryOp`, `Precedence`) |
-| `model` | data only: `thir` (THIR nodes); `semantic_types` (`TypeId`, the type interner, the built-in types table); signatures |
-| `mir` | data only: MIR graphs; `constant` (constant values) |
+| `model` | declarations, THIR, interned types and their layout and conversion rules |
+| `mir` | control flow graphs, constants, instruction operands and storage accesses |
+| `flow` | path checks over MIR, including initialization, moves and loans |
 | `ids` | the ids every phase shares: `ModuleId`, `DefId`, `ConstArguments`, `DeclarationCopy` |
 | `machine` | the machines a program is checked and built for |
 | `check` | the checker: scopes, name lookup, building THIR, writing signatures; the declaration tables (`Tables`); folding operators and `as` on constants (`fold`: `binary`, `unary`, `convert`, `known_trap`) |
@@ -111,7 +113,7 @@ enum variants, function types) are `model` data, written by check.
 | `runtime_abi` | what a running program does as seen from outside, shared by `llvm` and `eval`: streams and the exit code, runtime function names, panic messages, number text. The two `runtime/` files the runtime library needs too are read from there by `#[path]`, as that library is built with no crates |
 | `lower` | lowering from THIR; the MIR operation of each operator and `as` (`arithmetic`) |
 | `llvm` | LLVM text for a module; running clang and the linker |
-| `compile` | coordinates checking, reuse per declaration and concrete copy, and lowering |
+| `compile` | schedules checking, lowering, flow, reuse and output per declaration and concrete copy |
 
 During loading, [module_names](../crates/driver/project/src/names.rs)
 indexes each module's declarations. The [loaded module](../crates/model/src/program.rs)
@@ -142,11 +144,9 @@ body and a MIR body each list their arenas once with it.
   `types.representation(id)` gives the layout of the underlying value.
 - **Signatures.** What check learns from a declaration's header: a function's
   parameter and result types, a struct's fields, an enum's variants and payloads,
-  an interface's methods. Written once per declaration by check; read by check
-  itself, by MIR lowering, by LLVM layout and by the interpreter.
-- **Definition ids.** `DefId { module, index }`: the module (`ModuleId`, its
-  place in the program's order) and the declaration's index in its tree. Memo
-  tables are vectors indexed by it: no hashing on the hot path.
+  an interface's methods. The checker and lowering read these signatures.
+- **Definition ids.** `DefId { module, index }` pairs a module ID with a
+  declaration slot. Both can survive edits that change source order.
 - **Constants.** A constant value is an integer of any width (1 to 2^23 bits,
   held as 64-bit limbs, inline up to 128 bits; the arithmetic is the
   `crates/base/bigint` crate's, which works like LLVM's APInt), a float, `bool`,
@@ -155,8 +155,7 @@ body and a MIR body each list their arenas once with it.
   slice, its elements), never an address. Integer arithmetic wraps to the type's width, as the fixtures
   expect (`127i8 + 1i8 == -128i8`); division rounds toward zero, `MIN / -1` is
   `MIN`; division by zero and out-of-range shifts give no value (they trap at
-  run time). The same functions serve the checker's folding and the future
-  interpreter.
+  run time). The same functions serve the checker's folding and the interpreter.
 - **Operators.** `BinaryOp` and `UnaryOp`, mapped once from tokens by check;
   THIR, MIR, the interpreter and LLVM read them.
 
@@ -304,18 +303,13 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   and the body cannot be lowered. A module function's signature and body
   can be reused independently.
 - The checker resolves local names in the body that declares them.
-  Naming a type declaration checks nothing
-  (`Type::Named`); a value's type is complete: a struct value has its
-  declaration's type, `Type::Struct { definition, fields }`, and a struct
-  that holds another by value asks for that one's type, so a struct that
-  holds itself is a cycle. A raw pointer has one size whatever its target,
-  so `*T` only names `T`: a struct can point to itself. `T`'s `Type::Struct`
-  takes over the id of its `Type::Named`, so `*T` is one type before and after.
-  `compile::run` checks every module's type declarations before anything else
-  in it, so a `Type::Named` left after that is a declaration with an error, and
-  going through a pointer to one is invalid. A walk over types must not
-  follow pointers without remembering what it met: a struct can reach itself.
-  Lowering and LLVM read all of it from `Types`.
+  [`Checker::declare_types`](../crates/check/src/results.rs) checks a
+  module's types and aliases before the ordinary declaration walk.
+  A struct can point to itself because `*T` needs only the identity of
+  `T`. Holding `T` by value requires its definition and would form a cycle.
+  [`Types`](../crates/model/src/semantic_types.rs) keeps the same ID when
+  a struct definition replaces its name. On an edit, `begin_reuse` keeps
+  interned names and sets aside definitions until the checker accepts them.
 - The stack holds active checks. Each frame identifies the source being
   read and the result that owns its diagnostics and dependencies. For
   example, reading a callee's signature at a call belongs to the caller.
@@ -349,13 +343,7 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   A check asks the session for a run through `check::ConstEvaluator`.
   The checker no longer calls
   `lower` or `flow` (2026-12-06, which replaces the owner's 2026-10-26
-  choice that check call them). When reuse or borrow checking waits for a
-  later function, the session holds subsequent output in source order.
-  Output can also include copies built for other modules, so it waits
-  for all outstanding borrow checks. Builds and interpretation queue
-  function IDs and reuse the scratch tree. Only consumers explicitly
-  requesting THIR keep the tree for delayed or early-built bodies.
-  Each callback receives the final MIR, or none if the body failed its checks.
+  choice that check call them).
 - During constant evaluation the interpreter requests a function's MIR
   on its first call. Flow needs early results only from calls that
   can store a reference through an argument, return a
@@ -386,9 +374,42 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   operations for the loan check alone. An invalid operand cannot select a
   call. No partial body goes to the interpreter or output.
 
+## Function output
+
+When output is requested, [`Session::hand_on`](../crates/driver/compile/src/session.rs)
+delivers each newly checked concrete body once for the module that built
+it. A body built early for a constant waits for its turn. When a caller
+awaits a reuse decision or any borrow checks are outstanding, the session
+queues function IDs in order. A failed body check can yield a callback with
+`mir: None`. A missing body or unusable signature yields no callback.
+
+- Plain `peeper check` and background editor checks request no output.
+- The [CLI](../crates/driver/peeper/src/driver.rs) requests `Output::WithThir`
+  only for a THIR dump. With `Output::Mir`, even early and delayed bodies
+  can release their trees. [THIR and MIR dumps](../crates/driver/peeper/src/dump.rs)
+  list each body with MIR once under its declaration's module.
+- [`compile::interpret`](../crates/driver/compile/src/lib.rs) collects MIR
+  by `DeclarationCopy` for the whole program. [LLVM](#llvm) needs a
+  definition of a shared generic copy in each module that uses it.
+
+Reusing a body restores its MIR and loan summary without replaying the
+callback. Reusing the whole program skips all callbacks. Builds, dumps and
+whole-program interpretation start fresh to get complete output.
+
 ## Reuse between compiles and the language server
 
-The driver now [reuses results per declaration and concrete copy](reuse-per-declaration.md#9-what-was-built).
+[`compile::run`](../crates/driver/compile/src/lib.rs) takes two independent
+choices through `Results`. `Results::default()` starts fresh.
+`Results::reusable()` records dependencies and keeps snapshots, build
+results and loan summaries for the next compile. Either can use
+`with_editor()` to collect name facts. Enabling it on results without
+facts forces a fresh check. The [language server](../crates/driver/lsp/src/checked.rs)
+requests both.
+
+The [driver](../crates/driver/compile/src/reuse.rs) can return unchanged
+results immediately when the target, module slots, active files and
+import resolution still match and the same source objects are in use.
+After an edit it can [reuse results per declaration and concrete copy](reuse-per-declaration.md#9-what-was-built).
 The checker [validates declarations and the exact function bodies](../crates/check/src/reuse.rs) reached
 by compile-time evaluation. A constant can reuse a run only if those bodies
 were themselves reused. For runtime calls, an unchanged caller can wait
@@ -446,9 +467,10 @@ every module's names again is most of what remains (about 7 ms).
 
 </details>
 
-`peeper lsp` (crate `lsp`, the only user of `lsp-server` and `lsp-types`)
-keeps the text of open files, which `project::load` reads before
-the disk. Each project keeps its latest loaded program for editor queries,
+The [LSP server](../crates/driver/lsp/src/lib.rs) runs in both
+`peeper lsp` and the [browser](../crates/driver/browser/src/lib.rs).
+It keeps open files' text, which `project::load` reads before the disk.
+Each project keeps its latest loaded program for editor queries,
 including a load with import errors. Its last compile's `Results` are kept
 separately for the next successful load to reuse. A change is checked 200 ms
 after the last keystroke; opening, saving and closing a file are checked at
@@ -461,8 +483,8 @@ declaration belongs to `lib`. Checking another copy of `Id` adds no second
 set of facts for its source.
 
 Each project assigns its own module IDs. The server uses `Program::module_id`
-to find the requested file among active modules in each load. A file that
-lost its last import can still have a slot for reuse.
+to find the requested file among active modules in each load. A disconnected
+file keeps its slot. The next compile drops its results and editor facts.
 
 - **Semantic tokens and highlights** read the requested module's facts from
   `compile::Results`. A declaration's own name comes from the module's
@@ -470,10 +492,11 @@ lost its last import can still have a slot for reuse.
   lookup, then look for uses across the program. The server withholds
   answers based on saved facts while a project edit is pending or the
   latest load cannot be checked.
-- **Hover, go to definition and completion** ask the checker about the
-  declaration at the cursor (`editor::checks_at`). During a pending edit
-  the server reloads the program with the open files' current text so
-  these queries can answer before the next background check.
+- **Hover, go to definition and completion** use [`editor::checks_at`](../crates/driver/editor/src/lib.rs)
+  to check the declaration at the cursor with fresh tables. Details such as
+  a generic call's specialized signature stay local to the query. During a
+  pending edit the server reloads the program with the open files' current
+  text so these queries can answer before the next background check.
 
 ## THIR
 
@@ -947,11 +970,13 @@ rewrites the expected files.
 
 ## LLVM
 
-`crates/backend/llvm` writes one module's LLVM text from its functions'
-MIR of core concepts (the `mir` crate), one walk per function (`peeper
--dump ll` shows it). It reads no language type while writing a body: only
-classes, sizes, how each value is passed and, in a debug build, the debug
-types lowering made.
+[`peeper::write_program`](../crates/driver/peeper/src/lib.rs) passes each
+body with MIR to [`FunctionQueue::add`](../crates/backend/llvm/src/write.rs).
+While collecting symbols from direct calls and method tables, the queue
+uses `CheckedFunction::imported_mir` to look up generic copies built by
+other modules. It follows their calls in turn and defines each available
+copy once per LLVM module. A worker writes that module's LLVM text using
+the classes, sizes, calling conventions and optional debug types from lowering.
 
 - Each slot is an `alloca [size x i8]` with its alignment in an `entry`
   block, then a branch to `bb0`; a slot a debugger shows has

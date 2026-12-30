@@ -165,8 +165,9 @@ Each part keeps every test passing and stops for review.
 
 ## 9. Decided
 
-1. Completion keeps a check of its own (3.3), on the text as typed; the
-   other requests read kept facts.
+1. Hover, definition and completion check the declaration at the cursor
+   on the text as typed. References, highlights, rename and semantic tokens
+   read [the saved names](#33-what-reads-the-kept-facts).
 2. Rename must preserve what each use means or refuse the whole edit (3.4).
    Renaming interface requirements needs the checker's links to the
    implementing functions first.
@@ -236,10 +237,9 @@ facts only for what it checks again.
 
 ### The playground
 
-The browser checker (`crates/driver/browser`) answers `place.ask` of
-`references` and `rename` (with `new_name`), and `tokens` of a file, each
-from a compile that keeps its facts, as the language server reads them;
-the website's playground editor asks for references, highlight and
-rename. A request there takes about 9 ms in the wasm build on the home
-page's example. Its colors from tokens wait for a choice of colors.
+The [browser](../crates/driver/browser/src/lib.rs) passes LSP messages to
+the same server as `peeper lsp`. Requests use the same editor queries and
+freshness checks.
 
+The earlier playground API (`place.ask`) took about 9 ms on the home
+page example. That measurement predates the switch to LSP.

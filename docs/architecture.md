@@ -75,50 +75,28 @@ This string is the module's name in the graph, in diagnostics and, later, in
 linking. The file path on disk is computed from it when the file is read, and is
 not stored as a second identity.
 
-### Data: two types
+### Loaded modules
 
-```
-Module   the result of loading one file; immutable once created
-  Path        string            import path (identity)
-  Source      *source.File      file name, text, and where each line starts
-  Syntax      *ast.Module       parsed source
-  Imports     []Import          in source order, each already resolved
-  Diagnostics []diagnostics.Diagnostic produced while loading this file
+Each [`Module`](../crates/model/src/program.rs) holds its import path, tree,
+declarations, name index, resolved imports and optional disk stamp. The tree
+holds the source file. A `Span` gives byte offsets within it. Each resolved
+import names a target `ModuleId`. A declared import also keeps its local
+name and syntax index.
 
-Import
-  Path   string                 resolved import path of the target
-  Alias  string                 name used in this file
-  At     source.Span            where the import is written
-```
-
-Positions are byte offsets. A `source.Span{Start, End}` is a plain value, so
-tokens and syntax nodes allocate nothing for their location and do not repeat the
-file name. `source.File` turns an offset into a line and column only when a
-message is printed, using the line starts it records once when the file is read.
-
-`Program` is just `map[string]*Module` plus the order computed from the graph. It
-is built by the coordinator and is immutable once loading ends.
+`Program::modules` keeps a stable slot per path across loads, even when a
+file loses its last import. Walk `Program::order` to visit only the modules
+in this load, imported modules first.
 
 ### Loading: one coordinator, many workers
 
-```
-coordinator (owns the map and the "seen" set)
-   |  send path                       ^  receive finished *Module
-   v                                  |
-worker: read file -> lex -> parse -> resolve each import string -> return Module
-```
-
-1. The coordinator starts with the entry path (and the prelude path, see below)
-   and sends each new path to a pool of workers (size = number of CPUs).
-2. A worker reads, lexes and parses its file, resolves every import string into
-   an `Import` (a pure function of the package map and the string), records
-   its own diagnostics, and sends the finished `Module` back.
-3. The coordinator stores it, and sends every import path it has not seen yet.
-4. When no work is left, loading ends. No locks: the map is touched only by the
-   coordinator, and each `Module` is touched only by its worker until it is sent.
-
-Import errors (bad path, not found, duplicate alias) belong to the importing
-file's diagnostics, because its worker found them.
+1. [`project::load`](../crates/driver/project/src/lib.rs) starts with the
+   entry file or the library's sources. Open package files are also roots.
+2. Each [worker](../crates/driver/project/src/loading.rs) reads or reuses
+   a tree, resolves imports by path and returns a `Loaded` with diagnostics.
+   Workers lock only to take a job. On WebAssembly the coordinator does
+   the work itself.
+3. Only the coordinator updates the module map. It schedules each new import
+   path once and resolves paths to module IDs after ordering the graph.
 
 ### The graph
 
@@ -133,11 +111,12 @@ Every module except the prelude itself gets an implicit `Import` of
 names visible everywhere is a job for name resolution later, not for loading.
 No special loading path, no injection step, no special scheduling.
 
-### Diagnostics: owned by the module
+### Loading and check diagnostics
 
-Each `Module` carries the diagnostics its worker produced. Printing sorts modules
-by path and prints each one's list. There is no shared bag and no lock. Later
-phases follow the same rule: a phase returns its diagnostics with its result.
+`Program` holds loading diagnostics. Each check keeps its own diagnostics
+with its result. [`compile::reported`](../crates/driver/compile/src/lib.rs)
+shows loading diagnostics first, then sorted, deduplicated check diagnostics
+when the program is checkable and every active tree is complete.
 
 `compile::run` checks and lowers modules without requiring `main`. The native
 executable writer and interpreter call `compile::run_hosted`, which compiles
@@ -146,17 +125,20 @@ outside the reusable module checks.
 
 ### LSP and incremental reuse
 
-Each compile loads the whole program again, taking an open file's text from
-the editor, but `project::load` keeps what it can of the load before. A file
-whose text is the same keeps its syntax tree, entries and names. Ordinary
+`project::load` takes open files' text from the editor. Unchanged text
+can keep its tree, entries and names if the previous tree was complete
+and no loading diagnostic labeled the file. Ordinary
 editor loads can skip a disk read when a closed file's size and modification
 time (`FileStamp`) match. A stamp is kept only once the modification time
 is two seconds old, since a filesystem may round it to the second. An
 explicit save checks closed files' bytes even when their stamps match, and
-still reuses syntax trees for unchanged text. A compile then reuses the
-check of a module whose text and reads of other modules are unchanged. It
-keeps the module's diagnostics without checking again (`Checker::reuse`; "Reuse between
-compiles and the language server" in [`ir-design.md`](ir-design.md)).
+still allows tree reuse.
+
+The [language server](../crates/driver/lsp/src/server/sync.rs) keeps the
+latest load separately from the last check. A missing import or cycle
+blocks checking. Once the program is checkable, `compile::run` can reuse
+[individual declarations and concrete copies](ir-design.md#reuse-between-compiles-and-the-language-server)
+even inside an edited file.
 
 ## Later phases (contract only)
 

@@ -1,11 +1,10 @@
-//! The language server: LSP over a connection (`peeper lsp` uses stdin and
-//! stdout). It keeps the text of the files open in the editor and checks the
-//! program a file belongs to when the file is opened, saved or closed, and
-//! once typing pauses (`DEBOUNCE`) after changes; then it publishes the
-//! diagnostics of the program's files, each with its help lines' fixes as
-//! quick fixes. Go to definition and hover over a name read what the last
-//! check recorded. Only the protocol is here: `project`
-//! finds and loads the program and `compile` checks it.
+//! The language server for `peeper lsp` and the browser. It tracks open
+//! files, schedules checks and publishes diagnostics and fixes. It checks
+//! on open, save and close, and after typing pauses (`DEBOUNCE`).
+//!
+//! `project` loads the program and `compile` checks it. The server gives
+//! `editor` current text for cursor queries and current checked results
+//! for references, highlights, rename and semantic tokens.
 
 mod checked;
 mod convert;

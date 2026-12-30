@@ -291,20 +291,16 @@ fn checked_edits(
     functions
 }
 
-/// Checks every declaration of `program`, lowers each function to MIR, with
-/// debug types for a debugger when `debug_info`, and gives what it found. A
-/// module of `previous` (a compile of the same program for the same
-/// `target`, or `Results::default()`) whose text is unchanged
-/// and whose reads find what they found keeps its diagnostics, and its
-/// bodies are not checked again. Each function with a body goes to
-/// `output` in declaration order, module by module, after its checks finish.
-/// Only a consumer requesting THIR keeps the tree until delivery. MIR stays
-/// available until the end of the compile for runs at compile time.
-/// Integers as wide as a
-/// pointer (`isize`, `usize`) have
-/// `target`'s `pointer_bits` bits. A program with a missing module or an
-/// import cycle (`Program::checkable`) is not checked: its errors would
-/// follow from those, so it finds nothing.
+/// Check the program for `target`, lowering concrete bodies to MIR.
+/// `debug_info` requests debugger types. The target determines the width
+/// of `isize` and `usize`. A missing module or import cycle prevents
+/// checking and leaves only the program's loading diagnostics.
+///
+/// Start with `Results::default()` or pass back reusable results from the
+/// previous run. Reused bodies keep their diagnostics and MIR without
+/// calling `output` again. For complete output, start fresh. A body built
+/// early for a constant waits for its turn. Only `Output::WithThir` keeps
+/// its checked tree until delivery.
 pub fn run<'p>(
     program: &'p model::program::Program,
     target: &'static Machine,

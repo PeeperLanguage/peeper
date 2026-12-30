@@ -11,8 +11,8 @@ that already checks them and test both successful and failed uses.
    a closed Rust `enum`: tokens (`token`), syntax nodes (`syntax/tree`
    `ast.rs`), checked types (`model` `semantic_types.rs`), THIR nodes
    (`model`) and MIR nodes (`mir`). The list holds names and shapes, no logic.
-2. **One dispatch per phase, exhaustive.** A phase reaches a kind's work
-   through one `match` with no `_ =>` arm, so a new kind is a compile
+2. **One exhaustive dispatch per operation.** For a question that applies
+   to every kind, use one `match` with no `_ =>` arm, so a new kind is a compile
    error at the exact place its handler goes. A dispatch function carries
    `#[deny(clippy::wildcard_enum_match_arm,
    clippy::match_wildcard_for_single_variants)]`, so a `_ =>` added to it
@@ -62,12 +62,17 @@ check               lib.rs defines Checker and Tables. builder, scope, stack,
                     results and reporting support the whole checker.
                     expression, statement and declaration dispatch to the
                     feature modules in concepts/ and their own submodules.
-                    statement/locals.rs checks local bindings. constants.rs
-                    checks compile-time expressions. editor.rs records
-                    optional source facts. reuse.rs tracks reads and
-                    validates saved results after edits.
+                    statement/locals.rs checks let statements. builder.rs
+                    owns local scope. constants.rs checks compile-time
+                    expressions. editor.rs records optional source facts.
+                    reuse.rs tracks reads and validates saved results
+                    after edits.
+driver/compile      schedules checks, lowering and flow, restores reusable
+                    results and delivers requested output.
 driver/editor       selects the cursor scope, requests its facts and
-                    answers queries for the language server and browser.
+                    answers queries for the language server.
+driver/lsp          owns document updates, freshness and protocol messages.
+driver/browser      runs the same server in a WebAssembly instance.
 model               loaded program and names, THIR, semantic types, layout,
                     editor facts and arithmetic. semantic_types.rs defines
                     the type table. Its submodules handle individual types
@@ -80,8 +85,31 @@ backend/llvm        MIR only
 base, driver, tools shared pieces, the programs that run the phases, tools
 ```
 
-The `features` crate is gone: a feature's parse half is a concept file of
-the parser, its check half one of the checker.
+## Which work does a compile request?
+
+[Compile](../crates/driver/compile/src/lib.rs) can check a program on its
+own. Its dependency tree excludes `editor`, `lsp` and `llvm`. The `peeper`
+executable bundles those tools. The caller of `compile::run` chooses what
+to keep.
+
+| Initial results | Keep edit dependencies | Keep names for editor queries |
+| --- | --- | --- |
+| `Results::default()` | No | No |
+| `Results::reusable()` | Yes | No |
+| `Results::default().with_editor()` | No | Yes |
+| `Results::reusable().with_editor()` | Yes | Yes |
+
+As the checker resolves a name,
+[dependency tracking](../crates/check/src/reuse.rs) can record what the
+result read and [editor capture](../crates/check/src/editor.rs) can record
+what the name means at its source location. Neither needs a second pass.
+A constant waiting for a borrow check still has to wait in all four modes.
+
+The [editor](../crates/driver/editor/src/lib.rs) uses the saved names for
+references. Hover needs more detail and checks the declaration at the
+cursor against the current text. The [server](../crates/driver/lsp/src/server/requests.rs)
+decides whether saved answers are fresh enough. See [output and reuse](ir-design.md#function-output)
+for the independent choice of MIR or THIR output.
 
 ## Adding a feature
 
@@ -94,6 +122,23 @@ the parser, its check half one of the checker.
 | its precedence, dump, check | the exhaustive `match`es | compile errors |
 | how it is checked | `check/src/concepts/<concept>.rs` | the dispatch arm calls it |
 | a new type | `semantic_types.rs`, then each fact it must answer | compile errors |
+
+### Where to add a rule
+
+Follow the operation that owns the decision. A feature can reuse several
+operations. When a rule does not apply, say so in its existing result.
+For example, [`BinaryOp::short_circuit_value`](../crates/syntax/tree/src/operators.rs)
+returns `Some(false)` for `&&` and `None` for `+`. A new operator must answer
+the same question. Both checking and lowering use the answer.
+
+| Decision | Entry point |
+| --- | --- |
+| Can this block expression end a statement or match arm? | [`Rules::block_expression`](../crates/syntax/parser/src/statement.rs) registers the parse function and boundary rule together. |
+| Does this name hide another local? | [`ThirBuilder::bind`](../crates/check/src/builder.rs) installs the binding and saves the previous one for scope exit. |
+| What type does this expression need? | [`check_with_target`](../crates/check/src/expression.rs) passes the available context to the expression. A missing argument can leave the target undecided. |
+| How many values does `xs...` contribute? | Arrays and variadic calls use [`check_entries`](../crates/check/src/expression/entries.rs). It asks [`check_spread`](../crates/check/src/concepts/spreads.rs) once per spread. |
+| Where does an expression write its result? | [`lower_expr`](../crates/lower/src/expression.rs) dispatches on the checked expression and passes on the destination when available. |
+| What does a MIR instruction touch? | [`InstructionKind`](../crates/mir/src/lib.rs) reports places through `accesses` and direct inputs through `operands`. `PlaceRef::operands` gives any base address and indexes. Flow decides loan conflicts. |
 
 ### How checks fit together
 
@@ -177,5 +222,3 @@ Each step reports these before and after:
    its cast is written once. The files that name `layout::Representation`
    import its module (`use model::layout;`), two levels deep, as every other
    `use`; `mir::Cast` needs no `use`, `mir` being a crate of its own.
-</content>
-</invoke>
