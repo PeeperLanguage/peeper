@@ -13,6 +13,10 @@ use crate::driver::Command;
 pub fn run() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let args = match args::parse(&args) {
+        Ok(Args::Help) => {
+            println!("{}", args::USAGE);
+            return ExitCode::SUCCESS;
+        }
         Ok(args) => args,
         Err(error) => {
             eprintln!("peeper: {error}\n\n{}", args::USAGE);
@@ -78,10 +82,7 @@ pub fn run() -> ExitCode {
                 }
             };
         }
-        Args::Help => {
-            println!("{}", args::USAGE);
-            return ExitCode::SUCCESS;
-        }
+        Args::Help => unreachable!("help was handled before installation lookup"),
     };
     let mut command = Command {
         path,

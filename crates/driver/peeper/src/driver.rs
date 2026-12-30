@@ -328,13 +328,30 @@ pub fn installation_dir() -> Result<PathBuf, String> {
     let exe = std::env::current_exe()
         .map_err(|error| format!("cannot find the peeper executable: {error}"))?;
     let exe = std::fs::canonicalize(&exe).map_err(|error| format!("{}: {error}", exe.display()))?;
-    match exe.parent().and_then(Path::parent) {
-        Some(root) => Ok(root.to_path_buf()),
-        None => Err(format!(
+    let Some(root) = exe
+        .parent()
+        .filter(|dir| dir.ends_with("bin"))
+        .and_then(Path::parent)
+    else {
+        return Err(format!(
             "{}: not in a bin folder of an installation",
             exe.display()
-        )),
+        ));
+    };
+    let libraries = root.join(project::LIBRARIES_FOLDER);
+    let metadata = libraries.metadata().map_err(|error| {
+        format!(
+            "{}: cannot read installation libraries: {error}",
+            libraries.display()
+        )
+    })?;
+    if !metadata.is_dir() {
+        return Err(format!(
+            "{}: expected an installation libraries folder",
+            libraries.display()
+        ));
     }
+    Ok(root.to_path_buf())
 }
 
 struct RunDirectory {
