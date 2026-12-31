@@ -100,7 +100,20 @@ Do not add it to the owner's commits, and ask the owner before adding it anywher
 4. Commit only after explicit approval.
 5. Keep the local plan as a full progress report, not a short scratch note.
 
-Experimental work must follow this lifecycle:
+### When fixing a defect
+
+1. Reproduce the failure and a similar working case. Trace both to the
+   first decision that differs and explain why it fails.
+2. Find who owns that decision. Check its callers, existing rules, tests
+   and what other features rely on before choosing a fix.
+3. Compare plausible fixes. Try the promising ones on the same cases
+   and measure any cost on the hot path.
+4. Keep the simplest correct design that fits the repository. Record
+   why it won and what ruled out the alternatives in the local plan.
+5. Remove trial code, polish the chosen fix, and repeat the regression
+   checks and review on the final diff.
+
+### Experiments
 
 1. add the minimum measurement needed;
 2. run and record it;

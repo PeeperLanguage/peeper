@@ -70,6 +70,8 @@ mistake agents keep making. The full rules are in [RULES.md](./RULES.md)
 
 ## Before saying done
 
+- [ ] For a [defect](AGENTS.md#when-fixing-a-defect), I can show the cause,
+      the alternatives I tried, and why the final fix belongs here.
 - [ ] I reread the whole diff. For each new function, field, parameter and
       `Option`: what already does this, and what cause does it paper over?
 - [ ] I checked each shared decision at its owner. For a question every
