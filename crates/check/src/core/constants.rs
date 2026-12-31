@@ -157,7 +157,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 let signature = builder
                     .checker
                     .copy_type(call.copy, call.span, call.written);
-                failed = builder.checker.tables.types.signature_failed(signature);
+                failed = builder
+                    .checker
+                    .tables
+                    .types
+                    .function_signature(signature)
+                    .is_none();
                 if failed {
                     value = thir::Expr::INVALID;
                 }

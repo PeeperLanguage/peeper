@@ -119,11 +119,14 @@ impl Checker<'_, '_> {
 
     /// A signature can be ready before its constraints. A second caller
     /// still depends on the types the first caller resolved.
-    pub(crate) fn deferred_signature(&mut self, copy: DeclarationCopy) -> Option<TypeId> {
-        let ty = self.tables.deferred_signatures.get(&copy).copied()?;
+    pub(crate) fn deferred_signature(
+        &mut self,
+        copy: DeclarationCopy,
+    ) -> Option<semantic_types::FunctionSignature> {
+        let signature = self.tables.deferred_signatures.get(&copy).copied()?;
         #[cfg(feature = "incremental")]
-        self.read_types(Some(ty));
-        Some(ty)
+        self.read_types(Some(signature.ty()));
+        Some(signature)
     }
 
     /// Only a concrete copy has a layout. An open declaration still tells

@@ -28,6 +28,27 @@ impl TypeId {
     }
 }
 
+/// All parameter and result types are present. Constraints can still be pending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FunctionSignature(TypeId);
+
+impl FunctionSignature {
+    pub fn ty(self) -> TypeId {
+        self.0
+    }
+}
+
+/// An `iface` slot needs a receiver to substitute when checking an implementation.
+/// A concrete `fn Point::Read(&self)` has an ordinary function signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct InterfaceMethod(FunctionSignature);
+
+impl InterfaceMethod {
+    pub fn function(self) -> FunctionSignature {
+        self.0
+    }
+}
+
 /// A type from the angle list or a `const` value in a copy's key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ConstArgument {
@@ -185,7 +206,7 @@ pub enum Type {
     /// as that value.
     Interface {
         definition: DefId,
-        methods: Box<[TypeId]>,
+        methods: Box<[InterfaceMethod]>,
     },
     /// `&Shape`, or `&mut Shape` when `mutable`: a view of a value of any
     /// type with the methods of the `interface`: its address and the
@@ -646,21 +667,32 @@ impl Types {
         })
     }
 
-    /// Whether `signature` failed: it is no function's type, or a parameter
-    /// or its result is invalid.
-    pub fn signature_failed(&self, signature: TypeId) -> bool {
-        match &self[signature] {
-            Type::Function {
-                parameters, result, ..
-            } => parameters.contains(&TypeId::INVALID) || *result == TypeId::INVALID,
-            _ => true,
-        }
+    /// Partial signatures still help diagnostics, but cannot be called.
+    pub fn function_signature(&self, ty: TypeId) -> Option<FunctionSignature> {
+        let Type::Function {
+            parameters, result, ..
+        } = &self[ty]
+        else {
+            return None;
+        };
+        (*result != TypeId::INVALID && !parameters.contains(&TypeId::INVALID))
+            .then_some(FunctionSignature(ty))
+    }
+
+    pub fn parameters_and_result(&self, signature: FunctionSignature) -> (&[TypeId], TypeId) {
+        let Type::Function {
+            parameters, result, ..
+        } = &self[signature.ty()]
+        else {
+            unreachable!("only functions have signatures")
+        };
+        (parameters, *result)
     }
 
     /// The parameters a reference returned by a function of type `signature`
     /// may point into.
-    pub fn origins(&self, signature: TypeId) -> &[u32] {
-        match &self[signature] {
+    pub fn origins(&self, signature: FunctionSignature) -> &[u32] {
+        match &self[signature.ty()] {
             Type::Function { origins, .. } => origins,
             // No origins would let a returned reference dangle unseen.
             _ => unreachable!("a call to a function with a signature error is not lowered"),
@@ -1341,6 +1373,7 @@ impl Types {
         clippy::match_wildcard_for_single_variants
     )]
     fn parts<'a>(&'a self, ty: &'a Type) -> impl Iterator<Item = TypeId> + 'a {
+        let mut signatures: &[InterfaceMethod] = &[];
         let (first, rest, arguments): (Option<TypeId>, &[TypeId], &[ConstArgument]) = match ty {
             Type::Invalid
             | Type::Parameter { .. }
@@ -1359,7 +1392,10 @@ impl Types {
             Type::Named { arguments, .. }
             | Type::Struct { arguments, .. }
             | Type::Enum { arguments, .. } => (None, &[], self.arguments(*arguments)),
-            Type::Interface { methods, .. } => (None, methods, &[]),
+            Type::Interface { methods, .. } => {
+                signatures = methods;
+                (None, &[], &[])
+            }
             Type::Tuple { parts } => (None, parts, &[]),
             Type::Alias { real: part, .. }
             | Type::Array { element: part, .. }
@@ -1376,7 +1412,11 @@ impl Types {
             ConstArgument::Type(part) => Some(*part),
             ConstArgument::Value(_) => None,
         });
-        first.into_iter().chain(rest.iter().copied()).chain(types)
+        first
+            .into_iter()
+            .chain(rest.iter().copied())
+            .chain(types)
+            .chain(signatures.iter().map(|method| method.function().ty()))
     }
 
     /// The values the type `ty` is made of, in order: an array's length, a

@@ -111,14 +111,9 @@ impl Checker<'_, '_> {
         }
         let parameters = &function.parameters[first..];
         if !parameters.is_empty() {
-            let signature = self.declared_type(definition, span);
-            if self.tables.types.signature_failed(signature) {
-                return None;
-            }
-            let semantic_types::Type::Function { parameters, .. } = &self.tables.types[signature]
-            else {
-                unreachable!("a checked signature is a function type")
-            };
+            let ty = self.declared_type(definition, span);
+            let signature = self.tables.types.function_signature(ty)?;
+            let (parameters, _) = self.tables.types.parameters_and_result(signature);
             for (_, _, pattern) in fixed_values(function, parameters, first) {
                 self.tables
                     .types

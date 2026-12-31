@@ -12,7 +12,7 @@ use crate::program;
 use crate::program::ImportId;
 use crate::semantic_types::value_text;
 use crate::semantic_types::{
-    CheckedConstant, Conversion, ImplementationId, Naming, Type, TypeId, Types,
+    CheckedConstant, Conversion, FunctionSignature, ImplementationId, Naming, Type, TypeId, Types,
 };
 use arena::nodes;
 use arena::{Arena, Id, List, Lists, Node};
@@ -229,7 +229,7 @@ pub enum ExprKind {
     /// method; calls are never folded.
     Call {
         callee: Callee,
-        signature: TypeId, // the callee's type; a method's as the interface declares it
+        signature: FunctionSignature, // the callee's type; a method's as the interface declares it
         arguments: List<Expr>,
     },
     /// A value converted to `ty`. A change of type alone still takes the

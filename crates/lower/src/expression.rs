@@ -1000,7 +1000,7 @@ impl<'t> Lowering<'t> {
     fn lower_call(
         &mut self,
         callee: model::Callee,
-        signature: semantic_types::TypeId,
+        signature: semantic_types::FunctionSignature,
         arguments: arena::List<thir::Expr>,
         ty: semantic_types::TypeId,
         destination: &mut Option<mir::Place>,
@@ -1180,7 +1180,9 @@ impl<'t> Lowering<'t> {
         // In the interface's method types `self` is `&Shape` or an owned
         // `Shape`; both pass an address, as a call through the table does.
         let table = (methods.iter().zip(signatures))
-            .map(|(&copy, &signature)| (copy, self.signature(copy.definition, signature)))
+            .map(|(&copy, &signature)| {
+                (copy, self.signature(copy.definition, signature.function()))
+            })
             .collect();
         let table = mir::Operand::Global(self.add_global(mir::Global::Functions(table)));
         self.interface_words(reference, table, place, span);

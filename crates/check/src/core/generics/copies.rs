@@ -98,7 +98,7 @@ impl Checker<'_, '_> {
             return own;
         }
         if self.tables.types.arguments_open(copy.arguments)
-            || self.tables.types.signature_failed(own)
+            || self.tables.types.function_signature(own).is_none()
         {
             if !self.tables.types.is_open(own) {
                 return own;
@@ -111,12 +111,12 @@ impl Checker<'_, '_> {
         // A method can convert `self` to its own interface from inside its body.
         // Its signature is already known even though the body is still active.
         if let Some(ty) = self.tables.checked_copy_type(copy)
-            && !self.tables.types.signature_failed(ty)
+            && self.tables.types.function_signature(ty).is_some()
         {
             return self.read_copy_type(copy, ty);
         }
-        if let Some(ty) = self.deferred_signature(copy) {
-            return ty;
+        if let Some(signature) = self.deferred_signature(copy) {
+            return signature.ty();
         }
         // A failed copy cannot tell us whether its signature alone matches.
         if let Some(start) = self
@@ -134,8 +134,8 @@ impl Checker<'_, '_> {
         // Only a signature worked out whole is kept: one with an invalid
         // part reads no copy that failed, so the next caller checks again
         // and reads it.
-        if !self.tables.types.signature_failed(ty) {
-            self.tables.deferred_signatures.insert(copy, ty);
+        if let Some(signature) = self.tables.types.function_signature(ty) {
+            self.tables.deferred_signatures.insert(copy, signature);
         }
         ty
     }
@@ -263,7 +263,7 @@ impl Checker<'_, '_> {
         let kept_in = self.tables.insert_copy(copy, expansion);
         let ty = self.check_copy(copy, used_at, kept_in);
         self.use_copy(copy, ty, used_at, written);
-        if has_body && !self.tables.types.signature_failed(ty) {
+        if has_body && self.tables.types.function_signature(ty).is_some() {
             self.tables.deferred_signatures.remove(&copy);
             self.tables.expansions.pending.push(copy);
         }
@@ -318,7 +318,7 @@ impl Checker<'_, '_> {
 
     /// A caller may have matched the signature already. The copy still owns its `where`.
     fn check_function_copy(&mut self, copy: DeclarationCopy) -> semantic_types::TypeId {
-        let Some(ty) = self.deferred_signature(copy) else {
+        let Some(checked) = self.deferred_signature(copy) else {
             return self.check_function(copy.definition).call_type();
         };
         // Rebinding an import can change the declaration even if the old types still exist.
@@ -329,13 +329,11 @@ impl Checker<'_, '_> {
         self.read_result(Checking::Declaration(original));
         let signature = self.function_declaration(copy.definition).signature;
         if signature.constraints.is_empty() {
-            return ty;
+            return checked.ty();
         }
-        let semantic_types::Type::Function { parameters, .. } = &self.tables.types[ty] else {
-            unreachable!("only complete function signatures are deferred")
-        };
-        if self.constraints_hold(signature, &parameters.clone()) {
-            ty
+        let parameters = self.tables.types.parameters_and_result(checked).0.to_vec();
+        if self.constraints_hold(signature, &parameters) {
+            checked.ty()
         } else {
             semantic_types::TypeId::INVALID
         }

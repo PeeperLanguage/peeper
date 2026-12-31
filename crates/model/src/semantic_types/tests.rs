@@ -384,6 +384,42 @@ fn per_copy_const_arguments_are_open() {
     assert!(!types.arguments_open(known));
 }
 
+#[test]
+fn a_function_may_have_no_receiver_or_an_incomplete_signature() {
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
+    let interface = types.named(
+        DefId {
+            module: ModuleId::from_index(0),
+            index: 0,
+        },
+        ConstArguments::NONE,
+    );
+    let mut function = |parameters: &[TypeId], result| {
+        types.intern(Type::Function {
+            parameters: parameters.into(),
+            result,
+            origins: [].into(),
+            variadic: false,
+        })
+    };
+    let empty = function(&[], TypeId::VOID);
+    let ordinary = function(&[TypeId::I32], TypeId::VOID);
+    let partial = function(&[interface], TypeId::INVALID);
+    let missing = function(&[TypeId::INVALID], TypeId::VOID);
+    let whole = function(&[interface], TypeId::VOID);
+    for ty in [TypeId::I32, partial, missing] {
+        assert!(types.function_signature(ty).is_none());
+    }
+    for ty in [empty, ordinary] {
+        assert!(types.function_signature(ty).is_some());
+        assert_eq!(types.method_signature(interface, ty), Err(TypeId::INVALID));
+    }
+    assert!(types.method_signature(TypeId::I32, ordinary).is_err());
+    assert_eq!(types.method_signature(interface, partial), Err(interface));
+    let method = types.method_signature(interface, whole).unwrap();
+    assert_eq!(types.method_receiver(method), interface);
+}
+
 /// An interface keeps the id it was named by, so a `&Shape` written before
 /// it was checked is the one of after; a reference to a struct converts to
 /// a reference to it as a `&` converts to a `&`, the checker looking at the
@@ -410,10 +446,15 @@ fn interface_references() {
         origins: [].into(),
         variadic: false,
     });
-    types.define_interface(shape, [area].into());
+    let method = types.method_signature(shape, area).unwrap();
+    assert_eq!(types.method_receiver(method), view);
+    types.define_interface(shape, [method].into());
+    assert_eq!(types.reached(shape).collect::<Vec<_>>(), [area]);
     assert!(matches!(types[shape], Type::Interface { .. }));
     assert_eq!(types.named(declaration(0), ConstArguments::NONE), shape);
     let square = types.named(declaration(1), ConstArguments::NONE);
+    assert_eq!(types.method_signature(shape, area), Ok(method));
+    assert_eq!(types.method_signature(square, area), Err(TypeId::INVALID));
     let fields = [TypeId::F64];
     let record = layout::record(&types, &fields);
     types.define_struct(square, &fields, record);

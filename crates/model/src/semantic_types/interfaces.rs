@@ -3,7 +3,7 @@
 
 use ids::DeclarationCopy;
 
-use super::{ImplementationId, Type, TypeId, Types};
+use super::{FunctionSignature, ImplementationId, InterfaceMethod, Type, TypeId, Types};
 use crate::layout;
 
 impl ImplementationId {
@@ -22,11 +22,63 @@ impl ImplementationId {
 }
 
 impl Types {
+    /// The checker verifies the written `self`. The model can prove only
+    /// that the first parameter has the interface's receiver type.
+    /// On failure keep a known receiver for diagnostics on a partially typed method.
+    pub fn method_signature(
+        &self,
+        interface: TypeId,
+        ty: TypeId,
+    ) -> Result<InterfaceMethod, TypeId> {
+        let Type::Function { parameters, .. } = &self[ty] else {
+            return Err(TypeId::INVALID);
+        };
+        let &receiver = parameters.first().ok_or(TypeId::INVALID)?;
+        let owner = match self[receiver] {
+            Type::InterfaceReference { interface, .. } => interface,
+            _ => receiver,
+        };
+        if owner != interface
+            || !matches!(
+                self.written(owner),
+                Type::Named {
+                    underlying: None,
+                    ..
+                } | Type::Interface { .. }
+            )
+        {
+            return Err(TypeId::INVALID);
+        }
+        self.function_signature(ty)
+            .map(InterfaceMethod)
+            .ok_or(receiver)
+    }
+
+    pub fn method_receiver(&self, method: InterfaceMethod) -> TypeId {
+        let (parameters, _) = self.parameters_and_result(method.function());
+        parameters[0]
+    }
+
+    /// Substitute the implementing receiver without losing result origins or variadics.
+    pub fn with_receiver(
+        &mut self,
+        method: InterfaceMethod,
+        receiver: TypeId,
+    ) -> FunctionSignature {
+        assert_ne!(receiver, TypeId::INVALID);
+        let mut ty = self[method.function().ty()].clone();
+        let Type::Function { parameters, .. } = &mut ty else {
+            unreachable!("a method has a function signature")
+        };
+        parameters[0] = receiver;
+        FunctionSignature(self.intern(ty))
+    }
+
     /// Makes the declared name `named` the interface whose methods have the
     /// function types `methods`, under its id, so an `&Shape` written before
     /// the interface was checked, as its own methods' `&self` is, is the
     /// `&Shape` of after.
-    pub fn define_interface(&mut self, named: TypeId, methods: Box<[TypeId]>) {
+    pub fn define_interface(&mut self, named: TypeId, methods: Box<[InterfaceMethod]>) {
         let Type::Named { definition, .. } = self.types[named.0 as usize].ty else {
             unreachable!("only a declared name becomes an interface");
         };

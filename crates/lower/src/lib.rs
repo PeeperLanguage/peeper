@@ -49,7 +49,7 @@ enum Numbering<'a> {
     },
 }
 
-/// Lowers the body of the function of the type `function`, written in
+/// Lowers the body of the function of the type `function_type`, written in
 /// `declaration`, for the target of `types`. A body with errors supplies
 /// only the borrow effects of complete statements and must never run.
 /// Its variables and result get debug types only given `debug_types`, the
@@ -58,17 +58,13 @@ enum Numbering<'a> {
 pub fn lower_function(
     body: &thir::Body,
     declaration: DefId,
-    function: semantic_types::TypeId,
+    function_type: semantic_types::TypeId,
     types: &semantic_types::Types,
     modules: &[program::Module],
     debug_types: Option<&mut TableDebugTypes>,
 ) -> Option<mir::Body> {
-    if types.signature_failed(function) {
-        return None;
-    }
-    let semantic_types::Type::Function { result, .. } = types[function] else {
-        unreachable!("a function body has a function type")
-    };
+    let function = types.function_signature(function_type)?;
+    let (_, result) = types.parameters_and_result(function);
     let function_block = Id::from_index(0);
     let span = body.blocks.span(function_block);
     let mut lowering = Lowering::new(
@@ -744,19 +740,15 @@ impl<'t> Lowering<'t> {
 
     /// How a Peeper function of the type `function` is passed its
     /// parameters and gives its result.
-    fn signature(&self, declaration: DefId, function: semantic_types::TypeId) -> mir::Signature {
-        let semantic_types::Type::Function {
-            parameters,
-            result,
-            origins,
-            ..
-        } = &self.types[function]
-        else {
-            unreachable!("a signature is a function type's")
-        };
+    fn signature(
+        &self,
+        declaration: DefId,
+        function: semantic_types::FunctionSignature,
+    ) -> mir::Signature {
+        let (inputs, result) = self.types.parameters_and_result(function);
         let entry = program::entry(self.modules, declaration).function();
         let parameters = entry
-            .typed_parameters(parameters)
+            .typed_parameters(inputs)
             .filter(|&(kind, _)| kind != ParameterKind::Constant)
             .filter_map(|(_, ty)| ty)
             .enumerate()
@@ -764,9 +756,9 @@ impl<'t> Lowering<'t> {
             .collect();
         mir::Signature {
             parameters,
-            result: self.result_passing(*result),
+            result: self.result_passing(result),
             c: None,
-            origins: origins.clone(),
+            origins: self.types.origins(function).into(),
         }
     }
 

@@ -80,9 +80,9 @@ impl Checker<'_, '_> {
                     let types = &self.tables.types;
                     // A copy can add inferred loan origins, but cannot erase
                     // a known one such as `in other` when only `in self` is allowed.
-                    if types.same(actual, expected)
+                    if types.same(actual.ty(), expected.ty())
                         || (open
-                            && types.could_be_same(actual, expected)
+                            && types.could_be_same(actual.ty(), expected.ty())
                             && types
                                 .origins(actual)
                                 .iter()
@@ -121,7 +121,7 @@ impl Checker<'_, '_> {
         for &copy in &methods {
             if copy.arguments != ConstArguments::NONE
                 && let Some(ty) = self.request_function(copy, span, &mut usage, copy.arguments)
-                && self.tables.types.signature_failed(ty)
+                && self.tables.types.function_signature(ty).is_none()
             {
                 return None;
             }
@@ -134,11 +134,11 @@ impl Checker<'_, '_> {
         &self,
         name: &str,
         interface: semantic_types::TypeId,
-        actual: semantic_types::TypeId,
-        expected: semantic_types::TypeId,
+        actual: semantic_types::FunctionSignature,
+        expected: semantic_types::FunctionSignature,
     ) -> String {
         let same_shape = matches!(
-            (&self.tables.types[actual], &self.tables.types[expected]),
+            (&self.tables.types[actual.ty()], &self.tables.types[expected.ty()]),
             (
                 semantic_types::Type::Function { parameters, result, variadic, .. },
                 semantic_types::Type::Function {
@@ -152,7 +152,7 @@ impl Checker<'_, '_> {
         let interface_text = self.type_text(interface);
         let mut message = String::new();
         if !same_shape {
-            let (actual_text, expected_text) = self.type_texts(actual, expected);
+            let (actual_text, expected_text) = self.type_texts(actual.ty(), expected.ty());
             _ = write!(
                 message,
                 "its `{name}` is `{actual_text}`, but `{interface_text}` needs `{expected_text}`"
@@ -185,7 +185,7 @@ impl Checker<'_, '_> {
         function: DefId,
         ty: semantic_types::TypeId,
         span: Span,
-    ) -> Option<(DeclarationCopy, semantic_types::TypeId)> {
+    ) -> Option<(DeclarationCopy, semantic_types::FunctionSignature)> {
         let owner_parameters = model::program::entry(self.modules, function)
             .function()
             .owner_parameters;
@@ -201,37 +201,24 @@ impl Checker<'_, '_> {
         };
         let own = self.declared_type(function, span);
         let ty = self.function_type_given(copy, own, span, FunctionUse::SignatureOnly, arguments);
-        (!self.tables.types.signature_failed(ty)).then_some((copy, ty))
+        Some((copy, self.tables.types.function_signature(ty)?))
     }
 
     /// The type a function of the type `ty` has when it is the interface
     /// method of the type `signature`: the same, with `self` being `ty`.
     fn method_type(
         &mut self,
-        signature: semantic_types::TypeId,
+        signature: semantic_types::InterfaceMethod,
         ty: semantic_types::TypeId,
-    ) -> semantic_types::TypeId {
-        let semantic_types::Type::Function {
-            mut parameters,
-            result,
-            origins,
-            variadic,
-        } = self.tables.types[signature].clone()
-        else {
-            unreachable!("a method's type is a function type")
-        };
-        parameters[0] = match self.tables.types[parameters[0]] {
+    ) -> semantic_types::FunctionSignature {
+        let receiver = self.tables.types.method_receiver(signature);
+        let concrete = match self.tables.types[receiver] {
             semantic_types::Type::InterfaceReference { mutable, .. } => {
                 self.reference_type(mutable, ty)
             }
-            _ => ty, // `self` taken whole
+            _ => ty,
         };
-        self.tables.types.intern(semantic_types::Type::Function {
-            parameters,
-            result,
-            origins,
-            variadic,
-        })
+        self.tables.types.with_receiver(signature, concrete)
     }
 }
 

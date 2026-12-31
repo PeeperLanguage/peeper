@@ -264,7 +264,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let mut folded_uses = Vec::new();
         let mut missing_type = None;
         let mut bindings = Vec::new();
-        let (callee, mut signature, named) = if let Some(generic) =
+        let (resolved, mut call_type, named) = if let Some(generic) =
             declaration.filter(|(_, entry)| !entry.copy_parameters.is_empty())
         {
             let owner_type = receiver
@@ -288,7 +288,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
         } else {
             (Some(target), pattern, None)
         };
-        let mut callee = callee.filter(|_| !self.checker.tables.types.signature_failed(signature));
+        let mut callable = resolved.and_then(|target| {
+            let signature = self.checker.tables.types.function_signature(call_type)?;
+            Some((target, signature))
+        });
         // Only a diagnostic needs to trace a method slot back to its interface.
         let source = |types: &semantic_types::Types| match target {
             Callee::Function(copy) => (copy.definition, None),
@@ -318,24 +321,24 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 types: Vec::with_capacity(required + usize::from(variadic)),
             };
             checked_early.resize(fixed.len(), None);
-            let (given, in_order, resolved) = self.place_arguments(
+            let (given, in_order, placed) = self.place_arguments(
                 &mut short_call,
                 source(&self.checker.tables.types),
                 required,
-                (signature, &mut bindings),
+                (call_type, &mut bindings),
                 &mut checked_early,
                 count_error(),
             );
-            signature = resolved;
+            call_type = placed;
             (fixed, rest) = call.arguments.split_at(given.len());
-            callee = None;
+            callable = None;
             Some((short_call, given.into_iter(), in_order))
         } else {
             None
         };
         let Type::Function {
             parameters, result, ..
-        } = named.unwrap_or_else(|| self.checker.tables.types[signature].clone())
+        } = named.unwrap_or_else(|| self.checker.tables.types[call_type].clone())
         else {
             self.body.has_errors = true;
             let kinds = function.map_or(&[][..], |f| &f.parameters[first..]);
@@ -353,7 +356,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 "unexpected argument",
                 source(&self.checker.tables.types),
             );
-            callee = None;
+            callable = None;
         }
 
         let mut checked: Vec<num::NonZeroU32> = Vec::with_capacity(parameters.len());
@@ -367,10 +370,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .last()
                 .expect("a variadic function ends in a slice")
         });
-        let recovering = callee.is_none() && !short;
+        let recovering = callable.is_none() && !short;
         let mut pass = |builder: &mut Self, argument: Id<thir::Expr>| {
             if builder.body.exprs[argument].is_invalid() {
-                callee = None;
+                callable = None;
             }
             builder.reborrow_in_place(argument);
             checked.push(argument.into());
@@ -465,7 +468,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .error(diagnostics::INVALID_OPERATION, message, span);
         }
         // Even a folded-away call must fail its enclosing constant or body.
-        let Some(callee) = callee else {
+        let Some((callee, signature)) = callable else {
             self.body.has_errors = true;
             return self.body.failed_expr(result, &checked);
         };
@@ -735,7 +738,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .report_unknown(diagnostics::UNDEFINED_NAME, name.span, message, meant);
             return None;
         };
-        let signature = methods[slot];
+        let signature = methods[slot].function().ty();
         self.checker.member_at(definition, slot, name.span);
         if self
             .checker

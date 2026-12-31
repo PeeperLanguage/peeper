@@ -13,7 +13,7 @@ use std::sync::Arc;
 use arena::Id;
 use eval::interpreter;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
-use model::semantic_types::{TypeId, Types};
+use model::semantic_types::{FunctionSignature, TypeId, Types};
 use model::thir;
 use rustc_hash::FxHashMap;
 use source::{SourceFile, Span};
@@ -46,7 +46,7 @@ pub struct Tables {
     /// Body requests and nesting limits shared by all modules in this compile.
     expansions: copies::GenericExpansions,
     /// Exact types without a checked `where` or a scheduled body.
-    deferred_signatures: FxHashMap<DeclarationCopy, TypeId>,
+    deferred_signatures: FxHashMap<DeclarationCopy, FunctionSignature>,
     /// Open arguments need checked parts only for this compile. Each user
     /// inherits their reads instead of keeping a result for every nesting.
     open_part_types: FxHashMap<DeclarationCopy, Box<[Option<TypeId>]>>,

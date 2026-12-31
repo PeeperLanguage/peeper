@@ -223,9 +223,7 @@ impl Checker<'_, '_> {
         if let Some(observer) = self.services.observer() {
             let types = &mut self.tables.types;
             observer.record_copy(by, name_end, copy, &mut || {
-                if types.signature_failed(signature) {
-                    return None;
-                }
+                types.function_signature(signature)?;
                 Some(named.map_or(signature, |ty| types.intern(ty.clone())))
             });
         }

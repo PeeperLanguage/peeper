@@ -15,7 +15,8 @@ impl Tables {
     /// can also keep its usable parameter and result types.
     pub(super) fn copy_failed(&self, ty: TypeId) -> bool {
         ty == TypeId::INVALID
-            || matches!(self.types[ty], Type::Function { .. }) && self.types.signature_failed(ty)
+            || matches!(self.types[ty], Type::Function { .. })
+                && self.types.function_signature(ty).is_none()
     }
 }
 

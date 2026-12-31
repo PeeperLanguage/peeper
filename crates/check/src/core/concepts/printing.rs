@@ -241,20 +241,18 @@ fn library_call(
         _ => None,
     };
     let types = &checker.tables.types;
-    let as_called = declared.filter(|&(_, signature)| match &types[signature] {
-        semantic_types::Type::Function {
-            parameters, result, ..
-        } => {
-            types.same(*result, semantic_types::TypeId::VOID)
-                && parameters.len() == arguments.len()
-                && (parameters.iter().zip(&arguments)).all(|(&parameter, argument)| {
-                    matches!(
-                        types.direct_conversion(argument.ty, parameter),
-                        semantic_types::Conversion::Same | semantic_types::Conversion::Retype
-                    )
-                })
-        }
-        _ => false,
+    let as_called = declared.and_then(|(definition, ty)| {
+        let signature = types.function_signature(ty)?;
+        let (parameters, result) = types.parameters_and_result(signature);
+        let valid = types.same(result, semantic_types::TypeId::VOID)
+            && parameters.len() == arguments.len()
+            && (parameters.iter().zip(&arguments)).all(|(&parameter, argument)| {
+                matches!(
+                    types.direct_conversion(argument.ty, parameter),
+                    semantic_types::Conversion::Same | semantic_types::Conversion::Retype
+                )
+            });
+        valid.then_some((definition, signature))
     });
     let Some((definition, signature)) = as_called else {
         if declared.is_none_or(|(_, signature)| signature != semantic_types::TypeId::INVALID) {

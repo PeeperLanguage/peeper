@@ -145,7 +145,7 @@ impl Checker<'_, '_> {
         if !has_body {
             return None;
         }
-        body.has_errors |= self.tables.types.signature_failed(call_type)
+        body.has_errors |= self.tables.types.function_signature(call_type).is_none()
             || self.tables.module_checks[module]
                 .diagnostics
                 .has_error_since(by, before);
