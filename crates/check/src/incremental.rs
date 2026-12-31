@@ -167,14 +167,6 @@ impl Snapshot {
 }
 
 impl Dependencies {
-    /// An open projection can serve several checks. Each needs its reads.
-    pub(super) fn inherit(&mut self, by: Checking, inputs: &FxHashSet<Read>) {
-        self.reads
-            .get_mut(&by)
-            .expect("a result records its reads")
-            .extend(inputs.iter().cloned());
-    }
-
     fn read_type(&mut self, types: &Types, by: Checking, root: TypeId) {
         let Some(reads) = self.reads.get_mut(&by) else {
             return;
@@ -244,6 +236,16 @@ impl Tracking {
             .get_mut(&by)
     }
 
+    /// A resumed copy can run again but still carry an error from its
+    /// earlier caller. Keep it out of the next compile's reusable results.
+    pub(super) fn on_resume(mut tracking: Option<&mut Self>) -> impl FnMut(DeclarationCopy) + '_ {
+        move |copy| {
+            if let Some(tracking) = &mut tracking {
+                tracking.resumed.insert(copy);
+            }
+        }
+    }
+
     /// An interrupted copy may have changed roots. Its first error still
     /// belongs to the earlier expansion.
     fn interrupted(&self, tables: &Tables, copy: DeclarationCopy) -> bool {
@@ -294,12 +296,6 @@ impl Checker<'_, '_> {
         }
     }
 
-    pub(super) fn resumed(&mut self, copy: DeclarationCopy) {
-        if let Some(tracking) = self.services.tracking() {
-            tracking.resumed.insert(copy);
-        }
-    }
-
     /// Keep the declared parts of an open type without assigning it a layout.
     pub(super) fn keep_open_parts(&mut self, parts: impl Iterator<Item = Option<TypeId>>) {
         let Some(tracking) = self.services.tracking() else {
@@ -313,33 +309,35 @@ impl Checker<'_, '_> {
             .insert(by.definition().index, parts.collect());
     }
 
-    /// A projection has no saved result. Each reader inherits its inputs,
-    /// including a later caller that finds an already checked projection.
-    pub(super) fn finish_projection(&mut self, given: DeclarationCopy) {
+    /// An open type has no snapshot of its own. Move its inputs out of
+    /// the active check once and include them in every caller's snapshot.
+    pub(super) fn read_projection(&mut self, given: DeclarationCopy, fresh: bool) {
         let Some(tracking) = self.services.tracking() else {
             return;
         };
-        let result = Checking::Declaration(given);
-        let module = self.tables.result_module(result).index();
-        let mut reads = tracking.modules[module]
-            .reads
-            .remove(&result)
-            .expect("an open check records its reads");
-        if self.tables.types.has_definition(given) {
-            reads.insert(Read::Projection(given));
-        }
-        if !reads.is_empty() {
+        if fresh {
+            let result = Checking::Declaration(given);
+            let module = self.tables.result_module(result).index();
+            let mut reads = tracking.modules[module]
+                .reads
+                .remove(&result)
+                .expect("an open check records its reads");
+            if self.tables.types.has_definition(given) {
+                reads.insert(Read::Projection(given));
+            }
+            if reads.is_empty() {
+                return;
+            }
             tracking.projections.insert(given, reads);
         }
-    }
-
-    pub(super) fn inherit_projection(&mut self, given: DeclarationCopy) {
-        if let Some(tracking) = self.services.tracking()
-            && let Some(reads) = tracking.projections.get(&given)
+        if let Some(inputs) = tracking.projections.get(&given)
             && let Some(by) = self.tables.building()
         {
-            let module = self.tables.result_module(by).index();
-            tracking.modules[module].inherit(by, reads);
+            tracking.modules[self.tables.result_module(by).index()]
+                .reads
+                .get_mut(&by)
+                .expect("a result records its reads")
+                .extend(inputs.iter().cloned());
         }
     }
 

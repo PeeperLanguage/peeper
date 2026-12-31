@@ -42,7 +42,7 @@ impl Checker<'_, '_> {
         diagnostic
     }
 
-    pub(super) fn record_use(&mut self, copy: DeclarationCopy, at: Span, written: ConstArguments) {
+    pub(crate) fn record_use(&mut self, copy: DeclarationCopy, at: Span, written: ConstArguments) {
         let Some(frame) = self.tables.stack.last() else {
             return; // settling a check outside any caller
         };

@@ -67,6 +67,39 @@ impl Checker<'_, '_> {
         definition
     }
 
+    /// A signature can be ready before its constraints. A second caller
+    /// still depends on the types the first caller resolved.
+    pub(crate) fn deferred_signature(&mut self, copy: DeclarationCopy) -> Option<TypeId> {
+        let ty = self.tables.deferred_signatures.get(&copy).copied()?;
+        #[cfg(feature = "incremental")]
+        self.read_types(Some(ty));
+        Some(ty)
+    }
+
+    /// For `Pair<i32, T>`, resolve the parts once. A later use needs the
+    /// same inputs even when there are no diagnostics to attribute to it.
+    pub(crate) fn part_types_given(
+        &mut self,
+        given: DeclarationCopy,
+        span: Span,
+    ) -> &[Option<TypeId>] {
+        let result = Checking::Declaration(given);
+        let fresh = !self.tables.open_part_types.contains_key(&given);
+        if fresh {
+            let parts = self.in_result(result, span, Self::check_open_parts);
+            self.tables.open_part_types.insert(given, parts);
+        }
+        let checks = &self.tables.module_checks[self.tables.result_module(result).index()];
+        if checks.generic_uses.contains_key(&result)
+            || checks.diagnostics.for_check(result).next().is_some()
+        {
+            self.record_use(given, span, given.arguments);
+        }
+        #[cfg(feature = "incremental")]
+        self.read_projection(given, fresh);
+        &self.tables.open_part_types[&given]
+    }
+
     /// Open types have no layout. Their members use the arguments known so far.
     pub(crate) fn member_types(&mut self, owner: TypeId, span: Span) -> &[Option<TypeId>] {
         if let semantic_types::Type::Named {

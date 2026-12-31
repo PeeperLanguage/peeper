@@ -115,11 +115,7 @@ impl Checker<'_, '_> {
         {
             return self.read_copy_type(copy, ty);
         }
-        if let Some(&ty) = self.tables.deferred_signatures.get(&copy) {
-            // What its types reach, which working it out read, for this
-            // caller too.
-            #[cfg(feature = "incremental")]
-            self.read_types(Some(ty));
+        if let Some(ty) = self.deferred_signature(copy) {
             return ty;
         }
         // A failed copy cannot tell us whether its signature alone matches.
@@ -328,7 +324,7 @@ impl Checker<'_, '_> {
 
     /// A caller may have matched the signature already. The copy still owns its `where`.
     fn check_function_copy(&mut self, copy: DeclarationCopy) -> semantic_types::TypeId {
-        let Some(&ty) = self.tables.deferred_signatures.get(&copy) else {
+        let Some(ty) = self.deferred_signature(copy) else {
             return self.check_function(copy.definition).call_type();
         };
         // Rebinding an import can change the declaration even if the old types still exist.
@@ -336,7 +332,7 @@ impl Checker<'_, '_> {
             arguments: ConstArguments::NONE,
             ..copy
         };
-        self.read_copy_type(original, ty);
+        self.read_result(Checking::Declaration(original));
         let signature = self.function_declaration(copy.definition).signature;
         if signature.constraints.is_empty() {
             return ty;
@@ -407,49 +403,22 @@ impl Checker<'_, '_> {
         named
     }
 
-    /// Check the parts of an open type once with its arguments. Each reader
-    /// depends on that result, including a reader that finds it already checked.
-    pub(crate) fn part_types_given(
-        &mut self,
-        given: DeclarationCopy,
-        span: Span,
-    ) -> &[Option<semantic_types::TypeId>] {
-        if !self.tables.open_part_types.contains_key(&given) {
-            self.check_open_parts(given, span);
-        }
-        // Skip empty projections. Every reader still inherits their dependencies.
-        let result = Checking::Declaration(given);
-        let checks = &self.tables.module_checks[self.tables.result_module(result).index()];
-        if checks.generic_uses.contains_key(&result)
-            || checks.diagnostics.for_check(result).next().is_some()
-        {
-            self.record_use(given, span, given.arguments);
-        }
-        #[cfg(feature = "incremental")]
-        self.inherit_projection(given);
-        &self.tables.open_part_types[&given]
-    }
-
-    /// Give diagnostics their own identity until gathering. Only callers
-    /// keep the dependencies between compiles, including on cache hits.
-    fn check_open_parts(&mut self, given: DeclarationCopy, span: Span) {
-        let parts = self.in_result(Checking::Declaration(given), span, |checker| {
-            let tree = &checker.module().ast;
-            match *checker.declaration(given.definition) {
-                ast::Decl::Type(written) => (tree.part_types(written.ty).into_iter())
-                    .map(|part| part.map(|part| checker.resolve_value_type(part)))
-                    .collect(),
-                ast::Decl::Distinct(written) => {
-                    let named = checker.declared_name(given.definition);
-                    let target = checker.resolve_distinct_target(named, written.ty);
-                    Box::<[_]>::from([Some(target)])
-                }
-                _ => unreachable!("only a type declaration is given type arguments"),
+    /// Resolve the fields or payloads with the arguments of the current use.
+    pub(crate) fn check_open_parts(&mut self) -> Box<[Option<semantic_types::TypeId>]> {
+        let definition = self.current_declaration();
+        let tree = &self.module().ast;
+        match *self.declaration(definition) {
+            ast::Decl::Type(written) => tree
+                .part_types(written.ty)
+                .into_iter()
+                .map(|part| part.map(|part| self.resolve_value_type(part)))
+                .collect(),
+            ast::Decl::Distinct(written) => {
+                let named = self.declared_name(definition);
+                Box::new([Some(self.resolve_distinct_target(named, written.ty))])
             }
-        });
-        #[cfg(feature = "incremental")]
-        self.finish_projection(given);
-        self.tables.open_part_types.insert(given, parts);
+            _ => unreachable!("only a type declaration is given type arguments"),
+        }
     }
 
     /// What the declaration `definition` is checked with outside any copy
@@ -683,10 +652,16 @@ impl Checker<'_, '_> {
         self.resume_shared_copies(self.tables.outside_requests(root).collect());
         true
     }
+}
 
+impl Tables {
     /// A shared copy can already have a checked body whose own calls
     /// were skipped. Follow its uses even when it produced no MIR.
-    fn resume_shared_copies(&mut self, mut pending: Vec<(DeclarationCopy, DeclarationCopy)>) {
+    pub(crate) fn resume_shared_copies(
+        &mut self,
+        mut pending: Vec<(DeclarationCopy, DeclarationCopy)>,
+        mut resumed: impl FnMut(DeclarationCopy),
+    ) {
         let mut transfers = Vec::new();
         loop {
             let Some((by, copy)) = pending.pop() else {
@@ -695,37 +670,29 @@ impl Checker<'_, '_> {
                 let Some((root, branch)) = transfers.pop() else {
                     break;
                 };
-                self.tables.expansions.stopped_roots.remove(&root);
-                self.tables.expansions.stopped_roots.insert(branch, branch);
-                #[cfg(feature = "incremental")]
-                self.resumed(root);
-                pending.extend(self.tables.outside_requests(branch));
+                self.expansions.stopped_roots.remove(&root);
+                self.expansions.stopped_roots.insert(branch, branch);
+                resumed(root);
+                pending.extend(self.outside_requests(branch));
                 continue;
             };
-            if !self.tables.blocked_by_limit(copy)
-                || self.tables.expansions.stopped_roots.contains_key(&copy)
-            {
+            if !self.blocked_by_limit(copy) || self.expansions.stopped_roots.contains_key(&copy) {
                 continue;
             }
             // A separate request for the failing branch gives it its own
             // cutoff. Its former caller can then finish the other branches.
-            let root = self.tables.copies[&copy].root;
-            let expansion = if self.tables.expansions.stopped_roots[&root] == copy {
+            let root = self.copies[&copy].root;
+            let expansion = if self.expansions.stopped_roots[&root] == copy {
                 transfers.push((root, copy));
-                self.tables.expansion(copy, None)
+                self.expansion(copy, None)
             } else {
-                self.tables.expansion(copy, Some(by))
+                self.expansion(copy, Some(by))
             };
-            #[cfg(feature = "incremental")]
-            self.resumed(copy);
-            let copied = self
-                .tables
-                .copies
-                .get_mut(&copy)
-                .expect("a stopped copy was made");
+            resumed(copy);
+            let copied = self.copies.get_mut(&copy).expect("a stopped copy was made");
             (copied.depth, copied.parent, copied.root) = expansion;
-            self.tables.expansions.blocked = 0..0;
-            let checks = &self.tables.module_checks[copied.kept_in.index()];
+            self.expansions.blocked = 0..0;
+            let checks = &self.module_checks[copied.kept_in.index()];
             for result in [Checking::Declaration(copy), Checking::Body(copy)] {
                 if let Some(uses) = checks.generic_uses.get(&result) {
                     pending.extend(uses.iter().map(|used| (copy, used.copy)));

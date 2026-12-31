@@ -12,7 +12,7 @@ use tree::ast;
 
 use crate::builder::ThirBuilder;
 #[cfg(feature = "incremental")]
-use crate::incremental::Read;
+use crate::incremental::{Read, Tracking};
 use crate::stack::Frame;
 use crate::{Checker, Checking};
 
@@ -154,6 +154,17 @@ impl Checker<'_, '_> {
     ) -> Option<(usize, TypeId)> {
         self.record(name.span, FactKind::MemberOf(ty));
         self.resolve_field(ty, name, target, is_written)
+    }
+
+    pub(crate) fn resume_shared_copies(
+        &mut self,
+        pending: Vec<(DeclarationCopy, DeclarationCopy)>,
+    ) {
+        #[cfg(feature = "incremental")]
+        let resumed = Tracking::on_resume(self.services.tracking());
+        #[cfg(not(feature = "incremental"))]
+        let resumed = |_| {};
+        self.tables.resume_shared_copies(pending, resumed);
     }
 
     /// A declaration can still change in this run, even without an edit cache.
