@@ -685,10 +685,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         expected: Option<TypeId>,
     ) -> Expr {
         let tree = &self.checker.module().ast;
-        if let ast::Expr::Index { index, .. } = tree.exprs[value]
-            && tree.written_range(index).is_some()
+        if let ast::Expr::Index {
+            value: array,
+            index,
+        } = tree.exprs[value]
+            && let Some(written) = tree.written_range(index)
         {
-            return self.check_slice(mutable, value);
+            return self.check_slice(mutable, array, index, written, tree.exprs.span(value));
         }
         // `&5` where a `&i64` is wanted lends an `i64`, and `&[5]` where a
         // `&[]i64` is wanted an array of `i64`s.

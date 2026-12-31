@@ -139,30 +139,18 @@ impl builder::ThirBuilder<'_, '_, '_> {
         arrays::index(self, array, index)
     }
 
-    /// `&array[start..end]`, `&mut` when `mutable`, where `indexed` is
-    /// `array[start..end]`, its index a written range: a slice of an array
-    /// or slice in a place, or of one a reference points to
-    /// (`slices::check_slice`). A step is an error.
-    pub(super) fn check_slice(&mut self, mutable: bool, indexed: Id<ast::Expr>) -> Expr {
-        let tree = &self.checker.module().ast;
-        let ast::Expr::Index {
-            value: array,
-            index: range,
-        } = tree.exprs[indexed]
-        else {
-            unreachable!("the caller found an index")
-        };
-        let Some(WrittenRange {
-            inclusive,
-            start,
-            end,
-            step,
-        }) = tree.written_range(range)
-        else {
-            unreachable!("the caller found a written range")
-        };
-        if let Some(step) = step {
-            let step_span = tree.exprs.span(step);
+    /// Slice an array or slice, directly or through a reference (`slices::check_slice`).
+    /// In `&mut r[i..j]`, `indexed` spans `r[i..j]` and `range` names `i..j`.
+    pub(super) fn check_slice(
+        &mut self,
+        mutable: bool,
+        source: Id<ast::Expr>,
+        range: Id<ast::Expr>,
+        written: WrittenRange,
+        indexed: Span,
+    ) -> Expr {
+        if let Some(step) = written.step {
+            let step_span = self.checker.module().ast.exprs.span(step);
             self.checker.error(
                 diagnostics::INVALID_OPERATION,
                 "a slice has no step",
@@ -170,7 +158,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             );
             return Expr::INVALID;
         }
-        let array = self.add_expr(array, None);
+        let array = self.add_expr(source, None);
         let array_span = self.body.exprs.span(array);
         // shortcut: a slice through a raw pointer holds no loan; allow it,
         // as `&p.*` is, when a program needs it.
@@ -180,7 +168,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return Expr::INVALID;
         }
         // Written `r[i..j]`, so a message names that, as `r[i]`.
-        let array = self.through_pointer(array, tree.exprs.span(indexed));
+        let array = self.through_pointer(array, indexed);
         let ty = self.body.exprs[array].ty;
         if let Some(elements) = arrays::indexed_elements(&self.checker.tables.types[ty]) {
             return slices::check_slice(
@@ -188,8 +176,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 mutable,
                 array,
                 elements,
-                [start, end],
-                inclusive,
+                [written.start, written.end],
+                written.inclusive,
                 range,
             );
         }
