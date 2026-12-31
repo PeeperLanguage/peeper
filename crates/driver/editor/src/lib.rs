@@ -26,7 +26,7 @@ use compile::session::Session;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use machine::Machine;
 use model::entries::EntryKind;
-use model::program::{ImportId, Module, Program};
+use model::program::{ImportId, Module, Program, type_parameter_names};
 use model::semantic_types;
 use model::thir;
 use model::thir::BindingSite;
@@ -166,7 +166,6 @@ pub fn rename<'p>(
     package: &str,
     (file, line, column): (&Path, usize, usize),
     new_name: &str,
-    machine: &'static Machine,
 ) -> Result<Vec<(&'p Arc<SourceFile>, Span)>, String> {
     if !lexer::is_identifier(new_name) {
         return Err(format!("`{new_name}` is not a name"));
@@ -238,21 +237,15 @@ pub fn rename<'p>(
                 || module.names.declarations.contains_key(new_name)
                 || (module.imports.iter()).any(|import| import.name() == Some(new_name))
         }
-        // A local may hide a function, but not a type (`Symbol::is_type`):
-        // what the name stands for there, its nearest meaning. Any integer
-        // width is a built-in, more than `global_names` lists.
+        // A local may hide a function, but no type, even an integer width
+        // like `u24` that completion doesn't list.
         (None, Named::Local { owner, .. }) => {
-            semantic_types::builtin::names_a_builtin_type(new_name) || {
-                let types = semantic_types::Types::new(machine);
-                let mut tables = Tables::new(modules, types);
-                let mut session = Session::new(modules, false, None);
-                let mut checker = Checker::new(modules, &mut tables, &mut session);
-                let definition = owner.definition();
-                checker.begin_module(definition.module);
-                (checker.global_names(definition).into_iter())
-                    .find(|&(name, _)| name == new_name)
-                    .is_some_and(|(_, symbol)| symbol.is_type())
-            }
+            let definition = owner.definition();
+            semantic_types::builtin::names_a_builtin_type(new_name)
+                || type_parameter_names(modules, definition).any(|(_, _, name)| name == new_name)
+                || resolve::untracked(modules)
+                    .resolve(definition.module, new_name)
+                    .is_some_and(thir::Symbol::is_type)
         }
         (None, Named::Member { .. }) => false,
     };

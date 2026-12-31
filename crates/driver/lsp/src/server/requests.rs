@@ -390,7 +390,6 @@ impl Server {
                 &project.name,
                 at,
                 &params.new_name,
-                self.target,
             ) {
                 Ok(places) => places,
                 Err(message) => return refused(message),

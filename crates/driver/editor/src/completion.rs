@@ -1,5 +1,7 @@
 //! Which names may be written at a place: what completion offers.
 
+mod names;
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -21,6 +23,10 @@ use crate::member;
 use crate::one_line;
 use crate::{CallSnippet, Completion, Completions, Found, Member, NameKind};
 
+/// Most names borrow their spelling. Tuple positions need a string and
+/// `len` has no declaration to describe.
+type Candidate<'p> = (Cow<'p, str>, Option<FactKind>);
+
 #[derive(Clone, Copy)]
 struct CallSite<'p> {
     word: Span,
@@ -31,11 +37,8 @@ struct CallSite<'p> {
 }
 
 impl<'p> Found<'p> {
-    /// The names that may be written at the place, in a word ending at or
-    /// holding it, each once: after `value.` what the value has
-    /// (`Checker::member_names`), after `name::` what the name holds
-    /// (`Checker::path_names`), else its declaration's locals in scope, the
-    /// nearest first, then the names it sees (`Checker::global_names`).
+    /// Offer each name once, keeping its nearest meaning. A dot selects
+    /// members of a value and `::` selects names in a module or type.
     /// None in a comment, in a literal or between declarations.
     pub(crate) fn completion(&mut self, include_arguments: bool) -> Option<Completions<'p>> {
         let definition = self.declaration?;
@@ -73,10 +76,6 @@ impl<'p> Found<'p> {
         } else {
             None
         };
-        let named = |(name, symbol)| {
-            let fact = FactKind::named(symbol);
-            (Cow::Borrowed(name), Some(fact))
-        };
         let receiver = before.is_some_and(|token| token.kind == TokenKind::Dot);
         let field_names = self.literal_field_names(word);
         let (names, owner_type, separator) = match before.map(|token| (token.kind, token.span)) {
@@ -98,20 +97,14 @@ impl<'p> Found<'p> {
                     }
                     _ => None,
                 })?;
-                let owner = self.tables.types[ty].pointee().unwrap_or(ty);
-                let module = self.module;
-                (self.checker().member_names(ty, module), Some(owner), None)
+                let (names, owner) = self.member_names(ty);
+                (names, Some(owner), None)
             }
             Some((TokenKind::ColonColon, colons)) => {
                 let preceding = tokens.partition_point(|token| token.span.end <= colons.start);
                 let owner_end = tokens[..preceding].last()?.span.end;
-                let head = self.facts.iter().copied().find(|fact| {
-                    fact.span.end == owner_end
-                        && matches!(fact.kind, FactKind::Name(_) | FactKind::PathType(_))
-                })?;
-                let module = self.module;
-                let (names, owner) = self.checker().path_names((head.span, head.kind), module);
-                let left = tokens.partition_point(|token| token.span.end <= head.span.start);
+                let (head, names, owner) = self.path_names(owner_end)?;
+                let left = tokens.partition_point(|token| token.span.end <= head.start);
                 // Only the first path segment accepts owner type arguments.
                 let first = left == 0 || tokens[left - 1].kind != TokenKind::ColonColon;
                 let separator = file.slice(Span {
@@ -119,20 +112,9 @@ impl<'p> Found<'p> {
                     end: word.start,
                 });
                 let separator = (first && !separator.contains(['\n', '\r'])).then_some(separator);
-                (names.into_iter().map(named).collect(), owner, separator)
+                (names, owner, separator)
             }
-            _ => {
-                let globals = self.checker().global_names(definition);
-                let body = &self.body;
-                let locals = (locals_at(body, word.start).into_iter().rev()).map(|local| {
-                    (
-                        file.slice(body.declared_at(local)),
-                        thir::Symbol::Local(local),
-                    )
-                });
-                let names = locals.chain(globals).map(named).collect();
-                (names, None, None)
-            }
+            _ => (self.scope_names(definition, word.start), None, None),
         };
         let site = implicit.map(|implicit| CallSite {
             word,
@@ -153,7 +135,7 @@ impl<'p> Found<'p> {
     /// The fields of the struct literal that holds `word` where a field's
     /// name is written, not in a field's value, each with what it stands
     /// for: of the type the literal's check found, whatever its fields are.
-    fn literal_field_names(&self, word: Span) -> Option<Vec<(Cow<'p, str>, Option<FactKind>)>> {
+    fn literal_field_names(&self, word: Span) -> Option<Vec<Candidate<'p>>> {
         let tree = &self.module().ast;
         let within = |outer: Span| outer.start <= word.start && word.end <= outer.end;
         let literal = (tree.exprs.ids()).find(|&expr| {
@@ -182,13 +164,8 @@ impl<'p> Found<'p> {
         })?;
         let owner = self.tables.types[exprs[checked].ty].definition()?;
         let modules = self.program.modules.as_slice();
-        let fields = model::program::field_names(modules, owner).enumerate();
-        let named = |(place, name)| {
-            let place = place as u32;
-            let fact = FactKind::Member { owner, place };
-            (Cow::Borrowed(name), Some(fact))
-        };
-        Some(fields.map(named).collect())
+        let fields = model::program::field_names(modules, owner);
+        Some(names::members(owner, fields).collect())
     }
 
     /// The name `name` that completion offers, with what it is and how it

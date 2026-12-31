@@ -1,14 +1,12 @@
 //! Resolve names in the current checking frame and diagnose invalid paths.
 //! Module and type scopes are shared with reuse and the source index (`resolve`).
 
-mod names;
-
 use crate::observe::FactKind;
 use arena::{Id, List};
 use diagnostics::Diagnostic;
 use diagnostics::suggest::nearest_name;
 use ids::{ConstArguments, DefId, ModuleId};
-use model::program::Import;
+use model::program::{Import, type_parameter_names};
 use model::semantic_types;
 use model::thir::Symbol;
 use resolve::Scope;
@@ -58,20 +56,13 @@ impl<'p> Checker<'_, 'p> {
     /// Other names resolve around the declaration (`resolve_around`).
     pub(crate) fn resolve_global(&mut self, name: &str) -> Option<Symbol> {
         let copy = self.frame().source;
-        if copy.arguments != ConstArguments::NONE {
-            let file = &self.module().ast.file;
-            let found = (model::program::entry(self.modules, copy.definition)
-                .copy_parameters
-                .iter())
-            .copied()
-            .enumerate()
-            .find(|(_, parameter)| parameter.is_some_and(|written| file.slice(written) == name));
-            if let Some((place, Some(declared))) = found
-                && let semantic_types::ConstArgument::Type(ty) =
-                    self.tables.types.arguments(copy.arguments)[place]
-            {
-                return Some(Symbol::TypeArgument { ty, declared });
-            }
+        if copy.arguments != ConstArguments::NONE
+            && let Some((place, declared, _)) = type_parameter_names(self.modules, copy.definition)
+                .find(|&(_, _, candidate)| candidate == name)
+            && let semantic_types::ConstArgument::Type(ty) =
+                self.tables.types.arguments(copy.arguments)[place]
+        {
+            return Some(Symbol::TypeArgument { ty, declared });
         }
         self.resolve_around(name)
     }
@@ -251,7 +242,7 @@ impl<'p> Checker<'_, 'p> {
     /// (`Box::<i32>::`), which its declaration holds; with that type, which
     /// gives an alias's arguments too (`IntBox::`). `None` for any other
     /// name, or a type without functions.
-    pub(crate) fn names_after(
+    pub fn names_after(
         &mut self,
         symbol: Option<Symbol>,
         given: Option<semantic_types::TypeId>,
@@ -281,7 +272,7 @@ impl<'p> Checker<'_, 'p> {
     /// `ty` has; `None` for a type with none. Calls with a dot, paths
     /// through an alias or a type given arguments, and interfaces find a
     /// type's functions through it.
-    pub(crate) fn functions_of(&self, ty: semantic_types::TypeId) -> Option<DefId> {
+    pub fn functions_of(&self, ty: semantic_types::TypeId) -> Option<DefId> {
         (self.tables.types.identity(ty).definition())
             .filter(|&owner| model::program::entry(self.modules, owner).is_type())
     }

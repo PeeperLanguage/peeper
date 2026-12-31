@@ -15,6 +15,7 @@ ids.workspace = true
 lexer.workspace = true
 machine.workspace = true
 model.workspace = true
+resolve.workspace = true
 source.workspace = true
 source_index.workspace = true
 token.workspace = true

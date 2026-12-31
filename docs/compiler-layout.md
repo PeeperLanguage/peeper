@@ -135,7 +135,10 @@ before restoring a group. A change to a field can invalidate a reader even
 when the type ID stays the same.
 
 The [editor](../crates/driver/editor/src/lib.rs) uses the saved names for
-references. Hover needs more detail and checks the declaration at the
+references. Local rename asks `resolve` about the proposed spelling.
+[Completion](../crates/driver/editor/src/completion/names.rs) combines locals,
+type parameters and builtins with visible names from `resolve`. These queries
+do not add dependencies to a compilation. Hover checks the declaration at the
 cursor against the current text. The [server](../crates/driver/lsp/src/server/requests.rs)
 decides whether saved answers are fresh enough. See [output and reuse](ir-design.md#function-output)
 for the independent choice of MIR or THIR output.

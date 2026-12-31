@@ -478,8 +478,9 @@ separately for the next successful load to reuse. A change is checked 200 ms
 after the last keystroke; opening, saving and closing a file are checked at
 once. Saving verifies closed dependencies on disk even when their stamps match.
 
-The checker resolves names for both compilation and editor queries. A fact
-records what the checker learned at a span of source text. For example, if
+The checker resolves names written in source. [Completion](../crates/driver/editor/src/completion/names.rs)
+lists candidates using the same scope and visibility rules. A fact records
+what the checker learned at a span of source text. For example, if
 `main` calls `lib::Id(42)`, the use of `Id` belongs to `main` even though the
 declaration belongs to `lib`. Checking another copy of `Id` adds no second
 set of facts for its source.

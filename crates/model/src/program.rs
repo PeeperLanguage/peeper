@@ -134,6 +134,23 @@ pub fn copy_parameters(
     type_parameters.chain(const_parameters)
 }
 
+/// Keep each type's slot in the copy. A `const` value occupies a slot too,
+/// but its name is a local in the function body.
+pub fn type_parameter_names(
+    modules: &[Module],
+    definition: DefId,
+) -> impl Iterator<Item = (usize, Span, &str)> {
+    let file = &modules[definition.module.index()].ast.file;
+    entry(modules, definition)
+        .copy_parameters
+        .iter()
+        .enumerate()
+        .filter_map(move |(slot, &parameter)| {
+            let span = parameter?;
+            Some((slot, span, file.slice(span)))
+        })
+}
+
 /// The name the linker knows the function `definition` by: its `#[extern]`
 /// name, else its module's path and its name (`myapp:util.Parse`).
 pub fn symbol(modules: &[Module], definition: DefId) -> String {

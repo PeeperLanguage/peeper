@@ -221,6 +221,7 @@ dependencies = [
  "machine",
  "model",
  "project",
+ "resolve",
  "source",
  "source_index",
  "token",
