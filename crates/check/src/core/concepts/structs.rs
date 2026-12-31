@@ -308,23 +308,3 @@ pub(crate) fn has_fields(checker: &Checker<'_, '_>, ty: semantic_types::TypeId) 
         _ => false,
     }
 }
-
-/// `place.name`: the field `name` of `place`, a checked struct in a place.
-pub(crate) fn check_field(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    place: Id<thir::Expr>,
-    name: Ident,
-) -> thir::Expr {
-    let ty = builder.body.exprs[place].ty;
-    let Some((index, field_type)) = builder.checker.resolve_field(ty, name, None, &|_| false)
-    else {
-        return thir::Expr::INVALID;
-    };
-    thir::Expr {
-        ty: field_type,
-        kind: thir::ExprKind::Field {
-            value: place,
-            index: index as u64,
-        },
-    }
-}

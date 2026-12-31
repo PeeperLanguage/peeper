@@ -7,7 +7,6 @@
 use crate::Checker;
 use crate::core::builder;
 use crate::core::destructure;
-use crate::observe::FactKind;
 use arena::{Id, List};
 use model::layout;
 use model::semantic_types;
@@ -77,44 +76,30 @@ pub(crate) fn check_tuple_literal(
     }
 }
 
-/// `value.0`, the part of `place`, a tuple, at the place `field` writes as
-/// a whole number.
-pub(crate) fn check_tuple_part(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    place: Id<thir::Expr>,
+/// Resolve the number in `value.0` to a position and its type.
+pub(crate) fn resolve_tuple_part(
+    checker: &mut Checker<'_, '_>,
+    ty: semantic_types::TypeId,
     field: ast::Ident,
-) -> thir::Expr {
-    let ty = builder.body.exprs[place].ty;
-    let semantic_types::Type::Tuple { parts } = &builder.checker.tables.types[ty] else {
+) -> Option<(usize, semantic_types::TypeId)> {
+    let semantic_types::Type::Tuple { parts } = &checker.tables.types[ty] else {
         unreachable!("only a tuple's part is checked here")
     };
-    let text = builder.checker.module().ast.file.slice(field.span);
+    let text = checker.module().ast.file.slice(field.span);
     // Written as it is counted: `t.01` and `t.0x1` name no part.
     let index = (text.parse::<usize>().ok())
         .filter(|&index| index < parts.len() && index.to_string() == text);
     let Some(index) = index else {
         let last = parts.len() - 1;
-        let message = format!("`{}` has no part `{text}`", builder.checker.type_text(ty));
-        builder.checker.report(
+        let message = format!("`{}` has no part `{text}`", checker.type_text(ty));
+        checker.report(
             diagnostics::Diagnostic::new(diagnostics::UNKNOWN_FIELD, message)
-                .label(builder.checker.current_declaration(), field.span, "")
+                .label(checker.current_declaration(), field.span, "")
                 .help(format!("its parts are `.0` to `.{last}`")),
         );
-        return thir::Expr::INVALID;
+        return None;
     };
-    let part_type = parts[index];
-    let part = FactKind::Part {
-        tuple: ty,
-        place: index as u32,
-    };
-    (builder.checker).record(field.span, part);
-    thir::Expr {
-        ty: part_type,
-        kind: thir::ExprKind::Field {
-            value: place,
-            index: index as u64,
-        },
-    }
+    Some((index, parts[index]))
 }
 
 /// Tuple parts after a `...` get their types from their final positions.

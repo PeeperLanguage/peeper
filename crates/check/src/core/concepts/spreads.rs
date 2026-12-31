@@ -3,7 +3,6 @@
 
 use std::ops::ControlFlow;
 
-use crate::observe::FactKind;
 use arena::Id;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Confidence;
@@ -16,7 +15,7 @@ use tree::operators::Precedence;
 use crate::Checker;
 use crate::core::builder;
 use crate::core::concepts::ranges;
-use crate::core::expression::entries::{EntryCount, EntryTarget};
+use crate::core::expression::entries::EntryCount;
 use crate::core::expression::expected::TypeContext;
 
 /// A lone spread of either type goes through the parameter's normal borrow check.
@@ -52,57 +51,51 @@ impl SpreadPeers {
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
-    /// A lone loan completes the argument list without packing an array.
-    pub(crate) fn check_spread(
+    pub(crate) fn spread_operand(
         &mut self,
-        (values, written): (Id<ast::Expr>, Span),
-        entry: Span,
-        element: &mut Option<TypeId>,
-        peers: Option<&mut SpreadPeers>,
-        target: &EntryTarget,
-        lend_to: Option<TypeId>,
-    ) -> ControlFlow<Expr, Option<(Id<Expr>, EntryCount)>> {
+        values: Id<ast::Expr>,
+        element: Option<TypeId>,
+        peers: Option<&SpreadPeers>,
+        infer_length: bool,
+    ) -> Expr {
         // A conflicting peer (e.g. [1]bool) cannot choose the width of 0..3.
         let types = &mut self.checker.tables.types;
         let hint = TypeContext::Infer(match element.and_then(|ty| types.range(ty)) {
-            None if *element == Some(TypeId::INVALID) || peers.is_some() => {
+            None if element == Some(TypeId::INVALID) || peers.is_some() => {
                 types.range(TypeId::UNDECIDED)
             }
             other => other,
         });
-        let span = self.checker.module().ast.exprs.span(values);
-        let infer_length = target.length().is_none();
-        let operand = if infer_length {
-            self.check_for_evaluation(|builder| builder.check_expr(values, hint))
-                .unwrap_or_else(|value| {
-                    // A bad entry can still establish the array's element type and size.
-                    let ty = value.ty;
-                    let failed = self.body.add(value, span);
-                    self.body.failed_expr(ty, &[failed.into()])
-                })
-        } else {
-            self.check_expr(values, hint)
-        };
-        let fact = match *target {
-            EntryTarget::Array(_) => FactKind::SpreadEntry {
-                values: written,
-                ty: operand.ty,
-            },
-            EntryTarget::Variadic {
-                parameter,
-                function,
-            } => FactKind::SpreadArgument {
-                function,
-                parameter,
-            },
-        };
-        self.checker.record(entry, fact);
+        if !infer_length {
+            return self.check_expr(values, hint);
+        }
+        self.check_for_evaluation(|builder| builder.check_expr(values, hint))
+            .unwrap_or_else(|value| {
+                // A bad entry can still establish the array's element type and size.
+                let ty = value.ty;
+                let span = self.checker.module().ast.exprs.span(values);
+                let failed = self.body.add(value, span);
+                self.body.failed_expr(ty, &[failed.into()])
+            })
+    }
+
+    /// A lone loan completes the argument list without packing an array.
+    pub(crate) fn check_spread(
+        &mut self,
+        (values, operand): (Id<ast::Expr>, Expr),
+        entry: Span,
+        element: &mut Option<TypeId>,
+        peers: Option<&mut SpreadPeers>,
+        infer_length: bool,
+        lend_to: Option<TypeId>,
+    ) -> ControlFlow<Expr, Option<(Id<Expr>, EntryCount)>> {
         if let Some(parameter) = lend_to
             && by_reference(&self.checker.tables.types[operand.ty])
         {
             return ControlFlow::Break(self.require(operand, values, parameter));
         }
         let ty = operand.ty;
+        let span = self.checker.module().ast.exprs.span(values);
         let spread = self.body.add(operand, span);
         let types = &self.checker.tables.types;
         let source = &types[ty];

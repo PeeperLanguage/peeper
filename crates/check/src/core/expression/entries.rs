@@ -12,8 +12,10 @@ use source::Span;
 use tree::ast;
 
 use super::expected::TypeContext;
+use crate::Checker;
 use crate::core::builder;
 use crate::core::concepts::spreads::SpreadPeers;
+use crate::observe::FactKind;
 
 pub(crate) enum EntryTarget {
     Array(Option<(TypeId, u64)>),
@@ -24,11 +26,23 @@ pub(crate) enum EntryTarget {
 }
 
 impl EntryTarget {
-    pub(crate) fn length(&self) -> Option<(TypeId, u64)> {
-        match *self {
-            Self::Array(length) => length,
-            Self::Variadic { .. } => None,
-        }
+    /// In `[((xs))...]` keep the written operand. In `sum(xs...)` the
+    /// parameter is known even when the argument has the wrong type.
+    fn record_spread(&self, checker: &mut Checker<'_, '_>, entry: Span, written: Span, ty: TypeId) {
+        let fact = match *self {
+            Self::Array(_) => FactKind::SpreadEntry {
+                values: written,
+                ty,
+            },
+            Self::Variadic {
+                parameter,
+                function,
+            } => FactKind::SpreadArgument {
+                function,
+                parameter,
+            },
+        };
+        checker.record(entry, fact);
     }
 }
 
@@ -83,10 +97,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         target: EntryTarget,
         span: Span,
     ) -> (Expr, Span) {
-        let length = target.length();
-        let lend_to = match target {
-            EntryTarget::Variadic { parameter, .. } if entries.len() == 1 => Some(parameter),
-            _ => None,
+        let (length, lend_to) = match target {
+            EntryTarget::Array(length) => (length, None),
+            EntryTarget::Variadic { parameter, .. } => {
+                (None, (entries.len() == 1).then_some(parameter))
+            }
         };
         let destination = length.map(|(ty, _)| ty).or(lend_to);
         let infer_length = length.is_none();
@@ -103,13 +118,22 @@ impl builder::ThirBuilder<'_, '_, '_> {
         for (entry, early) in entries {
             let (part, count) = if let ast::Expr::Spread(values) = tree.exprs[entry] {
                 let input = tree.unparenthesized(values);
+                let span = tree.exprs.span(entry);
                 let mut check = |builder: &mut Self| {
+                    let operand =
+                        builder.spread_operand(input, element, peers.as_ref(), infer_length);
+                    target.record_spread(
+                        builder.checker,
+                        span,
+                        tree.exprs.span(values),
+                        operand.ty,
+                    );
                     builder.check_spread(
-                        (input, tree.exprs.span(values)),
-                        tree.exprs.span(entry),
+                        (input, operand),
+                        span,
                         &mut element,
                         peers.as_mut(),
-                        &target,
+                        infer_length,
                         lend_to,
                     )
                 };

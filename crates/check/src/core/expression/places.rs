@@ -62,9 +62,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         error
     }
 
-    /// `value.field`: a field of a struct, or of the struct a reference or
-    /// typed raw pointer points to; or `len`, an array's, a slice's or a
-    /// `&str`'s, read without going through a reference to it.
+    /// `point.x` and `pair.0` select a field through a reference or typed
+    /// pointer. Arrays, slices and strings handle `len` directly.
     pub(super) fn check_field(&mut self, value: Id<ast::Expr>, field: Ident) -> Expr {
         let value = self.add_member_owner(value, field);
         let ty = self.body.exprs[value].ty;
@@ -74,32 +73,47 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if types[viewed].has_len() {
             return arrays::check_length(self, value, viewed, field);
         }
-        let tuple = matches!(types[viewed], Type::Tuple { .. });
-        if tuple || structs::has_fields(self.checker, viewed) {
-            let place = self.through_pointer(value, span);
-            if self.body.exprs[place].ty == TypeId::INVALID {
-                return Expr::INVALID; // reported: a raw pointer it cannot go through
-            }
-            if tuple {
-                return tuples::check_tuple_part(self, place, field);
-            }
-            return structs::check_field(self, place, field);
-        }
         if types[viewed].is_decided_per_copy() {
             return Expr::UNDECIDED;
         }
         if viewed == TypeId::INVALID {
             return self.body.failed_expr(TypeId::INVALID, &[value.into()]);
         }
-        // Through a raw pointer, what it reaches is checked first.
+        // Classify the receiver first. Dereferencing a raw pointer can finish
+        // a generic declaration and change the type used for lookup.
+        let tuple = matches!(types[viewed], Type::Tuple { .. });
+        let named_fields = !tuple && structs::has_fields(self.checker, viewed);
         let place = self.through_pointer(value, span);
-        let ty = self.body.exprs[place].ty;
-        if ty != TypeId::INVALID {
-            let message = format!("`{}` has no fields", self.checker.type_text(ty));
+        let owner = self.body.exprs[place].ty;
+        if owner == TypeId::INVALID {
+            return Expr::INVALID;
+        }
+        let selected = if tuple {
+            tuples::resolve_tuple_part(self.checker, owner, field).inspect(|&(index, _)| {
+                let part = FactKind::Part {
+                    tuple: owner,
+                    place: index as u32,
+                };
+                self.checker.record(field.span, part);
+            })
+        } else if named_fields {
+            self.checker.resolve_field(owner, field, None, &|_| false)
+        } else {
+            let message = format!("`{}` has no fields", self.checker.type_text(owner));
             self.checker
                 .error(diagnostics::INVALID_OPERATION, message, field.span);
+            return Expr::INVALID;
+        };
+        let Some((index, ty)) = selected else {
+            return Expr::INVALID;
+        };
+        Expr {
+            ty,
+            kind: ExprKind::Field {
+                value: place,
+                index: index as u64,
+            },
         }
-        Expr::INVALID
     }
 
     /// `array[index]`, written at `span`: an element of an array or slice

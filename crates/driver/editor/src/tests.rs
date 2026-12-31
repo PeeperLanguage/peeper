@@ -243,6 +243,26 @@ fn literal_hover_distinguishes_a_bad_value_from_an_unknown_type() {
 }
 
 #[test]
+fn spread_hover_keeps_the_written_operand_or_receiving_parameter() {
+    let target = Machine::named("x86_64-linux").unwrap();
+    for (statement, shown) in [
+        ("let b: [2]i32 = [((a))...];", "((a)): [2]i32"),
+        ("let b = [true...];", "true: bool"),
+        ("Take(&a[..]...);", "values: ...i32"),
+        ("Take(true...);", "values: ...i32"),
+    ] {
+        let text = format!("fn f() {{ let a = [1, 2]; {statement} }} fn Take(values: ...i32) {{}}");
+        let program = load(&text, &[]);
+        let column = text.find("...").unwrap() + 1;
+        let hover = super::hover(&[main_module(&program)], 1, column, target).unwrap();
+        assert!(
+            hover.starts_with(&markdown::peeper_block(shown)),
+            "{statement}\n{hover}"
+        );
+    }
+}
+
+#[test]
 fn hover_keeps_value_parameters_in_order() {
     let text = "fn main() { G(i64, 2, 3); }
 fn G<T>(T: type, const n: i32, x: T) -> T { return x; }";
