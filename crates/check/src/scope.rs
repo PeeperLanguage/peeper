@@ -286,6 +286,19 @@ impl<'p> Checker<'_, 'p> {
             .filter(|&owner| model::program::entry(self.modules, owner).is_type())
     }
 
+    /// Literals and patterns have no receiver before a dot. Keep their
+    /// expected owner available even when the field is missing.
+    pub(crate) fn listed_field(
+        &mut self,
+        ty: semantic_types::TypeId,
+        name: ast::Ident,
+        target: Option<Id<ast::Pattern>>,
+        is_written: &dyn Fn(&str) -> bool,
+    ) -> Option<(usize, semantic_types::TypeId)> {
+        self.record(name.span, FactKind::MemberOf(ty));
+        self.resolve_field(ty, name, target, is_written)
+    }
+
     /// A miss also depends on the declaration. When suggesting a replacement,
     /// exclude fields already written elsewhere in this literal or pattern.
     pub(crate) fn resolve_field(

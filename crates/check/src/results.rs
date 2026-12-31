@@ -12,6 +12,8 @@ use source::Span;
 use tree::ast;
 
 use crate::functions::Signature;
+#[cfg(feature = "incremental")]
+use crate::incremental::Tracking;
 use crate::{Checker, Checking, ModuleChecks, Tables};
 
 /// One checked result per occupied declaration slot. A failed constant is
@@ -54,6 +56,47 @@ pub(super) fn declaration_result(
 }
 
 impl Checker<'_, '_> {
+    /// Resumed copies can still carry an error from an earlier caller.
+    /// Report them during expansion so tracking never has to find them again.
+    pub(crate) fn resume_shared_copies(
+        &mut self,
+        pending: Vec<(DeclarationCopy, DeclarationCopy)>,
+    ) {
+        #[cfg(feature = "incremental")]
+        let resumed = Tracking::on_resume(self.services.tracking());
+        #[cfg(not(feature = "incremental"))]
+        let resumed = |_| {};
+        self.tables.resume_shared_copies(pending, resumed);
+    }
+
+    /// A declaration can still change in this run, even without an edit cache.
+    pub(crate) fn read_result(&mut self, used: Checking) {
+        self.tables.depend_on_pending(used);
+        #[cfg(feature = "incremental")]
+        self.track_read(used);
+    }
+
+    /// Swapping two fields or enum payloads can leave the layout unchanged.
+    /// A use such as `pair.left` depends on the selected type as well.
+    pub(crate) fn member_type(
+        &mut self,
+        owner: TypeId,
+        place: usize,
+        span: Span,
+    ) -> Option<TypeId> {
+        let ty = self.member_types(owner, span)[place];
+        #[cfg(feature = "incremental")]
+        self.read_types(ty);
+        ty
+    }
+
+    pub(crate) fn read_copy_type(&mut self, copy: DeclarationCopy, ty: TypeId) -> TypeId {
+        self.read_result(Checking::Declaration(copy));
+        #[cfg(feature = "incremental")]
+        self.track_copy_type(ty);
+        ty
+    }
+
     /// An inferred owner can first be read through a member, as in `p.x`.
     pub(crate) fn read_declaration(&mut self, ty: TypeId) -> DefId {
         let owner = &self.tables.types[ty];

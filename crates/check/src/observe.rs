@@ -1,7 +1,7 @@
 //! Semantic information emitted during checking. The observer owns what
 //! survives a check, including how a retry replaces earlier results.
 
-use arena::{Id, List};
+use arena::List;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::program::Module;
 use model::semantic_types;
@@ -11,8 +11,6 @@ use source::Span;
 use tree::ast;
 
 use crate::builder::ThirBuilder;
-#[cfg(feature = "incremental")]
-use crate::incremental::{Read, Tracking};
 use crate::stack::Frame;
 use crate::{Checker, Checking};
 
@@ -141,65 +139,6 @@ impl Checker<'_, '_> {
                 place: place as u32,
             },
         );
-    }
-
-    /// Literals and patterns have no receiver before a dot. Keep their
-    /// expected owner available even when the field is missing.
-    pub(crate) fn listed_field(
-        &mut self,
-        ty: TypeId,
-        name: ast::Ident,
-        target: Option<Id<ast::Pattern>>,
-        is_written: &dyn Fn(&str) -> bool,
-    ) -> Option<(usize, TypeId)> {
-        self.record(name.span, FactKind::MemberOf(ty));
-        self.resolve_field(ty, name, target, is_written)
-    }
-
-    pub(crate) fn resume_shared_copies(
-        &mut self,
-        pending: Vec<(DeclarationCopy, DeclarationCopy)>,
-    ) {
-        #[cfg(feature = "incremental")]
-        let resumed = Tracking::on_resume(self.services.tracking());
-        #[cfg(not(feature = "incremental"))]
-        let resumed = |_| {};
-        self.tables.resume_shared_copies(pending, resumed);
-    }
-
-    /// A declaration can still change in this run, even without an edit cache.
-    pub(crate) fn read_result(&mut self, used: Checking) {
-        self.tables.depend_on_pending(used);
-        #[cfg(feature = "incremental")]
-        self.read(Read::Result(used));
-    }
-
-    /// Swapping two fields or enum payloads can leave the layout unchanged.
-    /// A use such as `pair.left` depends on the selected type as well.
-    pub(crate) fn member_type(
-        &mut self,
-        owner: TypeId,
-        place: usize,
-        span: Span,
-    ) -> Option<TypeId> {
-        let ty = self.member_types(owner, span)[place];
-        #[cfg(feature = "incremental")]
-        self.read_types(ty);
-        ty
-    }
-
-    /// A struct or enum already includes its parts and layout in its face.
-    /// Signatures also depend on the layout of the types they name.
-    pub(crate) fn read_copy_type(&mut self, copy: DeclarationCopy, ty: TypeId) -> TypeId {
-        self.read_result(Checking::Declaration(copy));
-        #[cfg(feature = "incremental")]
-        if !matches!(
-            self.tables.types[ty],
-            semantic_types::Type::Struct { .. } | semantic_types::Type::Enum { .. }
-        ) {
-            self.read_types(Some(ty));
-        }
-        ty
     }
 
     /// A type parameter's declaration means what its uses do (`resolve_global`).

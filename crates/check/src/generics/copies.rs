@@ -236,9 +236,10 @@ impl Checker<'_, '_> {
         );
         // A signature read belongs to the caller's expansion, even if
         // another call already made a copy of that signature.
-        let (depth, parent, root) = self
+        let expansion = self
             .tables
             .expansion(copy, self.tables.building().map(Checking::copy));
+        let (depth, parent, root) = expansion;
         if depth > RECURSIVE_COPY_LIMIT {
             let recursive = self.recursive_origin(copy.definition, parent, root, depth);
             if recursive.is_some() || depth > COPY_NESTING_LIMIT {
@@ -259,17 +260,7 @@ impl Checker<'_, '_> {
                 return self.error(diagnostics::NOT_SUPPORTED, message, used_at);
             }
         }
-        let kept_in = self.tables.compiling;
-        self.tables.copies.insert(
-            copy,
-            Copied {
-                depth,
-                parent,
-                root,
-                kept_in,
-                false_constraints: Vec::new(),
-            },
-        );
+        let kept_in = self.tables.insert_copy(copy, expansion);
         let ty = self.check_copy(copy, used_at, kept_in);
         self.use_copy(copy, ty, used_at, written);
         if has_body && !self.tables.types.signature_failed(ty) {
@@ -542,7 +533,27 @@ impl Checker<'_, '_> {
 }
 
 impl Tables {
-    fn expansion(
+    /// New and restored copies both belong to the module accepting the result.
+    pub(crate) fn insert_copy(
+        &mut self,
+        copy: DeclarationCopy,
+        (depth, parent, root): (u32, Option<DeclarationCopy>, DeclarationCopy),
+    ) -> ModuleId {
+        let kept_in = self.compiling;
+        self.copies.insert(
+            copy,
+            Copied {
+                depth,
+                parent,
+                root,
+                kept_in,
+                false_constraints: Vec::new(),
+            },
+        );
+        kept_in
+    }
+
+    pub(crate) fn expansion(
         &self,
         copy: DeclarationCopy,
         by: Option<DeclarationCopy>,
@@ -623,23 +634,6 @@ impl Tables {
                 .copies
                 .get(&copy)
                 .is_some_and(|copied| self.expansions.stopped_roots.contains_key(&copied.root))
-    }
-}
-
-#[cfg(feature = "incremental")]
-impl Tables {
-    /// Puts `copy`, kept by `module` from a compile before, in this
-    /// compile's copy table. It is not made again, so it starts a chain of
-    /// its own; its body is reused with its results.
-    pub(crate) fn reuse_copy(&mut self, copy: DeclarationCopy, module: ModuleId) {
-        let copied = Copied {
-            depth: 1,
-            parent: None,
-            root: copy,
-            kept_in: module,
-            false_constraints: Vec::new(),
-        };
-        self.copies.insert(copy, copied);
     }
 }
 

@@ -124,7 +124,7 @@ for imports, module declarations, type members and exported prelude names.
 A resolved name is a `model::thir::Symbol`.
 
 [Tables](../crates/check/src/lib.rs) holds the type table and a `ModuleChecks`
-entry per `ModuleId`. Within each module, [reuse](../crates/check/src/incremental.rs)
+entry per `ModuleId`. Within each module, [reuse](../crates/check/src/incremental/reuse.rs)
 validates saved results against what each check read. See [reuse between
 compiles](#reuse-between-compiles-and-the-language-server).
 
@@ -412,7 +412,7 @@ The [driver](../crates/driver/compile/src/incremental.rs) can return unchanged
 results immediately when the target, module slots, active files and
 import resolution still match and the same source objects are in use.
 After an edit it can [reuse results per declaration and concrete copy](reuse-per-declaration.md#9-what-was-built).
-The checker [validates declarations and the exact function bodies](../crates/check/src/incremental.rs) reached
+The checker [validates declarations and the exact function bodies](../crates/check/src/incremental/reuse.rs) reached
 by compile-time evaluation. A constant can reuse a run only if those bodies
 were themselves reused. For runtime calls, an unchanged caller can wait
 until the driver can compare the callee's loan summary. The driver restores

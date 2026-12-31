@@ -129,7 +129,7 @@ starts fresh.
 | `resolution`: the module's imports | stays: a changed import list drops the kept table, as `resolution_changed` does now (`compile/src/lib.rs:228`) |
 | `TableWork` (copies, conformance) | stays per module until part 3; `read_types` becomes each result's |
 
-**Which check owns a read.** In a reusable session, `Checker::read` records
+**Which check owns a read.** In a reusable session, `Checker::track_read` records
 dependencies under the active result, including reads within the same module. If checking
 `A` requests `B`, then `A` records a dependency on `B` and `B` records
 its own reads. A diagnostic label still points to the source it describes.
@@ -137,7 +137,7 @@ its own reads. A diagnostic label still points to the source it describes.
 **Name lookups.** If `Size` uses `Count` from the prelude, declaring a
 local `Count` in the module changes what `Size` reads. The
 [resolver](../crates/resolve/src/lib.rs) reports both the module miss and the
-prelude hit. [Incremental checking](../crates/check/src/incremental.rs)
+prelude hit. [Incremental checking](../crates/check/src/incremental/tracking.rs)
 stores a declaration by its stable slot and a miss, import or enum case
 by spelling. Suggestions and alias selection depend on the whole set of
 names. Validation uses `resolve::untracked` to query the same scopes without
@@ -438,7 +438,7 @@ in each [module check](../crates/check/src/lib.rs). It tracks readers of
 unfinished constants because a failed value can invalidate other results
 during the same compile.
 
-`Results::reusable()` also collects [dependencies](../crates/check/src/incremental.rs).
+`Results::reusable()` also collects [dependencies](../crates/check/src/incremental/tracking.rs).
 At handoff, the [driver](../crates/driver/compile/src/incremental.rs) pairs each
 reached module's checks with its dependency snapshot and built functions.
 Loan summaries are shared across modules. An unchanged program can return

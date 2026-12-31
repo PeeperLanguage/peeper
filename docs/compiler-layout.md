@@ -68,8 +68,8 @@ check               lib.rs defines Checker and Tables. builder, scope, stack,
                     statement/locals.rs checks let statements. builder.rs
                     owns local scope. constants.rs checks compile-time
                     expressions. observe.rs emits semantic facts.
-                    incremental.rs tracks reads and validates saved results
-                    after edits.
+                    incremental/ records dependencies and validates saved
+                    results after edits.
 driver/compile      schedules checks, lowering and flow, restores reusable
                     results and delivers requested output.
 driver/index        source_index stores program names or cursor details.
@@ -110,7 +110,7 @@ results. Pass the returned results to the next run. Read the index through
 
 The [checker](../crates/check/src/scope.rs) handles local bindings, type
 parameters and builtins. It asks [resolve](../crates/resolve/src/lib.rs)
-about module and type names. The [incremental compiler](../crates/check/src/incremental.rs)
+about module and type names. The [incremental compiler](../crates/check/src/incremental/tracking.rs)
 can record each answer, including misses. The [index](../crates/driver/index/src/lib.rs)
 can record the final meaning at its source location. Both use the original
 check. Restoring an import or validating an old lookup uses `resolve::untracked`.
@@ -118,15 +118,21 @@ check. Restoring an import or validating an old lookup uses `resolve::untracked`
 For example, use [`resolve_field`](../crates/check/src/scope.rs) for
 `p.left`. It reads the declaration even if the field is missing. On success
 it identifies the member for the editor and selects its type through
-[`member_type`](../crates/check/src/observe.rs). Struct literals and patterns
+[`member_type`](../crates/check/src/results.rs). Struct literals and patterns
 use `listed_field` to supply the receiver type before that same lookup.
 These callers need no separate editor or incremental implementation.
 
 [`Tables`](../crates/check/src/lib.rs) keeps readers of unfinished constants
 because a failed borrow check can invalidate them in any mode. Only a
 reusable [session](../crates/driver/compile/src/session.rs) keeps
-[`Tracking`](../crates/check/src/incremental.rs) to decide what an edit
+[`Tracking`](../crates/check/src/incremental/mod.rs) to decide what an edit
 invalidates. A nested check sees the same session.
+
+At module completion the [snapshot](../crates/check/src/incremental/snapshot.rs)
+keeps the inputs of finished checks. After an edit, [reuse](../crates/check/src/incremental/reuse.rs)
+compares their [fingerprints](../crates/check/src/incremental/fingerprint.rs)
+before restoring a group. A change to a field can invalidate a reader even
+when the type ID stays the same.
 
 The [editor](../crates/driver/editor/src/lib.rs) uses the saved names for
 references. Hover needs more detail and checks the declaration at the

@@ -216,7 +216,7 @@ impl<'s, 'p> Checker<'s, 'p> {
         {
             resolve::Resolver {
                 modules: self.modules,
-                record: |lookup: resolve::Lookup<'_>| self.read(lookup),
+                record: |lookup: resolve::Lookup<'_>| self.track_read(lookup),
             }
         }
         #[cfg(not(feature = "incremental"))]
