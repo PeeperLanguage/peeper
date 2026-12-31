@@ -4,17 +4,40 @@
 
 use ids::DefId;
 use ids::ModuleId;
+use model::entries::EntryKind;
 use model::program;
 use model::program::Import;
 use model::program::ImportId;
 use model::program::Module;
+use model::semantic_types::{Fields, Type, TypeId, Types};
 use model::thir::Symbol;
 use rustc_hash::FxHashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Scope {
     Module(ModuleId),
+    /// `Point::name`, including functions without a receiver and enum cases.
     Type(DefId),
+    /// `point.name()` searches the same declarations but suggests only methods.
+    Receiver(DefId),
+}
+
+pub const LENGTH: &str = "len";
+
+/// Declaration, original slot and spelling of a field or interface method.
+/// Hiding an earlier name must never renumber the remaining ones.
+pub type MemberName<'p> = (DefId, u32, &'p str);
+
+pub fn fields(modules: &[Module], ty: &Type) -> Fields {
+    ty.fields(|id| matches!(program::entry(modules, id).kind, EntryKind::Struct { .. }))
+}
+
+/// Aliases share functions with the original type. A distinct type has its own.
+pub fn functions_of(modules: &[Module], types: &Types, ty: TypeId) -> Option<DefId> {
+    types
+        .identity(ty)
+        .definition()
+        .filter(|&owner| program::entry(modules, owner).is_type())
 }
 
 /// A local miss matters even when the prelude supplies the name.
@@ -57,6 +80,37 @@ impl<'p, R: FnMut(Lookup<'_>)> Resolver<'p, R> {
         found
     }
 
+    /// Even a private function or one without `self` hides the interface method.
+    /// Record the miss too, so adding a function later invalidates the call.
+    pub fn inherits_method(&mut self, owner: DefId, name: &str) -> bool {
+        self.lookup(Scope::Receiver(owner), name).is_none()
+    }
+
+    /// Completion and typo suggestions need both lists. For `type D &I`,
+    /// `D` owns the functions and `I` supplies the numbered methods.
+    pub fn methods(
+        &mut self,
+        owner: DefId,
+        viewed: Option<DefId>,
+        from: ModuleId,
+    ) -> (
+        Option<impl Iterator<Item = MemberName<'p>> + use<'p, R>>,
+        impl Iterator<Item = (&'p str, Symbol)> + use<'p, R>,
+    ) {
+        let functions = self.visible_members(Scope::Receiver(owner), from);
+        // The list read covers all shadows, including private and static functions.
+        let mut shadows = untracked(self.modules);
+        let inherited = viewed.and_then(|interface| {
+            let names = program::method_names(self.modules, interface)?;
+            Some((0..).zip(names).filter_map(move |(slot, name)| {
+                shadows
+                    .inherits_method(owner, name)
+                    .then_some((interface, slot, name))
+            }))
+        });
+        (inherited, functions)
+    }
+
     /// An unqualified name can fall back to the prelude.
     pub fn resolve(&mut self, module: ModuleId, name: &str) -> Option<Symbol> {
         if let Some(symbol) = self.lookup(Scope::Module(module), name) {
@@ -88,8 +142,14 @@ impl<'p, R: FnMut(Lookup<'_>)> Resolver<'p, R> {
         scope: Scope,
         from: ModuleId,
     ) -> impl Iterator<Item = (&'p str, Symbol)> + use<'p, R> {
-        self.names(scope)
-            .filter(move |&(name, _)| scope.visible(name, from))
+        let modules = self.modules;
+        self.names(scope).filter(move |&(name, symbol)| {
+            scope.visible(name, from)
+                && match scope {
+                    Scope::Module(_) | Scope::Type(_) => true,
+                    Scope::Receiver(_) => symbol.is_method(modules),
+                }
+        })
     }
 
     /// Names available without a qualifier, including exported prelude names.
@@ -119,7 +179,7 @@ impl Scope {
     fn module(self) -> ModuleId {
         match self {
             Self::Module(module) => module,
-            Self::Type(owner) => owner.module,
+            Self::Type(owner) | Self::Receiver(owner) => owner.module,
         }
     }
 
@@ -131,7 +191,7 @@ impl Scope {
         let names = &modules[self.module().index()].names;
         match self {
             Self::Module(_) => Some(&names.declarations),
-            Self::Type(owner) => names.functions.get(&owner.index),
+            Self::Type(owner) | Self::Receiver(owner) => names.functions.get(&owner.index),
         }
     }
 
@@ -139,7 +199,7 @@ impl Scope {
     fn imports_and_cases(self, modules: &[Module]) -> impl Iterator<Item = (&str, Symbol)> {
         let (written, owner) = match self {
             Self::Module(module) => (&modules[module.index()].imports[..], None),
-            Self::Type(owner) => (&[][..], Some(owner)),
+            Self::Type(owner) | Self::Receiver(owner) => (&[][..], Some(owner)),
         };
         let imports = written
             .iter()

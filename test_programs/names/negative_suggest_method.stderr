@@ -1,0 +1,46 @@
+[T0002]: unknown name `Render` in interface `Source`
+   --> src/main.peep:18:10
+   |
+17 |     view.Renders();
+18 |     view.Render(); //~ error[T0002]: unknown name `Render` in interface `Source`
+   |          ^^^^^^
+   |
+   = help: did you mean `Renders`?
+   |
+18 |     view.Renders(); //~ error[T0002]: unknown name `Render` in interface `Source`
+   |                +
+
+[T0002]: unknown name `Clos` in interface `Source`
+   --> src/main.peep:20:10
+   |
+19 |     //~ help: did you mean `Renders`?
+20 |     view.Clos(); //~ error[T0002]: unknown name `Clos` in interface `Source`
+   |          ^^^^
+
+[T0004]: `Close` takes no `self`: call it as `View::Close(...)`
+   --> src/main.peep:21:5
+   |
+20 |     view.Clos(); //~ error[T0002]: unknown name `Clos` in interface `Source`
+21 |     view.Close(); //~ error[T0004]: `Close` takes no `self`: call it as `View::Close(...)`
+   |     ^^^^^^^^^^
+
+[T0002]: unknown name `Creat` in type `Point`
+   --> src/main.peep:22:11
+   |
+21 |     view.Close(); //~ error[T0004]: `Close` takes no `self`: call it as `View::Close(...)`
+22 |     point.Creat(); //~ error[T0002]: unknown name `Creat` in type `Point`
+   |           ^^^^^
+
+[T0002]: unknown name `Creat` in type `Point`
+   --> src/main.peep:23:12
+   |
+22 |     point.Creat(); //~ error[T0002]: unknown name `Creat` in type `Point`
+23 |     Point::Creat(); //~ error[T0002]: unknown name `Creat` in type `Point`
+   |            ^^^^^
+   |
+   = help: did you mean `Create`?
+   |
+23 |     Point::Create(); //~ error[T0002]: unknown name `Creat` in type `Point`
+   |                 +
+
+Compilation failed with 5 error(s)

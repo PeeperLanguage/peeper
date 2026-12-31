@@ -1049,7 +1049,7 @@ impl<'p> Found<'p> {
         let types = &self.tables.types;
         let text = |ty| model::program::type_text(modules, types, ty);
         let laid_out = used.and_then(|ty| {
-            let ty = types.real(types[ty].pointee().unwrap_or(ty));
+            let ty = types.real(types.field_owner(ty));
             types.members(ty)?;
             Some((ty, types.declared_part_types(&types[ty])))
         });

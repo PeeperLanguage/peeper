@@ -1,0 +1,26 @@
+// A dot and a path search different names. A function without self
+// still hides an interface method, even though only a path can call it.
+iface Source {
+    fn Read(&self) -> i32,
+    fn Close(&self),
+}
+fn Source::Render(&self) -> i32 { return 1; }
+type View &Source;
+fn View::Renders(self) -> i32 { return 2; }
+fn View::Close() {}
+
+struct Point {}
+fn Point::Create() {}
+
+fn test(view: View, source: &Source, point: Point) {
+    source.Render();
+    view.Renders();
+    view.Render(); //~ error[T0002]: unknown name `Render` in interface `Source`
+    //~ help: did you mean `Renders`?
+    view.Clos(); //~ error[T0002]: unknown name `Clos` in interface `Source`
+    view.Close(); //~ error[T0004]: `Close` takes no `self`: call it as `View::Close(...)`
+    point.Creat(); //~ error[T0002]: unknown name `Creat` in type `Point`
+    Point::Creat(); //~ error[T0002]: unknown name `Creat` in type `Point`
+    //~ help: did you mean `Create`?
+}
+fn main() {}

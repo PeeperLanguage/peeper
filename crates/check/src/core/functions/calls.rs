@@ -653,24 +653,22 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let value = self.add_member_owner(value, name);
         let ty = self.body.exprs[value].ty;
         let types = &self.checker.tables.types;
-        let target = types.identity(ty).pointee();
+        let target = types.method_target(ty);
         let interface = match types[ty] {
             semantic_types::Type::InterfaceReference { interface, .. } => Some(interface),
             semantic_types::Type::Interface { .. } => Some(ty),
             _ => None,
         };
         if let Some(interface) = interface
-            && let Some(definition) = self.checker.functions_of(target.unwrap_or(ty))
+            && let Some(owner) =
+                resolve::functions_of(self.checker.modules, types, target.unwrap_or(ty))
             && let text = name.text(&self.checker.module().ast.file)
-            && (self.checker)
-                .resolver()
-                .lookup(Scope::Type(definition), text)
-                .is_none()
+            && self.checker.resolver().inherits_method(owner, text)
         {
-            return self.interface_method(value, interface, name).map(Some);
+            return self
+                .interface_method(value, owner, interface, name)
+                .map(Some);
         }
-        // Only a reference or pointer passes its target as the receiver.
-        // A type defined over one has its own methods.
         let place = if target.is_some() {
             self.through_pointer(value, self.body.exprs.span(value))
         } else {
@@ -680,7 +678,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if self.checker.tables.types.identity(ty).is_decided_per_copy() {
             return Some(None);
         }
-        let Some(definition) = self.checker.functions_of(ty) else {
+        let Some(definition) =
+            resolve::functions_of(self.checker.modules, &self.checker.tables.types, ty)
+        else {
             if ty != semantic_types::TypeId::INVALID {
                 let message = format!("`{}` has no functions", self.checker.type_text(ty));
                 self.checker
@@ -689,12 +689,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return None;
         };
         let head = self.checker.type_text(ty);
-        let symbol = (self.checker).member(Scope::Type(definition), &head, name.span)?;
+        let symbol = (self.checker).member(Scope::Receiver(definition), &head, name.span)?;
         let (callee, signature) = self.function_called(Some(symbol), span)?;
-        let Callee::Function(function) = callee else {
-            unreachable!("a type's member is a function")
-        };
-        self.takes_self(function.definition, span)
+        self.require_method(symbol, span)
             .then_some(Some((place, callee, signature)))
     }
 
@@ -705,23 +702,26 @@ impl builder::ThirBuilder<'_, '_, '_> {
     fn interface_method(
         &mut self,
         value: Id<thir::Expr>,
+        owner: DefId,
         interface: semantic_types::TypeId,
         name: ast::Ident,
     ) -> Option<(Id<thir::Expr>, Callee, semantic_types::TypeId)> {
         let modules = self.checker.modules;
         let text = name.text(&self.checker.module().ast.file);
         let (definition, methods) = self.checker.interface_methods(interface, name.span)?;
-        let names = || {
-            model::program::method_names(modules, definition)
-                .expect("an interface declaration has methods")
-        };
-        let Some(slot) = names().position(|method| method == text) else {
+        let mut names = model::program::method_names(modules, definition)
+            .expect("an interface declaration has methods");
+        let Some(slot) = names.position(|method| method == text) else {
             let from = self.checker.current_module();
-            let functions = (self.checker)
-                .resolver()
-                .visible_members(Scope::Type(definition), from)
-                .map(|(function, _)| function);
-            let meant = scope::nearest(text, names(), functions);
+            let (inherited, functions) =
+                self.checker
+                    .resolver()
+                    .methods(owner, Some(definition), from);
+            let meant = scope::nearest(
+                text,
+                inherited.into_iter().flatten().map(|(_, _, method)| method),
+                functions.map(|(name, _)| name),
+            );
             let head = self.checker.type_text(interface);
             let message = format!("unknown name `{text}` in interface `{head}`");
             self.checker
@@ -756,16 +756,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         Some((place, callee, signature))
     }
 
-    /// Whether the function `function`, called with a dot at `span`, takes
-    /// `self` first; reported when it does not.
-    fn takes_self(&mut self, function: DefId, span: Span) -> bool {
+    fn require_method(&mut self, symbol: thir::Symbol, span: Span) -> bool {
         let modules = self.checker.modules;
-        if model::program::entry(modules, function)
-            .function()
-            .takes_self
-        {
+        if symbol.is_method(modules) {
             return true;
         }
+        let thir::Symbol::Function(function) = symbol else {
+            unreachable!("function_called already checked the symbol")
+        };
         let path = model::program::declared_path(modules, function);
         let name = model::program::declared_text(modules, function);
         let message = format!("`{name}` takes no `self`: call it as `{path}(...)`");

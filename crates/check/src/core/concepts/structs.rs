@@ -2,7 +2,7 @@
 //! `Type::{ name = value, ... }` literals, `.{ name, ... }` patterns, and
 //! reading a field, as in `point.x`. The checker gives a `Type::Struct`, an
 //! `ExprKind::RecordLiteral` and one projection per field. The dispatch
-//! in `expression/places.rs` decides which values have fields.
+//! in `expression/places.rs` uses the type's field classification.
 
 use crate::core::builder;
 use arena::{Id, List};
@@ -296,15 +296,10 @@ fn missing_fields(
     ))
 }
 
-/// Whether a value of `ty` has fields: a struct, a copy or one given an
-/// open type, whose fields are read with what it is given.
+/// Struct literals and patterns require named fields on the value itself.
 pub(crate) fn has_fields(checker: &Checker<'_, '_>, ty: semantic_types::TypeId) -> bool {
-    match checker.tables.types[ty] {
-        semantic_types::Type::Struct { .. } => true,
-        semantic_types::Type::Named { definition, .. } => matches!(
-            model::program::entry(checker.modules, definition).kind,
-            model::entries::EntryKind::Struct { .. }
-        ),
-        _ => false,
-    }
+    matches!(
+        resolve::fields(checker.modules, &checker.tables.types[ty]),
+        semantic_types::Fields::Named(_)
+    )
 }

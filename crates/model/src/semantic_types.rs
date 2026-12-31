@@ -210,6 +210,14 @@ pub enum Collection<'a> {
     Range,
 }
 
+/// What `value.field` can select. No names need to be collected to check one access.
+pub enum Fields {
+    Length,
+    Numbered(usize),
+    Named(DefId),
+    None,
+}
+
 impl Type {
     /// The value type a distinct declaration is built from.
     pub fn underlying(&self) -> Option<TypeId> {
@@ -349,9 +357,37 @@ impl Type {
         }
     }
 
-    /// Arrays and slices count elements. `&str` counts bytes.
-    pub fn has_len(&self) -> bool {
-        self.elements().is_some() || self.is_slice_shaped()
+    /// A pointer can name a generic struct before its fields have been checked.
+    #[deny(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants
+    )]
+    pub fn fields(&self, is_struct: impl FnOnce(DefId) -> bool) -> Fields {
+        match self {
+            Type::Array { .. } | Type::Slice { .. } | Type::Str => Fields::Length,
+            Type::Tuple { parts } => Fields::Numbered(parts.len()),
+            Type::Struct { definition, .. } => Fields::Named(*definition),
+            Type::Named { definition, .. } if is_struct(*definition) => Fields::Named(*definition),
+            Type::Named { .. }
+            | Type::Invalid
+            | Type::Parameter { .. }
+            | Type::Undecided
+            | Type::Void
+            | Type::Never
+            | Type::Bool
+            | Type::Integer(_)
+            | Type::Float(_)
+            | Type::CString
+            | Type::Function { .. }
+            | Type::Alias { .. }
+            | Type::Enum { .. }
+            | Type::Optional { .. }
+            | Type::Range { .. }
+            | Type::Reference { .. }
+            | Type::Interface { .. }
+            | Type::InterfaceReference { .. }
+            | Type::RawPointer { .. } => Fields::None,
+        }
     }
 
     /// Whether the type is a number: an integer or a float.
@@ -644,6 +680,17 @@ impl Types {
     /// The name used for equality, inference and method ownership.
     pub fn identity(&self, id: TypeId) -> &Type {
         self.written(self.real(id))
+    }
+
+    /// `p.x` follows one pointer, even for a distinct type over a pointer.
+    pub fn field_owner(&self, ty: TypeId) -> TypeId {
+        self[ty].pointee().unwrap_or(ty)
+    }
+
+    /// `p.F()` keeps a distinct type's own methods. Only a pointer or
+    /// reference itself passes its target as `self`.
+    pub fn method_target(&self, ty: TypeId) -> Option<TypeId> {
+        self.identity(ty).pointee()
     }
 
     /// Aliases bind to an identity. Distinct types bind to a flattened

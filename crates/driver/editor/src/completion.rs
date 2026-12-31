@@ -164,8 +164,7 @@ impl<'p> Found<'p> {
         })?;
         let owner = self.tables.types[exprs[checked].ty].definition()?;
         let modules = self.program.modules.as_slice();
-        let fields = model::program::field_names(modules, owner);
-        Some(names::members(owner, fields).collect())
+        Some(names::fields(modules, owner).collect())
     }
 
     /// The name `name` that completion offers, with what it is and how it
@@ -204,10 +203,7 @@ impl<'p> Found<'p> {
                     unreachable!("a case's fact is a member (`FactKind::named`)")
                 }
                 thir::Symbol::Function(function) => {
-                    let takes_self = model::program::entry(modules, function)
-                        .function()
-                        .takes_self;
-                    let kind = if takes_self {
+                    let kind = if symbol.is_method(modules) {
                         NameKind::Method
                     } else {
                         NameKind::Function

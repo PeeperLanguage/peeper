@@ -264,17 +264,8 @@ impl<'p> Checker<'_, 'p> {
             }
             _ => return None,
         };
-        let owner = self.functions_of(ty)?;
+        let owner = resolve::functions_of(self.modules, &self.tables.types, ty)?;
         Some((Scope::Type(owner), Some(ty)))
-    }
-
-    /// The declaration whose functions (`fn Point::name`) a value of the type
-    /// `ty` has; `None` for a type with none. Calls with a dot, paths
-    /// through an alias or a type given arguments, and interfaces find a
-    /// type's functions through it.
-    pub fn functions_of(&self, ty: semantic_types::TypeId) -> Option<DefId> {
-        (self.tables.types.identity(ty).definition())
-            .filter(|&owner| model::program::entry(self.modules, owner).is_type())
     }
 
     /// Literals and patterns have no receiver before a dot. Keep their
@@ -344,7 +335,7 @@ impl<'p> Checker<'_, 'p> {
             let meant = nearest(name, std::iter::empty(), declared);
             let kind = match scope {
                 Scope::Module(_) => "module",
-                Scope::Type(_) => "type",
+                Scope::Type(_) | Scope::Receiver(_) => "type",
             };
             let message = format!("unknown name `{name}` in {kind} `{head}`");
             self.report_unknown(diagnostics::UNDEFINED_NAME, span, message, meant);

@@ -36,3 +36,7 @@ scaled Method fn Counter::scaled(&self, factor: i32) -> i32
 ```peeper
 (i32,)
 ```
+== main.peep:47:18 completion
+Read Method fn Indexed::Read(&self, index: i32) -> i32
+== main.peep:47:30 completion
+Read Method fn Read(&self) -> i32

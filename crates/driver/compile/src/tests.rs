@@ -2812,6 +2812,24 @@ fn a_conversion_copy_is_labeled_at_its_concrete_use() {
 }
 
 #[test]
+fn adding_and_removing_a_method_hides_and_restores_the_interface_method() {
+    let main = (
+        "app:main",
+        "import \"app:views\";
+        fn Get(v: views::View) -> i32 { return v.Read(); }
+        fn main() {}",
+    );
+    let views = "iface Source { fn Read(&self) -> i32, } type View &Source;";
+    let added = format!("{views}\nfn View::Read(self, n: i32) -> i32 {{ return n; }}");
+    let inherited = [main, ("app:views", views)];
+    let shadowed = [main, ("app:views", added.as_str())];
+    let edits = messages_kept_as_fresh(&[&inherited, &shadowed, &inherited]);
+    assert!(edits[0].is_empty(), "{edits:?}");
+    assert_eq!(edits[1], ["`v.Read` takes 1 argument, but 0 were given"]);
+    assert!(edits[2].is_empty(), "{edits:?}");
+}
+
+#[test]
 fn a_matched_method_tracks_imports_and_concrete_parameter_types() {
     let first = ("app:first", "type Answer = i32;");
     let second = ("app:second", "type Answer = bool;");

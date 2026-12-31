@@ -159,10 +159,10 @@ pub(crate) fn check_length(
     // shortcut: `len` as a field until the language can write it as a free
     // function over any array; then move it there.
     let text = field.text(&builder.checker.module().ast.file);
-    if text != "len" {
+    if text != resolve::LENGTH {
         let viewed = builder.checker.type_text(viewed);
         let message = format!("`{viewed}` has no field `{text}`");
-        let meant = nearest_name(text, [("len", 0)]).map(str::to_string);
+        let meant = nearest_name(text, [(resolve::LENGTH, 0)]).map(str::to_string);
         builder
             .checker
             .report_unknown(diagnostics::UNKNOWN_FIELD, field.span, message, meant);

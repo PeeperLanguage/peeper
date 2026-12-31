@@ -36,7 +36,7 @@ impl Checker<'_, '_> {
         mut usage: FunctionUse<'_>,
     ) -> Option<Conformance> {
         let modules = self.modules;
-        let Some(owner) = self.functions_of(ty) else {
+        let Some(owner) = resolve::functions_of(modules, &self.tables.types, ty) else {
             unreachable!(
                 "only a reference to a type with members converts to an interface reference"
             )

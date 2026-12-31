@@ -376,7 +376,7 @@ impl Found<'_> {
             _ => None,
         })?;
         let types = &self.tables.types;
-        let viewed = types.real(types[ty].pointee().unwrap_or(ty));
+        let viewed = types.real(types.field_owner(ty));
         let before = items.iter().position(|&item| item == rest)?;
         let after = items.len() - before - 1;
         let text = |ty| model::program::type_text(&self.program.modules, types, ty);

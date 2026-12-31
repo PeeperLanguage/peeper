@@ -115,9 +115,20 @@ can record each answer, including misses. The [index](../crates/driver/index/src
 can record the final meaning at its source location. Both use the original
 check. Restoring an import or validating an old lookup uses `resolve::untracked`.
 
-For example, use [`resolve_field`](../crates/check/src/core/scope.rs) for
-`p.left`. It reads the declaration even if the field is missing. On success
-it identifies the member for the editor and selects its type through
+[`Type::fields`](../crates/model/src/semantic_types.rs) classifies every
+type. Adding a type requires choosing its field behavior. Checking and
+completion use [`resolve::fields`](../crates/resolve/src/lib.rs) to supply
+the declaration kind when a generic struct is still open.
+
+Method lookup runs independently of fields. For `type D &I`, `D` keeps its
+own functions and can inherit methods from `I`. An exact call looks up
+one name. Completion and typo suggestions share `Resolver::methods`.
+A private or static function still hides the interface method of that
+name. Only functions taking `self` are offered after a dot.
+
+[`resolve_field`](../crates/check/src/core/scope.rs) reads the declaration
+even if the field is missing. On success it identifies the member for
+the editor and selects its type through
 [`member_type`](../crates/check/src/core/results.rs). Struct literals and patterns
 use `listed_field` to supply the receiver type before that same lookup.
 These callers need no separate editor or incremental implementation.

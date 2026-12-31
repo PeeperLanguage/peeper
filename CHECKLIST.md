@@ -72,6 +72,10 @@ mistake agents keep making. The full rules are in [RULES.md](./RULES.md)
 
 - [ ] I reread the whole diff. For each new function, field, parameter and
       `Option`: what already does this, and what cause does it paper over?
+- [ ] I checked each shared decision at its owner. For a question every
+      kind must answer, adding a kind without an answer fails the build
+      there. Consumers use that answer and never infer one feature's
+      behavior from another feature's absence.
 - [ ] After changing a representation, I searched code, docs, comments and
       fixtures for the old shape. Callers come from rust-analyzer, not grep
       alone.

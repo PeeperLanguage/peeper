@@ -4,12 +4,10 @@ use std::borrow::Cow;
 
 use check::observe::FactKind;
 use ids::DefId;
-use model::entries::EntryKind;
 use model::program;
 use model::semantic_types::builtin;
-use model::semantic_types::{Type, TypeId};
+use model::semantic_types::{Fields, TypeId};
 use model::thir::Symbol;
-use resolve::Scope;
 use source::Span;
 
 use super::Candidate;
@@ -68,51 +66,35 @@ impl<'p> Found<'p> {
         Some((head, visible.map(named).collect(), owner))
     }
 
-    /// Field access follows the represented type. Method lookup keeps the
-    /// receiver's distinct type, even when it wraps a pointer.
-    pub(super) fn member_names(&mut self, ty: TypeId) -> (Vec<Candidate<'p>>, TypeId) {
+    /// Snippets need the same receiver as calls to infer the owner's arguments.
+    pub(super) fn member_names(&self, ty: TypeId) -> (Vec<Candidate<'p>>, TypeId) {
         let types = &self.tables.types;
         let modules = self.program.modules.as_slice();
-        let viewed = types[ty].pointee().unwrap_or(ty);
+        let viewed = types.field_owner(ty);
+        let receiver = types.method_target(ty).unwrap_or(ty);
         let mut names = Vec::new();
-        if types[viewed].has_len() {
-            names.push((Cow::Borrowed("len"), None));
-        } else if let Type::Tuple { parts } = &types[viewed] {
-            names.extend((0..parts.len()).map(|place| {
+        match resolve::fields(modules, &types[viewed]) {
+            Fields::Length => names.push((Cow::Borrowed(resolve::LENGTH), None)),
+            Fields::Numbered(count) => names.extend((0..count).map(|place| {
                 let part = FactKind::Part {
                     tuple: viewed,
                     place: place as u32,
                 };
                 (Cow::Owned(place.to_string()), Some(part))
-            }));
-        } else if let Some(owner) = types[viewed].definition() {
-            match program::entry(modules, owner).kind {
-                EntryKind::Struct { .. } => {
-                    names.extend(members(owner, program::field_names(modules, owner)));
-                }
-                EntryKind::Interface { .. } => {
-                    let methods = program::method_names(modules, owner).into_iter().flatten();
-                    names.extend(members(owner, methods));
-                }
-                _ => {}
+            })),
+            Fields::Named(owner) => names.extend(fields(modules, owner)),
+            Fields::None => {}
+        }
+        if let Some(owner) = resolve::functions_of(modules, types, receiver) {
+            let (inherited, functions) =
+                resolve::untracked(modules).methods(owner, types[viewed].definition(), self.module);
+            if let Some(methods) = inherited {
+                names.reserve(methods.size_hint().1.unwrap_or_default());
+                names.extend(methods.map(member));
             }
+            names.extend(functions.map(named));
         }
-        let receiver = types.identity(ty).pointee().unwrap_or(ty);
-        if let Some(owner) = self.checker().functions_of(receiver) {
-            let functions =
-                resolve::untracked(modules).visible_members(Scope::Type(owner), self.module);
-            names.extend(
-                functions
-                    .filter(|&(_, symbol)| {
-                        let Symbol::Function(function) = symbol else {
-                            return false;
-                        };
-                        program::entry(modules, function).function().takes_self
-                    })
-                    .map(named),
-            );
-        }
-        (names, viewed)
+        (names, receiver)
     }
 }
 
@@ -120,12 +102,15 @@ fn named((name, symbol): (&str, Symbol)) -> Candidate<'_> {
     (Cow::Borrowed(name), Some(FactKind::named(symbol)))
 }
 
-pub(super) fn members<'p>(
+fn member((owner, place, name): resolve::MemberName<'_>) -> Candidate<'_> {
+    (Cow::Borrowed(name), Some(FactKind::Member { owner, place }))
+}
+
+pub(super) fn fields(
+    modules: &[program::Module],
     owner: DefId,
-    names: impl Iterator<Item = &'p str>,
-) -> impl Iterator<Item = Candidate<'p>> {
-    (0..).zip(names).map(move |(place, name)| {
-        let fact = FactKind::Member { owner, place };
-        (Cow::Borrowed(name), Some(fact))
-    })
+) -> impl Iterator<Item = Candidate<'_>> {
+    (0..)
+        .zip(program::field_names(modules, owner))
+        .map(move |(place, name)| member((owner, place, name)))
 }

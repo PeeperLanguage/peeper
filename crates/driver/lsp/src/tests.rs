@@ -1966,6 +1966,11 @@ fn Make<T>() -> T { return 0; }
 fn Keep<T>(value: T) -> T { return value; }
 fn Special(const N: usize, _: i32, rest: ...i32) -> i32 { return 0; }
 iface Scale { fn step(&self, factor: i32) -> i32 }
+type Read<T> &T;
+fn Read<T>::Get(self) -> T { return self.*; }
+fn read(r: Read<i32>) {
+    r.Ge;
+}
 fn main(scale: &Scale) {
     let p = Point::{ x = 0 };
     let a = Ze;
@@ -2000,6 +2005,7 @@ fn after() { let done = Keep::<i32>(1); }
     // Each edit's columns are UTF-16, including the word after the emoji.
     let cases = [
         ("Ze;̲", "Zero", Some(("Zero()$0", 12, 14)), None),
+        ("r.Ge;̲", "Get", Some(("Get()$0", 6, 8)), None),
         ("b = Ad;̲", "Add", Some((add_snippet, 12, 14)), None),
         ("p.mo;̲", "more", Some(("more(${1:amount})$0", 14, 16)), None),
         (

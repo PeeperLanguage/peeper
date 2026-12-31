@@ -105,6 +105,11 @@ impl Symbol {
             Symbol::Type(_) | Symbol::Builtin(_) | Symbol::TypeArgument { .. }
         )
     }
+
+    /// `p.move_by()` can call a function with `self`. `Point::new` needs a path.
+    pub fn is_method(self, modules: &[program::Module]) -> bool {
+        matches!(self, Symbol::Function(id) if program::entry(modules, id).function().takes_self)
+    }
 }
 
 /// Parameters are shared by the signature's constraints and the body.

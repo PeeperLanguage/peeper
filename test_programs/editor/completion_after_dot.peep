@@ -39,3 +39,12 @@ fn main() {
     let j = single.0;
     //             ^ hover
 }
+
+iface Source { fn Read(&self) -> i32, }
+type Indexed Source;
+fn Indexed::Read(&self, index: i32) -> i32 { return index; }
+fn Both(d: Indexed, i: Source) -> i32 {
+    return d.Read(7) + i.Read();
+    //           ^ completion
+    //                       ^ completion
+}

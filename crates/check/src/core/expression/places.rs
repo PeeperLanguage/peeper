@@ -1,6 +1,6 @@
 //! The dispatch for what reaches into a value: `value.field`,
 //! `array[index]`, `&array[start..end]` and `reference.*`. Each asks the
-//! type table what the value's type has (`elements`, `has_fields`,
+//! type table what the value's type has (`elements`, `fields`,
 //! `pointee`) and hands the work to the concept that owns it (`arrays.rs`,
 //! `slices.rs`, `structs.rs`), reporting a type that has none. A value whose
 //! type each copy decides gives a value each copy computes
@@ -11,7 +11,7 @@ use arena::Id;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Confidence;
 use diagnostics::fix::Fix;
-use model::semantic_types::{Type, TypeId};
+use model::semantic_types::{Fields, Type, TypeId};
 use model::thir::Local;
 use model::thir::{Expr, ExprKind};
 use source::Span;
@@ -21,7 +21,6 @@ use tree::ast::{Ident, WrittenRange};
 use crate::core::builder;
 use crate::core::concepts::arrays;
 use crate::core::concepts::slices;
-use crate::core::concepts::structs;
 use crate::core::concepts::tuples;
 
 impl builder::ThirBuilder<'_, '_, '_> {
@@ -67,12 +66,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(super) fn check_field(&mut self, value: Id<ast::Expr>, field: Ident) -> Expr {
         let value = self.add_member_owner(value, field);
         let ty = self.body.exprs[value].ty;
-        let viewed = self.checker.tables.types[ty].pointee().unwrap_or(ty);
-        let span = self.body.exprs.span(value);
         let types = &self.checker.tables.types;
-        if types[viewed].has_len() {
-            return arrays::check_length(self, value, viewed, field);
-        }
+        let viewed = types.field_owner(ty);
         if types[viewed].is_decided_per_copy() {
             return Expr::UNDECIDED;
         }
@@ -81,28 +76,34 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         // Classify the receiver first. Dereferencing a raw pointer can finish
         // a generic declaration and change the type used for lookup.
-        let tuple = matches!(types[viewed], Type::Tuple { .. });
-        let named_fields = !tuple && structs::has_fields(self.checker, viewed);
-        let place = self.through_pointer(value, span);
+        let fields = resolve::fields(self.checker.modules, &types[viewed]);
+        let place = if matches!(fields, Fields::Length) {
+            value
+        } else {
+            self.through_pointer(value, self.body.exprs.span(value))
+        };
         let owner = self.body.exprs[place].ty;
         if owner == TypeId::INVALID {
             return Expr::INVALID;
         }
-        let selected = if tuple {
-            tuples::resolve_tuple_part(self.checker, owner, field).inspect(|&(index, _)| {
-                let part = FactKind::Part {
-                    tuple: owner,
-                    place: index as u32,
-                };
-                self.checker.record(field.span, part);
-            })
-        } else if named_fields {
-            self.checker.resolve_field(owner, field, None, &|_| false)
-        } else {
-            let message = format!("`{}` has no fields", self.checker.type_text(owner));
-            self.checker
-                .error(diagnostics::INVALID_OPERATION, message, field.span);
-            return Expr::INVALID;
+        let selected = match fields {
+            Fields::Length => return arrays::check_length(self, value, viewed, field),
+            Fields::Numbered(_) => {
+                tuples::resolve_tuple_part(self.checker, owner, field).inspect(|&(index, _)| {
+                    let part = FactKind::Part {
+                        tuple: owner,
+                        place: index as u32,
+                    };
+                    self.checker.record(field.span, part);
+                })
+            }
+            Fields::Named(_) => self.checker.resolve_field(owner, field, None, &|_| false),
+            Fields::None => {
+                let message = format!("`{}` has no fields", self.checker.type_text(owner));
+                self.checker
+                    .error(diagnostics::INVALID_OPERATION, message, field.span);
+                return Expr::INVALID;
+            }
         };
         let Some((index, ty)) = selected else {
             return Expr::INVALID;
