@@ -1,0 +1,21 @@
+[T0001]: `Token` does not implement `Value`: `get` takes no `self`
+  --> src/main.peep:9:24
+  |
+8 |     println(Token::get(t));
+9 |     let value: Value = t; //~ error[T0001]: `Token` does not implement `Value`: `get` takes no `self`
+  |                        ^
+
+[T0001]: `Token` does not implement `Value`: `get` takes no `self`
+   --> src/main.peep:12:18
+   |
+12 | fn bound() where Token: Value {} //~ error[T0001]: `Token` does not implement `Value`: `get` takes no `self`
+   |                  ^^^^^^^^^^^^
+
+[T0001]: `Box<T>` does not implement `Read`: `read` takes no `self`
+   --> src/main.peep:19:25
+   |
+18 | fn generic<T>(box: &Box<T>) {
+19 |     let reader: &Read = box; //~ error[T0001]: `Box<T>` does not implement `Read`: `read` takes no `self`
+   |                         ^^^
+
+Compilation failed with 3 error(s)

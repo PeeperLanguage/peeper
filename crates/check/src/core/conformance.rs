@@ -57,11 +57,7 @@ impl Checker<'_, '_> {
         // An open receiver has signatures, but no bodies to put in a table.
         let mut found = (!open).then(|| Vec::with_capacity(signatures.len()));
         for (name, &signature) in declared.zip(&signatures) {
-            let function = match self.resolver().lookup(Scope::Type(owner), name) {
-                Some(thir::Symbol::Function(function)) => Some(function),
-                _ => None,
-            };
-            let expected = self.method_type(signature, ty);
+            let member = self.resolver().lookup(Scope::Type(owner), name);
             // A copy is made for its own type and `const` parameters, so it
             // is not one function; its owner's (`fn Box<T>::name`) are given
             // `ty`'s arguments.
@@ -69,13 +65,17 @@ impl Checker<'_, '_> {
                 let entry = model::program::entry(modules, function);
                 entry.copy_parameters.len() > entry.function().owner_parameters
             };
-            let message = match function {
-                Some(function) if own_copies(function) => {
+            let message = match member {
+                Some(symbol @ thir::Symbol::Function(_)) if !symbol.is_method(modules) => {
+                    format!("`{name}` takes no `self`")
+                }
+                Some(thir::Symbol::Function(function)) if own_copies(function) => {
                     format!(
                         "its `{name}` takes a type or `const` parameter, so it is not one function an interface reference can call"
                     )
                 }
-                Some(function) => {
+                Some(thir::Symbol::Function(function)) => {
+                    let expected = self.method_type(signature, ty);
                     let (copy, actual) = self.function_copy(function, ty, span)?;
                     let types = &self.tables.types;
                     // A copy can add inferred loan origins, but cannot erase
@@ -106,7 +106,7 @@ impl Checker<'_, '_> {
                     }
                     self.method_mismatch(name, interface, actual, expected)
                 }
-                None => format!("it has no method `{name}`"),
+                _ => format!("it has no method `{name}`"),
             };
             let (ty, interface) = self.type_texts(ty, interface);
             let message = format!("`{ty}` does not implement `{interface}`: {message}");

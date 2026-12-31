@@ -2850,6 +2850,28 @@ fn changing_only_self_changes_the_suggested_method() {
 }
 
 #[test]
+fn interface_conversion_tracks_self_even_when_the_parameter_type_is_unchanged() {
+    let main = (
+        "app:main",
+        "import \"app:api\";
+         iface Read { fn Get(&self) -> i32 }
+         fn use_it(p: &api::Point) { let r: &Read = p; }
+         fn main() {}",
+    );
+    let method = "struct Point {} fn Point::Get(&self) -> i32 { return 1; }";
+    let associated = method.replace("&self", "other: &Point");
+    let good = [main, ("app:api", method)];
+    let bad = [main, ("app:api", associated.as_str())];
+    let edits = messages_kept_as_fresh(&[&good, &bad, &good]);
+    assert!(edits[0].is_empty(), "{edits:?}");
+    assert_eq!(
+        edits[1],
+        ["`Point` does not implement `Read`: `Get` takes no `self`"]
+    );
+    assert!(edits[2].is_empty(), "{edits:?}");
+}
+
+#[test]
 fn a_matched_method_tracks_imports_and_concrete_parameter_types() {
     let first = ("app:first", "type Answer = i32;");
     let second = ("app:second", "type Answer = bool;");

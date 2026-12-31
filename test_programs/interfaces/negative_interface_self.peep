@@ -1,0 +1,20 @@
+// A matching first parameter cannot supply a method table's receiver.
+iface Value { fn get(self) -> i32 }
+type Token i32;
+fn Token::get(other: Token) -> i32 { return other as i32; }
+
+fn main() {
+    let t = Token::(42);
+    println(Token::get(t));
+    let value: Value = t; //~ error[T0001]: `Token` does not implement `Value`: `get` takes no `self`
+}
+
+fn bound() where Token: Value {} //~ error[T0001]: `Token` does not implement `Value`: `get` takes no `self`
+
+iface Read { fn read(&self) -> i32 }
+struct Box<T> { value: T }
+fn Box<T>::read(other: &Box<T>) -> i32 { return 1; }
+
+fn generic<T>(box: &Box<T>) {
+    let reader: &Read = box; //~ error[T0001]: `Box<T>` does not implement `Read`: `read` takes no `self`
+}
