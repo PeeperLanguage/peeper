@@ -61,13 +61,13 @@ syntax/parser       lib.rs engine; RULES (token → parse function, built once);
 resolve             uses the loaded tables for module and type names,
                     visibility and prelude fallback. The caller chooses
                     whether to record each lookup.
-check               lib.rs defines Checker and Tables. builder, scope, stack,
-                    results and reporting support the whole checker.
-                    expression, statement and declaration dispatch to the
-                    feature modules in concepts/ and their own submodules.
-                    statement/locals.rs checks let statements. builder.rs
-                    owns local scope. constants.rs checks compile-time
-                    expressions. observe.rs emits semantic facts.
+check               lib.rs defines Checker, Tables and the services supplied
+                    by the driver. core/ checks declarations, statements and
+                    expressions. Its concepts/ holds individual features.
+                    core/builder.rs owns local scope. core/statement/locals.rs
+                    checks let statements. core/constants.rs checks compile-time
+                    expressions. fold/ evaluates known operands.
+                    observe.rs delivers semantic facts to an optional consumer.
                     incremental/ records dependencies and validates saved
                     results after edits.
 driver/compile      schedules checks, lowering and flow, restores reusable
@@ -108,17 +108,17 @@ results. Pass the returned results to the next run. Read the index through
 | `Results::default().observe::<Index>()` | No | Yes |
 | `Results::reusable().observe::<Index>()` | Yes | Yes |
 
-The [checker](../crates/check/src/scope.rs) handles local bindings, type
+The [checker](../crates/check/src/core/scope.rs) handles local bindings, type
 parameters and builtins. It asks [resolve](../crates/resolve/src/lib.rs)
 about module and type names. The [incremental compiler](../crates/check/src/incremental/tracking.rs)
 can record each answer, including misses. The [index](../crates/driver/index/src/lib.rs)
 can record the final meaning at its source location. Both use the original
 check. Restoring an import or validating an old lookup uses `resolve::untracked`.
 
-For example, use [`resolve_field`](../crates/check/src/scope.rs) for
+For example, use [`resolve_field`](../crates/check/src/core/scope.rs) for
 `p.left`. It reads the declaration even if the field is missing. On success
 it identifies the member for the editor and selects its type through
-[`member_type`](../crates/check/src/results.rs). Struct literals and patterns
+[`member_type`](../crates/check/src/core/results.rs). Struct literals and patterns
 use `listed_field` to supply the receiver type before that same lookup.
 These callers need no separate editor or incremental implementation.
 
@@ -149,7 +149,7 @@ for the independent choice of MIR or THIR output.
 | the node | `tree/ast.rs` | the developer: the start |
 | how it is read | `parser/src/concepts/<concept>.rs`, a rule in the parser | the developer |
 | its precedence, dump, check | the exhaustive `match`es | compile errors |
-| how it is checked | `check/src/concepts/<concept>.rs` | the dispatch arm calls it |
+| how it is checked | `check/src/core/concepts/<concept>.rs` | the dispatch arm calls it |
 | a new type | `semantic_types.rs`, then each fact it must answer | compile errors |
 
 ### Where to add a rule
@@ -163,9 +163,9 @@ the same question. Both checking and lowering use the answer.
 | Decision | Entry point |
 | --- | --- |
 | Can this block expression end a statement or match arm? | [`Rules::block_expression`](../crates/syntax/parser/src/statement.rs) registers the parse function and boundary rule together. |
-| Does this name hide another local? | [`ThirBuilder::bind`](../crates/check/src/builder.rs) installs the binding and saves the previous one for scope exit. |
-| What type does this expression need? | [`check_with_target`](../crates/check/src/expression.rs) passes the available context to the expression. A missing argument can leave the target undecided. |
-| How many values does `xs...` contribute? | Arrays and variadic calls use [`check_entries`](../crates/check/src/expression/entries.rs). It asks [`check_spread`](../crates/check/src/concepts/spreads.rs) once per spread. |
+| Does this name hide another local? | [`ThirBuilder::bind`](../crates/check/src/core/builder.rs) installs the binding and saves the previous one for scope exit. |
+| What type does this expression need? | [`check_with_target`](../crates/check/src/core/expression.rs) passes the available context to the expression. A missing argument can leave the target undecided. |
+| How many values does `xs...` contribute? | Arrays and variadic calls use [`check_entries`](../crates/check/src/core/expression/entries.rs). It asks [`check_spread`](../crates/check/src/core/concepts/spreads.rs) once per spread. |
 | Where does an expression write its result? | [`lower_expr`](../crates/lower/src/expression.rs) dispatches on the checked expression and passes on the destination when available. |
 | What does a MIR instruction touch? | [`InstructionKind`](../crates/mir/src/lib.rs) reports places through `accesses` and direct inputs through `operands`. `PlaceRef::operands` gives any base address and indexes. Flow decides loan conflicts. |
 
@@ -173,13 +173,13 @@ the same question. Both checking and lowering use the answer.
 
 For `a[i] = x`, find the owner of each decision before adding code.
 
-1. [Array indexing](../crates/check/src/concepts/arrays.rs) asks the type for
+1. [Array indexing](../crates/check/src/core/concepts/arrays.rs) asks the type for
    its element and length, then requires an integer index. Generated loop
    accesses use this same function. [THIR](../crates/model/src/thir.rs)
    checks a known position against the length. A failed index keeps its
    element type so `a[9] = true` can still report a wrong value type.
-2. [Assignment](../crates/check/src/statement/assignments.rs) asks
-   [access checking](../crates/check/src/expression/borrows.rs) whether the
+2. [Assignment](../crates/check/src/core/statement/assignments.rs) asks
+   [access checking](../crates/check/src/core/expression/borrows.rs) whether the
    destination can be written. It checks `x` against the destination type
    or applies the ordinary operator rules for `+=`. The
    [parser](../crates/syntax/parser/src/expression.rs) registers `+` and
@@ -191,7 +191,7 @@ For `a[i] = x`, find the owner of each decision before adding code.
 Rust prevents other crates from constructing these two THIR variants
 directly. It cannot verify that a caller chose the right type or granted
 permission correctly. [Mix valid and invalid writes](../test_programs/arrays/negative_indexed_write.peep)
-and [check which writes survived](../crates/check/src/testing/tests.rs).
+and [check which writes survived](../crates/check/src/core/testing/tests.rs).
 
 ## Measures
 

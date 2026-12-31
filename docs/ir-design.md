@@ -118,7 +118,7 @@ the MIR that flow, LLVM and the interpreter read.
 
 During loading, [module_names](../crates/driver/project/src/names.rs)
 indexes each module's declarations. The [loaded module](../crates/model/src/program.rs)
-keeps that index with its syntax tree. The [checker](../crates/check/src/scope.rs)
+keeps that index with its syntax tree. The [checker](../crates/check/src/core/scope.rs)
 handles names in the current frame and uses the [resolver](../crates/resolve/src/lib.rs)
 for imports, module declarations, type members and exported prelude names.
 A resolved name is a `model::thir::Symbol`.
@@ -305,7 +305,7 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   and the body cannot be lowered. A module function's signature and body
   can be reused independently.
 - The checker resolves local names in the body that declares them.
-  [`Checker::declare_types`](../crates/check/src/results.rs) checks a
+  [`Checker::declare_types`](../crates/check/src/core/results.rs) checks a
   module's types and aliases before the ordinary declaration walk.
   A struct can point to itself because `*T` needs only the identity of
   `T`. Holding `T` by value requires its definition and would form a cycle.

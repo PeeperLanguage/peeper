@@ -133,8 +133,8 @@ runs may need a check then.
 ## Builder
 
 Code that constructs a result piece by piece. The `builder` in
-[arrays::index](../crates/check/src/concepts/arrays.rs) is a
-[ThirBuilder](../crates/check/src/builder.rs). It records what each
+[arrays::index](../crates/check/src/core/concepts/arrays.rs) is a
+[ThirBuilder](../crates/check/src/core/builder.rs). It records what each
 expression means while checking the function.
 
 ## Call
@@ -388,9 +388,9 @@ element lives and a load to read its value.
 
 ## make_place
 
-In [arrays.rs](../crates/check/src/concepts/arrays.rs), read
+In [arrays.rs](../crates/check/src/core/concepts/arrays.rs), read
 `builder.make_place(array)` as “make sure there is somewhere to read
-this array from.” The [implementation](../crates/check/src/expression/borrows.rs)
+this array from.” The [implementation](../crates/check/src/core/expression/borrows.rs)
 looks at where the expression starts.
 
 - In `a[1]`, the variable `a` already provides storage.

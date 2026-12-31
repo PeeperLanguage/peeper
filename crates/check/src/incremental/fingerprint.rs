@@ -12,7 +12,7 @@ use tree::ast;
 
 use super::{Read, Reuse};
 use crate::Checking;
-use crate::results::Declaration;
+use crate::core::results::Declaration;
 
 pub(super) fn open_parts(
     modules: &[Module],

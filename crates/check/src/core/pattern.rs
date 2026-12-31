@@ -1,0 +1,432 @@
+//! Patterns: what a `match` arm tests of a value of any type, the names it
+//! gives, and what it matches, for the `match` to cover. A pattern takes a
+//! value apart as destructuring does (`destructure.rs`) and adds its own
+//! tests: a value, a `const`, a case (`Case::(inner)`, of enums), `none`
+//! and `?inner` (of optionals).
+
+use arena::Id;
+use diagnostics::Diagnostic;
+use mir::constant;
+use model::semantic_types;
+use model::thir;
+use source::Span;
+use tree::ast;
+use tree::operators::BinaryOp;
+
+use super::builder;
+use super::builder::Binding;
+use super::concepts::enums;
+use super::concepts::optionals;
+use super::destructure;
+use super::expression::operators;
+
+const MATCH_BINDING: Binding = Binding::ReadOnly("`match`");
+
+/// What a pattern matches of its value: every value; one value of a type
+/// with `of` values, if they can be listed (`Types::value_count`); one
+/// case of a type with `cases` cases, and what the inner pattern matches of
+/// its payload; or, of a struct, array or tuple, what it matches of each
+/// part it tests, by the part's place, any other part matching every value.
+pub(crate) enum Matches {
+    Every,
+    Shape(Vec<(u64, Matches)>),
+    Value {
+        value: constant::Value,
+        of: Option<u128>,
+    },
+    Case {
+        place: u32,
+        cases: usize,
+        payload: Box<Matches>,
+    },
+}
+
+impl Matches {
+    /// The only other value when a value pattern splits its domain in two.
+    pub(crate) fn other_value(&self) -> Option<bool> {
+        match self {
+            Self::Value {
+                value: constant::Value::Bool(b),
+                of: Some(2),
+            } => Some(!b),
+            _ => None,
+        }
+    }
+}
+
+/// A pattern checked against a value: its test, `None` when it matches every
+/// value; the statements that set the names it gives; and what it matches.
+pub(crate) struct CheckedPattern {
+    pub(crate) test: Option<Id<thir::Expr>>,
+    pub(crate) bindings: Vec<Id<thir::Stmt>>,
+    pub(crate) matches: Matches,
+}
+
+/// Check `pattern` against `value`, binding names as `binds` says.
+/// On error, declare its names with unknown types and return `None`.
+pub(crate) fn check_pattern(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    value: Id<thir::Expr>,
+    pattern: Id<ast::Pattern>,
+    binds: destructure::Binds,
+) -> Option<CheckedPattern> {
+    // Patterns in patterns, however deep, are a deep recursion.
+    source::grow_stack(|| {
+        let tree = &builder.checker.module().ast;
+        let span = tree.patterns.span(pattern);
+        let bind_name = |builder, name| {
+            let binding = destructure::bind(builder, value, binds, name, MATCH_BINDING);
+            Some(CheckedPattern {
+                test: None,
+                bindings: vec![binding],
+                matches: Matches::Every,
+            })
+        };
+        match tree.patterns[pattern] {
+            ast::Pattern::Wildcard => {
+                destructure::record_matched(builder, span, value);
+                Some(CheckedPattern {
+                    test: None,
+                    bindings: Vec::new(),
+                    matches: Matches::Every,
+                })
+            }
+            ast::Pattern::Binding { .. } if names_constant(builder, span) => {
+                let symbol = builder.resolve(span);
+                let constant = builder.check_symbol_value(symbol, span);
+                check_value(builder, value, constant, span)
+            }
+            ast::Pattern::Binding { .. } => bind_name(builder, ast::Ident { span }),
+            ast::Pattern::Field {
+                field,
+                pattern: None,
+            } => bind_name(builder, field),
+            ast::Pattern::Value(written) => {
+                let ty = builder.body.exprs[value].ty;
+                let checked = builder.check_required(written, ty);
+                check_value(builder, value, checked, span)
+            }
+            ast::Pattern::Path { path, inner } => {
+                let resolved = builder.checker.resolve_value_path(path);
+                match resolved {
+                    Some((symbol @ thir::Symbol::Constant(_), _)) if inner.is_none() => {
+                        let path_span = tree.types.span(path);
+                        let constant = builder.check_symbol_value(Some(symbol), path_span);
+                        check_value(builder, value, constant, span)
+                    }
+                    _ => enums::check_case_pattern(
+                        builder, value, resolved, path, inner, binds, span,
+                    ),
+                }
+            }
+            ast::Pattern::Struct(_) | ast::Pattern::Array(_) | ast::Pattern::Tuple(_) => {
+                let shape = destructure::shape_parts(builder, value, pattern);
+                let mut checked = CheckedPattern {
+                    test: None,
+                    bindings: Vec::new(),
+                    matches: Matches::Every,
+                };
+                let mut failed = !shape.complete;
+                for (part, item) in shape.parts {
+                    if let Some(part) = part {
+                        failed |= !check_part(builder, part, item, binds, &mut checked);
+                    } else {
+                        declare_unknown_arm_names(builder, item, binds.visible_from);
+                    }
+                }
+                (!failed).then_some(checked)
+            }
+            ast::Pattern::None => {
+                optionals::check_optional_pattern(builder, value, None, binds, span)
+            }
+            ast::Pattern::Present(inner) => {
+                optionals::check_optional_pattern(builder, value, Some(inner), binds, span)
+            }
+            // The parser reported it.
+            ast::Pattern::Invalid => None,
+            ast::Pattern::Field {
+                pattern: Some(_), ..
+            }
+            | ast::Pattern::Rest => unreachable!("a shape gives what its fields and `...` name"),
+        }
+    })
+}
+
+/// Whether the name written at `span` names a `const`, so a pattern of it
+/// matches the constant's value; any other name binds a new one.
+fn names_constant(builder: &mut builder::ThirBuilder<'_, '_, '_>, span: Span) -> bool {
+    let name = builder.checker.module().ast.file.slice(span);
+    match builder.local_binding(name) {
+        Some(binding) => matches!(binding.local, thir::Local::Constant(_)),
+        None => matches!(
+            builder.checker.resolve_global(name),
+            Some(thir::Symbol::Constant(_))
+        ),
+    }
+}
+
+/// A value pattern must be constant and compares with the subject using `==`.
+pub(crate) fn check_value(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    value: Id<thir::Expr>,
+    checked: thir::Expr,
+    span: Span,
+) -> Option<CheckedPattern> {
+    let ty = builder.body.exprs[value].ty;
+    let found = checked.ty;
+    let checked = match builder.convert_implicitly(checked, span, ty) {
+        Ok(checked) if checked.ty == semantic_types::TypeId::INVALID => return None,
+        Ok(checked) => checked,
+        Err(_) => {
+            let message = builder.mismatch_message(ty, found);
+            builder
+                .checker
+                .error(diagnostics::TYPE_MISMATCH, message, span);
+            return None;
+        }
+    };
+    let equal = BinaryOp::EqualTo;
+    if let Some(part) = operators::unsupported_part(&builder.checker.tables.types, equal, ty) {
+        let message = builder.invalid_operand_message(equal.symbol(), ty);
+        let declaration = builder.checker.current_declaration();
+        let diagnostic =
+            Diagnostic::new(diagnostics::INVALID_OPERATION, message).label(declaration, span, "");
+        let diagnostic = builder.explain_uncompared(diagnostic, part);
+        builder.checker.report(diagnostic);
+        return None;
+    }
+    // A value where an optional is matched is held by it (`5` for a `?i32`)
+    // and matches what `?5` does: the case that holds, then the value.
+    let types = &builder.checker.tables.types;
+    let mut held = &checked;
+    let mut layers = Vec::new();
+    while let thir::ExprKind::Variant {
+        case,
+        payload: Some(payload),
+    } = held.kind
+        && let Some(cases) = types.builtin_cases(held.ty)
+    {
+        layers.push((case, cases.len()));
+        held = &builder.body.exprs[payload];
+    }
+    let thir::ExprKind::Constant(constant) = &held.kind else {
+        let message = "a pattern's value must be known when compiling: a literal or a `const`";
+        builder
+            .checker
+            .error(diagnostics::INVALID_OPERATION, message, span);
+        return None;
+    };
+    let mut matches = constant_matches(types, constant, held.ty);
+    for (place, cases) in layers.into_iter().rev() {
+        matches = Matches::Case {
+            place,
+            cases,
+            payload: Box::new(matches),
+        };
+    }
+    let kind = builder
+        .fold_binary(equal, &builder.body.exprs[value], &checked)
+        .unwrap_or_else(|| thir::ExprKind::Binary {
+            op: equal,
+            left: value,
+            right: builder.body.add(checked, span),
+        });
+    let test = thir::Expr {
+        ty: semantic_types::TypeId::BOOL,
+        kind,
+    };
+    Some(CheckedPattern {
+        test: Some(builder.body.add(test, span)),
+        bindings: Vec::new(),
+        matches,
+    })
+}
+
+/// What `constant`, a value of the type `ty`, matches as a pattern: what the
+/// same value written out does. A reference matches what it points to.
+/// An optional matches its case and any payload. A tuple or array matches
+/// its parts. Other values match themselves.
+fn constant_matches(
+    types: &semantic_types::Types,
+    constant: &constant::Value,
+    ty: semantic_types::TypeId,
+) -> Matches {
+    if let (constant::Value::Reference(pointed), semantic_types::Type::Reference { target, .. }) =
+        (constant, &types[ty])
+    {
+        return constant_matches(types, pointed, *target);
+    }
+    if let Some(cases) = types.builtin_cases(ty) {
+        let (_, case, payload) = types.case_constant(ty, constant);
+        let payload = payload.map_or(Matches::Every, |(payload, payload_type)| {
+            constant_matches(types, payload, payload_type)
+        });
+        return Matches::Case {
+            place: case,
+            cases: cases.len(),
+            payload: Box::new(payload),
+        };
+    }
+    let part_type = |place: usize| match &types[ty] {
+        semantic_types::Type::Tuple { parts } => Some(parts[place]),
+        semantic_types::Type::Array { element, .. } => Some(*element),
+        _ => None,
+    };
+    if let constant::Value::Aggregate(parts) = constant
+        && let Some(parts) = (parts.iter().enumerate())
+            .map(|(place, part)| {
+                let matches = constant_matches(types, part, part_type(place)?);
+                Some((place as u64, matches))
+            })
+            .collect()
+    {
+        return Matches::Shape(parts);
+    }
+    Matches::Value {
+        value: constant.clone(),
+        of: types.value_count(ty),
+    }
+}
+
+/// That `value`, a place of a value with `cases` cases, is of the case at
+/// `place`, written at `span`, with `inner` matched against its payload of
+/// the type given with it: the test, then the payload's own test.
+pub(crate) fn check_case(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    value: Id<thir::Expr>,
+    place: u32,
+    cases: usize,
+    inner: Option<(Id<ast::Pattern>, semantic_types::TypeId)>,
+    binds: destructure::Binds,
+    span: Span,
+) -> Option<CheckedPattern> {
+    let test = thir::Expr {
+        ty: semantic_types::TypeId::BOOL,
+        kind: thir::ExprKind::IsCase { value, case: place },
+    };
+    let test = builder.body.add(test, span);
+    let matched = |payload| Matches::Case {
+        place,
+        cases,
+        payload: Box::new(payload),
+    };
+    let Some((inner, payload_type)) = inner else {
+        return Some(CheckedPattern {
+            test: Some(test),
+            bindings: Vec::new(),
+            matches: matched(Matches::Every),
+        });
+    };
+    let inner_span = builder.checker.module().ast.patterns.span(inner);
+    let payload = thir::Expr {
+        ty: payload_type,
+        kind: thir::ExprKind::Part {
+            value,
+            place: u64::from(place),
+        },
+    };
+    let payload = builder.body.add(payload, inner_span);
+    let mut inner = check_pattern(builder, payload, inner, binds)?;
+    if binds.lends.is_none()
+        && !matches!(builder.body.exprs[value].kind, thir::ExprKind::Part { .. })
+    {
+        move_case(builder, value, &mut inner.bindings);
+    }
+    Some(CheckedPattern {
+        test: both_tests(builder, Some(test), inner.test, span),
+        bindings: inner.bindings,
+        matches: matched(inner.matches),
+    })
+}
+
+/// A payload moves its outermost tagged owner once, after all its reads.
+fn move_case(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    place: Id<thir::Expr>,
+    bindings: &mut Vec<Id<thir::Stmt>>,
+) {
+    let moving = bindings.iter().find(|&&binding| {
+        let thir::Stmt::Let {
+            value: Some(value), ..
+        } = builder.body.stmts[binding]
+        else {
+            unreachable!("a payload binding is a `let` with an initializer")
+        };
+        let ty = builder.body.exprs[value].ty;
+        !builder.checker.tables.types.is_copy(ty)
+    });
+    if let Some(&moving) = moving {
+        let span = builder.body.stmts.span(moving);
+        let take = thir::Stmt::Move {
+            place,
+            bindings: builder.body.children.lists.add_ids(bindings),
+        };
+        bindings.clear();
+        bindings.push(builder.body.add(take, span));
+    }
+}
+
+/// Adds to `checked`, a shape's, what `item` gives, matched against
+/// `part`, the part of the value it is written for (`shape_parts`): its
+/// test, after the ones before; its names; and, unless it matches every
+/// value, what it matches of that part. `false` after an error in it, with
+/// each name it gives declared.
+fn check_part(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    part: Id<thir::Expr>,
+    item: Id<ast::Pattern>,
+    binds: destructure::Binds,
+    checked: &mut CheckedPattern,
+) -> bool {
+    let span = builder.checker.module().ast.patterns.span(item);
+    let place = match builder.body.exprs[part].kind {
+        thir::ExprKind::Field { index, .. } => index,
+        thir::ExprKind::Part { place, .. } => place,
+        _ => unreachable!("a shape gives a field or part of a payload"),
+    };
+    let Some(part) = check_pattern(builder, part, item, binds) else {
+        return false;
+    };
+    if !matches!(part.matches, Matches::Every) {
+        match &mut checked.matches {
+            Matches::Shape(parts) => parts.push((place, part.matches)),
+            whole => *whole = Matches::Shape(vec![(place, part.matches)]),
+        }
+    }
+    checked.bindings.extend(part.bindings);
+    checked.test = both_tests(builder, checked.test, part.test, span);
+    true
+}
+
+/// The test that passes when `first` and then `second` do, of a pattern
+/// written at `span`; a missing one passes every value.
+pub(crate) fn both_tests(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    first: Option<Id<thir::Expr>>,
+    second: Option<Id<thir::Expr>>,
+    span: Span,
+) -> Option<Id<thir::Expr>> {
+    let (Some(left), Some(right)) = (first, second) else {
+        return first.or(second);
+    };
+    let both = thir::Expr {
+        ty: semantic_types::TypeId::BOOL,
+        kind: thir::ExprKind::Binary {
+            op: BinaryOp::LogicalAnd,
+            left,
+            right,
+        },
+    };
+    Some(builder.body.add(both, span))
+}
+
+/// An arm still tests visible constants when its subject has no known type.
+pub(crate) fn declare_unknown_arm_names(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    pattern: Id<ast::Pattern>,
+    visible_from: u32,
+) {
+    destructure::declare_unknown_names(builder, pattern, visible_from, |builder, bare, _| {
+        (!bare.is_some_and(|span| names_constant(builder, span))).then_some(MATCH_BINDING)
+    });
+}

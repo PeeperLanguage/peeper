@@ -8,7 +8,7 @@ use resolve::Lookup;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{Dependencies, Read, Snapshot, Tracking, fingerprint};
-use crate::results::declaration_result;
+use crate::core::results::declaration_result;
 use crate::{Checker, Checking, Tables};
 
 impl From<Checking> for Read {

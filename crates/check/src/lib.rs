@@ -2,42 +2,27 @@
 //! the value of each constant, built into THIR in one walk per body
 //! (docs/ir-design.md). It starts with each module's scope.
 
-mod builder;
-mod concepts;
-mod conformance;
-mod constants;
-mod declaration;
-mod destructure;
-mod expression;
+mod core;
 pub mod fold;
-mod functions;
-mod generics;
 #[cfg(feature = "incremental")]
 pub mod incremental;
 pub mod observe;
-mod pattern;
-mod reporting;
-mod results;
-mod scope;
-mod stack;
-mod statement;
-
-#[cfg(test)]
-mod testing;
 
 use std::sync::Arc;
 
 use arena::Id;
 use eval::interpreter;
-use generics::uses::GenericUse;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::semantic_types::{TypeId, Types};
 use model::thir;
-use reporting::Diagnostics;
-use results::Declaration;
 use rustc_hash::FxHashMap;
 use source::{SourceFile, Span};
-use stack::Frame;
+
+use crate::core::generics::copies;
+use crate::core::generics::uses::GenericUse;
+use crate::core::reporting::Diagnostics;
+use crate::core::results::Declaration;
+use crate::core::stack::Frame;
 
 /// The tables a compile's checks fill: what each declaration's check
 /// found, by module, the one type table of every module, which a compile
@@ -57,9 +42,9 @@ pub struct Tables {
     /// Each copy of a declaration with type or `const` parameters that
     /// this compile made or reused: one for the program, made by the first
     /// module that uses it (docs/reuse-per-declaration.md, 3.3).
-    copies: FxHashMap<DeclarationCopy, generics::copies::Copied>,
+    copies: FxHashMap<DeclarationCopy, copies::Copied>,
     /// Body requests and nesting limits shared by all modules in this compile.
-    expansions: generics::copies::GenericExpansions,
+    expansions: copies::GenericExpansions,
     /// Exact types without a checked `where` or a scheduled body.
     deferred_signatures: FxHashMap<DeclarationCopy, TypeId>,
     /// Open arguments need checked parts only for this compile. Each user
@@ -171,7 +156,7 @@ impl Tables {
             compiling: ModuleId::from_index(0),
             pending_readers: FxHashMap::default(),
             copies: FxHashMap::default(),
-            expansions: generics::copies::GenericExpansions::default(),
+            expansions: copies::GenericExpansions::default(),
             deferred_signatures: FxHashMap::default(),
             open_part_types: FxHashMap::default(),
             stack: Vec::new(),

@@ -10,8 +10,8 @@ use model::thir::{BindingSite, Body, Local, Symbol};
 use source::Span;
 use tree::ast;
 
-use crate::builder::ThirBuilder;
-use crate::stack::Frame;
+use crate::core::builder::ThirBuilder;
+use crate::core::stack::Frame;
 use crate::{Checker, Checking};
 
 /// The driver keeps the selected consumer alongside the results it describes.

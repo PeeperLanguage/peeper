@@ -62,8 +62,8 @@ that features work together through shared operations without a separate
 rule for each pair.
 
 **A pipe into a method.** In [`2 |> counter.scaled(1)`](test_programs/pipes/run_pipe_calls.peep#L31),
-the [pipe checker](crates/check/src/concepts/pipes.rs#L46) puts `2` first
-in the written arguments. The [call checker](crates/check/src/functions/calls.rs#L64)
+the [pipe checker](crates/check/src/core/concepts/pipes.rs#L51-L53) puts `2` first
+in the written arguments. The [call checker](crates/check/src/core/functions/calls.rs#L144-L147)
 resolves `counter` as the receiver and checks the arguments just as it
 would for `counter.scaled(2, 1)`. The pipe has no rule for `self`.
 

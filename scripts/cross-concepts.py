@@ -7,10 +7,9 @@ dispatch). THIR nodes are core ideas (rule 6) and the type table's
 questions, such as `elements()`, are the base API (rule 4): neither counts,
 nor do core kinds (integers, bool, void, invalid, functions, calls,
 variables), which no feature owns. Each use in a code line counts once.
-Files not in `FILES` are skipped: the engine (`lib.rs`, `builder.rs`,
-`scope.rs`, `testing.rs`) and the dispatch files, which name every kind to
-pick its owner (`expression.rs`, `statement.rs`, `declaration.rs`, `fold.rs`,
-`expression/places.rs`).
+Paths in `FILES` start at `crates/check/src`. Skip shared infrastructure
+and the dispatch files that select a feature, such as `core/expression.rs`
+and `core/statement.rs`.
 
     python3 scripts/cross-concepts.py [list.md]
 
@@ -71,36 +70,36 @@ for owner, kinds in SYNTAX.items():
 
 # Each concept file and the concepts it owns.
 FILES = {
-    "concepts/arrays.rs": {"arrays"},
-    "concepts/chars.rs": {"text"},
-    "concepts/enums.rs": {"enums"},
-    "concepts/interfaces.rs": {"interfaces"},
-    "concepts/optionals.rs": {"optionals"},
-    "concepts/pipes.rs": {"pipes"},
-    "concepts/printing.rs": {"printing"},
-    "concepts/ranges.rs": {"ranges"},
-    "concepts/raw_pointers.rs": {"raw_pointers"},
-    "concepts/slices.rs": {"slices"},
-    "concepts/spreads.rs": {"spreads"},
-    "concepts/structs.rs": {"structs"},
-    "conformance.rs": {"interfaces"},
-    "constants.rs": {"constants"},
-    "expression/borrows.rs": {"references"},
-    "expression/entries.rs": set(),
-    "expression/literals.rs": {"literals"},
-    "expression/names.rs": set(),
-    "expression/operators.rs": {"operators"},
+    "core/concepts/arrays.rs": {"arrays"},
+    "core/concepts/chars.rs": {"text"},
+    "core/concepts/enums.rs": {"enums"},
+    "core/concepts/interfaces.rs": {"interfaces"},
+    "core/concepts/optionals.rs": {"optionals"},
+    "core/concepts/pipes.rs": {"pipes"},
+    "core/concepts/printing.rs": {"printing"},
+    "core/concepts/ranges.rs": {"ranges"},
+    "core/concepts/raw_pointers.rs": {"raw_pointers"},
+    "core/concepts/slices.rs": {"slices"},
+    "core/concepts/spreads.rs": {"spreads"},
+    "core/concepts/structs.rs": {"structs"},
+    "core/conformance.rs": {"interfaces"},
+    "core/constants.rs": {"constants"},
+    "core/expression/borrows.rs": {"references"},
+    "core/expression/entries.rs": set(),
+    "core/expression/literals.rs": {"literals"},
+    "core/expression/names.rs": set(),
+    "core/expression/operators.rs": {"operators"},
     "fold/conversions.rs": set(),
     "fold/operators.rs": {"operators"},
-    "functions.rs": set(),
-    "functions/builtin.rs": set(),
-    "functions/calls.rs": set(),
-    "generics.rs": {"generics"},
-    "generics/constraints.rs": {"generics"},
-    "generics/copies.rs": {"generics"},
-    "statement/assignments.rs": set(),
-    "statement/locals.rs": set(),
-    "statement/loops.rs": {"loops"},
+    "core/functions.rs": set(),
+    "core/functions/builtin.rs": set(),
+    "core/functions/calls.rs": set(),
+    "core/generics.rs": {"generics"},
+    "core/generics/constraints.rs": {"generics"},
+    "core/generics/copies.rs": {"generics"},
+    "core/statement/assignments.rs": set(),
+    "core/statement/locals.rs": set(),
+    "core/statement/loops.rs": {"loops"},
 }
 
 FN = re.compile(r"^\s*(?:pub(?:\([a-z]+\))?\s+)?fn\s+([a-z_0-9]+)")
@@ -130,13 +129,13 @@ for name, own in FILES.items():
 
 total = sum(len(found) for found in per_file.values())
 print(f"total cross decisions: {total}\n")
-print(f"{'file':28} {'count':>5}  by owner")
+print(f"{'file':29} {'count':>5}  by owner")
 for name, found in sorted(per_file.items(), key=lambda item: -len(item[1])):
     if not found:
         continue
     owners = Counter(owner for *_, owner in found)
     text = ", ".join(f"{owner} {count}" for owner, count in owners.most_common())
-    print(f"{name:28} {len(found):>5}  {text}")
+    print(f"{name:29} {len(found):>5}  {text}")
 print("\nclean:", ", ".join(name for name, found in per_file.items() if not found) or "none")
 
 if len(sys.argv) > 1:

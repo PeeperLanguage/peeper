@@ -6,7 +6,7 @@ Status: design, not built. Read before any code.
 
 An `extern` function takes and gives only values that fit one register:
 numbers, `bool`, `&cstr`, references and raw pointers
-(`resolve_signature_type` in `crates/check/src/functions.rs`). Everything
+(`resolve_signature_type` in `crates/check/src/core/functions.rs`). Everything
 else is refused. So C code cannot read or build a Peeper optional, enum,
 struct or slice, and Peeper code cannot hand one to C:
 
