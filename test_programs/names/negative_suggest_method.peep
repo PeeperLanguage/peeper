@@ -2,7 +2,7 @@
 // still hides an interface method, even though only a path can call it.
 iface Source {
     fn Read(&self) -> i32,
-    fn Close(&self),
+    fn Close(&self), fn Take(self),
 }
 fn Source::Render(&self) -> i32 { return 1; }
 type View &Source;
@@ -22,5 +22,11 @@ fn test(view: View, source: &Source, point: Point) {
     point.Creat(); //~ error[T0002]: unknown name `Creat` in type `Point`
     Point::Creat(); //~ error[T0002]: unknown name `Creat` in type `Point`
     //~ help: did you mean `Create`?
+    view.Tak(); //~ error[T0002]: unknown name `Tak` in interface `Source`
+    source.Tak(); //~ error[T0002]: unknown name `Tak` in interface `Source`
+}
+fn owned(source: Source) {
+    source.Tak(); //~ error[T0002]: unknown name `Tak` in interface `Source`
+    //~ help: did you mean `Take`?
 }
 fn main() {}

@@ -7,5 +7,6 @@ norm Method fn Point::norm(&self) -> i32
 origin Function fn Point::origin() -> Point
 == main.peep:20:19 completion
 area Method fn area(&self) -> i32
+Broken Method fn Broken(&self) -> Missing
 == main.peep:22:15 completion
 len Field

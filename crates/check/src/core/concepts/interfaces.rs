@@ -5,25 +5,62 @@
 //! wherever they are checked.
 
 use crate::core::functions;
+use crate::core::results::Declaration;
 use ids::{ConstArguments, DefId};
-use model::semantic_types;
+use model::semantic_types::{Type, TypeId};
 use source::Span;
 use tree::ast;
 
-use crate::Checker;
+use crate::{Checker, Tables};
 
 // shortcut: an interface copy needs its own method signatures and a type
 // that retains its arguments. Until then a reference may only name it.
 const GENERIC_INTERFACES: &str = "generic interface types";
 
+impl Tables {
+    fn method_receiver(&self, signature: TypeId) -> TypeId {
+        let Type::Function { parameters, .. } = &self.types[signature] else {
+            unreachable!("a checked interface method takes self first")
+        };
+        parameters[0]
+    }
+}
+
 impl Checker<'_, '_> {
+    /// `i.Take()` cannot consume `self` through `i: &I`. A rejected sibling can
+    /// leave a method's receiver known even though the interface has no layout.
+    pub fn moves_borrowed_interface(&mut self, receiver: TypeId, slot: usize) -> Option<bool> {
+        let Type::InterfaceReference { interface, .. } = self.tables.types[receiver] else {
+            return Some(false);
+        };
+        // An imported interface can be named behind a reference without
+        // checking its declaration until someone asks about a method.
+        if let Type::Named { definition, .. } = self.tables.types[interface] {
+            self.check_declaration(definition);
+        }
+        let parameter = match &self.tables.types[interface] {
+            Type::Interface { methods, .. } => self.tables.method_receiver(methods[slot]),
+            Type::Named { definition, .. } => {
+                let checks = &self.tables.module_checks[definition.module.index()];
+                let Declaration::InterfaceReceivers { receivers, .. } =
+                    checks.declarations[definition.index as usize].as_ref()?
+                else {
+                    return None;
+                };
+                receivers[slot]
+            }
+            _ => return None,
+        };
+        (parameter != TypeId::INVALID).then(|| self.tables.types[parameter].borrows().is_none())
+    }
+
     /// Calls and conversions need the checked methods even if the interface
     /// was only named behind a reference.
     pub(crate) fn interface_methods(
         &mut self,
-        interface: semantic_types::TypeId,
+        interface: TypeId,
         span: Span,
-    ) -> Option<(DefId, &[semantic_types::TypeId])> {
+    ) -> Option<(DefId, &[TypeId])> {
         let ty = &self.tables.types[interface];
         let definition = ty.definition().expect("an interface has a declaration");
         if ty.arguments() != ConstArguments::NONE {
@@ -31,10 +68,10 @@ impl Checker<'_, '_> {
             return None;
         }
         let checked = self.declared_type(definition, span);
-        if checked == semantic_types::TypeId::INVALID {
+        if checked == TypeId::INVALID {
             return None;
         }
-        let semantic_types::Type::Interface { methods, .. } = &self.tables.types[checked] else {
+        let Type::Interface { methods, .. } = &self.tables.types[checked] else {
             unreachable!("a checked interface is `Type::Interface`")
         };
         Some((definition, methods))
@@ -43,10 +80,7 @@ impl Checker<'_, '_> {
 
 /// The type an interface type written at `span` names: none yet, as only a
 /// declared interface is checked.
-pub(crate) fn resolve_interface_type(
-    checker: &mut Checker<'_, '_>,
-    span: Span,
-) -> semantic_types::TypeId {
+pub(crate) fn resolve_interface_type(checker: &mut Checker<'_, '_>, span: Span) -> TypeId {
     checker.not_supported(span, "interface types")
 }
 
@@ -58,37 +92,51 @@ pub(crate) fn resolve_interface_type(
 pub(crate) fn declare_interface_type(
     checker: &mut Checker<'_, '_>,
     definition: DefId,
-) -> semantic_types::TypeId {
+) -> Declaration {
     let tree = &checker.module().ast;
     let &ast::Decl::Type(written) = checker.declaration(definition) else {
         unreachable!("an interface is a type declaration")
     };
     if !checker.frame().is_original() {
-        return checker.not_supported(written.name.span, GENERIC_INTERFACES);
+        return Declaration::Type(checker.not_supported(written.name.span, GENERIC_INTERFACES));
     }
-    let named = checker.declared_name(definition);
+    let mut ty = checker.tables.types.named(definition, ConstArguments::NONE);
     let ast::Type::Interface { methods: declared } = tree.types[written.ty] else {
         unreachable!("`{definition:?}` declares an interface")
     };
-    let mut methods = Vec::with_capacity(declared.len());
-    let mut repeated = false;
-    for (index, member) in tree.children.lists.items(declared).enumerate() {
-        // The parser puts only functions in one.
-        let ast::Decl::Function(method) = &tree.decls[member] else {
-            unreachable!("an interface holds functions")
-        };
-        repeated |= !checker.declare_member(definition, index);
+    let mut signatures = Vec::with_capacity(declared.len());
+    for slot in 0..declared.len() {
+        let method = tree.interface_method(declared, slot);
+        let unique = checker.declare_member(definition, slot);
         let kind = &functions::FunctionKind::INTERFACE_METHOD;
-        methods.push(
-            checker
-                .signature_type(method.name, method.signature, true, kind)
-                .call_type(),
-        );
+        let signature = checker
+            .signature_type(method.name, method.signature, true, kind)
+            .call_type();
+        if !unique || checker.tables.types.signature_failed(signature) {
+            ty = TypeId::INVALID;
+        }
+        signatures.push(signature);
     }
-    let types = &checker.tables.types;
-    if repeated || methods.iter().any(|&method| types.signature_failed(method)) {
-        return semantic_types::TypeId::INVALID;
+    if ty != TypeId::INVALID && !checker.frame().is_generic_declaration() {
+        checker.tables.types.define_interface(ty, signatures.into());
+        return Declaration::Type(ty);
     }
-    checker.tables.types.define_interface(named, methods.into());
-    named
+
+    // Failed and generic interfaces keep receivers for lookup, never callable signatures.
+    let receivers = signatures
+        .into_iter()
+        .enumerate()
+        .map(|(slot, signature)| {
+            if signature != TypeId::INVALID {
+                return checker.tables.method_receiver(signature);
+            }
+            // `fn Take<T>(self)` fails before checking even its first parameter.
+            let method = tree.interface_method(declared, slot);
+            tree.self_parameter(&method.signature)
+                .map_or(TypeId::INVALID, |first| {
+                    checker.resolve_value_type(first.ty)
+                })
+        })
+        .collect();
+    Declaration::InterfaceReceivers { ty, receivers }
 }

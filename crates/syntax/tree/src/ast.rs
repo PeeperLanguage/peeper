@@ -112,6 +112,22 @@ impl Tree {
         matches!(self.types[taken], Type::Owner)
     }
 
+    /// The first parameter, if written as `self`, `&self` or `&mut self`.
+    pub fn self_parameter(&self, signature: &Signature) -> Option<Param> {
+        let first = self.children.lists.items(signature.parameters).next()?;
+        let parameter = self.children.params[first];
+        self.is_self(parameter).then_some(parameter)
+    }
+
+    /// The parser stores only functions in an interface's method list.
+    pub fn interface_method(&self, methods: List<Decl>, slot: usize) -> &Function {
+        let id = self.children.lists.get(methods, slot);
+        let Decl::Function(method) = &self.decls[id] else {
+            unreachable!("an interface holds functions")
+        };
+        method
+    }
+
     /// `T: type` refers to a type parameter declared in the angle list.
     pub fn is_type_parameter(&self, parameter: Param) -> bool {
         matches!(self.types[parameter.ty], Type::Type)

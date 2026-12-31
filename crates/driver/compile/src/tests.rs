@@ -2830,6 +2830,26 @@ fn adding_and_removing_a_method_hides_and_restores_the_interface_method() {
 }
 
 #[test]
+fn changing_only_self_changes_the_suggested_method() {
+    let mut results = Results::reusable();
+    let missing = "unknown name `Tae` in interface `I`";
+    let hint = format!("{missing}\nhelp: did you mean `Tape`?");
+    // Two callable spellings at equal distance leave no unique fix.
+    for (receiver, expected) in [("self", hint.as_str()), ("&self", missing), ("self", &hint)] {
+        let methods = format!("iface I {{ fn Take({receiver}), fn Tape(&self), }}");
+        let program = load(&[
+            ("app:api", &methods),
+            (
+                "app:main",
+                "import \"app:api\"; fn f(i: &api::I) { i.Tae(); } fn main() {}",
+            ),
+        ]);
+        (results, _) = checked_modules(&program, results);
+        assert_eq!(full_messages(&program, &results), [expected]);
+    }
+}
+
+#[test]
 fn a_matched_method_tracks_imports_and_concrete_parameter_types() {
     let first = ("app:first", "type Answer = i32;");
     let second = ("app:second", "type Answer = bool;");

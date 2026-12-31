@@ -15,7 +15,6 @@ pub(super) fn entry(
     let signature = function.signature;
     let lists = &tree.children.lists;
     let mut type_positions = vec![None; signature.type_parameters.len()];
-    let first = lists.items(signature.parameters).next();
     // A `const` one is never `...T`: its check refuses that.
     let parameters = lists
         .items(signature.parameters)
@@ -43,7 +42,7 @@ pub(super) fn entry(
     let entry = entries::FunctionEntry {
         owner: function.owner,
         runs: runs(tree, function),
-        takes_self: first.is_some_and(|id| tree.is_self(tree.children.params[id])),
+        takes_self: tree.self_parameter(&signature).is_some(),
         parameters,
         owner_parameters: signature.owner_parameters.len(),
         type_positions: type_positions.into(),

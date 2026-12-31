@@ -67,7 +67,7 @@ impl<'p> Found<'p> {
     }
 
     /// Snippets need the same receiver as calls to infer the owner's arguments.
-    pub(super) fn member_names(&self, ty: TypeId) -> (Vec<Candidate<'p>>, TypeId) {
+    pub(super) fn member_names(&mut self, ty: TypeId) -> (Vec<Candidate<'p>>, TypeId) {
         let types = &self.tables.types;
         let modules = self.program.modules.as_slice();
         let viewed = types.field_owner(ty);
@@ -89,8 +89,15 @@ impl<'p> Found<'p> {
             let (inherited, functions) =
                 resolve::untracked(modules).methods(owner, types[viewed].definition(), self.module);
             if let Some(methods) = inherited {
+                let mut checker = self.checker();
                 names.reserve(methods.size_hint().1.unwrap_or_default());
-                names.extend(methods.map(member));
+                names.extend(
+                    methods
+                        .filter(|&(_, slot, _)| {
+                            checker.moves_borrowed_interface(ty, slot as usize) != Some(true)
+                        })
+                        .map(member),
+                );
             }
             names.extend(functions.map(named));
         }

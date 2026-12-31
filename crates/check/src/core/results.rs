@@ -21,6 +21,12 @@ use crate::{Checker, Checking, ModuleChecks, Tables};
 #[derive(Clone)]
 pub(crate) enum Declaration {
     Type(TypeId),
+    /// A generic interface can only be named. A failed one has no usable
+    /// type. Both can still tell which methods take `self` by value.
+    InterfaceReceivers {
+        ty: TypeId,
+        receivers: Box<[TypeId]>,
+    },
     Function(Signature),
     Constant(Option<Constant>),
 }
@@ -30,7 +36,7 @@ impl Declaration {
     /// kept for checking the function's own body.
     pub(crate) fn declared_type(&self) -> Option<TypeId> {
         match self {
-            Declaration::Type(ty) => Some(*ty),
+            Declaration::Type(ty) | Declaration::InterfaceReceivers { ty, .. } => Some(*ty),
             Declaration::Function(signature) => Some(signature.call_type()),
             Declaration::Constant(_) => None,
         }
@@ -292,7 +298,7 @@ impl Checker<'_, '_> {
             entries::EntryKind::Function(_) => {
                 Declaration::Function(self.check_function(definition))
             }
-            _ => Declaration::Type(self.check_type_declaration(definition)),
+            _ => self.check_type_declaration(definition),
         }
     }
 

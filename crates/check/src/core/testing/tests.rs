@@ -222,6 +222,71 @@ fn only_valid_writes_become_assignments() {
 }
 
 #[test]
+fn failed_interface_keeps_receiver_types_without_becoming_callable() {
+    let text = "iface I {
+        fn Take(self),
+        fn Read(&self),
+        fn Bad(),
+        fn Broken(self) -> Missing,
+        fn Generic<T>(self),
+        fn Wrong(n: i32)
+    }";
+    let (_, _, errors) = with_checker(text, |checker, module| {
+        let id = DefId { module, index: 0 };
+        let span = program::entry(checker.modules, id).name.span;
+        let named = checker.named_type(id, span);
+        let borrowed = checker.reference_type(false, named);
+        assert_eq!(
+            checker.declared_type(id, span),
+            semantic_types::TypeId::INVALID
+        );
+        assert!(checker.interface_methods(named, span).is_none());
+        assert!(checker.tables.types.representation(named).is_none());
+        let mut moves = |slot| checker.moves_borrowed_interface(borrowed, slot);
+        assert_eq!(moves(0), Some(true));
+        assert_eq!(moves(1), Some(false));
+        assert_eq!(moves(2), None);
+        assert_eq!(moves(3), Some(true));
+        assert_eq!(moves(4), Some(true));
+        assert_eq!(moves(5), None);
+    });
+    assert_eq!(errors.len(), 4, "{errors:?}");
+}
+
+#[test]
+fn a_reference_to_an_open_interface_keeps_its_method_receivers() {
+    let text = "iface I<T> { fn Take(self), fn Read(&self) } fn f(i: &I<i32>) {}";
+    let (_, _, errors) = with_checker(text, |checker, module| {
+        let mut declared = |index| {
+            let id = DefId { module, index };
+            checker.declared_type(id, program::entry(checker.modules, id).name.span)
+        };
+        declared(0);
+        let signature = declared(1);
+        let semantic_types::Type::Function { parameters, .. } = &checker.tables.types[signature]
+        else {
+            panic!("expected a function");
+        };
+        let receiver = parameters[0];
+        let check = |checker: &mut Checker| {
+            assert_eq!(checker.moves_borrowed_interface(receiver, 0), Some(true));
+            assert_eq!(checker.moves_borrowed_interface(receiver, 1), Some(false));
+        };
+        check(checker);
+        #[cfg(feature = "incremental")]
+        {
+            checker.tables.types.begin_reuse();
+            checker.tables.types.reuse_definition(DeclarationCopy {
+                definition: DefId { module, index: 0 },
+                arguments: ConstArguments::NONE,
+            });
+            check(checker);
+        }
+    });
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
 fn an_interface_write_still_checks_the_value_against_the_target() {
     let found = body_reports(
         "iface I { fn m(&self) }

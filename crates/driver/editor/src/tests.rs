@@ -546,6 +546,22 @@ fn completion_in_a_constants_block() {
     }
 }
 
+#[test]
+fn completing_an_imported_interface_call_respects_the_receiver() {
+    let target = Machine::named("x86_64-linux").unwrap();
+    let api = "iface I<T> { fn Take(self), fn Read(&self) }";
+    for call in ["i.", "i.Read()"] {
+        let text = format!("import \"app:api\"; fn f(i: &api::I<i32>) {{ {call}; }}");
+        let program = load_any(&text, &[("api.peep", api)]);
+        let source = &program.module_of(Path::new(MAIN)).unwrap().ast.file;
+        let (line, column) = source.utf16_position(text.find("i.").unwrap() + 2);
+        let result =
+            super::completion(&[main_module(&program)], line, column, target, false).unwrap();
+        let names: Vec<_> = result.items.iter().map(|item| item.name.as_ref()).collect();
+        assert_eq!(names, ["Read"], "{call}");
+    }
+}
+
 /// After `.`, a tuple offers its parts with their types: with nothing typed
 /// yet, with a part's number typed, through a reference, and in a part.
 #[test]

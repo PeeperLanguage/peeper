@@ -304,7 +304,10 @@ impl Checker<'_, '_> {
             self.in_result(Checking::Declaration(copy), used_at, |checker| {
                 match model::program::entry(checker.modules, copy.definition).kind {
                     entries::EntryKind::Function(_) => checker.check_function_copy(copy),
-                    _ => checker.check_type_declaration(copy.definition),
+                    _ => checker
+                        .check_type_declaration(copy.definition)
+                        .declared_type()
+                        .expect("a type declaration"),
                 }
             })
         });

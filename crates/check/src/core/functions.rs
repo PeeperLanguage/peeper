@@ -226,10 +226,7 @@ impl Checker<'_, '_> {
         kind: &FunctionKind,
     ) -> Signature {
         let tree = &self.module().ast;
-        let first = tree.children.lists.items(signature.parameters).next();
-        if kind.takes_self_first
-            && !first.is_some_and(|first| tree.is_self(tree.children.params[first]))
-        {
+        if kind.takes_self_first && tree.self_parameter(&signature).is_none() {
             let (what, text) = (kind.name, name.text(&tree.file));
             let message = format!("{what} takes `self` first: `fn {text}(&self)`");
             self.error(diagnostics::INVALID_DECLARATION, message, name.span);

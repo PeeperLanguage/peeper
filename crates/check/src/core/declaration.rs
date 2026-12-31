@@ -25,6 +25,7 @@ use super::concepts::optionals;
 use super::concepts::raw_pointers;
 use super::concepts::structs;
 use super::concepts::tuples;
+use super::results::Declaration;
 use super::scope;
 use crate::{Checker, Checking};
 
@@ -73,15 +74,17 @@ impl Checker<'_, '_> {
     /// (`own_arguments`), reports what is wrong whatever `T` is and gives
     /// its name given nothing (`Type::Named`), which no value has; invalid
     /// when that check reported an error.
-    pub(crate) fn check_type_declaration(&mut self, definition: DefId) -> TypeId {
+    pub(crate) fn check_type_declaration(&mut self, definition: DefId) -> Declaration {
         let written = match *self.declaration(definition) {
             ast::Decl::Type(written) | ast::Decl::Distinct(written) => written,
             ast::Decl::Alias(written) => {
                 if !written.type_parameters.is_empty() {
-                    return self.not_supported(written.name.span, "generic aliases");
+                    return Declaration::Type(
+                        self.not_supported(written.name.span, "generic aliases"),
+                    );
                 }
                 let target = self.resolve_value_type(written.ty);
-                return self.tables.types.real(target);
+                return Declaration::Type(self.tables.types.real(target));
             }
             _ => unreachable!("`{definition:?}` is a type declaration"),
         };
@@ -92,12 +95,15 @@ impl Checker<'_, '_> {
         let parameters: Vec<Span> = (names.lists.items(written.type_parameters))
             .map(|parameter| names.names.span(parameter))
             .collect();
-        if self.report_type_named_parameters(&parameters)
-            || self.declare_written_type(definition, written) == TypeId::INVALID
-        {
-            return TypeId::INVALID;
+        if self.report_type_named_parameters(&parameters) {
+            return Declaration::Type(TypeId::INVALID);
         }
-        self.tables.types.named(definition, ConstArguments::NONE)
+        match self.declare_written_type(definition, written) {
+            Declaration::Type(ty) if ty != TypeId::INVALID => {
+                Declaration::Type(self.tables.types.named(definition, ConstArguments::NONE))
+            }
+            declared => declared,
+        }
     }
 
     /// A member must be unique within its declaration.
@@ -133,20 +139,23 @@ impl Checker<'_, '_> {
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
-    fn declare_written_type(&mut self, definition: DefId, written: ast::TypeDecl) -> TypeId {
+    fn declare_written_type(&mut self, definition: DefId, written: ast::TypeDecl) -> Declaration {
         if matches!(self.declaration(definition), ast::Decl::Distinct(_)) {
             let named = self.declared_name(definition);
             let target = self.resolve_distinct_target(named, written.ty);
-            if target == TypeId::INVALID {
-                return target;
-            }
-            return named;
+            return Declaration::Type(if target == TypeId::INVALID {
+                target
+            } else {
+                named
+            });
         }
-        match self.module().ast.types[written.ty] {
+        let ty = match self.module().ast.types[written.ty] {
             ast::Type::Enum { variants } => {
                 enums::declare_enum_type(self, variants, definition, written)
             }
-            ast::Type::Interface { .. } => interfaces::declare_interface_type(self, definition),
+            ast::Type::Interface { .. } => {
+                return interfaces::declare_interface_type(self, definition);
+            }
             ast::Type::Struct { fields } => {
                 structs::declare_struct_type(self, fields, definition, written)
             }
@@ -167,7 +176,8 @@ impl Checker<'_, '_> {
             | ast::Type::Invalid => {
                 unreachable!("only `struct`, `iface` and `enum` begin a type declaration")
             }
-        }
+        };
+        Declaration::Type(ty)
     }
 
     /// Reports each attribute of the declaration `definition` but an

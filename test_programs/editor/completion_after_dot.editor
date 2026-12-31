@@ -37,6 +37,14 @@ scaled Method fn Counter::scaled(&self, factor: i32) -> i32
 (i32,)
 ```
 == main.peep:47:18 completion
+Take Method fn Take(self)
 Read Method fn Indexed::Read(&self, index: i32) -> i32
 == main.peep:47:30 completion
+Take Method fn Take(self)
+Read Method fn Read(&self) -> i32
+== main.peep:53:18 completion
+Read Method fn Read(&self) -> i32
+== main.peep:53:29 completion
+Read Method fn Read(&self) -> i32
+== main.peep:53:40 completion
 Read Method fn Read(&self) -> i32

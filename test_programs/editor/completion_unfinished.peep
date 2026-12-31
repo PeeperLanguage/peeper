@@ -1,7 +1,7 @@
 // Completion on unfinished code: right after `.` or `::`, before the `;`,
 // it offers the members of the value or type on the left.
 iface Shape {
-    fn area(&self) -> i32
+    fn Take(self), fn area(&self) -> i32, fn Broken(&self) -> Missing
 }
 struct Point { x: i32, y: i32 }
 fn Point::norm(&self) -> i32 {

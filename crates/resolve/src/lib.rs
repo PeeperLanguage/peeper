@@ -94,8 +94,8 @@ impl<'p, R: FnMut(Lookup<'_>)> Resolver<'p, R> {
         viewed: Option<DefId>,
         from: ModuleId,
     ) -> (
-        Option<impl Iterator<Item = MemberName<'p>> + use<'p, R>>,
-        impl Iterator<Item = (&'p str, Symbol)> + use<'p, R>,
+        Option<impl Iterator<Item = MemberName<'p>> + 'p + use<'p, R>>,
+        impl Iterator<Item = (&'p str, Symbol)> + 'p + use<'p, R>,
     ) {
         let functions = self.visible_members(Scope::Receiver(owner), from);
         // The list read covers all shadows, including private and static functions.
@@ -122,7 +122,11 @@ impl<'p, R: FnMut(Lookup<'_>)> Resolver<'p, R> {
     }
 
     /// Keep duplicate names so a change to any candidate is observable.
-    pub fn names(&mut self, scope: Scope) -> impl Iterator<Item = (&'p str, Symbol)> + use<'p, R> {
+    /// Recording ends here so the caller can inspect types while iterating.
+    pub fn names(
+        &mut self,
+        scope: Scope,
+    ) -> impl Iterator<Item = (&'p str, Symbol)> + 'p + use<'p, R> {
         (self.record)(Lookup::Names(scope));
         let modules = self.modules;
         let module = scope.module();
@@ -141,7 +145,7 @@ impl<'p, R: FnMut(Lookup<'_>)> Resolver<'p, R> {
         &mut self,
         scope: Scope,
         from: ModuleId,
-    ) -> impl Iterator<Item = (&'p str, Symbol)> + use<'p, R> {
+    ) -> impl Iterator<Item = (&'p str, Symbol)> + 'p + use<'p, R> {
         let modules = self.modules;
         self.names(scope).filter(move |&(name, symbol)| {
             scope.visible(name, from)

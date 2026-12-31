@@ -708,6 +708,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Option<(Id<thir::Expr>, Callee, semantic_types::TypeId)> {
         let modules = self.checker.modules;
         let text = name.text(&self.checker.module().ast.file);
+        let receiver = self.body.exprs[value].ty;
         let (definition, methods) = self.checker.interface_methods(interface, name.span)?;
         let mut names = model::program::method_names(modules, definition)
             .expect("an interface declaration has methods");
@@ -717,11 +718,17 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 self.checker
                     .resolver()
                     .methods(owner, Some(definition), from);
-            let meant = scope::nearest(
-                text,
-                inherited.into_iter().flatten().map(|(_, _, method)| method),
-                functions.map(|(name, _)| name),
-            );
+            let candidates = inherited
+                .into_iter()
+                .flatten()
+                .filter_map(|(_, slot, method)| {
+                    let moves = self
+                        .checker
+                        .moves_borrowed_interface(receiver, slot as usize)
+                        .expect("a checked interface");
+                    (!moves).then_some(method)
+                });
+            let meant = scope::nearest(text, candidates, functions.map(|(name, _)| name));
             let head = self.checker.type_text(interface);
             let message = format!("unknown name `{text}` in interface `{head}`");
             self.checker
@@ -730,21 +737,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         };
         let signature = methods[slot];
         self.checker.member_at(definition, slot, name.span);
-        let semantic_types::Type::Function { parameters, .. } =
-            &self.checker.tables.types[signature]
-        else {
-            unreachable!("a method's type is a function type")
-        };
-        let callee = Callee::Method(slot as u32);
-        let semantic_types::Type::InterfaceReference { .. } =
-            self.checker.tables.types[self.body.exprs[value].ty]
-        else {
-            return Some((value, callee, signature)); // an interface, the place itself
-        };
-        if !matches!(
-            self.checker.tables.types[parameters[0]],
-            semantic_types::Type::InterfaceReference { .. }
-        ) {
+        if self
+            .checker
+            .moves_borrowed_interface(receiver, slot)
+            .expect("a checked interface")
+        {
             let head = self.checker.type_text(interface);
             let message =
                 format!("`{text}` takes `self` whole, so it cannot be called through `&{head}`");
@@ -753,7 +750,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return None;
         }
         let place = self.through_pointer(value, self.body.exprs.span(value));
-        Some((place, callee, signature))
+        Some((place, Callee::Method(slot as u32), signature))
     }
 
     fn require_method(&mut self, symbol: thir::Symbol, span: Span) -> bool {
@@ -800,11 +797,7 @@ impl Checker<'_, '_> {
                     let ast::Type::Interface { methods } = tree.types[interface.ty] else {
                         unreachable!("an interface declaration has methods")
                     };
-                    let id = tree.children.lists.get(methods, slot as usize);
-                    let ast::Decl::Function(function) = &tree.decls[id] else {
-                        unreachable!("an interface method has a function signature")
-                    };
-                    function
+                    tree.interface_method(methods, slot as usize)
                 }
             };
             let parameter = tree

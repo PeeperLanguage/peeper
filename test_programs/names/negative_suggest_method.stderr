@@ -43,4 +43,30 @@
 23 |     Point::Create(); //~ error[T0002]: unknown name `Creat` in type `Point`
    |                 +
 
-Compilation failed with 5 error(s)
+[T0002]: unknown name `Tak` in interface `Source`
+   --> src/main.peep:25:10
+   |
+24 |     //~ help: did you mean `Create`?
+25 |     view.Tak(); //~ error[T0002]: unknown name `Tak` in interface `Source`
+   |          ^^^
+
+[T0002]: unknown name `Tak` in interface `Source`
+   --> src/main.peep:26:12
+   |
+25 |     view.Tak(); //~ error[T0002]: unknown name `Tak` in interface `Source`
+26 |     source.Tak(); //~ error[T0002]: unknown name `Tak` in interface `Source`
+   |            ^^^
+
+[T0002]: unknown name `Tak` in interface `Source`
+   --> src/main.peep:29:12
+   |
+28 | fn owned(source: Source) {
+29 |     source.Tak(); //~ error[T0002]: unknown name `Tak` in interface `Source`
+   |            ^^^
+   |
+   = help: did you mean `Take`?
+   |
+29 |     source.Take(); //~ error[T0002]: unknown name `Tak` in interface `Source`
+   |               +
+
+Compilation failed with 8 error(s)
