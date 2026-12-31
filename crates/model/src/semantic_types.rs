@@ -754,11 +754,6 @@ impl Types {
         }
     }
 
-    /// An interned name can outlive its checked definition across edits.
-    pub fn has_definition(&self, copy: DeclarationCopy) -> bool {
-        self.declared_parts.contains_key(&copy)
-    }
-
     /// Restore the parts and placement together with the checked declaration.
     pub fn reuse_definition(&mut self, copy: DeclarationCopy) {
         if let Some(saved) = self.previous.remove(&copy) {

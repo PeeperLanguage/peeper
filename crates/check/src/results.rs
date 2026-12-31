@@ -3,12 +3,13 @@
 //! module. A rejected constant can invalidate its readers. Results are in
 //! the compile's one type table, so any module reads them as they are.
 
-use arena::graphs;
+use arena::{Id, graphs};
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::entries;
 use model::semantic_types;
 use model::semantic_types::{Constant, TypeId};
 use source::Span;
+use tree::ast;
 
 use crate::functions::Signature;
 use crate::{Checker, Checking, ModuleChecks, Tables};
@@ -74,6 +75,41 @@ impl Checker<'_, '_> {
         #[cfg(feature = "incremental")]
         self.read_types(Some(ty));
         Some(ty)
+    }
+
+    /// Only a concrete copy has a layout. An open declaration still tells
+    /// its readers the types of its fields or case payloads.
+    pub(crate) fn define_members<T: Into<Option<TypeId>>>(
+        &mut self,
+        named: TypeId,
+        parts: Vec<T>,
+        lay_out: impl FnOnce(&mut Self, Vec<T>) -> TypeId,
+    ) -> TypeId {
+        if self.tables.types.is_open(named) {
+            #[cfg(feature = "incremental")]
+            self.record_open_parts(named, parts.into_iter().map(Into::into));
+            return named;
+        }
+        lay_out(self, parts)
+    }
+
+    /// The target is the single part of a distinct declaration, including
+    /// when checking it with another declaration's open arguments.
+    pub(crate) fn resolve_distinct_target(
+        &mut self,
+        named: TypeId,
+        written: Id<ast::Type>,
+    ) -> TypeId {
+        let target = self.resolve_value_type(written);
+        if target == TypeId::INVALID {
+            return target;
+        }
+        self.tables.types.define_distinct(named, target);
+        #[cfg(feature = "incremental")]
+        if self.tables.types.is_open(named) {
+            self.record_open_parts(named, std::iter::once(Some(target)));
+        }
+        target
     }
 
     /// For `Pair<i32, T>`, resolve the parts once. A later use needs the

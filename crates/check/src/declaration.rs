@@ -127,22 +127,6 @@ impl Checker<'_, '_> {
         false
     }
 
-    /// Only a concrete copy has a layout. An open declaration still tells
-    /// its readers the types of its fields or case payloads.
-    pub(crate) fn define_members<T: Into<Option<TypeId>>>(
-        &mut self,
-        named: TypeId,
-        parts: Vec<T>,
-        lay_out: impl FnOnce(&mut Self, Vec<T>) -> TypeId,
-    ) -> TypeId {
-        if self.tables.types.is_open(named) {
-            #[cfg(feature = "incremental")]
-            self.keep_open_parts(parts.into_iter().map(Into::into));
-            return named;
-        }
-        lay_out(self, parts)
-    }
-
     /// The type the module's type declaration `definition`, written
     /// `written`, declares, by the concept its written type belongs to.
     #[deny(
@@ -155,10 +139,6 @@ impl Checker<'_, '_> {
             let target = self.resolve_distinct_target(named, written.ty);
             if target == TypeId::INVALID {
                 return target;
-            }
-            #[cfg(feature = "incremental")]
-            if self.frame().is_generic_declaration() {
-                self.keep_open_parts(std::iter::once(Some(target)));
             }
             return named;
         }
@@ -188,20 +168,6 @@ impl Checker<'_, '_> {
                 unreachable!("only `struct`, `iface` and `enum` begin a type declaration")
             }
         }
-    }
-
-    /// The target is the single part of a distinct declaration, including
-    /// when checking it with another declaration's open arguments.
-    pub(crate) fn resolve_distinct_target(
-        &mut self,
-        named: TypeId,
-        written: Id<ast::Type>,
-    ) -> TypeId {
-        let target = self.resolve_value_type(written);
-        if target != TypeId::INVALID {
-            self.tables.types.define_distinct(named, target);
-        }
-        target
     }
 
     /// Reports each attribute of the declaration `definition` but an

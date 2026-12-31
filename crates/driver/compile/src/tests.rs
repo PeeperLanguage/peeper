@@ -2586,6 +2586,7 @@ fn an_open_result_tracks_edits_to_its_parts() {
     for declaration in [
         "struct Box<A,B> { x: [4096]A, y: B }",
         "enum Box<A,B> { Empty, X: [4096]A, Y: B }",
+        "type Box<A,B> [4096]A;",
         "struct Inner<A,B> { x: [4096]A, y: B }\nstruct Box<A,B> { x: Inner<A,B> }",
     ] {
         let good = format!("{declaration}\nfn Make<A,B>() -> Box<A,B> {{ panic \"unused\"; }}");
@@ -6372,6 +6373,29 @@ fn a_type_argument_can_point_back_to_its_owner() {
         ["owned interfaces as type arguments are not supported"]
     );
     assert!(errors[2].is_empty());
+}
+
+#[test]
+fn a_new_use_reads_the_original_distinct_target() {
+    let used =
+        include_str!("../../../../test_programs/types/negative_generic_distinct_argument.peep");
+    let source = used.replace("p: *Box<N<i32>>", "");
+    let number = used.replace("Base<T> I;", "Base<T> i32;");
+    let record = used.replace("iface I { fn F(&self) }", "struct I {}");
+    let initial = [("app:main", source.as_str())];
+    let bad = [("app:main", used)];
+    for valid in [&number, &record] {
+        let good = [("app:main", valid.as_str())];
+        let errors = messages_kept_as_fresh(&[&initial, &bad, &good, &bad, &initial]);
+        assert!(errors[0].is_empty());
+        assert_eq!(
+            errors[1],
+            ["owned interfaces as type arguments are not supported"]
+        );
+        assert!(errors[2].is_empty());
+        assert_eq!(errors[3], errors[1]);
+        assert!(errors[4].is_empty());
+    }
 }
 
 #[test]

@@ -46,8 +46,8 @@ struct Dependencies {
 pub struct Snapshot {
     resolution: Option<ModuleResolution>,
     results: FxHashMap<Checking, Kept>,
-    /// Checked fields or payloads without a layout, in declaration order.
-    open_parts: FxHashMap<u32, Arc<[Option<TypeId>]>>,
+    /// A generic name stays the same when a field, payload or distinct target changes.
+    open_part_fingerprints: FxHashMap<u32, u64>,
 }
 
 /// What one result read, kept between compiles.
@@ -75,8 +75,8 @@ struct ModuleResolution {
 pub(super) enum Read {
     /// A declaration's type, signature or value, or a body needed at compile time.
     Result(Checking),
-    /// A distinct target such as `Number<T>` has no saved result of its own.
-    /// Its reader inherits the inputs and restores the target when they hold.
+    /// Restore the definition of `Number<T>` alongside its declaration or
+    /// the reader that supplied its open arguments.
     Projection(DeclarationCopy),
     /// The declaration's own name still finds it in this scope.
     Found(Scope, DefId),
@@ -296,17 +296,49 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Keep the declared parts of an open type without assigning it a layout.
-    pub(super) fn keep_open_parts(&mut self, parts: impl Iterator<Item = Option<TypeId>>) {
+    /// A distinct type has a definition even before its arguments are known.
+    /// Its declaration is saved under the bare name, which cannot restore it.
+    pub(super) fn record_open_parts(
+        &mut self,
+        named: TypeId,
+        parts: impl ExactSizeIterator<Item = Option<TypeId>>,
+    ) {
+        let frame = *self.frame();
         let Some(tracking) = self.services.tracking() else {
             return;
         };
-        let by = self.tables.building().expect("checking a type declaration");
-        let module = self.tables.result_module(by).index();
-        tracking.modules[module]
+        let definition = frame.source.definition;
+        let inputs = &mut tracking.modules[definition.module.index()];
+        let base = self.tables.types.written(named).underlying();
+        if base.is_some() {
+            inputs
+                .reads
+                .get_mut(&frame.result)
+                .expect("an open check records its reads")
+                .insert(Read::Projection(frame.source));
+        }
+        // A use such as Box<i32, U> must not replace the declaration's Box<T, U>.
+        if !frame.is_generic_declaration() {
+            return;
+        }
+        let mut hasher = DefaultHasher::new();
+        // In `type N<T> Base<T>`, the target of Base can change, or the
+        // same target name can change from a struct to an interface.
+        if let Some(ty) = base {
+            ty.hash(&mut hasher);
+            if let Some(id) = self.tables.types[ty].definition() {
+                let entry = model::program::entry(self.modules, id);
+                std::mem::discriminant(&entry.kind).hash(&mut hasher);
+            }
+        }
+        parts.len().hash(&mut hasher);
+        for part in parts {
+            part.hash(&mut hasher);
+        }
+        inputs
             .snapshot
-            .open_parts
-            .insert(by.definition().index, parts.collect());
+            .open_part_fingerprints
+            .insert(definition.index, hasher.finish());
     }
 
     /// An open type has no snapshot of its own. Move its inputs out of
@@ -318,13 +350,10 @@ impl Checker<'_, '_> {
         if fresh {
             let result = Checking::Declaration(given);
             let module = self.tables.result_module(result).index();
-            let mut reads = tracking.modules[module]
+            let reads = tracking.modules[module]
                 .reads
                 .remove(&result)
                 .expect("an open check records its reads");
-            if self.tables.types.has_definition(given) {
-                reads.insert(Read::Projection(given));
-            }
             if reads.is_empty() {
                 return;
             }
@@ -516,12 +545,10 @@ impl Reuse<'_, '_> {
         let current = &mut self.tracking.modules[module].snapshot;
         match result {
             Checking::Declaration(copy) if copy.arguments == ConstArguments::NONE => {
-                let index = copy.definition.index as usize;
-                checks.declarations[index] = previous.declarations[index].clone();
-                if let Some(parts) = snapshot.open_parts.get(&copy.definition.index) {
-                    current
-                        .open_parts
-                        .insert(copy.definition.index, Arc::clone(parts));
+                let slot = copy.definition.index;
+                checks.declarations[slot as usize] = previous.declarations[slot as usize].clone();
+                if let Some(&fingerprint) = snapshot.open_part_fingerprints.get(&slot) {
+                    current.open_part_fingerprints.insert(slot, fingerprint);
                 }
             }
             Checking::Declaration(copy) => {
@@ -687,8 +714,8 @@ impl Reuse<'_, '_> {
             let checks = &self.tables.module_checks[definition.module.index()];
             let declaration = checks.declarations[definition.index as usize].as_ref()?;
             let snapshot = &self.tracking.modules[definition.module.index()].snapshot;
-            if let Some(parts) = snapshot.open_parts.get(&definition.index) {
-                parts.hash(&mut hasher);
+            if let Some(fingerprint) = snapshot.open_part_fingerprints.get(&definition.index) {
+                fingerprint.hash(&mut hasher);
             }
             if let Declaration::Constant(Some(constant)) = declaration {
                 constant.hash(&mut hasher);

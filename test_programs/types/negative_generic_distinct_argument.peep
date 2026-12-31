@@ -1,0 +1,7 @@
+iface I { fn F(&self) }
+type Base<T> I;
+type N<T> Base<T>;
+struct Box<T> { next: *T }
+
+fn Use(p: *Box<N<i32>>) {} //~ error[T0043]: owned interfaces as type arguments are not supported
+fn main() {}

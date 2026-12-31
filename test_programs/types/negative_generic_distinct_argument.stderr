@@ -1,0 +1,7 @@
+[T0043]: owned interfaces as type arguments are not supported
+  --> src/main.peep:6:16
+  |
+6 | fn Use(p: *Box<N<i32>>) {} //~ error[T0043]: owned interfaces as type arguments are not supported
+  |                ^^^^^^
+
+Compilation failed with 1 error(s)
