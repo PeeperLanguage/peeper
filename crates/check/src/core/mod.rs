@@ -4,7 +4,7 @@ mod conformance;
 mod constants;
 mod declaration;
 mod destructure;
-mod expression;
+pub(super) mod expression;
 mod functions;
 pub(super) mod generics;
 mod pattern;

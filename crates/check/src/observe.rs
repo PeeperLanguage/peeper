@@ -11,6 +11,7 @@ use source::Span;
 use tree::ast;
 
 use crate::core::builder::ThirBuilder;
+use crate::core::expression::entries::EntryTarget;
 use crate::core::stack::Frame;
 use crate::{Checker, Checking};
 
@@ -108,6 +109,34 @@ impl FactKind {
             Symbol::Case { owner, place } => FactKind::Member { owner, place },
             symbol => FactKind::Name(symbol),
         }
+    }
+}
+
+impl EntryTarget {
+    /// In `[((xs))...]` keep the written operand. In `sum(xs...)` the
+    /// parameter is known even when the argument has the wrong type.
+    pub(crate) fn record_spread(
+        &self,
+        checker: &mut Checker<'_, '_>,
+        entry: Span,
+        written: Span,
+        ty: TypeId,
+    ) {
+        let fact = match *self {
+            Self::Array { .. } => FactKind::SpreadEntry {
+                values: written,
+                ty,
+            },
+            Self::Variadic {
+                parameter,
+                function,
+                ..
+            } => FactKind::SpreadArgument {
+                function,
+                parameter,
+            },
+        };
+        checker.record(entry, fact);
     }
 }
 

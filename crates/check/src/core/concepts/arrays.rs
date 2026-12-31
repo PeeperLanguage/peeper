@@ -58,14 +58,45 @@ pub(crate) fn check_array_literal(
     builder
         .check_entries(
             entries.map(|id| (id, None)),
-            element,
-            EntryTarget::Array(length),
+            EntryTarget::Array { element, length },
             span,
         )
         .0
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
+    pub(crate) fn finish_array_literal(
+        &mut self,
+        parts: &[NonZeroU32],
+        element: Option<TypeId>,
+        length: Option<(TypeId, u64)>,
+        count: Option<EntryCount>,
+        span: Span,
+    ) -> thir::Expr {
+        let Some(element) = element else {
+            let message = "`[]` has no values to give its type: write the type it is \
+                           given, as `let values: [0]i32 = [];`";
+            self.checker.error(diagnostics::MISSING_TYPE, message, span);
+            return thir::Expr::INVALID;
+        };
+        if length.is_none()
+            && element != TypeId::INVALID
+            && let Some((spread, reason)) = count.and_then(|count| count.later)
+        {
+            let message = format!("{reason}; give the array a type with its length");
+            self.checker
+                .error(diagnostics::TYPE_MISMATCH, message, spread);
+        } else if let Some(array) = self.array_from_entries(parts, element, length, count, span) {
+            return array;
+        }
+        // A failed literal still supplies the types of a.len and a[i].
+        let ty = match length {
+            Some((ty, _)) => ty,
+            None => self.checker.array_type(element, None, span),
+        };
+        self.body.failed_expr(ty, parts)
+    }
+
     /// A declared length can be checked at runtime. Inference needs a
     /// count now, or in each concrete copy of a generic function.
     pub(crate) fn array_from_entries(

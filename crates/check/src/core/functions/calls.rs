@@ -18,7 +18,7 @@ use tree::ast;
 use crate::Checker;
 use crate::core::builder;
 use crate::core::declaration::ArgumentRole;
-use crate::core::expression::entries::EntryTarget;
+use crate::core::expression::entries::{EntryCount, EntryTarget};
 use crate::core::expression::expected::{PartialType, Target, TypeContext};
 use crate::core::expression::operators::CandidateTypes;
 use crate::core::functions::missing_arguments::ShortCall;
@@ -444,11 +444,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         .and_then(Option::take),
                 )
             });
-            let element = self.variadic_element(parameter);
             let (argument, at) = self.check_entries(
                 values,
-                Some(element),
                 EntryTarget::Variadic {
+                    element: self.variadic_element(parameter),
                     parameter,
                     function: declaration.map(|(definition, _)| definition),
                 },
@@ -486,6 +485,32 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 arguments: self.body.children.lists.add(&checked),
             },
         }
+    }
+
+    /// `sum(1, xs...)` needs storage for the whole argument list, even
+    /// when an incomplete call leaves the parameter type open.
+    pub(crate) fn pack_variadic(
+        &mut self,
+        parts: &[num::NonZeroU32],
+        element: TypeId,
+        parameter: TypeId,
+        count: Option<EntryCount>,
+        span: Span,
+    ) -> thir::Expr {
+        if let Some((spread, reason)) = count.and_then(|count| count.later) {
+            let message = format!(
+                "{reason}, so a call cannot build an array around it; pass a slice as the \
+                 only argument for `...`"
+            );
+            self.checker
+                .error(diagnostics::TYPE_MISMATCH, message, spread);
+            return thir::Expr::INVALID;
+        }
+        let Some(array) = self.array_from_entries(parts, element, None, count, span) else {
+            return thir::Expr::INVALID;
+        };
+        let place = self.body.add(array, span);
+        self.borrow_as(parameter, place)
     }
 
     pub(super) fn variadic_element(&self, parameter: TypeId) -> TypeId {

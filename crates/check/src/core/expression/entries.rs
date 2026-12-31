@@ -12,38 +12,19 @@ use source::Span;
 use tree::ast;
 
 use super::expected::TypeContext;
-use crate::Checker;
 use crate::core::builder;
 use crate::core::concepts::spreads::SpreadPeers;
-use crate::observe::FactKind;
 
 pub(crate) enum EntryTarget {
-    Array(Option<(TypeId, u64)>),
+    Array {
+        element: Option<TypeId>,
+        length: Option<(TypeId, u64)>,
+    },
     Variadic {
+        element: TypeId,
         parameter: TypeId,
         function: Option<DefId>,
     },
-}
-
-impl EntryTarget {
-    /// In `[((xs))...]` keep the written operand. In `sum(xs...)` the
-    /// parameter is known even when the argument has the wrong type.
-    fn record_spread(&self, checker: &mut Checker<'_, '_>, entry: Span, written: Span, ty: TypeId) {
-        let fact = match *self {
-            Self::Array(_) => FactKind::SpreadEntry {
-                values: written,
-                ty,
-            },
-            Self::Variadic {
-                parameter,
-                function,
-            } => FactKind::SpreadArgument {
-                function,
-                parameter,
-            },
-        };
-        checker.record(entry, fact);
-    }
 }
 
 /// The part of a length known now, plus entries counted later. Keep the
@@ -93,15 +74,18 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(crate) fn check_entries(
         &mut self,
         entries: impl ExactSizeIterator<Item = (Id<ast::Expr>, Option<Expr>)>,
-        expected: Option<TypeId>,
         target: EntryTarget,
         span: Span,
     ) -> (Expr, Span) {
-        let (length, lend_to) = match target {
-            EntryTarget::Array(length) => (length, None),
-            EntryTarget::Variadic { parameter, .. } => {
-                (None, (entries.len() == 1).then_some(parameter))
-            }
+        let (expected, length, lend_to) = match target {
+            EntryTarget::Array { element, length } => (element, length, None),
+            EntryTarget::Variadic {
+                element, parameter, ..
+            } => (
+                Some(element),
+                None,
+                (entries.len() == 1).then_some(parameter),
+            ),
         };
         let destination = length.map(|(ty, _)| ty).or(lend_to);
         let infer_length = length.is_none();
@@ -192,66 +176,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
             peers.finish(self.checker);
         }
         // A spread can constrain its neighbors without resolving the caller's type.
-        let value = self.finish_entries(&parts, expected.or(element), target, total, span);
+        let value = match target {
+            EntryTarget::Array { length, .. } => {
+                self.finish_array_literal(&parts, expected.or(element), length, total, span)
+            }
+            EntryTarget::Variadic {
+                element, parameter, ..
+            } => self.pack_variadic(&parts, element, parameter, total, span),
+        };
         (value, span)
-    }
-
-    fn finish_entries(
-        &mut self,
-        parts: &[NonZeroU32],
-        element: Option<TypeId>,
-        target: EntryTarget,
-        count: Option<EntryCount>,
-        span: Span,
-    ) -> Expr {
-        let Some(element) = element else {
-            let message = "`[]` has no values to give its type: write the type it is \
-                           given, as `let values: [0]i32 = [];`";
-            self.checker.error(diagnostics::MISSING_TYPE, message, span);
-            return Expr::INVALID;
-        };
-        // An unknown array target may still supply a length. A packed
-        // variadic argument always needs a count, even with an open type.
-        let (length, needs_count) = match target {
-            EntryTarget::Array(length) => (length, length.is_none() && element != TypeId::INVALID),
-            EntryTarget::Variadic { .. } => (None, true),
-        };
-        let built = match count {
-            Some(EntryCount {
-                later: Some((spread, reason)),
-                ..
-            }) if needs_count => {
-                let message = match target {
-                    EntryTarget::Array(_) => {
-                        format!("{reason}; give the array a type with its length")
-                    }
-                    EntryTarget::Variadic { .. } => format!(
-                        "{reason}, so a call cannot build an array around it; pass a slice as the \
-                         only argument for `...`"
-                    ),
-                };
-                self.checker
-                    .error(diagnostics::TYPE_MISMATCH, message, spread);
-                None
-            }
-            _ => self.array_from_entries(parts, element, length, count, span),
-        };
-        match (target, built) {
-            (EntryTarget::Array(_), Some(array)) => array,
-            (EntryTarget::Array(length), None) => {
-                // A failed literal still supplies the types of a.len and a[i].
-                let ty = match length {
-                    Some((ty, _)) => ty,
-                    None => self.checker.array_type(element, None, span),
-                };
-                self.body.failed_expr(ty, parts)
-            }
-            (EntryTarget::Variadic { parameter, .. }, Some(array)) => {
-                let place = self.body.add(array, span);
-                self.borrow_as(parameter, place)
-            }
-            (EntryTarget::Variadic { .. }, None) => Expr::INVALID,
-        }
     }
 
     /// Different arrays can both become slices, and different structs can
