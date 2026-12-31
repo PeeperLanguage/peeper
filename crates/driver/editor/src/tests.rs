@@ -223,6 +223,26 @@ fn a_function_with_const_parameters_gives_its_signature_once() {
 }
 
 #[test]
+fn literal_hover_distinguishes_a_bad_value_from_an_unknown_type() {
+    let target = Machine::named("x86_64-linux").unwrap();
+    for (statement, token, shown) in [
+        ("let n: u8 = 300;", "300", "u8"),
+        ("let n = 2.4i32;", "2.4i32", "number"),
+        (r#"panic ("stop");"#, "stop", "&str"),
+        (r#"panic c"bad";"#, "bad", "&cstr"),
+    ] {
+        let text = format!("fn f() {{ {statement} }}");
+        let program = load(&text, &[]);
+        let column = text.find(token).unwrap() + 1;
+        let hover = super::hover(&[main_module(&program)], 1, column, target).unwrap();
+        assert!(
+            hover.starts_with(&markdown::peeper_block(shown)),
+            "{text}\n{hover}"
+        );
+    }
+}
+
+#[test]
 fn hover_keeps_value_parameters_in_order() {
     let text = "fn main() { G(i64, 2, 3); }
 fn G<T>(T: type, const n: i32, x: T) -> T { return x; }";

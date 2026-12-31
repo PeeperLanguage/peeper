@@ -4,14 +4,12 @@
 use std::cell::RefCell;
 use std::fmt;
 
-use crate::observe::FactKind;
 use arena::Id;
-use bigint::Limbs;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Confidence;
 use diagnostics::fix::Fix;
 use mir::constant;
-use model::semantic_types::{Conversion, Float, Type, TypeId, Types};
+use model::semantic_types::{Conversion, Type, TypeId, Types};
 use model::thir::{Expr, ExprKind};
 use rustc_hash::FxHashMap;
 use source::Span;
@@ -22,6 +20,7 @@ use super::expected::{PartialType, Target, TypeContext};
 use super::literals;
 use crate::Checker;
 use crate::builder;
+use crate::builder::Literal;
 use crate::fold::conversions;
 use crate::fold::operators;
 use crate::statement;
@@ -94,7 +93,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// The number literal at `number`, or its negation written at `negated`
     /// (`-128`, which fits `i8` where `128` does not). It takes its suffix's
     /// type, else the type `expected` if it can (`takes_type`), else `i32` or
-    /// `f64`. Its type is recorded even when its value does not fit.
+    /// `f64`.
     pub(super) fn check_number(
         &mut self,
         number: Span,
@@ -128,43 +127,21 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .error(diagnostics::INVALID_NUMBER_SUFFIX, message, number);
             return Expr::INVALID;
         };
-        self.checker.record(number, FactKind::Literal(ty));
-        let negative = negated.is_some();
+        let mut source = literals::Number::new(literal, negated.is_some());
+        let checked = self.literal(number, ty, &mut source);
         let types = &self.checker.tables.types;
-        // Each integer width tests the same digits. Floats need rounding
-        // from source at the target precision.
-        let mut digits = None;
-        let mut value_at = |target: &Type| match *target {
-            Type::Integer(integer) => {
-                let magnitude = digits.get_or_insert_with(|| literal.integer_value());
-                integer.fits(magnitude, negative).then(|| {
-                    let value = Limbs::new(integer.bits, magnitude);
-                    constant::Value::Integer(if negative {
-                        bigint::negate(integer.bits, &value)
-                    } else {
-                        value
-                    })
-                })
-            }
-            Type::Float(float) => float_value(&literal, negative, float),
-            _ => unreachable!("a number literal's type is a number type"),
-        };
-        let value = value_at(&types[ty]);
         let written = negated.unwrap_or(number);
         let rejected = literal.suffix.is_empty()
             && expected.all_numbers(types, |to| {
                 if to == ty {
-                    return value.is_none();
+                    return checked.is_invalid();
                 }
-                allowed.takes_type(&types[to]) && value_at(&types[to]).is_none()
+                allowed.takes_type(&types[to]) && source.value_at(&types[to]).is_none()
             });
         let target = if rejected {
             "any matching parameter type".to_owned()
-        } else if let Some(value) = value {
-            return Expr {
-                ty,
-                kind: ExprKind::Constant(value),
-            };
+        } else if !checked.is_invalid() {
+            return checked;
         } else if literal.suffix.is_empty()
             && let Some(ty) = expected.target()
             && types[ty].is_decided_per_copy()
@@ -968,7 +945,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 to.fits(magnitude.as_ref().unwrap_or(bits).as_slice(), negative)
             }
             // A float must be rounded from the original digits at its new precision.
-            (Type::Float(float), _, _) => float_value(&literal, negative, *float).is_some(),
+            (Type::Float(float), _, _) => {
+                literals::float_value(&literal, negative, *float).is_some()
+            }
             _ => false,
         }
     }
@@ -1054,21 +1033,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
         self.checker.report(diagnostic);
         Expr::INVALID
     }
-}
-
-/// Round from the written digits directly to the target precision.
-fn float_value(
-    literal: &literal::numeric::Literal,
-    negative: bool,
-    float: Float,
-) -> Option<constant::Value> {
-    let value = match float {
-        Float::F32 => literal.float_value::<f32>().map(f64::from),
-        Float::F64 => literal.float_value::<f64>(),
-    }?;
-    Some(constant::Value::Float(
-        if negative { -value } else { value }.to_bits(),
-    ))
 }
 
 /// `rawptr + usize` advances by a byte count. Other non-shift operations

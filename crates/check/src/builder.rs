@@ -7,8 +7,9 @@ use std::collections::hash_map::Entry;
 use crate::observe::FactKind;
 use arena::Id;
 use diagnostics::Diagnostic;
-use model::semantic_types::TypeId;
-use model::thir::{BindingSite, Block, Body, Local, Variable};
+use mir::constant;
+use model::semantic_types::{Type, TypeId};
+use model::thir::{BindingSite, Block, Body, Expr, ExprKind, Local, Variable};
 use rustc_hash::FxHashMap;
 use source::Span;
 use tree::ast::Ident;
@@ -16,6 +17,11 @@ use tree::ast::Ident;
 use crate::Checker;
 use crate::constants::DeferredCall;
 use crate::expression::expected::PartialType;
+
+/// A failed conversion rules out one type. Only the caller knows whether others fit.
+pub(crate) trait Literal {
+    fn value_at(self, target: &Type) -> Option<constant::Value>;
+}
 
 /// Only a declaration that accepts `mut` can offer it as a fix.
 pub(crate) enum Binding {
@@ -98,6 +104,18 @@ impl<'a, 'c, 'p> ThirBuilder<'a, 'c, 'p> {
             in_unsafe: false,
             evaluation: Evaluation::Runtime,
             leading_numbers: RefCell::default(),
+        }
+    }
+
+    /// In `let n: u8 = 300`, the token has a type even though its value does not fit.
+    pub(crate) fn literal(&mut self, token: Span, ty: TypeId, source: impl Literal) -> Expr {
+        self.checker.record(token, FactKind::Literal(ty));
+        let Some(value) = source.value_at(&self.checker.tables.types[ty]) else {
+            return Expr::INVALID;
+        };
+        Expr {
+            ty,
+            kind: ExprKind::Constant(value),
         }
     }
 
