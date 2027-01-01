@@ -261,6 +261,10 @@ impl Type {
         }
     }
 
+    pub fn writes_through(&self) -> bool {
+        self.borrows() == Some(true) || matches!(self, Type::RawPointer { .. })
+    }
+
     /// Whether a value of this type is laid out as a slice, an address then
     /// a length: a slice, or a `&str`, which views bytes.
     pub fn is_slice_shaped(&self) -> bool {

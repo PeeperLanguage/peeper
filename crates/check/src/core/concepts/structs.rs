@@ -41,39 +41,26 @@ pub(crate) fn declare_struct_type(
     definition: DefId,
     written: ast::TypeDecl,
 ) -> semantic_types::TypeId {
-    let named = checker.declared_name(definition);
     let tree = &checker.module().ast;
-    let mut field_types = Vec::with_capacity(fields.len());
-    let mut invalid = false;
-    for (index, field) in tree.children.lists.items(fields).enumerate() {
-        invalid |= !checker.declare_member(definition, index);
-        // A struct held by value is checked here: one that holds
-        // itself, however deep, is a cycle, as is one a reference
-        // field reaches: a reference's target is a complete type.
-        // A raw pointer's need not be (`resolve_type`).
-        let ty = checker.resolve_value_type(tree.children.fields[field].ty);
-        invalid |= ty == semantic_types::TypeId::INVALID;
-        field_types.push(ty);
-    }
-    // Invalid when a field is, as an array is when its element
-    // is, so no later phase lays out a field it cannot.
-    if invalid {
-        return semantic_types::TypeId::INVALID;
-    }
-    checker.define_members(named, field_types, |checker, field_types| {
-        let record = layout::record(&checker.tables.types, &field_types);
-        let layout::Representation::Record { size, holders, .. } = record else {
-            unreachable!("`record` makes a record")
-        };
-        let ty = checker.within_limits(named, size, holders, written.name.span);
-        if ty != semantic_types::TypeId::INVALID {
-            checker
-                .tables
-                .types
-                .define_struct(named, &field_types, record);
-        }
-        ty
-    })
+    checker.define_members(
+        definition,
+        tree.children.lists.items(fields),
+        |checker, field| checker.resolve_value_type(tree.children.fields[field].ty),
+        |checker, named, field_types| {
+            let record = layout::record(&checker.tables.types, &field_types);
+            let layout::Representation::Record { size, holders, .. } = record else {
+                unreachable!("`record` makes a record")
+            };
+            let ty = checker.within_limits(named, size, holders, written.name.span);
+            if ty != semantic_types::TypeId::INVALID {
+                checker
+                    .tables
+                    .types
+                    .define_struct(named, &field_types, record);
+            }
+            ty
+        },
+    )
 }
 
 /// `.{ name = value, ... }`, written at `span`, of the struct type

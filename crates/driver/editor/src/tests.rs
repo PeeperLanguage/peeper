@@ -175,6 +175,7 @@ fn main() { let pair = (1, 2); Id::<Length>(Id(pair.0)); }";
             FactKind::Copy { .. }
             | FactKind::Literal(_)
             | FactKind::MemberOf(_)
+            | FactKind::Receiver(_)
             | FactKind::Part { .. } => {
                 panic!("program index kept cursor detail {fact:?}")
             }
@@ -559,6 +560,141 @@ fn completing_an_imported_interface_call_respects_the_receiver() {
             super::completion(&[main_module(&program)], line, column, target, false).unwrap();
         let names: Vec<_> = result.items.iter().map(|item| item.name.as_ref()).collect();
         assert_eq!(names, ["Read"], "{call}");
+    }
+}
+
+#[test]
+fn completion_keeps_the_declared_owner_when_a_member_is_broken() {
+    let target = Machine::named("x86_64-linux").unwrap();
+    let api = "iface I {
+                   fn Take(self), fn Bad(&self) -> Missing, fn Read(&self),
+                   fn Wrong(&self, n: Missing), fn Absent(), fn Generic<T>(&self),
+                   fn Bad(&self)
+               }
+               struct P<T> { x: T, bad: Missing, y: i32 }
+               struct Many<T> { first: T, rest: [4097]T }
+               iface hidden { fn Private(&self) -> Missing }";
+    for (ty, local, expected) in [
+        ("api::I", "", &["Take", "Read"][..]),
+        ("&api::I", "", &["Read"]),
+        ("&mut api::I", "", &["Read"]),
+        ("api::I", "let i: api::P<i32>;", &["x", "y"]),
+        ("&api::P<bool>", "", &["x", "y"]),
+        ("api::Many<&i32>", "", &["first"]),
+        (
+            "api::Many<&i32>",
+            "let i: api::Many<i32>;",
+            &["first", "rest"],
+        ),
+        ("i32", "let i: api::I;", &["Take", "Read"]),
+        ("api::I", "let i: Missing;", &[]),
+        ("api::hidden", "", &[]),
+        ("api::I<i32>", "", &[]),
+        ("?api::I", "", &[]),
+    ] {
+        let text = format!("import \"app:api\"; fn f(i: {ty}) {{ {local} (i).Read(); }}");
+        let program = load(&text, &[("api.peep", api)]);
+        let (program, module) = main_module(&program);
+        let at = text.find(".Read").unwrap() + 1;
+        let mut found = Found::check(program, module, at as u32, target);
+        assert!(found.body.has_errors, "{text}");
+        let signature = found.tables.module_checks[module.index()]
+            .declaration_type(found.declaration.unwrap().index)
+            .unwrap();
+        assert_eq!(
+            found.tables.types.function_signature(signature).is_some(),
+            ty == "i32",
+            "{text}"
+        );
+        let result = found.completion(true).unwrap();
+        let names: Vec<_> = result.items.iter().map(|item| item.name.as_ref()).collect();
+        assert_eq!(names, expected, "{text}");
+    }
+}
+
+#[test]
+fn dot_completion_checks_how_each_method_takes_its_receiver() {
+    let target = Machine::named("x86_64-linux").unwrap();
+    let api = "iface I { fn Take(self), fn Read(&self), fn Write(&mut self) }
+               type V &I;
+               fn V::Own(self) {}
+               type Box<T> T;
+               fn Box<T>::Get(self) {}
+               fn Box<T>::Read(&self) {}
+               struct Holder<T> { item: T }
+               struct S {}
+               fn S::Take(self) {}
+               fn S::Read(&self) {}
+               fn S::Write(&mut self) {}
+               type N i32;
+               fn N::Take(self) {}
+               fn N::Read(&self) {}
+               fn N::Write(&mut self) {}";
+    for (parameter, value, expected) in [
+        ("s: &api::I", "s", &["Read"][..]),
+        ("mut s: api::V", "s", &["Own", "Read"]),
+        ("s: &api::V", "s", &["Own"]),
+        ("s: &api::Box<api::S>", "s", &["Read"]),
+        ("s: &api::Box<i32>", "s", &["Get", "Read"]),
+        ("s: &api::S", "s", &["Read"]),
+        ("s: &mut api::I", "s", &["Read", "Write"]),
+        ("s: &mut api::S", "s", &["Read", "Write"]),
+        ("s: &api::N", "s", &["Read", "Take"]),
+        ("s: api::I", "s", &["Read", "Take"]),
+        ("s: api::S", "s", &["Read", "Take"]),
+        ("mut s: api::S", "s", &["Read", "Take", "Write"]),
+        ("s: &api::Holder<*api::S>", "s.item", &["Read", "Write"]),
+        ("s: &api::Holder<&mut api::S>", "s.item", &["Read"]),
+    ] {
+        let text =
+            format!("import \"app:api\"; fn f({parameter}) {{ unsafe {{ {value}.Read(); }} }}");
+        let program = load(&text, &[("api.peep", api)]);
+        let file = &program.module_of(Path::new(MAIN)).unwrap().ast.file;
+        let (line, column) = file.utf16_position(text.find(".Read").unwrap() + 1);
+        let result =
+            super::completion(&[main_module(&program)], line, column, target, false).unwrap();
+        let mut names: Vec<_> = result.items.iter().map(|item| item.name.as_ref()).collect();
+        names.sort_unstable();
+        assert_eq!(names, expected, "{parameter}");
+    }
+}
+
+#[test]
+fn method_completion_depends_on_the_signature_even_before_the_first_call() {
+    let target = Machine::named("x86_64-linux").unwrap();
+    let api = "struct S {}
+               fn S::Broken(&self) -> Missing { return 0; }
+               fn S::Wrong(&self, n: Missing) {}
+               fn S::BrokenStatic() -> Missing { return 0; }
+               fn S::Read(&self, n: i32) -> i32 { return false; }
+               #[builtin] fn is_int<T>(T: type) -> bool;
+               struct Box<T> {}
+               fn Box<T>::Read(&self) {}
+               fn Box<T>::Int(&self) where T: is_int {}
+               fn Box<T>::Many(&self) -> [4097]T { for {} }";
+    for (ty, at, expected) in [
+        ("S", "s.", &["Read"][..]),
+        ("S", "s.Broken(); s.", &["Read"]),
+        ("S", "api::S::", &["Read"]),
+        ("Box<&i32>", "s.", &["Read"]),
+        ("Box<&i32>", "api::Box::<&i32>::", &["Read"]),
+        ("Box<i32>", "s.", &["Int", "Many", "Read"]),
+    ] {
+        let text = format!("import \"app:api\"; fn f(s: api::{ty}) {{ {at}Re; }}");
+        let program = load(&text, &[("api.peep", api)]);
+        let file = &program.module_of(Path::new(MAIN)).unwrap().ast.file;
+        let (line, column) = file.utf16_position(text.find("Re").unwrap() + 2);
+        for snippets in [false, true] {
+            let result =
+                super::completion(&[main_module(&program)], line, column, target, snippets)
+                    .unwrap();
+            let mut names: Vec<_> = result.items.iter().map(|item| item.name.as_ref()).collect();
+            names.sort_unstable();
+            assert_eq!(names, expected, "{text}");
+            for item in result.items {
+                assert_eq!(item.snippet.is_some(), snippets, "{text}");
+            }
+        }
     }
 }
 

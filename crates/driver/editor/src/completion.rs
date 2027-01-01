@@ -8,8 +8,8 @@ use std::fmt::Write;
 use std::sync::Arc;
 
 use arena::{Arena, Id};
-use check::observe::FactKind;
-use ids::DefId;
+use check::observe::{FactKind, Receiver};
+use ids::{ConstArguments, DefId};
 use model::entries;
 use model::semantic_types;
 use model::thir;
@@ -30,8 +30,8 @@ type Candidate<'p> = (Cow<'p, str>, Option<FactKind>);
 #[derive(Clone, Copy)]
 struct CallSite<'p> {
     word: Span,
-    implicit: usize,
-    receiver: bool,
+    implicit: Option<usize>,
+    receiver: Option<Receiver>,
     owner_type: Option<semantic_types::TypeId>,
     separator: Option<&'p str>,
 }
@@ -76,7 +76,7 @@ impl<'p> Found<'p> {
         } else {
             None
         };
-        let receiver = before.is_some_and(|token| token.kind == TokenKind::Dot);
+        let mut receiver = None;
         let field_names = self.literal_field_names(word);
         let (names, owner_type, separator) = match before.map(|token| (token.kind, token.span)) {
             _ if let Some(names) = field_names => (names, None, None),
@@ -89,16 +89,16 @@ impl<'p> Found<'p> {
                 let name_start = (tokens[after..].iter())
                     .find(|token| token.kind != TokenKind::DocComment)
                     .map(|token| token.span.start);
-                let ty = self.facts.iter().find_map(|fact| match fact.kind {
-                    FactKind::MemberOf(ty)
+                let value = self.facts.iter().find_map(|fact| match fact.kind {
+                    FactKind::Receiver(value)
                         if fact.span.start == dot.end || Some(fact.span.start) == name_start =>
                     {
-                        Some(ty)
+                        Some(value)
                     }
                     _ => None,
                 })?;
-                let (names, owner) = self.member_names(ty);
-                (names, Some(owner), None)
+                receiver = Some(value);
+                (self.member_names(value), Some(value.method_owner), None)
             }
             Some((TokenKind::ColonColon, colons)) => {
                 let preceding = tokens.partition_point(|token| token.span.end <= colons.start);
@@ -116,18 +116,29 @@ impl<'p> Found<'p> {
             }
             _ => (self.scope_names(definition, word.start), None, None),
         };
-        let site = implicit.map(|implicit| CallSite {
+        let site = CallSite {
             word,
             implicit,
             receiver,
             owner_type,
             separator,
-        });
+        };
+        let arguments = receiver
+            .map(|value| value.field_owner)
+            .or(owner_type)
+            .map_or(ConstArguments::NONE, |ty| self.tables.types[ty].arguments());
         let mut seen = HashSet::new();
         let items = names
             .into_iter()
             .filter(|(name, _)| seen.insert(name.clone()))
-            .map(|(name, stands_for)| self.described(name, stands_for, site))
+            .filter_map(|(name, stands_for)| {
+                if let Some(FactKind::Member { owner, place }) = stands_for
+                    && self.rejected.contains(owner, arguments, place)
+                {
+                    return None;
+                }
+                self.described(name, stands_for, site)
+            })
             .collect();
         Some(Completions { file, word, items })
     }
@@ -173,8 +184,8 @@ impl<'p> Found<'p> {
         &mut self,
         name: Cow<'p, str>,
         stands_for: Option<FactKind>,
-        site: Option<CallSite<'p>>,
-    ) -> Completion<'p> {
+        site: CallSite<'p>,
+    ) -> Option<Completion<'p>> {
         let modules = self.program.modules.as_slice();
         let mut snippet = None;
         let (kind, declared) = match stands_for {
@@ -187,6 +198,14 @@ impl<'p> Found<'p> {
                         (NameKind::Field, Some(one_line(&tree.file, declared)))
                     }
                     Some(Member::Method(method)) => {
+                        let receiver = site.receiver?;
+                        let parameter = self
+                            .checker()
+                            .interface_receiver(receiver.ty, place as usize)?;
+                        let types = &self.tables.types;
+                        if !receiver.permits(types, receiver.field_owner, parameter) {
+                            return None;
+                        }
                         snippet = self.call_snippet(&name, tree, method, site, None);
                         let declared = head(tree, method);
                         (NameKind::Method, Some(one_line(&tree.file, declared)))
@@ -203,13 +222,29 @@ impl<'p> Found<'p> {
                     unreachable!("a case's fact is a member (`FactKind::named`)")
                 }
                 thir::Symbol::Function(function) => {
+                    let entry = model::program::entry(modules, function);
+                    if entry.function().owner.is_some() {
+                        let signature = self.checker().declared_signature(
+                            function,
+                            site.owner_type,
+                            site.word,
+                        )?;
+                        if let Some(receiver) = site.receiver {
+                            let types = &self.tables.types;
+                            let (parameters, _) = types.parameters_and_result(signature);
+                            if !receiver.permits(types, receiver.method_owner, *parameters.first()?)
+                            {
+                                return None;
+                            }
+                        }
+                    }
                     let kind = if symbol.is_method(modules) {
                         NameKind::Method
                     } else {
                         NameKind::Function
                     };
                     let tree = &modules[function.module.index()].ast;
-                    let declaration = model::program::entry(modules, function).declaration;
+                    let declaration = entry.declaration;
                     snippet = self.call_snippet(&name, tree, declaration, site, Some(function));
                     (kind, Some(one_line(&tree.file, head(tree, declaration))))
                 }
@@ -264,12 +299,12 @@ impl<'p> Found<'p> {
             Some(_) => unreachable!("completion offers only names, members and parts"),
         };
 
-        Completion {
+        Some(Completion {
             name,
             kind,
             declared,
             snippet,
-        }
+        })
     }
 
     /// Format only the lists the checker says are needed. If the site cannot
@@ -279,22 +314,22 @@ impl<'p> Found<'p> {
         name: &str,
         tree: &ast::Tree,
         declaration: Id<ast::Decl>,
-        site: Option<CallSite<'_>>,
+        site: CallSite<'_>,
         definition: Option<DefId>,
     ) -> Option<CallSnippet> {
-        let site = site?;
+        let implicit = site.implicit?;
         let ast::Decl::Function(function) = tree.decls[declaration] else {
             unreachable!("a callable completion names a function")
         };
         let signature = function.signature;
-        if site.implicit > signature.parameters.len() {
+        if implicit > signature.parameters.len() {
             return None;
         }
         let [owner, callable] = match definition {
             Some(definition) if self.program.checkable => self.checker().needs_type_arguments(
                 definition,
                 site.owner_type,
-                usize::from(site.receiver),
+                usize::from(site.receiver.is_some()),
                 site.word,
             )?,
             // A broken import blocks inference, not syntax-only snippets.
@@ -306,7 +341,7 @@ impl<'p> Found<'p> {
             }
             _ => [false, false],
         };
-        if site.receiver && callable {
+        if site.receiver.is_some() && callable {
             return None;
         }
         let separator = if owner { site.separator? } else { "" };
@@ -340,7 +375,7 @@ impl<'p> Found<'p> {
             .children
             .lists
             .items(signature.parameters)
-            .skip(site.implicit)
+            .skip(implicit)
             .filter_map(|id| {
                 let parameter = tree.children.params[id];
                 if matches!(tree.types[parameter.ty], ast::Type::Variadic { .. }) {

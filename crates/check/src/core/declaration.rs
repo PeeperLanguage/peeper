@@ -61,6 +61,15 @@ impl Checker<'_, '_> {
         // module's compile finished before this one's (`compile`).
         let target = self.declared_type(definition, used_at);
         if is_type {
+            if target == TypeId::INVALID {
+                self.record_incomplete_type(
+                    used_at,
+                    DeclarationCopy {
+                        definition,
+                        arguments: ConstArguments::NONE,
+                    },
+                );
+            }
             target
         } else {
             self.tables.types.alias(definition, target)
@@ -253,21 +262,24 @@ impl Checker<'_, '_> {
             definition,
             arguments: ty.arguments(),
         };
-        if copy.arguments == ConstArguments::NONE {
-            if let Some(current) = self.tables.module_checks[definition.module.index()]
+        let checked = if copy.arguments == ConstArguments::NONE {
+            match self.tables.module_checks[definition.module.index()]
                 .declaration_type(definition.index)
             {
-                return self.read_copy_type(copy, current);
+                Some(current) => self.read_copy_type(copy, current),
+                None => self.declared_type(definition, span),
             }
-            return self.declared_type(definition, span);
+        } else if matches!(ty, Type::Named { .. }) && self.tables.types.is_open(resolved) {
+            self.open_type(resolved, copy, span)
+        } else if self.declared_type(definition, span) == TypeId::INVALID {
+            TypeId::INVALID
+        } else {
+            self.copy_type(copy, span, copy.arguments)
+        };
+        if checked == TypeId::INVALID {
+            self.record_incomplete_type(span, copy);
         }
-        if matches!(ty, Type::Named { .. }) && self.tables.types.is_open(resolved) {
-            return self.open_type(resolved, copy, span);
-        }
-        if self.declared_type(definition, span) == TypeId::INVALID {
-            return TypeId::INVALID;
-        }
-        self.copy_type(copy, span, copy.arguments)
+        checked
     }
 
     /// A pointer can name an interface before its methods have been checked.

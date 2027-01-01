@@ -171,19 +171,20 @@ pub(crate) fn check_length(
     length(builder, value, viewed)
 }
 
-pub(crate) fn length(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+/// A fixed length is available without following a pointer unless the
+/// expression must run, for example to evaluate a call or a dynamic index.
+pub(crate) fn folded_length<'b>(
+    builder: &'b builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
     viewed: TypeId,
-) -> thir::Expr {
-    // An array's length is folded only where computing the array runs
-    // nothing: a variable or constant, its fields and dereferences, and
-    // elements at constant indexes, which are checked here. A call, a
-    // run-time index or a literal's parts still run, and may fail.
+) -> Option<&'b semantic_types::CheckedConstant> {
+    let semantic_types::Type::Array { length, .. } = &builder.checker.tables.types[viewed] else {
+        return None;
+    };
     let mut part = value;
-    let runs_nothing = loop {
+    loop {
         match builder.body.exprs[part].kind {
-            thir::ExprKind::Variable(_) | thir::ExprKind::Constant(_) => break true,
+            thir::ExprKind::Variable(_) | thir::ExprKind::Constant(_) => return Some(length),
             thir::ExprKind::Field { value, .. } | thir::ExprKind::Dereference(value) => {
                 part = value;
             }
@@ -194,14 +195,19 @@ pub(crate) fn length(
             {
                 part = array;
             }
-            _ => break false,
+            _ => return None,
         }
-    };
+    }
+}
+
+pub(crate) fn length(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    value: Id<thir::Expr>,
+    viewed: TypeId,
+) -> thir::Expr {
     // An array's type gives its length. A slice or `&str` carries the
     // length in the value, read through any reference to it.
-    if runs_nothing
-        && let semantic_types::Type::Array { length, .. } = &builder.checker.tables.types[viewed]
-    {
+    if let Some(length) = folded_length(builder, value, viewed) {
         return expression::constant_expr(Some(length.clone()));
     }
     let value = builder.through_pointer(value, builder.body.exprs.span(value));

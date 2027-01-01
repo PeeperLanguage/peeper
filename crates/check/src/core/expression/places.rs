@@ -6,7 +6,8 @@
 //! type each copy decides gives a value each copy computes
 //! (`Expr::UNDECIDED`).
 
-use crate::observe::FactKind;
+use super::borrows::Storage;
+use crate::observe::{FactKind, Receiver};
 use arena::Id;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Confidence;
@@ -224,12 +225,39 @@ impl builder::ThirBuilder<'_, '_, '_> {
 
     /// `value`, the value before a `.`, checked, its type recorded at
     /// `field`, the name after the `.`, as what it is a member of
-    /// (`FactKind::MemberOf`).
+    /// (`FactKind::Receiver`).
     pub(crate) fn add_member_owner(&mut self, value: Id<ast::Expr>, field: Ident) -> Id<Expr> {
         let value = self.add_expr(value, None);
-        let ty = self.body.exprs[value].ty;
-        self.checker.record(field.span, FactKind::MemberOf(ty));
+        self.record_member_owner(field.span, value);
         value
+    }
+
+    /// Before the name is known, a dot can have different targets.
+    /// `type P *S` keeps P's own methods even when S needs an unsafe access.
+    pub(crate) fn member_receiver(&self, value: Id<Expr>, ty: TypeId) -> Receiver {
+        let types = &self.checker.tables.types;
+        let raw = matches!(types[ty], Type::RawPointer { .. });
+        let mut field_owner = types.field_owner(ty);
+        let mut method_owner = types.method_target(ty).unwrap_or(ty);
+        if raw && !self.in_unsafe {
+            method_owner = ty;
+            if arrays::folded_length(self, value, field_owner).is_none() {
+                field_owner = ty;
+            }
+        }
+        // As in place_root, a raw pointer ends the enclosing borrow's reach.
+        let storage = if raw && method_owner != ty {
+            Some(Storage::Through(value))
+        } else {
+            self.place_root(value).1
+        };
+        Receiver {
+            ty,
+            field_owner,
+            method_owner,
+            writable: storage.is_none_or(|s| self.can_write(s)),
+            indirect: matches!(storage, Some(Storage::Through(_))),
+        }
     }
 
     /// `value`, or what it refers to when it is a reference or a typed raw

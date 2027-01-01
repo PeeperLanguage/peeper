@@ -7,6 +7,24 @@ norm Method fn Point::norm(&self) -> i32
 origin Function fn Point::origin() -> Point
 == main.peep:20:19 completion
 area Method fn area(&self) -> i32
-Broken Method fn Broken(&self) -> Missing
 == main.peep:22:15 completion
 len Field
+== main.peep:26:11 completion
+Take Method fn Take(self)
+area Method fn area(&self) -> i32
+== main.peep:36:7 completion
+x Field x: i32
+y Field y: i32
+== main.peep:38:13 completion
+A EnumMember A
+B EnumMember B: i32
+== main.peep:40:20 completion
+A EnumMember A
+B EnumMember B: T
+== main.peep:48:7 completion
+Own Method fn Ptr::Own(self)
+== main.peep:50:7 completion
+len Field
+== main.peep:52:13 completion
+== main.peep:59:11 completion
+first Field first: T

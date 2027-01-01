@@ -222,7 +222,7 @@ fn only_valid_writes_become_assignments() {
 }
 
 #[test]
-fn failed_interface_keeps_receiver_types_without_becoming_callable() {
+fn failed_interface_keeps_only_receivers_of_valid_methods() {
     let text = "iface I {
         fn Take(self),
         fn Read(&self),
@@ -240,15 +240,13 @@ fn failed_interface_keeps_receiver_types_without_becoming_callable() {
             checker.declared_type(id, span),
             semantic_types::TypeId::INVALID
         );
-        assert!(checker.interface_methods(named, span).is_none());
+        assert!(checker.checked_interface(named, span).is_none());
         assert!(checker.tables.types.representation(named).is_none());
-        let mut moves = |slot| checker.moves_borrowed_interface(borrowed, slot);
-        assert_eq!(moves(0), Some(true));
-        assert_eq!(moves(1), Some(false));
-        assert_eq!(moves(2), None);
-        assert_eq!(moves(3), Some(true));
-        assert_eq!(moves(4), Some(true));
-        assert_eq!(moves(5), None);
+        assert_eq!(checker.interface_receiver(borrowed, 0), Some(named));
+        assert_eq!(checker.interface_receiver(borrowed, 1), Some(borrowed));
+        for slot in 2..6 {
+            assert_eq!(checker.interface_receiver(borrowed, slot), None);
+        }
     });
     assert_eq!(errors.len(), 4, "{errors:?}");
 }
@@ -261,16 +259,17 @@ fn a_reference_to_an_open_interface_keeps_its_method_receivers() {
             let id = DefId { module, index };
             checker.declared_type(id, program::entry(checker.modules, id).name.span)
         };
-        declared(0);
+        let interface = declared(0);
         let signature = declared(1);
+        let borrowed = checker.reference_type(false, interface);
         let semantic_types::Type::Function { parameters, .. } = &checker.tables.types[signature]
         else {
             panic!("expected a function");
         };
         let receiver = parameters[0];
         let check = |checker: &mut Checker| {
-            assert_eq!(checker.moves_borrowed_interface(receiver, 0), Some(true));
-            assert_eq!(checker.moves_borrowed_interface(receiver, 1), Some(false));
+            assert_eq!(checker.interface_receiver(receiver, 0), Some(interface));
+            assert_eq!(checker.interface_receiver(receiver, 1), Some(borrowed));
         };
         check(checker);
         #[cfg(feature = "incremental")]

@@ -712,7 +712,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let modules = self.checker.modules;
         let text = name.text(&self.checker.module().ast.file);
         let receiver = self.body.exprs[value].ty;
-        let (definition, methods) = self.checker.interface_methods(interface, name.span)?;
+        let (definition, checked) = self.checker.checked_interface(interface, name.span)?;
         let mut names = model::program::method_names(modules, definition)
             .expect("an interface declaration has methods");
         let Some(slot) = names.position(|method| method == text) else {
@@ -721,15 +721,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 self.checker
                     .resolver()
                     .methods(owner, Some(definition), from);
+            let methods = self.checker.interface_methods(checked);
             let candidates = inherited
                 .into_iter()
                 .flatten()
-                .filter_map(|(_, slot, method)| {
+                .filter_map(|(_, slot, name)| {
                     let moves = self
                         .checker
-                        .moves_borrowed_interface(receiver, slot as usize)
-                        .expect("a checked interface");
-                    (!moves).then_some(method)
+                        .moves_borrowed_interface(receiver, methods[slot as usize]);
+                    (!moves).then_some(name)
                 });
             let meant = scope::nearest(text, candidates, functions.map(|(name, _)| name));
             let head = self.checker.type_text(interface);
@@ -738,13 +738,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .report_unknown(diagnostics::UNDEFINED_NAME, name.span, message, meant);
             return None;
         };
-        let signature = methods[slot].function().ty();
+        let method = self.checker.interface_methods(checked)[slot];
         self.checker.member_at(definition, slot, name.span);
-        if self
-            .checker
-            .moves_borrowed_interface(receiver, slot)
-            .expect("a checked interface")
-        {
+        if self.checker.moves_borrowed_interface(receiver, method) {
             let head = self.checker.type_text(interface);
             let message =
                 format!("`{text}` takes `self` whole, so it cannot be called through `&{head}`");
@@ -753,7 +749,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return None;
         }
         let place = self.through_pointer(value, self.body.exprs.span(value));
-        Some((place, Callee::Method(slot as u32), signature))
+        Some((place, Callee::Method(slot as u32), method.function().ty()))
     }
 
     fn require_method(&mut self, symbol: thir::Symbol, span: Span) -> bool {

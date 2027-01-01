@@ -36,39 +36,30 @@ pub(crate) fn declare_enum_type(
     definition: DefId,
     written: ast::TypeDecl,
 ) -> semantic_types::TypeId {
-    let named = checker.declared_name(definition);
     let tree = &checker.module().ast;
-    let mut payloads = Vec::with_capacity(variants.len());
-    let mut invalid = false;
-    for (index, variant) in tree.children.lists.items(variants).enumerate() {
-        invalid |= !checker.declare_member(definition, index);
-        let Some(payload) = tree.children.variants[variant].payload else {
-            payloads.push(None);
-            continue;
-        };
-        // As a struct's field: one that holds the enum, however deep, is a
-        // cycle (`declare_struct_type`).
-        let ty = checker.resolve_value_type(payload);
-        invalid |= ty == semantic_types::TypeId::INVALID;
-        payloads.push(Some(ty));
-    }
-    if invalid {
-        return semantic_types::TypeId::INVALID;
-    }
-    checker.define_members(named, payloads, |checker, payloads| {
-        let representation = layout::variants(&checker.tables.types, &payloads);
-        let layout::Representation::Variants { size, holders, .. } = representation else {
-            unreachable!("`variants` makes variants")
-        };
-        let ty = checker.within_limits(named, size, holders, written.name.span);
-        if ty != semantic_types::TypeId::INVALID {
-            checker
-                .tables
-                .types
-                .define_enum(named, payloads.into(), representation);
-        }
-        ty
-    })
+    checker.define_members(
+        definition,
+        tree.children.lists.items(variants),
+        |checker, variant| {
+            tree.children.variants[variant]
+                .payload
+                .map(|ty| checker.resolve_value_type(ty))
+        },
+        |checker, named, payloads| {
+            let representation = layout::variants(&checker.tables.types, &payloads);
+            let layout::Representation::Variants { size, holders, .. } = representation else {
+                unreachable!("`variants` makes variants")
+            };
+            let ty = checker.within_limits(named, size, holders, written.name.span);
+            if ty != semantic_types::TypeId::INVALID {
+                checker
+                    .tables
+                    .types
+                    .define_enum(named, payloads.into(), representation);
+            }
+            ty
+        },
+    )
 }
 
 /// A named type can be an open enum whose layout does not exist yet.

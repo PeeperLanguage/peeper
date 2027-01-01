@@ -222,16 +222,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
-    /// Whether a value of this type allows writes through it.
-    pub(crate) fn writes_through(&self, ty: TypeId) -> bool {
-        let ty = &self.checker.tables.types[ty];
-        ty.borrows() == Some(true) || matches!(ty, Type::RawPointer { .. })
-    }
-
     pub(crate) fn can_write(&self, storage: Storage) -> bool {
         match storage {
             Storage::Binding(variable) => self.body.variables[variable].mutable,
-            Storage::Through(pointer) => self.writes_through(self.body.exprs[pointer].ty),
+            Storage::Through(pointer) => {
+                self.checker.tables.types[self.body.exprs[pointer].ty].writes_through()
+            }
         }
     }
 

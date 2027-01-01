@@ -1,8 +1,7 @@
 //! Record the original checks' names across a program or details at a cursor.
 
 use check::Checking;
-use check::observe::FactKind;
-use check::observe::Observer;
+use check::observe::{FactKind, IncompleteType, Observer};
 use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
@@ -14,7 +13,7 @@ use model::thir::Body;
 use model::thir::Local;
 use model::thir::Symbol;
 use resolve::Scope;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use source::Span;
 
 #[derive(Clone, Copy, Debug)]
@@ -37,6 +36,7 @@ impl Fact {
             | FactKind::PathType(_)
             | FactKind::Part { .. }
             | FactKind::MemberOf(_)
+            | FactKind::Receiver(_)
             | FactKind::SpreadArgument { .. }
             | FactKind::SpreadEntry { .. }
             | FactKind::Matched(_) => false,
@@ -50,13 +50,36 @@ pub struct Index {
     request: Request,
 }
 
+/// A bad field in `P<T>` fails for all copies. One that fails in
+/// `P<&i32>` alone must still be offered on `P<i32>`.
+#[derive(Default)]
+pub struct RejectedMembers {
+    slots: FxHashSet<(DeclarationCopy, u32)>,
+}
+
+impl RejectedMembers {
+    pub fn contains(&self, definition: DefId, arguments: ConstArguments, place: u32) -> bool {
+        let rejected = |arguments| {
+            let owner = DeclarationCopy {
+                definition,
+                arguments,
+            };
+            self.slots.contains(&(owner, place))
+        };
+        rejected(arguments) || arguments != ConstArguments::NONE && rejected(ConstArguments::NONE)
+    }
+}
+
 enum Request {
     /// The previous index supplies facts only when the compiler approves reuse.
     Program(Box<[FxHashMap<Checking, Vec<Fact>>]>),
     /// Only a query inside a constant initializer or `where` needs its locals.
     Query {
+        offset: u32,
         keep_body_of: Option<DefId>,
         body: Option<Box<Body>>,
+        incomplete: FxHashMap<(Checking, Span), IncompleteType>,
+        rejected: RejectedMembers,
     },
 }
 
@@ -70,12 +93,15 @@ impl Default for Index {
 }
 
 impl Index {
-    pub fn query(keep_body_of: Option<DefId>) -> Self {
+    pub fn query(keep_body_of: Option<DefId>, offset: u32) -> Self {
         Index {
             modules: Box::default(),
             request: Request::Query {
+                offset,
                 keep_body_of,
                 body: None,
+                incomplete: FxHashMap::default(),
+                rejected: RejectedMembers::default(),
             },
         }
     }
@@ -99,19 +125,41 @@ impl Index {
     pub fn into_module(
         mut self,
         module: ModuleId,
-    ) -> (FxHashMap<Checking, Vec<Fact>>, Option<Box<Body>>) {
-        let body = match self.request {
-            Request::Query { body, .. } => body,
-            Request::Program(_) => None,
+    ) -> (
+        FxHashMap<Checking, Vec<Fact>>,
+        Option<Box<Body>>,
+        RejectedMembers,
+    ) {
+        let (body, rejected) = match self.request {
+            Request::Query { body, rejected, .. } => (body, rejected),
+            Request::Program(_) => (None, RejectedMembers::default()),
         };
-        (std::mem::take(&mut self.modules[module.index()]), body)
+        (
+            std::mem::take(&mut self.modules[module.index()]),
+            body,
+            rejected,
+        )
     }
 }
 
 impl Observer for Index {
+    fn wants_receiver(&self, value_end: u32, field: Span) -> bool {
+        // An unfinished `x.  ` has an empty name immediately after the dot.
+        matches!(self.request, Request::Query { offset, .. }
+            if value_end <= offset && (offset <= field.end || field.start == field.end))
+    }
+
     fn begin(&mut self, modules: usize) {
-        if let Request::Program(previous) = &mut self.request {
-            *previous = std::mem::take(&mut self.modules);
+        match &mut self.request {
+            Request::Program(previous) => *previous = std::mem::take(&mut self.modules),
+            Request::Query {
+                incomplete,
+                rejected,
+                ..
+            } => {
+                incomplete.clear();
+                rejected.slots.clear();
+            }
         }
         self.modules = (0..modules).map(|_| FxHashMap::default()).collect();
     }
@@ -136,6 +184,32 @@ impl Observer for Index {
             .entry(by)
             .or_default()
             .push(fact);
+    }
+
+    fn reject_member(&mut self, owner: DeclarationCopy, place: u32) {
+        if let Request::Query { rejected, .. } = &mut self.request {
+            rejected.slots.insert((owner, place));
+        }
+    }
+
+    fn record_incomplete_type(&mut self, by: Checking, span: Span, ty: IncompleteType) {
+        if let Request::Query { incomplete, .. } = &mut self.request {
+            incomplete.insert((by, span), ty);
+        }
+    }
+
+    fn incomplete_type(&self, by: Checking, span: Span) -> Option<IncompleteType> {
+        let Request::Query { incomplete, .. } = &self.request else {
+            return None;
+        };
+        // Parameters are declared in the signature and used in the body.
+        incomplete
+            .get(&(by, span))
+            .or_else(|| match by {
+                Checking::Body(copy) => incomplete.get(&(Checking::Declaration(copy), span)),
+                Checking::Declaration(_) => None,
+            })
+            .copied()
     }
 
     fn record_copy(
@@ -165,6 +239,7 @@ impl Observer for Index {
         if let Request::Query {
             keep_body_of: Some(keep),
             body: kept,
+            ..
         } = &mut self.request
             && definition == *keep
         {
@@ -175,15 +250,22 @@ impl Observer for Index {
     /// A retry must replace both the facts and any body they refer to.
     fn discard(&mut self, by: Checking) {
         self.modules[by.definition().module.index()].remove(&by);
-        if let Request::Query {
-            keep_body_of: Some(definition),
+        let Request::Query {
+            incomplete,
+            rejected,
+            keep_body_of,
             body,
+            ..
         } = &mut self.request
-            && let Checking::Declaration(copy) = by
-            && copy.definition == *definition
-            && copy.arguments == ConstArguments::NONE
-        {
-            *body = None;
+        else {
+            return;
+        };
+        incomplete.retain(|&(owner, _), _| owner != by);
+        if let Checking::Declaration(copy) = by {
+            rejected.slots.retain(|&(owner, _)| owner != copy);
+            if Some(copy.definition) == *keep_body_of && copy.arguments == ConstArguments::NONE {
+                *body = None;
+            }
         }
     }
 

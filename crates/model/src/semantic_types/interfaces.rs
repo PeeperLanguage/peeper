@@ -24,16 +24,10 @@ impl ImplementationId {
 impl Types {
     /// The checker verifies the written `self`. The model can prove only
     /// that the first parameter has the interface's receiver type.
-    /// On failure keep a known receiver for diagnostics on a partially typed method.
-    pub fn method_signature(
-        &self,
-        interface: TypeId,
-        ty: TypeId,
-    ) -> Result<InterfaceMethod, TypeId> {
-        let Type::Function { parameters, .. } = &self[ty] else {
-            return Err(TypeId::INVALID);
-        };
-        let &receiver = parameters.first().ok_or(TypeId::INVALID)?;
+    pub fn method_signature(&self, interface: TypeId, ty: TypeId) -> Option<InterfaceMethod> {
+        let signature = self.function_signature(ty)?;
+        let (parameters, _) = self.parameters_and_result(signature);
+        let &receiver = parameters.first()?;
         let owner = match self[receiver] {
             Type::InterfaceReference { interface, .. } => interface,
             _ => receiver,
@@ -47,11 +41,9 @@ impl Types {
                 } | Type::Interface { .. }
             )
         {
-            return Err(TypeId::INVALID);
+            return None;
         }
-        self.function_signature(ty)
-            .map(InterfaceMethod)
-            .ok_or(receiver)
+        Some(InterfaceMethod(signature))
     }
 
     pub fn method_receiver(&self, method: InterfaceMethod) -> TypeId {

@@ -23,7 +23,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         value: Option<Id<ast::Expr>>,
         statement: Option<Span>,
     ) -> thir::Stmt {
-        let declared = ty.map(|ty| self.checker.resolve_value_type(ty));
+        let declared = ty.map(|written| {
+            let ty = self.checker.resolve_value_type(written);
+            if ty == semantic_types::TypeId::INVALID {
+                self.checker.record_incomplete_binding(name.span, written);
+            }
+            ty
+        });
         let initialized = value.is_some();
         let (ty, value) = match (declared, value) {
             (Some(ty), value) => (ty, value.map(|value| self.add_required(value, ty))),

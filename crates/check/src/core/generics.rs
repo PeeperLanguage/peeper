@@ -111,8 +111,7 @@ impl Checker<'_, '_> {
         }
         let parameters = &function.parameters[first..];
         if !parameters.is_empty() {
-            let ty = self.declared_type(definition, span);
-            let signature = self.tables.types.function_signature(ty)?;
+            let signature = self.declared_signature(definition, owner_type, span)?;
             let (parameters, _) = self.tables.types.parameters_and_result(signature);
             for (_, _, pattern) in fixed_values(function, parameters, first) {
                 self.tables

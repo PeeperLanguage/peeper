@@ -31,8 +31,7 @@ use model::semantic_types;
 use model::thir;
 use model::thir::BindingSite;
 use source::{SourceFile, Span};
-use source_index::Fact;
-use source_index::Index;
+use source_index::{Fact, Index, RejectedMembers};
 use token::TokenKind;
 use tree::ast;
 
@@ -379,6 +378,7 @@ pub fn name_classes(
             | FactKind::PathType(_)
             | FactKind::Part { .. }
             | FactKind::MemberOf(_)
+            | FactKind::Receiver(_)
             | FactKind::SpreadArgument { .. }
             | FactKind::SpreadEntry { .. }
             | FactKind::Matched(_) => {
@@ -562,6 +562,7 @@ struct Found<'p> {
     session: Session<'p, 'static>,
     body: thir::Body, // the checked body at the cursor
     facts: Vec<Fact>,
+    rejected: RejectedMembers,
 }
 
 /// A shared file can have a different module ID in each program.
@@ -628,6 +629,7 @@ impl<'p> Found<'p> {
             session: Session::new(modules, false, None),
             body: thir::Body::default(),
             facts: Vec::new(),
+            rejected: RejectedMembers::default(),
         };
         found.checker().begin_module(module);
         if !program.checkable {
@@ -643,7 +645,7 @@ impl<'p> Found<'p> {
                         .is_some_and(holds),
                     ast::Decl::Type(_) | ast::Decl::Distinct(_) | ast::Decl::Alias(_) => false,
                 };
-                Index::query(keep.then_some(definition))
+                Index::query(keep.then_some(definition), offset)
             }
             None => Index::default(),
         };
@@ -671,7 +673,8 @@ impl<'p> Found<'p> {
     /// A constant initializer or `where` clause has its own local IDs.
     /// Use its body only when the cursor lies inside that scope.
     fn query_facts(&mut self, index: Index, own: Option<DeclarationCopy>) -> Vec<Fact> {
-        let (mut facts, declared) = index.into_module(self.module);
+        let (mut facts, declared, rejected) = index.into_module(self.module);
+        self.rejected = rejected;
         if let Some(copy) = own {
             if let Some(declared) = declared {
                 self.body = *declared;
@@ -898,6 +901,7 @@ impl<'p> Found<'p> {
             | FactKind::PathType(_)
             | FactKind::Part { .. }
             | FactKind::MemberOf(_)
+            | FactKind::Receiver(_)
             | FactKind::SpreadArgument { .. }
             | FactKind::SpreadEntry { .. }
             | FactKind::Matched(_) => {
@@ -1010,6 +1014,7 @@ impl<'p> Found<'p> {
             | FactKind::PathType(_)
             | FactKind::Part { .. }
             | FactKind::MemberOf(_)
+            | FactKind::Receiver(_)
             | FactKind::SpreadArgument { .. }
             | FactKind::SpreadEntry { .. }
             | FactKind::Matched(_) => {
@@ -1027,6 +1032,7 @@ impl<'p> Found<'p> {
         let declared = tree.children.fields[field].name.span;
         let used = self.facts.iter().find_map(|fact| match fact.kind {
             FactKind::MemberOf(ty) if fact.span == span => Some(ty),
+            FactKind::Receiver(receiver) if fact.span == span => Some(receiver.ty),
             _ => None,
         });
         let shown = self.struct_text(owner, used, &[place]);

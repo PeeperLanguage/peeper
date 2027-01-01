@@ -7,7 +7,7 @@ use arena::{Id, graphs};
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::entries;
 use model::semantic_types;
-use model::semantic_types::{Constant, TypeId};
+use model::semantic_types::{Constant, FunctionSignature, TypeId};
 use source::Span;
 use tree::ast;
 
@@ -22,7 +22,7 @@ use crate::{Checker, Checking, ModuleChecks, Tables};
 pub(crate) enum Declaration {
     Type(TypeId),
     /// A generic interface can only be named. A failed one has no usable
-    /// type. Both can still tell which methods take `self` by value.
+    /// type. Both preserve receivers for valid methods only.
     InterfaceReceivers {
         ty: TypeId,
         receivers: Box<[TypeId]>,
@@ -129,20 +129,38 @@ impl Checker<'_, '_> {
         Some(signature)
     }
 
-    /// Only a concrete copy has a layout. An open declaration still tells
-    /// its readers the types of its fields or case payloads.
-    pub(crate) fn define_members<T: Into<Option<TypeId>>>(
+    /// Resolve every field or case, even after a duplicate, so each gets
+    /// its own diagnostics. Only a valid concrete copy has a layout.
+    /// A value or reference back to this type forms a cycle. A raw
+    /// pointer need not resolve its target yet (`resolve_type`).
+    pub(crate) fn define_members<M, T: Copy + Into<Option<TypeId>>>(
         &mut self,
-        named: TypeId,
-        parts: Vec<T>,
-        lay_out: impl FnOnce(&mut Self, Vec<T>) -> TypeId,
+        definition: DefId,
+        members: impl ExactSizeIterator<Item = M>,
+        resolve: impl Fn(&mut Self, M) -> T,
+        lay_out: impl FnOnce(&mut Self, TypeId, Vec<T>) -> TypeId,
     ) -> TypeId {
+        let named = self.declared_name(definition);
+        let mut parts = Vec::with_capacity(members.len());
+        let mut invalid = false;
+        for (place, member) in members.enumerate() {
+            let unique = self.declare_member(definition, place);
+            let part = resolve(self, member);
+            if !unique || part.into() == Some(TypeId::INVALID) {
+                invalid = true;
+                self.record_rejected_member(place);
+            }
+            parts.push(part);
+        }
+        if invalid {
+            return TypeId::INVALID;
+        }
         if self.tables.types.is_open(named) {
             #[cfg(feature = "incremental")]
             self.record_open_parts(named, parts.into_iter().map(Into::into));
             return named;
         }
-        lay_out(self, parts)
+        lay_out(self, named, parts)
     }
 
     /// The target is the single part of a distinct declaration, including
@@ -235,6 +253,38 @@ impl Checker<'_, '_> {
         self.check_once(definition, used_at)
             .and_then(Declaration::declared_type)
             .unwrap_or(TypeId::INVALID)
+    }
+
+    /// A partial signature can help check a body but cannot supply a call.
+    /// Check the concrete signature and `where` when the owner supplies
+    /// every argument. `Box<T>::Get<U>` still needs a call to determine U.
+    pub fn declared_signature(
+        &mut self,
+        definition: DefId,
+        owner: Option<TypeId>,
+        used_at: Span,
+    ) -> Option<FunctionSignature> {
+        let ty = self.declared_type(definition, used_at);
+        let signature = self.tables.types.function_signature(ty)?;
+        let Some(owner) = owner else {
+            return Some(signature);
+        };
+        let arguments = self.tables.types.identity(owner).arguments();
+        if arguments == ConstArguments::NONE
+            || self.tables.types.arguments_open(arguments)
+            || self.tables.types.arguments(arguments).len()
+                != model::program::entry(self.modules, definition)
+                    .copy_parameters
+                    .len()
+        {
+            return Some(signature);
+        }
+        let copy = DeclarationCopy {
+            definition,
+            arguments,
+        };
+        let ty = self.copy_type(copy, used_at, arguments);
+        self.tables.types.function_signature(ty)
     }
 
     /// Top-level requests, including hover, see only validated constants.

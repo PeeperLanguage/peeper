@@ -1,12 +1,12 @@
 //! Semantic information emitted during checking. The observer owns what
 //! survives a check, including how a retry replaces earlier results.
 
-use arena::List;
+use arena::{Id, List};
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::program::Module;
 use model::semantic_types;
 use model::semantic_types::TypeId;
-use model::thir::{BindingSite, Body, Local, Symbol};
+use model::thir::{BindingSite, Body, Expr, ExprKind, Local, Symbol};
 use source::Span;
 use tree::ast;
 
@@ -37,7 +37,11 @@ impl<T: Observer + Default> Observations for T {
 /// One compile, including any results restored from the previous run.
 pub trait Observer {
     fn begin(&mut self, modules: usize);
+    fn wants_receiver(&self, value_end: u32, field: Span) -> bool;
     fn record(&mut self, by: Checking, span: Span, kind: FactKind);
+    fn reject_member(&mut self, owner: DeclarationCopy, place: u32);
+    fn record_incomplete_type(&mut self, by: Checking, span: Span, ty: IncompleteType);
+    fn incomplete_type(&self, by: Checking, span: Span) -> Option<IncompleteType>;
     /// Resolve aliases only if the consumer needs this call's signature.
     fn record_copy(
         &mut self,
@@ -53,6 +57,39 @@ pub trait Observer {
     fn finish(&mut self);
 }
 
+/// `i: &I` can still name members of `I` when a broken method prevents a layout.
+/// This is never a checked value type.
+#[derive(Clone, Copy)]
+pub struct IncompleteType {
+    owner: DeclarationCopy,
+    borrow: Option<bool>,
+}
+
+/// What the place before a dot can supply. Flow still checks live loans and moves.
+#[derive(Clone, Copy, Debug)]
+pub struct Receiver {
+    pub ty: TypeId,
+    pub field_owner: TypeId,
+    pub method_owner: TypeId,
+    pub(crate) writable: bool,
+    pub(crate) indirect: bool,
+}
+
+impl Receiver {
+    /// `type V &I` can pass itself to its own methods, but only lend `I`.
+    pub fn permits(self, types: &semantic_types::Types, target: TypeId, parameter: TypeId) -> bool {
+        let through_pointer = target != self.ty;
+        match types.identity(parameter).borrows() {
+            Some(true) if through_pointer => {
+                types[self.ty].writes_through() && (!self.indirect || self.writable)
+            }
+            Some(true) => self.writable,
+            Some(false) => true,
+            None => !(self.indirect || through_pointer) || types.is_copy(target),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum FactKind {
     /// A name, where it is declared or used: what it stands for; never an
@@ -65,12 +102,10 @@ pub enum FactKind {
     /// A tuple's part where it is read, the `0` of `t.0`: the tuple's type
     /// and the part's place in it. No declaration names it, so it is no name.
     Part { tuple: TypeId, place: u32 },
-    /// The name after a `.`, written or missing, or a field's name in a
-    /// struct literal or pattern: the type it is a member of, the value's
-    /// before the `.` as written, not yet reached through a reference.
-    /// Completion offers its members after a `.`, and hover shows a field
-    /// in that type; no name.
+    /// A field name in a struct literal or pattern has no receiver expression.
     MemberOf(TypeId),
+    /// The value before a dot, recorded at the following name even when missing.
+    Receiver(Receiver),
     /// The type matched by `_` or a pattern whose shape fits the value.
     /// Hover can show what `...` leaves out even if one field name is wrong.
     Matched(TypeId),
@@ -141,6 +176,34 @@ impl EntryTarget {
 }
 
 impl ThirBuilder<'_, '_, '_> {
+    /// Only completion may use the declared owner of an invalid variable.
+    pub(crate) fn record_member_owner(&mut self, field: Span, value: Id<Expr>) {
+        let Some((observer, frame)) = self.checker.observed_frame() else {
+            return;
+        };
+        if !observer.wants_receiver(self.body.exprs.span(value).end, field) {
+            return;
+        }
+        let expr = &self.body.exprs[value];
+        let mut ty = expr.ty;
+        if ty == TypeId::INVALID
+            && let ExprKind::Variable(id) = expr.kind
+            && let Some(incomplete) =
+                observer.incomplete_type(frame.result, self.body.variables.span(id))
+        {
+            let DeclarationCopy {
+                definition,
+                arguments,
+            } = incomplete.owner;
+            ty = self.checker.tables.types.named(definition, arguments);
+            if let Some(mutable) = incomplete.borrow {
+                ty = self.checker.reference_type(mutable, ty);
+            }
+        }
+        let receiver = self.member_receiver(value, ty);
+        self.checker.record(field, FactKind::Receiver(receiver));
+    }
+
     /// The `where` check has separate locals. Names after `in` refer to
     /// the parameters accepted in the body.
     pub(crate) fn record_origins(&mut self, origins: List<ast::Name>) {
@@ -204,6 +267,39 @@ impl Checker<'_, '_> {
     pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
         if let Some((observer, frame)) = self.observed_frame() {
             observer.record(frame.result, span, kind);
+        }
+    }
+
+    /// Unlike source names, a failed field type can depend on the exact copy.
+    pub(crate) fn record_rejected_member(&mut self, place: usize) {
+        let owner = self.frame().result.copy();
+        if let Some(observer) = self.services.observer() {
+            observer.reject_member(owner, place as u32);
+        }
+    }
+
+    pub(crate) fn record_incomplete_type(&mut self, span: Span, owner: DeclarationCopy) {
+        if let Some((observer, frame)) = self.observed_frame() {
+            let ty = IncompleteType {
+                owner,
+                borrow: None,
+            };
+            observer.record_incomplete_type(frame.result, span, ty);
+        }
+    }
+
+    /// In `i: &api::I`, only the exact annotation can supply the owner of `i.`.
+    /// A name inside `?I` or a generic argument belongs to a different value.
+    pub(crate) fn record_incomplete_binding(&mut self, name: Span, written: Id<ast::Type>) {
+        let tree = &self.module().ast;
+        let (borrow, target) = match tree.types[written] {
+            ast::Type::Reference { mutable, target } => (Some(mutable), target),
+            _ => (None, written),
+        };
+        if let Some((observer, frame)) = self.observed_frame()
+            && let Some(ty) = observer.incomplete_type(frame.result, tree.types.span(target))
+        {
+            observer.record_incomplete_type(frame.result, name, IncompleteType { borrow, ..ty });
         }
     }
 

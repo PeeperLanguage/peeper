@@ -682,7 +682,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if let Some(part) = problem {
             let declaration = self.checker.current_declaration();
             let accepts = |types: &Types, ty| {
-                write_path.is_none_or(|writable| writable && self.writes_through(left))
+                write_path.is_none_or(|writable| writable && types[left].writes_through())
                     && unsupported_part(types, op, ty).is_none()
                     && self.right_fits(op, ty, right_operand, &right)
             };

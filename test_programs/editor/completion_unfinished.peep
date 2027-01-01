@@ -1,7 +1,7 @@
 // Completion on unfinished code: right after `.` or `::`, before the `;`,
 // it offers the members of the value or type on the left.
 iface Shape {
-    fn Take(self), fn area(&self) -> i32, fn Broken(&self) -> Missing
+    fn Take(self), fn area(&self) -> i32, fn Broken(&self) -> Missing, fn Grow(&mut self)
 }
 struct Point { x: i32, y: i32 }
 fn Point::norm(&self) -> i32 {
@@ -21,4 +21,42 @@ fn main(shape: &Shape) {
     //            ^ completion
     let d = s.; //~ error[P0002]: expected `identifier`, found `;`
     //        ^ completion
+}
+fn draw(owned: Shape) {
+    owned.Take();
+    //    ^ completion
+}
+fn Point::broken(&self) -> Missing {
+    return self.x;
+}
+fn Point::bad_static() -> Missing { return 0; }
+struct Pair { x: i32, broken: Missing, y: i32 }
+enum Choice { A, Broken: Missing, B: i32 }
+fn inspect(p: Pair) {
+    p.x;
+    //^ completion
+    Choice::A;
+    //      ^ completion
+    Cases::<&i32>::A;
+    //             ^ completion
+}
+enum Cases<T> { A, Large: [4097]T, B: T }
+type Ptr *Point;
+fn Ptr::Own(self) {}
+fn pass(a: *[2]i32) -> *[2]i32 { return a; }
+fn inspect_pointer(p: Ptr, a: *[2]i32) {
+    p.Own();
+    //^ completion
+    a.len;
+    //^ completion
+    pass(a).len;
+    //      ^ completion
+}
+struct Group<T> { first: T, many: [4097]T }
+type Large *Group<&i32>;
+fn inspect_group(p: Large) {
+    unsafe {
+        p.first;
+        //^ completion
+    }
 }

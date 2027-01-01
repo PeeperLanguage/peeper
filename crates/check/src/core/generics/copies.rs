@@ -403,7 +403,14 @@ impl Checker<'_, '_> {
             ast::Decl::Type(written) => tree
                 .part_types(written.ty)
                 .into_iter()
-                .map(|part| part.map(|part| self.resolve_value_type(part)))
+                .enumerate()
+                .map(|(place, part)| {
+                    let ty = part.map(|part| self.resolve_value_type(part));
+                    if ty == Some(semantic_types::TypeId::INVALID) {
+                        self.record_rejected_member(place);
+                    }
+                    ty
+                })
                 .collect(),
             ast::Decl::Distinct(written) => {
                 let named = self.declared_name(definition);

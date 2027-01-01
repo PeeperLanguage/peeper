@@ -18,12 +18,20 @@ use crate::Checker;
 const GENERIC_INTERFACES: &str = "generic interface types";
 
 impl Checker<'_, '_> {
-    /// `i.Take()` cannot consume `self` through `i: &I`. A rejected sibling can
-    /// leave a method's receiver known even though the interface has no layout.
-    pub fn moves_borrowed_interface(&mut self, receiver: TypeId, slot: usize) -> Option<bool> {
-        let Type::InterfaceReference { interface, .. } = self.tables.types[receiver] else {
-            return Some(false);
-        };
+    /// `i.Take()` cannot consume `self` through `i: &I`.
+    pub(crate) fn moves_borrowed_interface(
+        &self,
+        receiver: TypeId,
+        method: InterfaceMethod,
+    ) -> bool {
+        let types = &self.tables.types;
+        matches!(types[receiver], Type::InterfaceReference { .. })
+            && types[types.method_receiver(method)].borrows().is_none()
+    }
+
+    /// A failed sibling can leave a usable receiver even without a layout.
+    pub fn interface_receiver(&mut self, receiver: TypeId, slot: usize) -> Option<TypeId> {
+        let interface = self.tables.types.field_owner(receiver);
         // An imported interface can be named behind a reference without
         // checking its declaration until someone asks about a method.
         if let Type::Named { definition, .. } = self.tables.types[interface] {
@@ -42,16 +50,16 @@ impl Checker<'_, '_> {
             }
             _ => return None,
         };
-        (parameter != TypeId::INVALID).then(|| self.tables.types[parameter].borrows().is_none())
+        (parameter != TypeId::INVALID).then_some(parameter)
     }
 
     /// Calls and conversions need the checked methods even if the interface
     /// was only named behind a reference.
-    pub(crate) fn interface_methods(
+    pub(crate) fn checked_interface(
         &mut self,
         interface: TypeId,
         span: Span,
-    ) -> Option<(DefId, &[InterfaceMethod])> {
+    ) -> Option<(DefId, TypeId)> {
         let ty = &self.tables.types[interface];
         let definition = ty.definition().expect("an interface has a declaration");
         if ty.arguments() != ConstArguments::NONE {
@@ -59,13 +67,14 @@ impl Checker<'_, '_> {
             return None;
         }
         let checked = self.declared_type(definition, span);
-        if checked == TypeId::INVALID {
-            return None;
-        }
+        (checked != TypeId::INVALID).then_some((definition, checked))
+    }
+
+    pub(crate) fn interface_methods(&self, checked: TypeId) -> &[InterfaceMethod] {
         let Type::Interface { methods, .. } = &self.tables.types[checked] else {
             unreachable!("a checked interface is `Type::Interface`")
         };
-        Some((definition, methods))
+        methods
     }
 }
 
@@ -106,12 +115,13 @@ pub(crate) fn declare_interface_type(
             .signature_type(method.name, method.signature, true, kind)
             .call_type();
         let signature = checker.tables.types.method_signature(interface, call_type);
-        if !unique || signature.is_err() {
-            ty = TypeId::INVALID;
-        }
         match signature {
-            Ok(method) if recovery.is_empty() => methods.push(method),
-            other => recovery.push(other),
+            Some(method) if unique && recovery.is_empty() => methods.push(method),
+            Some(method) if unique => recovery.push(checker.tables.types.method_receiver(method)),
+            _ => {
+                ty = TypeId::INVALID;
+                recovery.push(TypeId::INVALID);
+            }
         }
     }
     if ty != TypeId::INVALID && !checker.frame().is_generic_declaration() {
@@ -122,25 +132,11 @@ pub(crate) fn declare_interface_type(
         return Declaration::Type(ty);
     }
 
-    // Only a failed signature and its successors need the recovery list.
+    // Keep the original slots so a rejected method never shifts its siblings.
     let receivers = methods
         .into_iter()
-        .map(Ok)
+        .map(|method| checker.tables.types.method_receiver(method))
         .chain(recovery)
-        .enumerate()
-        .map(|(slot, signature)| {
-            match signature {
-                Ok(method) => return checker.tables.types.method_receiver(method),
-                Err(receiver) if receiver != TypeId::INVALID => return receiver,
-                Err(_) => {}
-            }
-            // `fn Take<T>(self)` fails before checking even its first parameter.
-            let method = tree.interface_method(declared, slot);
-            tree.self_parameter(&method.signature)
-                .map_or(TypeId::INVALID, |first| {
-                    checker.resolve_value_type(first.ty)
-                })
-        })
         .collect();
     Declaration::InterfaceReceivers { ty, receivers }
 }

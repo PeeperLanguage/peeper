@@ -412,10 +412,10 @@ fn a_function_may_have_no_receiver_or_an_incomplete_signature() {
     }
     for ty in [empty, ordinary] {
         assert!(types.function_signature(ty).is_some());
-        assert_eq!(types.method_signature(interface, ty), Err(TypeId::INVALID));
+        assert!(types.method_signature(interface, ty).is_none());
     }
-    assert!(types.method_signature(TypeId::I32, ordinary).is_err());
-    assert_eq!(types.method_signature(interface, partial), Err(interface));
+    assert!(types.method_signature(TypeId::I32, ordinary).is_none());
+    assert!(types.method_signature(interface, partial).is_none());
     let method = types.method_signature(interface, whole).unwrap();
     assert_eq!(types.method_receiver(method), interface);
 }
@@ -453,8 +453,8 @@ fn interface_references() {
     assert!(matches!(types[shape], Type::Interface { .. }));
     assert_eq!(types.named(declaration(0), ConstArguments::NONE), shape);
     let square = types.named(declaration(1), ConstArguments::NONE);
-    assert_eq!(types.method_signature(shape, area), Ok(method));
-    assert_eq!(types.method_signature(square, area), Err(TypeId::INVALID));
+    assert_eq!(types.method_signature(shape, area), Some(method));
+    assert!(types.method_signature(square, area).is_none());
     let fields = [TypeId::F64];
     let record = layout::record(&types, &fields);
     types.define_struct(square, &fields, record);

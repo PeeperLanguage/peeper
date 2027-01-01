@@ -50,8 +50,8 @@ impl Checker<'_, '_> {
             self.error(diagnostics::TYPE_MISMATCH, message, span);
             return None;
         }
-        let (definition, methods) = self.interface_methods(interface, span)?;
-        let signatures = methods.to_vec();
+        let (definition, checked) = self.checked_interface(interface, span)?;
+        let signatures = self.interface_methods(checked).to_vec();
         let declared = model::program::method_names(modules, definition)
             .expect("an interface declaration has methods");
         // An open receiver has signatures, but no bodies to put in a table.

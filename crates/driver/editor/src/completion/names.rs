@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use check::observe::FactKind;
+use check::observe::{FactKind, Receiver};
 use ids::DefId;
 use model::program;
 use model::semantic_types::builtin;
@@ -67,11 +67,10 @@ impl<'p> Found<'p> {
     }
 
     /// Snippets need the same receiver as calls to infer the owner's arguments.
-    pub(super) fn member_names(&mut self, ty: TypeId) -> (Vec<Candidate<'p>>, TypeId) {
+    pub(super) fn member_names(&self, value: Receiver) -> Vec<Candidate<'p>> {
         let types = &self.tables.types;
         let modules = self.program.modules.as_slice();
-        let viewed = types.field_owner(ty);
-        let receiver = types.method_target(ty).unwrap_or(ty);
+        let viewed = value.field_owner;
         let mut names = Vec::new();
         match resolve::fields(modules, &types[viewed]) {
             Fields::Length => names.push((Cow::Borrowed(resolve::LENGTH), None)),
@@ -85,23 +84,15 @@ impl<'p> Found<'p> {
             Fields::Named(owner) => names.extend(fields(modules, owner)),
             Fields::None => {}
         }
-        if let Some(owner) = resolve::functions_of(modules, types, receiver) {
+        if let Some(owner) = resolve::functions_of(modules, types, value.method_owner) {
             let (inherited, functions) =
                 resolve::untracked(modules).methods(owner, types[viewed].definition(), self.module);
             if let Some(methods) = inherited {
-                let mut checker = self.checker();
-                names.reserve(methods.size_hint().1.unwrap_or_default());
-                names.extend(
-                    methods
-                        .filter(|&(_, slot, _)| {
-                            checker.moves_borrowed_interface(ty, slot as usize) != Some(true)
-                        })
-                        .map(member),
-                );
+                names.extend(methods.map(member));
             }
             names.extend(functions.map(named));
         }
-        (names, receiver)
+        names
     }
 }
 

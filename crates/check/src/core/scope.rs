@@ -174,11 +174,14 @@ impl<'p> Checker<'_, 'p> {
                 None
             } else {
                 let named = self.type_named_by(symbol, head_span, arguments, written);
+                // The arguments can identify `E::<T>::` even if a case has no layout.
+                if named != semantic_types::TypeId::INVALID {
+                    self.record(written, FactKind::PathType(named));
+                }
                 let ty = self.value_type_at(named, written);
                 if ty == semantic_types::TypeId::INVALID {
                     return None; // reported
                 }
-                self.record(written, FactKind::PathType(ty));
                 Some(ty)
             };
             let Some((scope, head_type)) = self.names_after(Some(symbol), given_type, head_span)

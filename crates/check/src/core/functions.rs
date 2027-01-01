@@ -339,6 +339,9 @@ impl Checker<'_, '_> {
             variadic |= is_variadic;
             let ty = self.resolve_signature_type(parameter.ty, kind.c_types);
             if let Some(name) = parameter.name {
+                if ty == TypeId::INVALID {
+                    self.record_incomplete_binding(name.span, parameter.ty);
+                }
                 let fact = FactKind::Parameter {
                     ty,
                     mutable: parameter.mutable,
