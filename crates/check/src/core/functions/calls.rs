@@ -649,11 +649,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// function each copy finds.
     fn method(
         &mut self,
-        value: Id<ast::Expr>,
+        written: Id<ast::Expr>,
         name: ast::Ident,
         span: Span,
     ) -> Option<Option<(Id<thir::Expr>, Callee, semantic_types::TypeId)>> {
-        let value = self.add_member_owner(value, name);
+        let value = self.add_expr(written, None);
         let ty = self.body.exprs[value].ty;
         let types = &self.checker.tables.types;
         let target = types.method_target(ty);
@@ -668,15 +668,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
             && let text = name.text(&self.checker.module().ast.file)
             && self.checker.resolver().inherits_method(owner, text)
         {
+            self.record_receiver(name.span, value, None, None);
             return self
                 .interface_method(value, owner, interface, name)
                 .map(Some);
         }
-        let place = if target.is_some() {
-            self.through_pointer(value, self.body.exprs.span(value))
-        } else {
-            value
-        };
+        let at = self.body.exprs.span(value);
+        let checked = target.map(|ty| self.check_pointee(value, ty));
+        self.record_receiver(name.span, value, checked, None);
+        let place = self.place_at(value, checked, at);
         let ty = self.body.exprs[place].ty;
         if self.checker.tables.types.identity(ty).is_decided_per_copy() {
             return Some(None);

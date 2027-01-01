@@ -31,21 +31,7 @@ pub(crate) fn check_pipe(
             tree.exprs.span(target),
         );
         builder.add_expr(value, None); // for its own errors
-        // A bound local, in parentheses or not, gives completion the type
-        // before the `.` without checking the member, resolving a global, or
-        // evaluating a call.
-        if let ast::Expr::Selector {
-            value: before,
-            field,
-        } = tree.exprs[target]
-            && let local = tree.unparenthesized(before)
-            && matches!(tree.exprs[local], ast::Expr::Name { .. })
-            && builder
-                .local_binding(tree.file.slice(tree.exprs.span(local)))
-                .is_some()
-        {
-            builder.add_member_owner(before, field);
-        }
+        builder.recover_selector(target);
         return Ok(thir::Expr::INVALID);
     };
     let mut given = vec![value];

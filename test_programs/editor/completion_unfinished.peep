@@ -60,3 +60,27 @@ fn inspect_group(p: Large) {
         //^ completion
     }
 }
+type Box<T> T;
+fn pipe_first(a: *Box<[3]i32>) {
+    2 |> a.; //~ error[P0002]: expected `identifier`, found `;`
+    //     ^ completion
+}
+fn call_first(a: *Box<[3]i32>) {
+    a.len();
+    //^ completion
+}
+fn Box<T>::Read(&self) {}
+fn relay(a: *Box<[2]&i32>) -> *Box<[2]&i32> { return a; }
+fn inspect_loans(a: *Box<[2]&i32>) {
+    unsafe a.len;
+    //       ^ completion
+    unsafe relay(a).len;
+    //              ^ completion
+}
+struct Row { loan: &i32, x: i32 }
+type Handle *Row;
+fn Handle::Own(self) {}
+fn inspect_handle(p: Handle) {
+    unsafe p.Own();
+    //       ^ completion
+}

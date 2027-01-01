@@ -11,6 +11,7 @@ use tree::ast;
 
 use super::FactKind;
 use crate::core::builder::ThirBuilder;
+use crate::core::expression::places::Pointee;
 use crate::{Checker, Checking};
 
 /// The editor owns this for one query. Only the checker interprets the annotations.
@@ -101,13 +102,27 @@ impl Checker<'_, '_> {
 }
 
 impl ThirBuilder<'_, '_, '_> {
-    /// Only completion may use the declared owner of an invalid variable.
-    pub(crate) fn record_member_owner(&mut self, field: Span, value: Id<Expr>) {
-        let Some((recovery, by)) = self.checker.recovery() else {
+    pub(crate) fn record_receiver(
+        &mut self,
+        field: Span,
+        value: Id<Expr>,
+        target: Option<Pointee>,
+        selected: Option<(TypeId, bool)>,
+    ) {
+        let Some(ty) = self.receiver_type_at(field, value) else {
             return;
         };
+        // A recovered annotation describes a different type from the failed expression.
+        let selected = selected.filter(|_| ty == self.body.exprs[value].ty);
+        let receiver = self.member_receiver(value, ty, target, selected);
+        self.checker.record(field, FactKind::Receiver(receiver));
+    }
+
+    /// Only completion may use the declared owner of an invalid variable.
+    fn receiver_type_at(&mut self, field: Span, value: Id<Expr>) -> Option<TypeId> {
+        let (recovery, by) = self.checker.recovery()?;
         if !recovery.at_field(self.body.exprs.span(value).end, field) {
-            return;
+            return None;
         }
         let expr = &self.body.exprs[value];
         let mut ty = expr.ty;
@@ -124,8 +139,7 @@ impl ThirBuilder<'_, '_, '_> {
                 ty = self.checker.reference_type(mutable, ty);
             }
         }
-        let receiver = self.member_receiver(value, ty);
-        self.checker.record(field, FactKind::Receiver(receiver));
+        Some(ty)
     }
 }
 

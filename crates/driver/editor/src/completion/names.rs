@@ -2,7 +2,8 @@
 
 use std::borrow::Cow;
 
-use check::observe::{FactKind, Receiver};
+use check::Receiver;
+use check::observe::FactKind;
 use ids::DefId;
 use model::program;
 use model::semantic_types::builtin;

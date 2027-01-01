@@ -3,12 +3,12 @@
 
 pub mod recovery;
 
-use arena::List;
+use arena::{Id, List};
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::program::Module;
 use model::semantic_types;
 use model::semantic_types::TypeId;
-use model::thir::{BindingSite, Body, Local, Symbol};
+use model::thir::{BindingSite, Body, Expr, Local, Symbol};
 use source::Span;
 use tree::ast;
 
@@ -16,7 +16,7 @@ use self::recovery::Recovery;
 use crate::core::builder::{Declared, ThirBuilder};
 use crate::core::expression::entries::EntryTarget;
 use crate::core::stack::Frame;
-use crate::{Checker, Checking};
+use crate::{Checker, Checking, Receiver};
 
 /// The driver keeps the selected consumer alongside the results it describes.
 /// A plain compile stores `()` and visits no observer.
@@ -85,31 +85,6 @@ pub trait ProgramLifecycle {
     fn restore(&mut self, modules: &[Module], by: Checking, relocate: &dyn Fn(&mut Span));
     fn finish_module(&mut self, module: ModuleId);
     fn finish(&mut self);
-}
-
-/// What the place before a dot can supply. Flow still checks live loans and moves.
-#[derive(Clone, Copy, Debug)]
-pub struct Receiver {
-    pub ty: TypeId,
-    pub field_owner: TypeId,
-    pub method_owner: TypeId,
-    pub(crate) writable: bool,
-    pub(crate) indirect: bool,
-}
-
-impl Receiver {
-    /// `type V &I` can pass itself to its own methods, but only lend `I`.
-    pub fn permits(self, types: &semantic_types::Types, target: TypeId, parameter: TypeId) -> bool {
-        let through_pointer = target != self.ty;
-        match types.identity(parameter).borrows() {
-            Some(true) if through_pointer => {
-                types[self.ty].writes_through() && (!self.indirect || self.writable)
-            }
-            Some(true) => self.writable,
-            Some(false) => true,
-            None => !(self.indirect || through_pointer) || types.is_copy(target),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -209,6 +184,12 @@ impl EntryTarget {
 }
 
 impl ThirBuilder<'_, '_, '_> {
+    /// Hover on `_` or `...` needs the type even when no name was bound.
+    pub(super) fn record_matched(&mut self, pattern: Span, value: Id<Expr>) {
+        let ty = self.body.exprs[value].ty;
+        self.checker.record(pattern, FactKind::Matched(ty));
+    }
+
     /// The `where` check has separate locals. Names after `in` refer to
     /// the parameters accepted in the body.
     pub(crate) fn record_origins(&mut self, origins: List<ast::Name>) {
@@ -218,14 +199,23 @@ impl ThirBuilder<'_, '_, '_> {
         let tree = &self.checker.module().ast;
         for origin in tree.children.lists.items(origins) {
             let span = tree.children.names.span(origin);
-            if let Some(binding) = self.local_binding(tree.file.slice(span)) {
-                self.checker.record(span, binding.use_fact());
-            }
+            self.local_at(tree.file.slice(span), span);
         }
     }
 }
 
 impl Checker<'_, '_> {
+    /// Unlike a named field, `pair.0` has no declaration to rename.
+    pub(super) fn part_at(&mut self, tuple: TypeId, place: usize, span: Span) {
+        self.record(
+            span,
+            FactKind::Part {
+                tuple,
+                place: place as u32,
+            },
+        );
+    }
+
     /// A declaration and a use identify the same member by its position.
     pub(super) fn member_at(&mut self, owner: DefId, place: usize, span: Span) {
         self.record(

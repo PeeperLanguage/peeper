@@ -28,3 +28,12 @@ len Field
 == main.peep:52:13 completion
 == main.peep:59:11 completion
 first Field first: T
+== main.peep:65:12 completion
+len Field
+== main.peep:69:7 completion
+len Field
+== main.peep:75:14 completion
+len Field
+== main.peep:77:21 completion
+== main.peep:84:14 completion
+Own Method fn Handle::Own(self)

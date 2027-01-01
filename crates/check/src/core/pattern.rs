@@ -84,7 +84,7 @@ pub(crate) fn check_pattern(
         };
         match tree.patterns[pattern] {
             ast::Pattern::Wildcard => {
-                destructure::record_matched(builder, span, value);
+                builder.record_matched(span, value);
                 Some(CheckedPattern {
                     test: None,
                     bindings: Vec::new(),

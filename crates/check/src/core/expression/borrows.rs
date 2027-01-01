@@ -4,11 +4,12 @@
 use arena::Id;
 use diagnostics::Diagnostic;
 use mir::constant;
-use model::semantic_types::{Type, TypeId};
+use model::semantic_types::{Type, TypeId, Types};
 use model::thir::{Expr, ExprKind, Local, Variable};
 use source::Span;
 use tree::ast;
 
+use crate::Receiver;
 use crate::core::builder;
 
 /// Assignment needs storage for the whole value. A mutable borrow only
@@ -25,6 +26,21 @@ enum PlaceUse {
 pub(crate) enum Storage {
     Binding(Id<Variable>),
     Through(Id<Expr>),
+}
+
+impl Receiver {
+    /// `type V &I` can pass itself to its own methods, but only lend `I`.
+    pub(in crate::core) fn permits(self, types: &Types, target: TypeId, parameter: TypeId) -> bool {
+        let through_pointer = target != self.ty;
+        match types.identity(parameter).borrows() {
+            Some(true) if through_pointer => {
+                types[self.ty].writes_through() && (!self.indirect || self.writable)
+            }
+            Some(true) => self.writable,
+            Some(false) => true,
+            None => !(self.indirect || through_pointer) || types.is_copy(target),
+        }
+    }
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
@@ -86,7 +102,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
     pub(super) fn check_address(&mut self, place: Id<ast::Expr>, span: Span) -> Expr {
         let place = self.add_expr(place, None);
         let target = self.body.exprs[place].ty;
-        let Some(target) = self.checker.reached_through_pointer(target, span) else {
+        if let Some(loan) = self.checker.pointer_loan(target) {
+            self.checker.pointer_error(loan, span);
+            return Expr::INVALID;
+        }
+        let Some(target) = self.checker.element_type(target) else {
             return Expr::INVALID;
         };
         let ty = self.checker.tables.types.intern(Type::RawPointer {
@@ -156,6 +176,31 @@ impl builder::ThirBuilder<'_, '_, '_> {
         match self.body.exprs[start].kind {
             ExprKind::Variable(variable) | ExprKind::Temporary { variable, .. } => Some(variable),
             _ => None,
+        }
+    }
+
+    /// A recovered type can supply member names. Only the checked place supplies permissions.
+    pub(super) fn receiver(
+        &self,
+        value: Id<Expr>,
+        ty: TypeId,
+        field_owner: TypeId,
+        method_owner: TypeId,
+    ) -> Receiver {
+        let actual = self.body.exprs[value].ty;
+        let storage = if method_owner != actual
+            && matches!(self.checker.tables.types[actual], Type::RawPointer { .. })
+        {
+            Some(Storage::Through(value))
+        } else {
+            self.place_root(value).1
+        };
+        Receiver {
+            ty,
+            field_owner,
+            method_owner,
+            writable: storage.is_none_or(|s| self.can_write(s)),
+            indirect: matches!(storage, Some(Storage::Through(_))),
         }
     }
 

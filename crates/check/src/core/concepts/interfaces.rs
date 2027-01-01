@@ -11,7 +11,7 @@ use model::semantic_types::{InterfaceMethod, Type, TypeId};
 use source::Span;
 use tree::ast;
 
-use crate::Checker;
+use crate::{Checker, Receiver};
 
 // shortcut: an interface copy needs its own method signatures and a type
 // that retains its arguments. Until then a reference may only name it.
@@ -29,9 +29,20 @@ impl Checker<'_, '_> {
             && types[types.method_receiver(method)].borrows().is_none()
     }
 
+    /// A valid method can still require more access than this place supplies.
+    pub fn can_call_interface_method(&mut self, receiver: Receiver, slot: usize) -> bool {
+        self.interface_receiver(receiver.field_owner, slot)
+            .is_some_and(|parameter| {
+                receiver.permits(&self.tables.types, receiver.field_owner, parameter)
+            })
+    }
+
     /// A failed sibling can leave a usable receiver even without a layout.
-    pub fn interface_receiver(&mut self, receiver: TypeId, slot: usize) -> Option<TypeId> {
-        let interface = self.tables.types.field_owner(receiver);
+    pub(in crate::core) fn interface_receiver(
+        &mut self,
+        interface: TypeId,
+        slot: usize,
+    ) -> Option<TypeId> {
         // An imported interface can be named behind a reference without
         // checking its declaration until someone asks about a method.
         if let Type::Named { definition, .. } = self.tables.types[interface] {

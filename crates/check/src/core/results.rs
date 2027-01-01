@@ -14,8 +14,7 @@ use tree::ast;
 use super::functions::Signature;
 #[cfg(feature = "incremental")]
 use crate::incremental::Tracking;
-use crate::observe::Receiver;
-use crate::{Callable, Checker, Checking, ModuleChecks, Tables};
+use crate::{Callable, Checker, Checking, ModuleChecks, Receiver, Tables};
 
 /// One checked result per occupied declaration slot. A failed constant is
 /// still a completed check. An empty slot has no result yet.

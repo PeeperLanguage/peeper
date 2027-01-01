@@ -8,8 +8,8 @@ use std::fmt::Write;
 use std::sync::Arc;
 
 use arena::{Arena, Id};
-use check::Callable;
-use check::observe::{FactKind, Receiver};
+use check::observe::FactKind;
+use check::{Callable, Receiver};
 use ids::{ConstArguments, DefId};
 use model::entries;
 use model::semantic_types;
@@ -199,12 +199,10 @@ impl<'p> Found<'p> {
                         (NameKind::Field, Some(one_line(&tree.file, declared)))
                     }
                     Some(Member::Method(method)) => {
-                        let receiver = site.receiver?;
-                        let parameter = self
+                        if !self
                             .checker()
-                            .interface_receiver(receiver.ty, place as usize)?;
-                        let types = &self.tables.types;
-                        if !receiver.permits(types, receiver.field_owner, parameter) {
+                            .can_call_interface_method(site.receiver?, place as usize)
+                        {
                             return None;
                         }
                         snippet = self.call_snippet(&name, tree, method, site, None);

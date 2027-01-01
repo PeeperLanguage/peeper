@@ -296,34 +296,6 @@ impl Checker<'_, '_> {
         (self.tables.types[element] != Type::Invalid).then_some(element)
     }
 
-    /// A raw pointer can name a type before its layout is known, including
-    /// in a recursive declaration. Reject direct loans here and check the
-    /// full value at every access (`reached_through_pointer`).
-    pub(crate) fn written_pointer_target(&mut self, target: TypeId, span: Span) -> Option<TypeId> {
-        let named = self.tables.types.identity(target);
-        let loan = (named.borrows().is_some() || self.is_interface(named))
-            .then(|| self.loan_holder_text(named));
-        self.pointer_target(target, span, loan)
-    }
-
-    /// An access through a raw pointer needs the full value, including
-    /// loans in its fields, elements or payloads.
-    pub(crate) fn reached_through_pointer(&mut self, target: TypeId, span: Span) -> Option<TypeId> {
-        let types = &self.tables.types;
-        let loan = types
-            .holds_loans(target)
-            .map(|_| self.loan_holder_text(&types[target]));
-        self.pointer_target(target, span, loan)
-    }
-
-    fn pointer_target(&mut self, target: TypeId, span: Span, loan: Option<&str>) -> Option<TypeId> {
-        if let Some(what) = loan {
-            self.not_supported(span, &format!("raw pointers to {what}"));
-            return None;
-        }
-        self.element_type(target)
-    }
-
     /// Describe the same type on which the loan was found. A forward
     /// declaration can still have its old representation during an edit.
     pub(crate) fn loan_holder_text(&self, ty: &Type) -> &'static str {

@@ -6,45 +6,53 @@ scaled Method fn Counter::scaled(&self, factor: i32) -> i32
 total Field total: i32
 with Method fn Counter::with(&self, more: ...i32) -> Counter
 scaled Method fn Counter::scaled(&self, factor: i32) -> i32
+== main.peep:21:19 highlight
+15:9
+16:13
+18:13
+21:19
+24:18
+26:13
+30:13
 == main.peep:21:30 completion
 total Field total: i32
 with Method fn Counter::with(&self, more: ...i32) -> Counter
 scaled Method fn Counter::scaled(&self, factor: i32) -> i32
-== main.peep:23:28 completion
+== main.peep:24:28 completion
 total Field total: i32
 with Method fn Counter::with(&self, more: ...i32) -> Counter
 scaled Method fn Counter::scaled(&self, factor: i32) -> i32
-== main.peep:25:33 completion
+== main.peep:26:33 completion
 total Field total: i32
 with Method fn Counter::with(&self, more: ...i32) -> Counter
 scaled Method fn Counter::scaled(&self, factor: i32) -> i32
-== main.peep:27:23 completion
+== main.peep:28:23 completion
 nothing
-== main.peep:29:21 completion
+== main.peep:30:21 completion
 total Field total: i32
 with Method fn Counter::with(&self, more: ...i32) -> Counter
 scaled Method fn Counter::scaled(&self, factor: i32) -> i32
-== main.peep:33:18 hover
+== main.peep:34:18 hover
 ```peeper
 (_, bool)
 ```
-== main.peep:36:18 hover
+== main.peep:37:18 hover
 ```peeper
 (..., f64, ...)
 ```
-== main.peep:39:20 hover
+== main.peep:40:20 hover
 ```peeper
 (i32,)
 ```
-== main.peep:47:18 completion
+== main.peep:48:18 completion
 Take Method fn Take(self)
 Read Method fn Indexed::Read(&self, index: i32) -> i32
-== main.peep:47:30 completion
+== main.peep:48:30 completion
 Take Method fn Take(self)
 Read Method fn Read(&self) -> i32
-== main.peep:53:18 completion
+== main.peep:54:18 completion
 Read Method fn Read(&self) -> i32
-== main.peep:53:29 completion
+== main.peep:54:29 completion
 Read Method fn Read(&self) -> i32
-== main.peep:53:40 completion
+== main.peep:54:40 completion
 Read Method fn Read(&self) -> i32

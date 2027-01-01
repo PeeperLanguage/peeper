@@ -36,9 +36,13 @@ impl ThirBuilder<'_, '_, '_> {
     /// before we can suggest a replacement.
     pub(crate) fn lookup(&mut self, span: Span) -> Option<Symbol> {
         let name = self.checker.module().ast.file.slice(span);
-        let Some(binding) = self.local_binding(name) else {
-            return self.checker.global_at(name, span);
-        };
+        self.local_at(name, span)
+            .or_else(|| self.checker.global_at(name, span))
+    }
+
+    /// Record a written local without falling back to a module declaration.
+    pub(crate) fn local_at(&mut self, name: &str, span: Span) -> Option<Symbol> {
+        let binding = self.local_binding(name)?;
         let symbol = Symbol::Local(binding.local);
         self.checker.record(span, binding.use_fact());
         Some(symbol)

@@ -9,7 +9,6 @@
 use std::mem;
 use std::num;
 
-use crate::observe::FactKind;
 use arena::{Id, List};
 use diagnostics::Diagnostic;
 use model::semantic_types;
@@ -58,7 +57,7 @@ pub(crate) fn destructure(
             pattern: None,
         } => bind_name(field, false),
         ast::Pattern::Wildcard => {
-            record_matched(builder, span, value);
+            builder.record_matched(span, value);
             Some(Vec::new())
         }
         ast::Pattern::Struct(_) | ast::Pattern::Array(_) | ast::Pattern::Tuple(_) => {
@@ -109,17 +108,6 @@ impl ShapeParts {
     }
 }
 
-/// Records that the pattern written at `pattern` matches `value`
-/// (`FactKind::Matched`).
-pub(crate) fn record_matched(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    pattern: Span,
-    value: Id<thir::Expr>,
-) {
-    let ty = builder.body.exprs[value].ty;
-    builder.checker.record(pattern, FactKind::Matched(ty));
-}
-
 /// What `shape`, a struct, array or tuple pattern, names of `value`, a
 /// place: each concept answers for its own shape.
 pub(crate) fn shape_parts(
@@ -141,7 +129,7 @@ pub(crate) fn shape_parts(
             let Some(definition) = structs::struct_definition(builder.checker, ty, span) else {
                 return ShapeParts::unplaced(shape);
             };
-            record_matched(builder, span, value);
+            builder.record_matched(span, value);
             return structs::struct_parts(builder, value, items, span, definition);
         }
         ast::Pattern::Array(items) => arrays::array_parts(builder, value, items),
@@ -150,7 +138,7 @@ pub(crate) fn shape_parts(
     };
     match parts {
         Ok(parts) => {
-            record_matched(builder, span, value);
+            builder.record_matched(span, value);
             parts
         }
         Err(error) => {

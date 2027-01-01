@@ -26,4 +26,11 @@
 22 |     let d = s.; //~ error[P0002]: expected `identifier`, found `;`
    |               ^ expected `identifier` here
 
-Compilation failed with 4 error(s)
+[P0002]: expected `identifier`, found `;`
+   --> src/main.peep:65:12
+   |
+64 | fn pipe_first(a: *Box<[3]i32>) {
+65 |     2 |> a.; //~ error[P0002]: expected `identifier`, found `;`
+   |            ^ expected `identifier` here
+
+Compilation failed with 5 error(s)

@@ -11,7 +11,7 @@ use crate::core::expression::entries::{EntryCount, EntryTarget};
 use arena::{Id, List};
 use diagnostics::suggest::nearest_name;
 use model::semantic_types;
-use model::semantic_types::TypeId;
+use model::semantic_types::{CheckedConstant, TypeId};
 use model::thir;
 use source::Span;
 use tree::ast;
@@ -146,13 +146,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 }
 
-/// Validate the field name. Only a runtime length needs a read through the pointer.
-pub(crate) fn check_length(
+pub(in crate::core) fn check_length(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    value: Id<thir::Expr>,
     viewed: TypeId,
     field: Ident,
-) -> Option<thir::Expr> {
+) -> bool {
     // shortcut: `len` as a field until the language can write it as a free
     // function over any array; then move it there.
     let text = field.text(&builder.checker.module().ast.file);
@@ -163,43 +161,50 @@ pub(crate) fn check_length(
         builder
             .checker
             .report_unknown(diagnostics::UNKNOWN_FIELD, field.span, message, meant);
-        return Some(thir::Expr::INVALID);
+        return false;
     }
-    folded_length(builder, value, viewed)
+    true
 }
 
-/// A fixed length is available without following a pointer unless the
-/// expression must run, for example to evaluate a call or a dynamic index.
-pub(crate) fn folded_length(
+pub(in crate::core) fn folded_length(
     builder: &builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
     viewed: TypeId,
 ) -> Option<thir::Expr> {
-    let semantic_types::Type::Array { length, .. } = &builder.checker.tables.types[viewed] else {
-        return None;
-    };
-    let mut part = value;
-    loop {
-        match builder.body.exprs[part].kind {
-            thir::ExprKind::Variable(_) | thir::ExprKind::Constant(_) => {
-                return Some(expression::constant_expr(Some(length.clone())));
-            }
-            thir::ExprKind::Field { value, .. } | thir::ExprKind::Dereference(value) => {
-                part = value;
-            }
-            thir::ExprKind::Index { array, index, .. }
-                if matches!(builder.body.exprs[index].kind, thir::ExprKind::Constant(_))
-                    && !builder.checker.tables.types[builder.body.exprs[array].ty]
-                        .is_slice_shaped() =>
-            {
-                part = array;
-            }
-            _ => return None,
+    let length = builder.foldable_array_length(value, viewed)?;
+    Some(expression::constant_expr(Some(length.clone())))
+}
+
+impl builder::ThirBuilder<'_, '_, '_> {
+    /// A fixed length needs no pointer read unless a call or a dynamic index must run.
+    #[inline]
+    pub(in crate::core) fn foldable_array_length(
+        &self,
+        mut value: Id<thir::Expr>,
+        viewed: TypeId,
+    ) -> Option<&CheckedConstant> {
+        let types = &self.checker.tables.types;
+        let semantic_types::Type::Array { length, .. } = &types[viewed] else {
+            return None;
+        };
+        let exprs = &self.body.exprs;
+        loop {
+            value = match exprs[value].kind {
+                thir::ExprKind::Variable(_) | thir::ExprKind::Constant(_) => return Some(length),
+                thir::ExprKind::Field { value, .. } | thir::ExprKind::Dereference(value) => value,
+                thir::ExprKind::Index { array, index, .. }
+                    if matches!(exprs[index].kind, thir::ExprKind::Constant(_))
+                        && !types[exprs[array].ty].is_slice_shaped() =>
+                {
+                    array
+                }
+                _ => return None,
+            };
         }
     }
 }
 
-pub(crate) fn read_length(
+pub(in crate::core) fn read_length(
     builder: &builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
 ) -> thir::Expr {
@@ -209,8 +214,30 @@ pub(crate) fn read_length(
     }
 }
 
+impl builder::ThirBuilder<'_, '_, '_> {
+    /// A written range needs a borrow. Ordinary indexes can follow a reference or raw pointer.
+    pub(in crate::core) fn check_index(
+        &mut self,
+        source: Id<ast::Expr>,
+        subscript: Id<ast::Expr>,
+        span: Span,
+    ) -> thir::Expr {
+        let tree = &self.checker.module().ast;
+        if tree.written_range(subscript).is_some() {
+            let message = format!("slicing borrows; write `&{}`", tree.file.slice(span));
+            self.checker
+                .error(diagnostics::INVALID_OPERATION, message, span);
+            return thir::Expr::INVALID;
+        }
+        let value = self.add_expr(source, None);
+        let array = self.through_pointer(value, self.body.exprs.span(value));
+        let at = self.add_expr(subscript, Some(self.checker.tables.types.usize));
+        index(self, array, at)
+    }
+}
+
 /// Both `x[i]` and `&x[i..]` still check their bounds when x has type T.
-pub(crate) fn indexed_elements(ty: &semantic_types::Type) -> Option<(TypeId, Option<u64>)> {
+pub(super) fn indexed_elements(ty: &semantic_types::Type) -> Option<(TypeId, Option<u64>)> {
     if ty.is_decided_per_copy() {
         Some((TypeId::UNDECIDED, None))
     } else {

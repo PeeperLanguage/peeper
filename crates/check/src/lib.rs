@@ -65,6 +65,16 @@ pub struct Checker<'s, 'p> {
     services: &'s mut dyn Services,
 }
 
+/// What the place before a dot can supply. Flow still checks live loans and moves.
+#[derive(Clone, Copy, Debug)]
+pub struct Receiver {
+    pub ty: TypeId,
+    pub field_owner: TypeId,
+    pub method_owner: TypeId,
+    writable: bool,
+    indirect: bool,
+}
+
 /// A signature checked for `Box<i32>::Get` cannot be reused for `Box<bool>::Get`.
 pub struct Callable {
     definition: DefId,

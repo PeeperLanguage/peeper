@@ -15,7 +15,7 @@ use diagnostics::fix::Fix;
 use diagnostics::{Code, Diagnostic};
 use mir::constant;
 use model::semantic_types::{CheckedConstant, Constant, Conversion, Type, TypeId};
-use model::thir::{Expr, ExprKind};
+use model::thir::{Expr, ExprKind, Local};
 use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
@@ -757,6 +757,43 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> Result<Expr, Diagnostic> {
         self.coerce(checked, expression, ty)
             .map_err(|(error, conversion)| self.help_cast(error, expression, conversion, ty))
+    }
+
+    /// In `*p`, suggest `p.*` only if the caller can read or write through this reference.
+    pub(crate) fn type_as_value(
+        &self,
+        ty: Id<ast::Type>,
+        span: Span,
+        accepts: impl FnOnce(TypeId, bool) -> bool,
+    ) -> Diagnostic {
+        let tree = &self.checker.module().ast;
+        let owner = self.checker.current_declaration();
+        let message = format!("`{}` is a type, not a value", tree.file.slice(span));
+        let error = Diagnostic::new(diagnostics::INVALID_OPERATION, message).label(owner, span, "");
+        if let ast::Type::Pointer {
+            target: Some(target),
+        } = tree.types[ty]
+            && let ast::Type::Name = tree.types[target]
+            && let name = tree.file.slice(tree.types.span(target))
+            && let Some(binding) = self.local_binding(name)
+            && let Local::Variable(variable) = binding.local
+            && let Type::Reference { target, mutable } =
+                self.checker.tables.types[self.body.variables[variable].ty]
+            && accepts(target, mutable)
+        {
+            // Keep adjacent tokens separate in `return*p`.
+            let star = Span {
+                start: span.start,
+                end: span.start + 1,
+            };
+            let edits = vec![
+                self.checker.fix(star, "(".to_owned()),
+                Fix::insert(owner, span.end, ".*)"),
+            ];
+            let help = format!("write `{name}.*` to use the value `{name}` points to");
+            return error.fix(help, edits, Confidence::Manual);
+        }
+        error
     }
 
     /// The error `message` with `code` at `span`, for `operand` of the type

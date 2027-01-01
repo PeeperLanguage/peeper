@@ -19,6 +19,7 @@ fn main() {
         .; //~ error[P0002]: expected `identifier`, found `;`
     //   ^ completion
     let c = 2 |> (counter).sca;
+    //            ^ highlight
     //                       ^ completion
     let d = 2 |> counter.sca;
     //                     ^ completion

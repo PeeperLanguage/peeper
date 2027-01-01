@@ -13,4 +13,13 @@ fn Read(q: *Box<Row>) {
     //~ error[T0001]: mismatched types: expected `bool`, found `u64`
 }
 
+type Link *Link;
+
+fn Follow(p: Link) {
+    p.missing;
+    //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+    //~ error[T0004]: `Link` has no fields
+    unsafe p.missing; //~ error[T0004]: `Link` has no fields
+}
+
 fn main() {}

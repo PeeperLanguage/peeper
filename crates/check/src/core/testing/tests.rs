@@ -242,10 +242,11 @@ fn failed_interface_keeps_only_receivers_of_valid_methods() {
         );
         assert!(checker.checked_interface(named, span).is_none());
         assert!(checker.tables.types.representation(named).is_none());
-        assert_eq!(checker.interface_receiver(borrowed, 0), Some(named));
-        assert_eq!(checker.interface_receiver(borrowed, 1), Some(borrowed));
+        let owner = checker.tables.types.field_owner(borrowed);
+        assert_eq!(checker.interface_receiver(owner, 0), Some(named));
+        assert_eq!(checker.interface_receiver(owner, 1), Some(borrowed));
         for slot in 2..6 {
-            assert_eq!(checker.interface_receiver(borrowed, slot), None);
+            assert_eq!(checker.interface_receiver(owner, slot), None);
         }
     });
     assert_eq!(errors.len(), 4, "{errors:?}");
@@ -268,8 +269,9 @@ fn a_reference_to_an_open_interface_keeps_its_method_receivers() {
         };
         let receiver = parameters[0];
         let check = |checker: &mut Checker| {
-            assert_eq!(checker.interface_receiver(receiver, 0), Some(interface));
-            assert_eq!(checker.interface_receiver(receiver, 1), Some(borrowed));
+            let owner = checker.tables.types.field_owner(receiver);
+            assert_eq!(checker.interface_receiver(owner, 0), Some(interface));
+            assert_eq!(checker.interface_receiver(owner, 1), Some(borrowed));
         };
         check(checker);
         #[cfg(feature = "incremental")]

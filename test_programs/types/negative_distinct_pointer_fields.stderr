@@ -38,4 +38,25 @@
 11 |     unsafe let b: bool = WithLoans().len;
    |                          ^^^^^^^^^^^^^^^
 
-Compilation failed with 5 error(s)
+[T0045]: following a raw pointer is allowed only in `unsafe` code
+   --> src/main.peep:19:5
+   |
+18 | fn Follow(p: Link) {
+19 |     p.missing;
+   |     ^
+
+[T0004]: `Link` has no fields
+   --> src/main.peep:19:7
+   |
+18 | fn Follow(p: Link) {
+19 |     p.missing;
+   |       ^^^^^^^
+
+[T0004]: `Link` has no fields
+   --> src/main.peep:22:14
+   |
+21 |     //~ error[T0004]: `Link` has no fields
+22 |     unsafe p.missing; //~ error[T0004]: `Link` has no fields
+   |              ^^^^^^^
+
+Compilation failed with 8 error(s)
