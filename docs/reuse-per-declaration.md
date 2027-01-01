@@ -439,7 +439,14 @@ in each [module check](../crates/check/src/lib.rs). It tracks readers of
 unfinished constants because a failed value can invalidate other results
 during the same compile.
 
-`Results::reusable()` also collects [dependencies](../crates/check/src/incremental/tracking.rs).
+For `Results::reusable()`, the session supplies a
+[dependency consumer](../crates/check/src/dependencies.rs).
+The checker reports what it used during the same walk.
+[Tracking](../crates/check/src/incremental/tracking.rs) decides which reads
+to retain. For example, reading a return type `&I` records a dependency on
+`I` for the next edit. It does not read pending method constraints during
+the current compile. Only using the methods does that.
+
 At handoff, the [driver](../crates/driver/compile/src/incremental.rs) pairs each
 reached module's checks with its dependency snapshot and built functions.
 Loan summaries are shared across modules. An unchanged program can return

@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 use arena::Id;
 #[cfg(any(test, feature = "incremental"))]
+use check::dependencies;
+#[cfg(any(test, feature = "incremental"))]
 use check::incremental::Tracking;
 use check::observe::Sink;
 use check::{Checker, Checking, Services, Tables};
@@ -662,8 +664,8 @@ impl Services for Session<'_, '_> {
     }
 
     #[cfg(any(test, feature = "incremental"))]
-    fn tracking(&mut self) -> Option<&mut Tracking> {
-        self.tracking.as_mut()
+    fn dependencies(&mut self) -> Option<&mut (dyn dependencies::Sink + '_)> {
+        Some(self.tracking.as_mut()?)
     }
 
     fn finish_constants(&mut self, tables: &mut Tables) {

@@ -3,6 +3,8 @@
 //! (docs/ir-design.md). It starts with each module's scope.
 
 mod core;
+#[cfg(feature = "incremental")]
+pub mod dependencies;
 pub mod fold;
 #[cfg(feature = "incremental")]
 pub mod incremental;
@@ -91,7 +93,7 @@ pub trait Services {
     }
 
     #[cfg(feature = "incremental")]
-    fn tracking(&mut self) -> Option<&mut incremental::Tracking> {
+    fn dependencies(&mut self) -> Option<&mut (dyn dependencies::Sink + '_)> {
         None
     }
 
@@ -219,7 +221,11 @@ impl<'s, 'p> Checker<'s, 'p> {
         {
             resolve::Resolver {
                 modules: self.modules,
-                record: |lookup: resolve::Lookup<'_>| self.track_read(lookup),
+                record: |lookup: resolve::Lookup<'_>| {
+                    if let Some(reads) = self.services.dependencies() {
+                        reads.lookup(self.tables, lookup);
+                    }
+                },
             }
         }
         #[cfg(not(feature = "incremental"))]

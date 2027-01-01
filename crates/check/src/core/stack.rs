@@ -62,7 +62,9 @@ impl<'p> Checker<'_, 'p> {
         check: impl FnOnce(&mut Self) -> T,
     ) -> T {
         #[cfg(feature = "incremental")]
-        self.begin_reads(result);
+        if let Some(reads) = self.services.dependencies() {
+            reads.begin(self.tables, result);
+        }
         let mut source = result.copy();
         if source.arguments == ConstArguments::NONE {
             source.arguments = self.own_arguments(source.definition);

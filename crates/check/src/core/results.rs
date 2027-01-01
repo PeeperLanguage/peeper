@@ -12,8 +12,6 @@ use source::Span;
 use tree::ast;
 
 use super::functions::Signature;
-#[cfg(feature = "incremental")]
-use crate::incremental::Tracking;
 use crate::{Callable, Checker, Checking, ModuleChecks, Receiver, Tables};
 
 /// One checked result per occupied declaration slot. A failed constant is
@@ -69,7 +67,13 @@ impl Checker<'_, '_> {
         pending: Vec<(DeclarationCopy, DeclarationCopy)>,
     ) {
         #[cfg(feature = "incremental")]
-        let resumed = Tracking::on_resume(self.services.tracking());
+        let mut reads = self.services.dependencies();
+        #[cfg(feature = "incremental")]
+        let resumed = |copy| {
+            if let Some(sink) = &mut reads {
+                sink.resumed(copy);
+            }
+        };
         #[cfg(not(feature = "incremental"))]
         let resumed = |_| {};
         self.tables.resume_shared_copies(pending, resumed);
@@ -79,7 +83,9 @@ impl Checker<'_, '_> {
     pub(crate) fn read_result(&mut self, used: Checking) {
         self.tables.depend_on_pending(used);
         #[cfg(feature = "incremental")]
-        self.track_read(used);
+        if let Some(reads) = self.services.dependencies() {
+            reads.result(self.tables, used);
+        }
     }
 
     /// Swapping two fields or enum payloads can leave the layout unchanged.
@@ -90,16 +96,20 @@ impl Checker<'_, '_> {
         place: usize,
         span: Span,
     ) -> Option<TypeId> {
-        let ty = self.member_types(owner, span)[place];
+        let ty = self.member_types(owner, span)[place]?;
         #[cfg(feature = "incremental")]
-        self.read_types(ty);
-        ty
+        if let Some(reads) = self.services.dependencies() {
+            reads.selected_type(self.tables, ty);
+        }
+        Some(ty)
     }
 
     pub(crate) fn read_copy_type(&mut self, copy: DeclarationCopy, ty: TypeId) -> TypeId {
         self.read_result(Checking::Declaration(copy));
         #[cfg(feature = "incremental")]
-        self.track_copy_type(ty);
+        if let Some(reads) = self.services.dependencies() {
+            reads.copy_type(self.tables, ty);
+        }
         ty
     }
 
@@ -125,7 +135,9 @@ impl Checker<'_, '_> {
     ) -> Option<semantic_types::FunctionSignature> {
         let signature = self.tables.deferred_signatures.get(&copy).copied()?;
         #[cfg(feature = "incremental")]
-        self.read_types(Some(signature.ty()));
+        if let Some(reads) = self.services.dependencies() {
+            reads.selected_type(self.tables, signature.ty());
+        }
         Some(signature)
     }
 
@@ -202,7 +214,9 @@ impl Checker<'_, '_> {
             self.record_use(given, span, given.arguments);
         }
         #[cfg(feature = "incremental")]
-        self.read_projection(given, fresh);
+        if let Some(reads) = self.services.dependencies() {
+            reads.projection(self.tables, given, fresh);
+        }
         &self.tables.open_part_types[&given]
     }
 
@@ -357,19 +371,24 @@ impl Checker<'_, '_> {
         // Its first check may itself have discovered an unfinished value.
         let declaration = Checking::Declaration(own);
         self.read_result(declaration);
-        let result = self.tables.module_checks[module].declarations[index].as_ref();
-        if matches!(result, Some(Declaration::Constant(_)))
+        let result = self.tables.module_checks[module].declarations[index].as_ref()?;
+        if matches!(result, Declaration::Constant(_))
             && self.tables.building().is_none()
             && self.tables.is_provisional(declaration)
         {
             return None;
         }
         #[cfg(feature = "incremental")]
-        self.read_types(match result? {
-            Declaration::Constant(value) => value.as_ref().map(|constant| constant.ty),
-            other => other.declared_type(),
-        });
-        self.tables.module_checks[module].declarations[index].as_ref()
+        if let Some(reads) = self.services.dependencies() {
+            let ty = match result {
+                Declaration::Constant(value) => value.as_ref().map(|constant| constant.ty),
+                other => other.declared_type(),
+            };
+            if let Some(ty) = ty {
+                reads.selected_type(self.tables, ty);
+            }
+        }
+        Some(result)
     }
 
     fn check_slot(&mut self) -> Declaration {
