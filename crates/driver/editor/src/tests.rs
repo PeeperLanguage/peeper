@@ -287,6 +287,26 @@ fn literal_hover_distinguishes_a_bad_value_from_an_unknown_type() {
 }
 
 #[test]
+fn hover_distinguishes_a_written_range_type_from_an_indexed_local() {
+    let text = "fn f(r: range[i32]) { Take(range[bool]); let range = [1]; let n = range[0]; }
+                fn Take<T>(T: type) {}";
+    let program = load(text, &[]);
+    let target = Machine::named("x86_64-linux").unwrap();
+    for (written, shown) in [
+        ("range[i32]", "range"),
+        ("range[bool]", "range"),
+        ("range[0]", "let range: [1]i32"),
+    ] {
+        let column = text.find(written).unwrap() + 1;
+        let hover = super::hover(&[main_module(&program)], 1, column, target).expect(written);
+        assert!(
+            hover.starts_with(&markdown::peeper_block(shown)),
+            "{written}\n{hover}"
+        );
+    }
+}
+
+#[test]
 fn spread_hover_keeps_the_written_operand_or_receiving_parameter() {
     let target = Machine::named("x86_64-linux").unwrap();
     for (statement, shown) in [

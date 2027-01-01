@@ -342,7 +342,7 @@ pub fn name_classes(
         let class = match fact.kind {
             FactKind::Name(thir::Symbol::Module(_)) => NameClass::Module,
             FactKind::Name(thir::Symbol::Case { .. }) => {
-                unreachable!("a case's fact is a member (`FactKind::named`)")
+                unreachable!("enum cases are members")
             }
             FactKind::Name(
                 thir::Symbol::Function(definition)
@@ -713,7 +713,7 @@ impl<'p> Found<'p> {
             };
             Some(Fact {
                 span: alias.span,
-                kind: FactKind::Name(thir::Symbol::Module(resolved)),
+                kind: thir::Symbol::Module(resolved).into(),
             })
         })
     }
@@ -765,7 +765,7 @@ impl<'p> Found<'p> {
         };
         Some(Fact {
             span: tree.decls[declaration].name().span,
-            kind: FactKind::Name(thir::Symbol::declared(&self.program.modules, definition)),
+            kind: thir::Symbol::declared(&self.program.modules, definition).into(),
         })
     }
 
@@ -865,7 +865,7 @@ impl<'p> Found<'p> {
             | FactKind::Binding { .. }
             | FactKind::Parameter { .. } => Some((&self.module().ast.file, fact.span)),
             FactKind::Name(thir::Symbol::Case { .. }) => {
-                unreachable!("a case's fact is a member (`FactKind::named`)")
+                unreachable!("enum cases are members")
             }
             FactKind::Name(thir::Symbol::TypeArgument { declared, .. }) => {
                 Some((&self.module().ast.file, declared))
@@ -917,7 +917,7 @@ impl<'p> Found<'p> {
         let module = self.module();
         match kind {
             FactKind::Name(thir::Symbol::Case { .. }) => {
-                unreachable!("a case's fact is a member (`FactKind::named`)")
+                unreachable!("enum cases are members")
             }
             FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable)))
             | FactKind::BoundParameter(thir::Local::Variable(variable))

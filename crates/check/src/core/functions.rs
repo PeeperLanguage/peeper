@@ -5,7 +5,6 @@ pub(crate) mod builtin;
 pub(crate) mod calls;
 pub(crate) mod missing_arguments;
 
-use crate::observe::FactKind;
 use arena::Id;
 use diagnostics::Diagnostic;
 use ids::DefId;
@@ -108,8 +107,7 @@ impl Checker<'_, '_> {
         if let Some(written) = owner
             && let Some(owner) = self.owner_named(written.text(&tree.file))
         {
-            let symbol = thir::Symbol::Type(owner);
-            self.record(written.span, FactKind::Name(symbol));
+            self.record(written.span, thir::Symbol::Type(owner));
             let count = model::program::entry(self.modules, owner)
                 .copy_parameters
                 .len();
@@ -325,16 +323,7 @@ impl Checker<'_, '_> {
                 }
                 _ => self.resolve_signature_type(parameter.ty, kind.c_types),
             };
-            if let Some(name) = parameter.name {
-                if ty == TypeId::INVALID {
-                    self.record_incomplete_binding(name.span, parameter.ty);
-                }
-                let fact = FactKind::Parameter {
-                    ty,
-                    mutable: parameter.mutable,
-                };
-                self.record(name.span, fact);
-            }
+            self.record_parameter(parameter, ty);
             parameters.push(ty);
         }
         let result = signature

@@ -25,9 +25,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
     ) -> thir::Stmt {
         let declared = ty.map(|written| {
             let ty = self.checker.resolve_value_type(written);
-            if ty == semantic_types::TypeId::INVALID {
-                self.checker.record_incomplete_binding(name.span, written);
-            }
+            self.checker.record_annotation(name.span, written, ty);
             ty
         });
         let initialized = value.is_some();

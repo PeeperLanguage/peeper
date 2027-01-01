@@ -2,7 +2,6 @@
 //! a type declaration's type and a constant's type and value. A function's
 //! type is `functions`'s.
 
-use crate::observe::FactKind;
 use arena::{Id, List};
 use diagnostics::Diagnostic;
 use ids::{ConstArguments, DeclarationCopy, DefId};
@@ -69,15 +68,14 @@ impl Checker<'_, '_> {
         // module's compile finished before this one's (`compile`).
         let target = self.declared_type(definition, used_at);
         if is_type {
-            if target == TypeId::INVALID {
-                self.record_incomplete_type(
-                    used_at,
-                    DeclarationCopy {
-                        definition,
-                        arguments: ConstArguments::NONE,
-                    },
-                );
-            }
+            self.record_type_use(
+                used_at,
+                DeclarationCopy {
+                    definition,
+                    arguments: ConstArguments::NONE,
+                },
+                target,
+            );
             target
         } else {
             self.tables.types.alias(definition, target)
@@ -274,9 +272,7 @@ impl Checker<'_, '_> {
         } else {
             self.copy_type(copy, span, copy.arguments)
         };
-        if checked == TypeId::INVALID {
-            self.record_incomplete_type(span, copy);
-        }
+        self.record_type_use(span, copy, checked);
         checked
     }
 
@@ -378,20 +374,6 @@ impl Checker<'_, '_> {
             within = self.error(diagnostics::INVALID_TYPE, message, span);
         }
         within
-    }
-
-    /// `range[element]`, written or made at `span`: invalid when `element`
-    /// is, reported when it is not an integer.
-    pub(crate) fn range_type(&mut self, element: TypeId, span: Span) -> TypeId {
-        if element == TypeId::INVALID {
-            return element;
-        }
-        if let Some(range) = self.tables.types.range(element) {
-            return range;
-        }
-        let found = self.type_text(element);
-        let message = format!("a range's values must be integers, found `{found}`");
-        self.error(diagnostics::INVALID_TYPE, message, span)
     }
 
     /// Whether an array may have `length` elements, as its `len` is a
@@ -501,6 +483,13 @@ impl Checker<'_, '_> {
         };
         let message = format!("`{name}` is {what}, not a type");
         self.error(diagnostics::NOT_A_TYPE, message, span)
+    }
+
+    /// Only written types such as `r: range[T]` and `size_of(range[T])` have a name to record.
+    fn range_type_at(&mut self, name: Span, element: TypeId, span: Span) -> TypeId {
+        let ty = self.range_type(element, span);
+        self.record(name, Symbol::Builtin(ty));
+        ty
     }
 
     /// The type the name written at `span` stands for, its name recorded: a
@@ -708,12 +697,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         }
                         other => return other,
                     };
-                    let range = self.checker.range_type(element, span);
-                    self.checker.record(
-                        tree.exprs.span(value),
-                        FactKind::Name(Symbol::Builtin(range)),
-                    );
-                    range
+                    self.checker
+                        .range_type_at(tree.exprs.span(value), element, span)
                 }
                 _ if !required => return ArgumentRole::Value,
                 ast::Expr::Invalid => TypeId::INVALID, // the parser reported it
@@ -826,9 +811,7 @@ impl Checker<'_, '_> {
                         return self.error(diagnostics::INVALID_TYPE, message, span);
                     }
                     let element = self.resolve_value_type(inner);
-                    let range = self.range_type(element, span);
-                    self.record(name.span, FactKind::Name(Symbol::Builtin(range)));
-                    return range;
+                    return self.range_type_at(name.span, element, span);
                 }
                 ast::Type::Reference { mutable, target } => {
                     let reference = Reference {

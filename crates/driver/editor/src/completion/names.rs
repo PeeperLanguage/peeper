@@ -98,7 +98,7 @@ impl<'p> Found<'p> {
 }
 
 fn named((name, symbol): (&str, Symbol)) -> Candidate<'_> {
-    (Cow::Borrowed(name), Some(FactKind::named(symbol)))
+    (Cow::Borrowed(name), Some(symbol.into()))
 }
 
 fn member((owner, place, name): resolve::MemberName<'_>) -> Candidate<'_> {

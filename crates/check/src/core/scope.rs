@@ -88,7 +88,7 @@ impl<'p> Checker<'_, 'p> {
     /// suggestions call `resolve_global` directly.
     pub(crate) fn global_at(&mut self, name: &str, span: Span) -> Option<Symbol> {
         let symbol = self.resolve_global(name)?;
-        self.record(span, FactKind::named(symbol));
+        self.record(span, symbol);
         Some(symbol)
     }
 
@@ -215,10 +215,7 @@ impl<'p> Checker<'_, 'p> {
                 None
             } else {
                 let named = self.type_named_by(symbol, head_span, arguments, written);
-                // The arguments can identify `E::<T>::` even if a case has no layout.
-                if named != semantic_types::TypeId::INVALID {
-                    self.record(written, FactKind::PathType(named));
-                }
+                self.record(written, FactKind::PathType(named));
                 let ty = self.value_type_at(named, written);
                 if ty == semantic_types::TypeId::INVALID {
                     return None; // reported
@@ -385,7 +382,7 @@ impl<'p> Checker<'_, 'p> {
             self.report_unknown(diagnostics::UNDEFINED_NAME, span, message, meant);
             return None;
         };
-        self.record(span, FactKind::named(found));
+        self.record(span, found);
         if !scope.visible(name, from) {
             self.report(
                 Diagnostic::new(

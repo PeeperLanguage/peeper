@@ -218,7 +218,7 @@ impl<'p> Found<'p> {
             }
             Some(FactKind::Name(symbol)) => match symbol {
                 thir::Symbol::Case { .. } => {
-                    unreachable!("a case's fact is a member (`FactKind::named`)")
+                    unreachable!("enum cases are members")
                 }
                 thir::Symbol::Function(function) => {
                     let callable = self.checker().callable(

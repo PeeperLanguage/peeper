@@ -89,8 +89,7 @@ pub trait ProgramLifecycle {
 
 #[derive(Clone, Copy, Debug)]
 pub enum FactKind {
-    /// A name, where it is declared or used: what it stands for; never an
-    /// enum case, which is a `Member` (`FactKind::named`).
+    /// A name at its declaration or use. Enum cases are members.
     Name(Symbol),
     /// A number or string literal: the type it got.
     Literal(TypeId),
@@ -133,10 +132,10 @@ pub enum FactKind {
     BoundParameter(Local),
 }
 
-impl FactKind {
+impl From<Symbol> for FactKind {
     /// The fact of a name that stands for `symbol`: a case is a member of
     /// its enum, as a field is of its struct.
-    pub fn named(symbol: Symbol) -> FactKind {
+    fn from(symbol: Symbol) -> Self {
         match symbol {
             Symbol::Case { owner, place } => FactKind::Member { owner, place },
             symbol => FactKind::Name(symbol),
@@ -150,7 +149,7 @@ impl Declared {
     pub(crate) fn use_fact(&self) -> FactKind {
         match self.site {
             BindingSite::Parameter => FactKind::BoundParameter(self.local),
-            BindingSite::Block => FactKind::Name(Symbol::Local(self.local)),
+            BindingSite::Block => Symbol::Local(self.local).into(),
         }
     }
 }
@@ -227,6 +226,19 @@ impl Checker<'_, '_> {
         );
     }
 
+    /// A signature names its parameters even without a body or if binding fails.
+    pub(crate) fn record_parameter(&mut self, parameter: ast::Param, ty: TypeId) {
+        let Some(name) = parameter.name else { return };
+        self.record_annotation(name.span, parameter.ty, ty);
+        self.record(
+            name.span,
+            FactKind::Parameter {
+                ty,
+                mutable: parameter.mutable,
+            },
+        );
+    }
+
     /// A type parameter's declaration means what its uses do (`resolve_global`).
     pub(crate) fn record_type_parameters(&mut self, parameters: &[Option<Span>]) {
         if parameters.is_empty() {
@@ -241,8 +253,7 @@ impl Checker<'_, '_> {
                 && let semantic_types::ConstArgument::Type(ty) =
                     self.tables.types.arguments(arguments)[place]
             {
-                let symbol = Symbol::TypeArgument { ty, declared };
-                self.record(declared, FactKind::Name(symbol));
+                self.record(declared, Symbol::TypeArgument { ty, declared });
             }
         }
     }
@@ -258,20 +269,20 @@ impl Checker<'_, '_> {
         Some((observer, frame))
     }
 
-    pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
-        if let Some((observer, frame)) = self.observed_frame() {
+    pub(crate) fn record(&mut self, span: Span, fact: impl Into<FactKind>) {
+        let Some((observer, frame)) = self.observed_frame() else {
+            return;
+        };
+        let kind = fact.into();
+        match kind {
             // Parameter locals belong to the body. Their constraints have a separate scope.
-            if matches!(
-                kind,
-                FactKind::Binding {
-                    site: BindingSite::Parameter,
-                    ..
-                }
-            ) && !matches!(frame.result, Checking::Body(_))
-            {
-                return;
-            }
-            observer.record(frame.result, Event::Source(Fact { span, kind }));
+            FactKind::Binding {
+                site: BindingSite::Parameter,
+                ..
+            } if !matches!(frame.result, Checking::Body(_)) => {}
+            // An explicit path can identify its owner even if layout later fails.
+            FactKind::PathType(TypeId::INVALID) => {}
+            _ => observer.record(frame.result, Event::Source(Fact { span, kind })),
         }
     }
 

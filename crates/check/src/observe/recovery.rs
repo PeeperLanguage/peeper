@@ -70,8 +70,10 @@ impl Checker<'_, '_> {
             .then_some((recovery, frame.result))
     }
 
-    pub(crate) fn record_incomplete_type(&mut self, span: Span, owner: DeclarationCopy) {
-        if let Some((recovery, by)) = self.recovery() {
+    pub(crate) fn record_type_use(&mut self, span: Span, owner: DeclarationCopy, ty: TypeId) {
+        if ty == TypeId::INVALID
+            && let Some((recovery, by)) = self.recovery()
+        {
             recovery.incomplete.insert(
                 (by, span),
                 IncompleteType {
@@ -84,7 +86,15 @@ impl Checker<'_, '_> {
 
     /// In `i: &api::I`, only the exact annotation can supply the owner of `i.`.
     /// A name inside `?I` or a generic argument belongs to a different value.
-    pub(crate) fn record_incomplete_binding(&mut self, name: Span, written: Id<ast::Type>) {
+    pub(crate) fn record_annotation(
+        &mut self,
+        name: Span,
+        written: Id<ast::Type>,
+        checked: TypeId,
+    ) {
+        if checked != TypeId::INVALID {
+            return;
+        }
         let tree = &self.module().ast;
         let Some((recovery, by)) = self.recovery() else {
             return;

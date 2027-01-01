@@ -3,6 +3,7 @@
 //! the built-in type `range[T]`, so the phases after it know nothing of this
 //! file.
 
+use crate::Checker;
 use crate::core::builder;
 use crate::core::expression::expected::TypeContext;
 use crate::core::expression::operators::CandidateTypes;
@@ -14,6 +15,26 @@ use model::semantic_types;
 use model::thir;
 use source::Span;
 use tree::ast;
+
+impl Checker<'_, '_> {
+    /// `range[element]`, written or made at `span`: invalid when `element`
+    /// is, reported when it is not an integer.
+    pub(in crate::core) fn range_type(
+        &mut self,
+        element: semantic_types::TypeId,
+        span: Span,
+    ) -> semantic_types::TypeId {
+        if element == semantic_types::TypeId::INVALID {
+            return element;
+        }
+        if let Some(range) = self.tables.types.range(element) {
+            return range;
+        }
+        let found = self.type_text(element);
+        let message = format!("a range's values must be integers, found `{found}`");
+        self.error(diagnostics::INVALID_TYPE, message, span)
+    }
+}
 
 /// The step of a range, written `step` or else 1 at `range_span`, of
 /// the range type's step type `step_type` (`Types::range`), and not a
