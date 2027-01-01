@@ -65,11 +65,11 @@ impl Snapshot {
     }
 }
 
-impl Reuse<'_, '_> {
+impl Reuse<'_> {
     /// Fingerprint a module once all its inputs have settled.
     pub fn finish_module(&mut self, module: ModuleId) {
-        if let Some(observer) = self.observer.as_deref_mut() {
-            observer.finish_module(module);
+        if let Some(index) = self.index.as_deref_mut() {
+            index.finish_module(module);
         }
         let reads = std::mem::take(&mut self.tracking.modules[module.index()].reads);
         for (result, keys) in reads {

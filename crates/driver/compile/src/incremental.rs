@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use arena::graphs;
 use check::incremental::{Reuse, Snapshot};
+use check::observe::Sink;
 use check::{Checking, ModuleChecks, Tables};
 use flow::loans;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
@@ -17,15 +18,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::session::{Built, Session, has_body};
 use crate::{Modules, Results};
 
-impl<'obs> Session<'_, 'obs> {
+impl Session<'_, '_> {
     /// Reuse needs access to the current program and earlier reads at the
     /// same time. Borrow them together only while validating a group.
-    pub(super) fn reuse<'a>(&'a mut self, tables: &'a mut Tables) -> Reuse<'a, 'obs> {
+    pub(super) fn reuse<'a>(&'a mut self, tables: &'a mut Tables) -> Reuse<'a> {
         Reuse {
             modules: self.modules,
             tables,
             tracking: self.tracking.as_mut().expect("reusing results"),
-            observer: self.observer.as_deref_mut(),
+            index: self.observer.as_deref_mut().and_then(Sink::program),
         }
     }
 }

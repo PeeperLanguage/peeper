@@ -1,7 +1,8 @@
 //! Source names retained across program checks.
 
 use check::Checking;
-use check::observe::{Fact, FactKind, Observation, Observations, Observer};
+use check::observe::recovery::Recovery;
+use check::observe::{Event, Fact, FactKind, Observations, ProgramLifecycle, Sink};
 use ids::ModuleId;
 use model::program::Module;
 use model::thir::Symbol;
@@ -34,31 +35,42 @@ impl Index {
 }
 
 impl Observations for Index {
-    fn begin_check(&mut self, modules: usize) -> Option<&mut dyn Observer> {
+    fn begin_check(&mut self, modules: usize) -> Option<&mut dyn Sink> {
         self.previous = std::mem::take(&mut self.modules);
         self.modules = (0..modules).map(|_| FxHashMap::default()).collect();
         Some(self)
     }
 }
 
-impl Observer for Index {
-    fn record(&mut self, by: Checking, observation: Observation<'_>) {
-        let Observation::Source(fact) = observation else {
-            return;
-        };
-        if !fact.is_name() {
-            return;
+impl Sink for Index {
+    fn record(&mut self, by: Checking, event: Event<'_>) {
+        match event {
+            Event::Source(fact) => {
+                if fact.is_name() {
+                    self.modules[by.definition().module.index()]
+                        .entry(by)
+                        .or_default()
+                        .push(fact);
+                }
+            }
+            Event::Call { .. } | Event::RejectedMember(_) | Event::DeclarationBody(_) => {}
         }
-        self.modules[by.definition().module.index()]
-            .entry(by)
-            .or_default()
-            .push(fact);
     }
 
     fn discard(&mut self, by: Checking) {
         self.modules[by.definition().module.index()].remove(&by);
     }
 
+    fn recovery(&mut self) -> Option<&mut Recovery> {
+        None
+    }
+
+    fn program(&mut self) -> Option<&mut dyn ProgramLifecycle> {
+        Some(self)
+    }
+}
+
+impl ProgramLifecycle for Index {
     fn restore(&mut self, modules: &[Module], by: Checking, relocate: &dyn Fn(&mut Span)) {
         let module = by.definition().module.index();
         let Some(mut facts) = self.previous[module].remove(&by) else {

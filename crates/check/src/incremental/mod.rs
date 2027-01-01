@@ -15,7 +15,7 @@ use model::semantic_types::TypeId;
 use resolve::Scope;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::observe::Observer;
+use crate::observe::ProgramLifecycle;
 use crate::{Checking, Tables};
 
 /// Retained inputs belong to the driver that requested reuse. They live
@@ -83,9 +83,9 @@ pub(super) enum Read {
 
 /// The driver can validate and restore results only when it owns a
 /// dependency collection. No evaluation or new checks happen here.
-pub struct Reuse<'a, 'obs> {
+pub struct Reuse<'a> {
     pub modules: &'a [Module],
     pub tables: &'a mut Tables,
     pub tracking: &'a mut Tracking,
-    pub observer: Option<&'a mut (dyn Observer + 'obs)>,
+    pub index: Option<&'a mut dyn ProgramLifecycle>,
 }

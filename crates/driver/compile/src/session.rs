@@ -10,7 +10,7 @@ use std::sync::Arc;
 use arena::Id;
 #[cfg(any(test, feature = "incremental"))]
 use check::incremental::Tracking;
-use check::observe::Observer;
+use check::observe::Sink;
 use check::{Checker, Checking, Services, Tables};
 use diagnostics::Diagnostic;
 use eval::interpreter;
@@ -30,7 +30,7 @@ use crate::{CheckedFunction, Output};
 
 /// What the phases after checking made of a compile's bodies.
 pub struct Session<'p, 'obs> {
-    pub(super) observer: Option<&'obs mut dyn Observer>,
+    pub(super) observer: Option<&'obs mut dyn Sink>,
     #[cfg(any(test, feature = "incremental"))]
     pub(super) tracking: Option<Tracking>,
     pub(super) modules: &'p [program::Module],
@@ -117,7 +117,7 @@ impl<'p> Session<'p, '_> {
     }
 
     /// A cursor query can return the session once it has taken its observations.
-    pub fn observe<'a>(self, observer: Option<&'a mut dyn Observer>) -> Session<'p, 'a> {
+    pub fn observe<'a>(self, observer: Option<&'a mut dyn Sink>) -> Session<'p, 'a> {
         Session { observer, ..self }
     }
 
@@ -654,7 +654,7 @@ pub(super) fn has_body(
 }
 
 impl Services for Session<'_, '_> {
-    fn observer(&mut self) -> Option<&mut (dyn Observer + '_)> {
+    fn observer(&mut self) -> Option<&mut (dyn Sink + '_)> {
         match &mut self.observer {
             Some(observer) => Some(&mut **observer),
             None => None,

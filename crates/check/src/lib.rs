@@ -68,7 +68,7 @@ pub struct Checker<'s, 'p> {
 /// Nested checks use the same session. Borrow each optional consumer
 /// only while delivering an answer, never across a call to the evaluator.
 pub trait Services {
-    fn observer(&mut self) -> Option<&mut (dyn observe::Observer + '_)> {
+    fn observer(&mut self) -> Option<&mut (dyn observe::Sink + '_)> {
         None
     }
 

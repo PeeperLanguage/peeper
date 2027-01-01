@@ -2,11 +2,11 @@
 //! a member, but their source positions belong to a different file.
 
 use check::Checking;
-use check::observe::{Fact, FactKind, IncompleteType, Observation, Observer};
+use check::observe::recovery::Recovery;
+use check::observe::{Event, Fact, FactKind, ProgramLifecycle, Sink};
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::thir::{BindingSite, Body, Local, Symbol};
 use rustc_hash::{FxHashMap, FxHashSet};
-use source::Span;
 
 /// A bad field in `P<T>` fails for all copies. One that fails in
 /// `P<&i32>` alone must still be offered on `P<i32>`.
@@ -34,55 +34,41 @@ impl RejectedMembers {
 }
 
 pub(super) struct Query {
-    module: ModuleId,
-    offset: u32,
+    recovery: Recovery,
     keep_body_of: Option<DefId>,
     pub(super) body: Option<Body>,
     pub(super) facts: FxHashMap<Checking, Vec<Fact>>,
     pub(super) rejected: RejectedMembers,
-    incomplete: FxHashMap<(Checking, Span), IncompleteType>,
 }
 
 impl Query {
     pub(super) fn new(module: ModuleId, offset: u32, keep_body_of: Option<DefId>) -> Self {
         Query {
-            module,
-            offset,
+            recovery: Recovery::new(module, offset),
             keep_body_of,
             body: None,
             facts: FxHashMap::default(),
             rejected: RejectedMembers::default(),
-            incomplete: FxHashMap::default(),
         }
     }
 }
 
-impl Observer for Query {
-    fn wants_receiver(&self, by: Checking, value_end: u32, field: Span) -> bool {
-        // An unfinished `x.  ` has an empty name immediately after the dot.
-        by.definition().module == self.module
-            && value_end <= self.offset
-            && (self.offset <= field.end || field.start == field.end)
+impl Sink for Query {
+    fn recovery(&mut self) -> Option<&mut Recovery> {
+        Some(&mut self.recovery)
     }
 
-    fn incomplete_type(&self, by: Checking, span: Span) -> Option<IncompleteType> {
-        // Parameters are declared in the signature and used in the body.
-        self.incomplete
-            .get(&(by, span))
-            .or_else(|| match by {
-                Checking::Body(copy) => self.incomplete.get(&(Checking::Declaration(copy), span)),
-                Checking::Declaration(_) => None,
-            })
-            .copied()
+    fn program(&mut self) -> Option<&mut dyn ProgramLifecycle> {
+        None
     }
 
-    fn record(&mut self, by: Checking, observation: Observation<'_>) {
-        match observation {
-            Observation::RejectedMember(place) => {
+    fn record(&mut self, by: Checking, event: Event<'_>) {
+        match event {
+            Event::RejectedMember(place) => {
                 self.rejected.slots.insert((by.copy(), place));
             }
-            _ if by.definition().module != self.module => {}
-            Observation::Source(fact) => {
+            _ if !self.recovery.includes(by) => {}
+            Event::Source(fact) => {
                 // The signature already supplies ordinary parameters.
                 if matches!(
                     fact.kind,
@@ -95,10 +81,7 @@ impl Observer for Query {
                 }
                 self.facts.entry(by).or_default().push(fact);
             }
-            Observation::Incomplete(span, ty) => {
-                self.incomplete.insert((by, span), ty);
-            }
-            Observation::Call {
+            Event::Call {
                 name_end,
                 function,
                 signature,
@@ -115,7 +98,7 @@ impl Observer for Query {
                     fact.kind = FactKind::Copy { function, ty };
                 }
             }
-            Observation::DeclarationBody(body) => {
+            Event::DeclarationBody(body) => {
                 if self.keep_body_of == Some(by.definition()) {
                     self.body = Some(std::mem::take(body));
                 }
@@ -125,7 +108,7 @@ impl Observer for Query {
 
     fn discard(&mut self, by: Checking) {
         self.facts.remove(&by);
-        self.incomplete.retain(|&(owner, _), _| owner != by);
+        self.recovery.discard(by);
         if let Checking::Declaration(copy) = by {
             self.rejected.slots.retain(|&(owner, _)| owner != copy);
             if Some(copy.definition) == self.keep_body_of && copy.arguments == ConstArguments::NONE

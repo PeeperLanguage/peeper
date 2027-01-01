@@ -20,7 +20,7 @@ impl Tables {
     }
 }
 
-impl Reuse<'_, '_> {
+impl Reuse<'_> {
     /// Validate a whole group without starting new checks out of source order.
     pub fn group_holds(
         &self,
@@ -111,8 +111,8 @@ impl Reuse<'_, '_> {
             reused: true,
         };
         let module = self.tables.result_module(result).index();
-        if let Some(observer) = self.observer.as_deref_mut() {
-            observer.restore(self.modules, result, &|span| {
+        if let Some(index) = self.index.as_deref_mut() {
+            index.restore(self.modules, result, &|span| {
                 move_span(result.definition(), span, &shifts);
             });
         }

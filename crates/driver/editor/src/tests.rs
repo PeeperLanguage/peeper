@@ -5,7 +5,7 @@ use std::sync::Arc;
 use check::Checker;
 use check::Checking;
 use check::Tables;
-use check::observe::{Fact, FactKind, Observation, Observations, Observer};
+use check::observe::{Event, Fact, FactKind, Observations, Sink};
 use compile::session::Session;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
@@ -116,23 +116,42 @@ fn cursor_keeps_imported_member_failures_but_only_local_positions() {
     };
     let remote = declaration(ModuleId::from_index(1));
     let imported = remote.definition();
-    let field = Span { start: 2, end: 5 };
-    assert!(query.wants_receiver(declaration(local), 1, field));
-    assert!(!query.wants_receiver(remote, 1, field));
+    let recovery = query.recovery().unwrap();
+    assert!(recovery.includes(declaration(local)));
+    assert!(!recovery.includes(remote));
     for by in [declaration(local), remote] {
         let fact = Fact {
             span: Span { start: 0, end: 3 },
             kind: FactKind::Name(Symbol::Type(imported)),
         };
-        query.record(by, Observation::Source(fact));
+        query.record(by, Event::Source(fact));
     }
-    query.record(remote, Observation::RejectedMember(1));
+    query.record(remote, Event::RejectedMember(1));
     assert_eq!(query.facts.len(), 1);
     assert_eq!(query.facts[&declaration(local)].len(), 1);
     assert!(query.rejected.contains(imported, ConstArguments::NONE, 1));
     query.discard(remote);
     assert!(!query.rejected.contains(imported, ConstArguments::NONE, 1));
     assert_eq!(query.facts[&declaration(local)].len(), 1);
+}
+
+#[test]
+fn only_the_access_at_the_cursor_records_a_receiver() {
+    let target = Machine::named("x86_64-linux").unwrap();
+    for field in ["y", "  "] {
+        let text = format!("struct P {{ x: i32, y: i32 }} fn F(p: P) {{ p.x; p.{field}; p.x; }}");
+        let program = load(&text, &[]);
+        let (_, module) = main_module(&program);
+        let start = text.find("; p.").unwrap() + 4;
+        let end = start + field.trim_end().len();
+        let found = Found::check(&program, module, (start + field.len()) as u32, target);
+        let mut receivers = found
+            .facts
+            .iter()
+            .filter_map(|fact| matches!(fact.kind, FactKind::Receiver(_)).then_some(fact.span));
+        assert_eq!(receivers.next(), Some(Span::new(start, end)));
+        assert_eq!(receivers.next(), None);
+    }
 }
 
 #[test]

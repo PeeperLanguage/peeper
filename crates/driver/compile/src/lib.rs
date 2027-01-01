@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 #[cfg(any(test, feature = "incremental"))]
 use check::incremental::Tracking;
-use check::observe::Observations;
+use check::observe::{Observations, Sink};
 use check::{Checker, ModuleChecks, Tables};
 use diagnostics::Diagnostic;
 use diagnostics::fix;
@@ -410,8 +410,8 @@ pub fn run<'p, O: Observations>(
             session.reuse(&mut tables).finish_module(id);
         }
     }
-    if let Some(observer) = session.observer.take() {
-        observer.finish();
+    if let Some(index) = session.observer.take().and_then(Sink::program) {
+        index.finish();
     }
     let (checks, types) = tables.into_results();
     // A disconnected file keeps its module id but no results.

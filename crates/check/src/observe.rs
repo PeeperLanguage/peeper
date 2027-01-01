@@ -1,15 +1,18 @@
 //! Semantic information emitted during checking. The observer owns what
 //! survives a check, including how a retry replaces earlier results.
 
-use arena::{Id, List};
+pub mod recovery;
+
+use arena::List;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use model::program::Module;
 use model::semantic_types;
 use model::semantic_types::TypeId;
-use model::thir::{BindingSite, Body, Expr, ExprKind, Local, Symbol};
+use model::thir::{BindingSite, Body, Local, Symbol};
 use source::Span;
 use tree::ast;
 
+use self::recovery::Recovery;
 use crate::core::builder::ThirBuilder;
 use crate::core::expression::entries::EntryTarget;
 use crate::core::stack::Frame;
@@ -18,11 +21,11 @@ use crate::{Checker, Checking};
 /// The driver keeps the selected consumer alongside the results it describes.
 /// A plain compile stores `()` and visits no observer.
 pub trait Observations: Default {
-    fn begin_check(&mut self, modules: usize) -> Option<&mut dyn Observer>;
+    fn begin_check(&mut self, modules: usize) -> Option<&mut dyn Sink>;
 }
 
 impl Observations for () {
-    fn begin_check(&mut self, _: usize) -> Option<&mut dyn Observer> {
+    fn begin_check(&mut self, _: usize) -> Option<&mut dyn Sink> {
         None
     }
 }
@@ -57,10 +60,9 @@ impl Fact {
 
 /// A source fact can survive an edit. The other answers are useful only
 /// while checking a particular expression or declaration.
-pub enum Observation<'a> {
+pub enum Event<'a> {
     Source(Fact),
     RejectedMember(u32),
-    Incomplete(Span, IncompleteType),
     /// Intern the caller's aliases only if the recorded name matches.
     Call {
         name_end: u32,
@@ -70,31 +72,19 @@ pub enum Observation<'a> {
     DeclarationBody(&'a mut Body),
 }
 
-pub trait Observer {
-    fn record(&mut self, by: Checking, observation: Observation<'_>);
+/// Each consumer explicitly opts into cursor recovery or program reuse.
+pub trait Sink {
+    fn record(&mut self, by: Checking, event: Event<'_>);
     fn discard(&mut self, by: Checking);
-
-    // Cursor queries can request the receiver and recover an invalid annotation.
-    fn wants_receiver(&self, _by: Checking, _value_end: u32, _field: Span) -> bool {
-        false
-    }
-
-    fn incomplete_type(&self, _by: Checking, _span: Span) -> Option<IncompleteType> {
-        None
-    }
-
-    // Only a program index carries facts between compiles.
-    fn restore(&mut self, _modules: &[Module], _by: Checking, _relocate: &dyn Fn(&mut Span)) {}
-    fn finish_module(&mut self, _module: ModuleId) {}
-    fn finish(&mut self) {}
+    fn recovery(&mut self) -> Option<&mut Recovery>;
+    fn program(&mut self) -> Option<&mut dyn ProgramLifecycle>;
 }
 
-/// `i: &I` can still name members of `I` when a broken method prevents a layout.
-/// This is never a checked value type.
-#[derive(Clone, Copy)]
-pub struct IncompleteType {
-    owner: DeclarationCopy,
-    borrow: Option<bool>,
+/// Only a program index carries facts between compiles.
+pub trait ProgramLifecycle {
+    fn restore(&mut self, modules: &[Module], by: Checking, relocate: &dyn Fn(&mut Span));
+    fn finish_module(&mut self, module: ModuleId);
+    fn finish(&mut self);
 }
 
 /// What the place before a dot can supply. Flow still checks live loans and moves.
@@ -208,34 +198,6 @@ impl EntryTarget {
 }
 
 impl ThirBuilder<'_, '_, '_> {
-    /// Only completion may use the declared owner of an invalid variable.
-    pub(crate) fn record_member_owner(&mut self, field: Span, value: Id<Expr>) {
-        let Some((observer, frame)) = self.checker.observed_frame() else {
-            return;
-        };
-        if !observer.wants_receiver(frame.result, self.body.exprs.span(value).end, field) {
-            return;
-        }
-        let expr = &self.body.exprs[value];
-        let mut ty = expr.ty;
-        if ty == TypeId::INVALID
-            && let ExprKind::Variable(id) = expr.kind
-            && let Some(incomplete) =
-                observer.incomplete_type(frame.result, self.body.variables.span(id))
-        {
-            let DeclarationCopy {
-                definition,
-                arguments,
-            } = incomplete.owner;
-            ty = self.checker.tables.types.named(definition, arguments);
-            if let Some(mutable) = incomplete.borrow {
-                ty = self.checker.reference_type(mutable, ty);
-            }
-        }
-        let receiver = self.member_receiver(value, ty);
-        self.checker.record(field, FactKind::Receiver(receiver));
-    }
-
     /// The `where` check has separate locals. Names after `in` refer to
     /// the parameters accepted in the body.
     pub(crate) fn record_origins(&mut self, origins: List<ast::Name>) {
@@ -286,7 +248,7 @@ impl Checker<'_, '_> {
     }
 
     /// Publish the source check only. A copy can see the same text again.
-    fn observed_frame(&mut self) -> Option<(&mut (dyn Observer + '_), &Frame)> {
+    fn observed_frame(&mut self) -> Option<(&mut (dyn Sink + '_), &Frame)> {
         let observer = self.services.observer()?;
         let frame = self
             .tables
@@ -309,7 +271,7 @@ impl Checker<'_, '_> {
             {
                 return;
             }
-            observer.record(frame.result, Observation::Source(Fact { span, kind }));
+            observer.record(frame.result, Event::Source(Fact { span, kind }));
         }
     }
 
@@ -317,35 +279,7 @@ impl Checker<'_, '_> {
     pub(crate) fn record_rejected_member(&mut self, place: usize) {
         let by = self.frame().result;
         if let Some(observer) = self.services.observer() {
-            observer.record(by, Observation::RejectedMember(place as u32));
-        }
-    }
-
-    pub(crate) fn record_incomplete_type(&mut self, span: Span, owner: DeclarationCopy) {
-        if let Some((observer, frame)) = self.observed_frame() {
-            let ty = IncompleteType {
-                owner,
-                borrow: None,
-            };
-            observer.record(frame.result, Observation::Incomplete(span, ty));
-        }
-    }
-
-    /// In `i: &api::I`, only the exact annotation can supply the owner of `i.`.
-    /// A name inside `?I` or a generic argument belongs to a different value.
-    pub(crate) fn record_incomplete_binding(&mut self, name: Span, written: Id<ast::Type>) {
-        let tree = &self.module().ast;
-        let (borrow, target) = match tree.types[written] {
-            ast::Type::Reference { mutable, target } => (Some(mutable), target),
-            _ => (None, written),
-        };
-        if let Some((observer, frame)) = self.observed_frame()
-            && let Some(ty) = observer.incomplete_type(frame.result, tree.types.span(target))
-        {
-            observer.record(
-                frame.result,
-                Observation::Incomplete(name, IncompleteType { borrow, ..ty }),
-            );
+            observer.record(by, Event::RejectedMember(place as u32));
         }
     }
 
@@ -366,7 +300,7 @@ impl Checker<'_, '_> {
             let types = &mut self.tables.types;
             observer.record(
                 by,
-                Observation::Call {
+                Event::Call {
                     name_end,
                     function: copy,
                     signature: &mut || {
@@ -380,7 +314,7 @@ impl Checker<'_, '_> {
 
     pub(crate) fn record_declaration_body(&mut self, mut body: Body) {
         if let Some((observer, frame)) = self.observed_frame() {
-            observer.record(frame.result, Observation::DeclarationBody(&mut body));
+            observer.record(frame.result, Event::DeclarationBody(&mut body));
         }
     }
 }

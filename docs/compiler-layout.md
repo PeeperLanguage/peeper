@@ -68,6 +68,7 @@ check               lib.rs defines Checker, Tables and the services supplied
                     checks let statements. core/constants.rs checks compile-time
                     expressions. fold/ evaluates known operands.
                     observe.rs delivers semantic facts to an optional consumer.
+                    observe/recovery.rs recovers receivers for completion.
                     incremental/ records dependencies and validates saved
                     results after edits.
 driver/compile      schedules checks, lowering and flow, restores reusable
@@ -145,6 +146,14 @@ keeps the inputs of finished checks. After an edit, [reuse](../crates/check/src/
 compares their [fingerprints](../crates/check/src/incremental/fingerprint.rs)
 before restoring a group. A change to a field can invalidate a reader even
 when the type ID stays the same.
+
+An ordinary compile has no [sink](../crates/check/src/observe.rs).
+The [program index](../crates/driver/index/src/lib.rs) keeps names and
+restores their positions after edits through `ProgramLifecycle`.
+A [cursor query](../crates/driver/editor/src/query.rs) instead supplies
+temporary storage for [recovery](../crates/check/src/observe/recovery.rs).
+For example, if a field of `Point` is invalid, the checker can still use
+`p: Point` to suggest valid members at `p.`. The checked type stays invalid.
 
 The [editor](../crates/driver/editor/src/lib.rs) uses the saved names for
 references. Local rename asks `resolve` about the proposed spelling.

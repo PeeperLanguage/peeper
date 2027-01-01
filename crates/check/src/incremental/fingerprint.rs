@@ -50,7 +50,7 @@ fn signature_text(tree: &ast::Tree, declaration: Id<ast::Decl>) -> Option<&str> 
     Some(tree.file.slice(span))
 }
 
-impl Reuse<'_, '_> {
+impl Reuse<'_> {
     /// Moving a declaration shifts its labels together. Editing `fn Take`
     /// to `fn   Take` moves the name within it, so its label needs a fresh check.
     pub(super) fn text_fingerprint(
