@@ -4,15 +4,14 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem;
 
 use arena::Id;
+use check::Checking;
 use ids::{ConstArguments, DeclarationCopy, DefId};
 use model::program::{self, Module};
-use model::semantic_types::{Type, TypeId, Types};
+use model::semantic_types::{TypeId, Types};
 use model::thir::Symbol;
 use tree::ast;
 
 use super::{Read, Reuse};
-use crate::Checking;
-use crate::core::results::Declaration;
 
 pub(super) fn open_parts(
     modules: &[Module],
@@ -153,8 +152,8 @@ impl Reuse<'_> {
         hasher.finish()
     }
 
-    /// Hash what a reader sees. A named type keeps its id across edits,
-    /// so its members and layout matter too. Missing declaration slots prevent reuse.
+    /// The written declaration, its open inputs and the checked result
+    /// can each change independently.
     fn declaration_fingerprint(&self, copy: DeclarationCopy) -> Option<u64> {
         let definition = copy.definition;
         let module = &self.modules[definition.module.index()];
@@ -171,46 +170,15 @@ impl Reuse<'_> {
         {
             written.hash(&mut hasher);
         }
-        let checked = if copy.arguments == ConstArguments::NONE {
-            let checks = &self.tables.module_checks[definition.module.index()];
-            let declaration = checks.declarations[definition.index as usize].as_ref()?;
-            let snapshot = &self.tracking.modules[definition.module.index()].snapshot;
-            if let Some(fingerprint) = snapshot.open_part_fingerprints.get(&definition.index) {
-                fingerprint.hash(&mut hasher);
-            }
-            if let Declaration::Constant(Some(constant)) = declaration {
-                constant.hash(&mut hasher);
-            }
-            declaration.declared_type()
-        } else if let Some(open) = self.tables.open_part_types.get(&copy) {
-            // A failed projection must be requested again before a user
-            // can reuse its error. Its diagnostics live only for this compile.
-            open.hash(&mut hasher);
-            None
-        } else {
-            let ty = self.tables.checked_copy_type(copy);
-            // A failed use must report its error again at the current call.
-            if ty.is_some_and(|ty| self.tables.copy_failed(ty)) {
-                return None;
-            }
-            ty
-        };
-        if let Some(ty) = checked {
-            ty.hash(&mut hasher);
-            // A struct's fields and an enum's payloads, with where each is
-            // laid out, which a type holding it is laid out from.
-            if let Some(target) = self.tables.types.distinct_target(ty) {
-                target.hash(&mut hasher);
-            }
-            if let Type::Interface { methods, .. } = &self.tables.types[ty] {
-                methods.hash(&mut hasher);
-            } else {
-                for part in self.tables.types.part_types(ty) {
-                    part.hash(&mut hasher);
-                }
-                self.tables.types.representation(ty).hash(&mut hasher);
-            }
+        if copy.arguments == ConstArguments::NONE
+            && let Some(fingerprint) = self.tracking.modules[definition.module.index()]
+                .snapshot
+                .open_part_fingerprints
+                .get(&definition.index)
+        {
+            fingerprint.hash(&mut hasher);
         }
+        self.tables.hash_checked_declaration(copy, &mut hasher)?;
         Some(hasher.finish())
     }
 }

@@ -10,8 +10,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-#[cfg(any(test, feature = "incremental"))]
-use check::incremental::Tracking;
 use check::observe::{Observations, Sink};
 use check::{Checker, ModuleChecks, Tables};
 use diagnostics::Diagnostic;
@@ -22,7 +20,7 @@ use eval::interpreter::program::{Stream, Written};
 use flow::loans;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 #[cfg(any(test, feature = "incremental"))]
-use incremental::{Cache, ModuleResults};
+use incremental::{Cache, ModuleResults, Tracking};
 use machine::Machine;
 use mir::DebugTypes;
 use model::entries::{Entry, EntryKind, Runs};
@@ -420,12 +418,7 @@ pub fn run<'p, O: Observations>(
         .zip(reached)
         .map(|(checks, reached)| reached.then_some(checks));
     #[cfg(any(test, feature = "incremental"))]
-    let modules = match session.tracking.take() {
-        Some(tracking) => {
-            Modules::Declarations(Cache::save(checked, tracking.snapshots(), session))
-        }
-        None => Modules::Fresh(checked.collect()),
-    };
+    let modules = Modules::finish(checked, session);
     #[cfg(not(any(test, feature = "incremental")))]
     let modules = Modules::Fresh(checked.collect());
     Results {

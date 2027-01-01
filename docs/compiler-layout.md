@@ -69,10 +69,10 @@ check               lib.rs defines Checker, Tables and the services supplied
                     expressions. fold/ evaluates known operands.
                     observe.rs delivers semantic facts to an optional consumer.
                     observe/recovery.rs recovers receivers for completion.
-                    incremental/ records dependencies and validates saved
-                    results after edits.
-driver/compile      schedules checks, lowering and flow, restores reusable
-                    results and delivers requested output.
+                    dependencies.rs describes the inputs a check used.
+driver/compile      schedules checks, lowering and flow and delivers output.
+                    incremental/ records reads, compares snapshots and
+                    restores groups of results after edits.
 driver/index        source_index stores program names across checks.
 driver/editor       query.rs collects facts for one cursor, including
                     rejected members of imported types. The editor answers
@@ -112,7 +112,7 @@ results. Pass the returned results to the next run. Read the index through
 
 The [checker](../crates/check/src/core/scope.rs) handles local bindings, type
 parameters and builtins. It asks [resolve](../crates/resolve/src/lib.rs)
-about module and type names. The [incremental compiler](../crates/check/src/incremental/tracking.rs)
+about module and type names. The [incremental compiler](../crates/driver/compile/src/incremental/tracking.rs)
 can record each answer, including misses. The [index](../crates/driver/index/src/lib.rs)
 can record the final meaning at its source location. Both use the original
 check. Restoring an import or validating an old lookup uses `resolve::untracked`.
@@ -138,14 +138,15 @@ These callers need no separate editor or incremental implementation.
 [`Tables`](../crates/check/src/lib.rs) keeps readers of unfinished constants
 because a failed borrow check can invalidate them in any mode. Only a
 reusable [session](../crates/driver/compile/src/session.rs) keeps
-[`Tracking`](../crates/check/src/incremental/mod.rs) to decide what an edit
+[`Tracking`](../crates/driver/compile/src/incremental.rs) to decide what an edit
 invalidates. A nested check sees the same session.
 
-At module completion the [snapshot](../crates/check/src/incremental/snapshot.rs)
-keeps the inputs of finished checks. After an edit, [reuse](../crates/check/src/incremental/reuse.rs)
-compares their [fingerprints](../crates/check/src/incremental/fingerprint.rs)
-before restoring a group. A change to a field can invalidate a reader even
-when the type ID stays the same.
+At module completion the [snapshot](../crates/driver/compile/src/incremental/snapshot.rs)
+keeps the inputs of finished checks. After an edit, [reuse](../crates/driver/compile/src/incremental/reuse.rs)
+compares their [fingerprints](../crates/driver/compile/src/incremental/fingerprint.rs)
+before restoring a group. The [checker](../crates/check/src/dependencies.rs)
+contributes the checked value, members and layout. A change to a field can
+invalidate a reader even when the type ID stays the same.
 
 An ordinary compile has no [sink](../crates/check/src/observe.rs).
 The [program index](../crates/driver/index/src/lib.rs) keeps names and

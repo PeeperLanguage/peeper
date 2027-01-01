@@ -1,27 +1,16 @@
 //! Validate a group before restoring any member. A restored result
 //! carries its diagnostics, generic uses and any requested editor facts.
 
+use check::{Checking, ModuleChecks};
 use ids::{ConstArguments, ModuleId};
-use model::semantic_types::{Type, TypeId};
 use rustc_hash::FxHashSet;
 use source::Span;
 
 use super::{Kept, Read, Reuse, Snapshot};
-use crate::{Checking, ModuleChecks, Tables};
-
-impl Tables {
-    /// Failed copies keep their diagnostics for this compile only. A function
-    /// can also keep its usable parameter and result types.
-    pub(super) fn copy_failed(&self, ty: TypeId) -> bool {
-        ty == TypeId::INVALID
-            || matches!(self.types[ty], Type::Function { .. })
-                && self.types.function_signature(ty).is_none()
-    }
-}
 
 impl Reuse<'_> {
     /// Validate a whole group without starting new checks out of source order.
-    pub fn group_holds(
+    pub(super) fn group_holds(
         &self,
         previous: &ModuleChecks,
         snapshot: &Snapshot,
@@ -29,20 +18,9 @@ impl Reuse<'_> {
     ) -> bool {
         for &member in group {
             let kept = &snapshot.results[&member];
-            let cycle = previous
-                .diagnostics
-                .for_check(member)
-                .any(|diagnostic| diagnostic.code == diagnostics::CIRCULAR_DEPENDENCY);
-            // A copy with an error is made again: what its use reports, as a
-            // false `where`, is worked out anew (`use_copy`).
-            let failed_copy = previous
-                .copies
-                .get(&member.copy())
-                .is_some_and(|&ty| self.tables.copy_failed(ty));
             if self.tracking.has_record(self.tables, member)
                 || self.text_fingerprint(member, &kept.places) != Some(kept.text)
-                || cycle
-                || failed_copy
+                || previous.requires_recheck(member, &self.tables.types)
             {
                 return false;
             }
@@ -76,7 +54,7 @@ impl Reuse<'_> {
     }
 
     /// Restore a validated result and return the module that now holds it.
-    pub fn reuse_result(
+    pub(super) fn reuse_result(
         &mut self,
         previous: &ModuleChecks,
         snapshot: &Snapshot,
@@ -111,7 +89,7 @@ impl Reuse<'_> {
             }
             entry.clone()
         });
-        let kept = Kept {
+        let restored = Kept {
             text: kept.text,
             places,
             reads: reads.collect(),
@@ -126,7 +104,7 @@ impl Reuse<'_> {
                 .open_part_fingerprints
                 .insert(copy.definition.index, fingerprint);
         }
-        current.results.insert(result, kept);
+        current.results.insert(result, restored);
         module
     }
 }

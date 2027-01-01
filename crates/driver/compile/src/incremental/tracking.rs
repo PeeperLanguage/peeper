@@ -1,6 +1,8 @@
 //! Collect inputs while checking. A retry keeps earlier reads, and an
 //! open projection contributes its inputs to each result that uses it.
 
+use check::dependencies;
+use check::{Checking, Tables};
 use ids::{ConstArguments, DeclarationCopy};
 use model::program::Module;
 use model::semantic_types::{CheckedConstant, ConstArgument, Constant, Type, TypeId, Types};
@@ -8,10 +10,7 @@ use model::thir::Symbol;
 use resolve::Lookup;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{Dependencies, Read, Snapshot, Tracking, fingerprint};
-use crate::core::results::declaration_result;
-use crate::dependencies;
-use crate::{Checking, Tables};
+use super::{Dependencies, Read, Tracking, fingerprint};
 
 impl Dependencies {
     fn read_type(&mut self, types: &Types, by: Checking, root: TypeId) {
@@ -25,7 +24,7 @@ impl Dependencies {
                 // Returning `&I` depends on I for the next edit. Only using
                 // its methods depends on their pending constraints now.
                 if let Some(copy) = types.written_declaration(ty) {
-                    reads.insert(Read::Result(declaration_result(types, copy)));
+                    reads.insert(Read::Result(Checking::for_declaration(types, copy)));
                 }
                 pending.extend(types.reached(ty));
             }
@@ -35,16 +34,12 @@ impl Dependencies {
 }
 
 impl Tracking {
-    pub fn new(modules: usize) -> Self {
+    pub(crate) fn new(modules: usize) -> Self {
         Self {
             modules: (0..modules).map(|_| Dependencies::default()).collect(),
             projections: FxHashMap::default(),
             resumed: FxHashSet::default(),
         }
-    }
-
-    pub fn snapshots(self) -> impl Iterator<Item = Snapshot> {
-        self.modules.into_iter().map(|module| module.snapshot)
     }
 
     /// Never restore over work already started. Reads survive retries,
@@ -58,7 +53,7 @@ impl Tracking {
     }
 
     /// Whether this compile restored the body with all its dependencies.
-    pub fn reused_body(&self, tables: &Tables, copy: DeclarationCopy) -> bool {
+    pub(crate) fn reused_body(&self, tables: &Tables, copy: DeclarationCopy) -> bool {
         let Some(module) = tables.instance_module(copy) else {
             return false;
         };
@@ -85,7 +80,7 @@ impl Tracking {
     }
 
     /// A compile-time run depends on each concrete body it reached.
-    pub fn record_run_bodies(
+    pub(crate) fn record_run_bodies(
         &mut self,
         tables: &Tables,
         by: Checking,

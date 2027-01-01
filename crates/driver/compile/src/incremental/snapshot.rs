@@ -4,13 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use diagnostics::Diagnostic;
+use check::ModuleChecks;
 use ids::{DefId, ModuleId};
 use model::program::Module;
-use source::Owner;
 
-use super::{Kept, ModuleResolution, Read, Reuse, Snapshot};
-use crate::{Checking, ModuleChecks};
+use super::{Kept, ModuleResolution, Reuse, Snapshot};
 
 fn resolved_imports(modules: &[Module], module: ModuleId) -> impl Iterator<Item = &Path> {
     modules[module.index()]
@@ -22,7 +20,7 @@ fn resolved_imports(modules: &[Module], module: ModuleId) -> impl Iterator<Item 
 impl Snapshot {
     /// The same source can resolve imports differently after a project edit.
     /// Even another module's saved copies may depend on those imports.
-    pub fn resolution_changed(
+    pub(super) fn resolution_changed(
         &self,
         checks: &ModuleChecks,
         modules: &[Module],
@@ -42,32 +40,11 @@ impl Snapshot {
                 && (Arc::ptr_eq(&checks.file, &new.ast.file)
                     || checks.file.text == new.ast.file.text))
     }
-
-    /// Which results the checker took from an earlier compile.
-    pub fn reuse_status(&self) -> impl Iterator<Item = (DefId, bool)> + '_ {
-        self.results
-            .iter()
-            .map(|(result, kept)| (result.definition(), kept.reused))
-    }
-
-    /// Each saved result and the declarations and bodies it read.
-    /// Name lookups only need the current program.
-    pub fn kept_results(
-        &self,
-    ) -> impl Iterator<Item = (Checking, impl Iterator<Item = Checking> + '_)> {
-        self.results.iter().map(|(&result, kept)| {
-            let reads = kept.reads.iter().filter_map(|(read, _)| match *read {
-                Read::Result(result) => Some(result),
-                Read::Projection(_) | Read::Found(..) | Read::Name(..) | Read::Names(..) => None,
-            });
-            (result, reads)
-        })
-    }
 }
 
 impl Reuse<'_> {
     /// Fingerprint a module once all its inputs have settled.
-    pub fn finish_module(&mut self, module: ModuleId) {
+    pub(crate) fn finish_module(&mut self, module: ModuleId) {
         if let Some(index) = self.index.as_deref_mut() {
             index.finish_module(module);
         }
@@ -81,7 +58,11 @@ impl Reuse<'_> {
                     .insert(result, keys);
                 continue;
             }
-            let places = self.found_places(module, result);
+            let places: Vec<_> = self.tables.module_checks[module.index()]
+                .source_owners(result)
+                .into_iter()
+                .map(|owner| (owner, self.declaration_start(owner)))
+                .collect();
             let text = self
                 .text_fingerprint(result, &places)
                 .expect("fresh source positions have declarations");
@@ -110,41 +91,10 @@ impl Reuse<'_> {
         });
     }
 
-    /// Where each declaration owning a source position in this result begins.
-    fn found_places(&self, module: ModuleId, result: Checking) -> Vec<(DefId, u32)> {
-        let checks = &self.tables.module_checks[module.index()];
-        let mut owners = vec![result.definition()]; // its facts are in its own text
-        for diagnostic in checks.diagnostics.for_check(result) {
-            owners.extend(places_of(diagnostic));
-        }
-        if let Some(uses) = checks.generic_uses.get(&result) {
-            owners.extend(uses.iter().map(|used| used.owner));
-        }
-        owners.sort_by_key(|definition| (definition.module.index(), definition.index));
-        owners.dedup();
-        (owners.into_iter())
-            .map(|definition| (definition, self.declaration_start(definition)))
-            .collect()
-    }
-
     /// Where `definition` begins now; 0 for a declaration that is gone.
     pub(super) fn declaration_start(&self, definition: DefId) -> u32 {
         let module = &self.modules[definition.module.index()];
         (module.declarations.get(definition.index))
             .map_or(0, |entry| module.ast.decls.span(entry.declaration).start)
     }
-}
-
-/// The declarations that own a place of `diagnostic`, a label's or a fix's.
-fn places_of(diagnostic: &Diagnostic) -> impl Iterator<Item = DefId> + '_ {
-    let fixes = diagnostic
-        .notes
-        .iter()
-        .flat_map(|note| &note.shown_edits)
-        .map(|fix| &fix.at);
-    let origins = diagnostic.label_sites().chain(fixes);
-    origins.filter_map(|origin| match origin.owner {
-        Owner::Declaration(definition) => Some(definition),
-        Owner::File(_) => None,
-    })
 }

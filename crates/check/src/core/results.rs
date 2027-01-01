@@ -48,15 +48,14 @@ impl ModuleChecks {
     }
 }
 
-/// Both current and future reads of an open generic depend on its declaration.
-pub(crate) fn declaration_result(
-    types: &semantic_types::Types,
-    mut copy: DeclarationCopy,
-) -> Checking {
-    if types.arguments_open(copy.arguments) {
-        copy.arguments = ConstArguments::NONE;
+impl Checking {
+    /// Both current and future reads of an open generic depend on its declaration.
+    pub fn for_declaration(types: &semantic_types::Types, mut copy: DeclarationCopy) -> Self {
+        if types.arguments_open(copy.arguments) {
+            copy.arguments = ConstArguments::NONE;
+        }
+        Checking::Declaration(copy)
     }
-    Checking::Declaration(copy)
 }
 
 impl Checker<'_, '_> {
@@ -123,7 +122,7 @@ impl Checker<'_, '_> {
             definition,
             arguments: owner.arguments(),
         };
-        self.read_result(declaration_result(&self.tables.types, copy));
+        self.read_result(Checking::for_declaration(&self.tables.types, copy));
         definition
     }
 
@@ -537,9 +536,10 @@ impl Tables {
         checks.diagnostics.discard(by);
     }
 
-    /// A restored generic copy starts a new expansion in the module accepting it.
+    /// Restore a validated group in declaration-before-body order. A body
+    /// needs its copy registered in the module accepting the group.
     #[cfg(feature = "incremental")]
-    pub(crate) fn restore_result(
+    pub fn restore_result(
         &mut self,
         previous: &ModuleChecks,
         result: Checking,

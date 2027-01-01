@@ -10,8 +10,6 @@ use std::sync::Arc;
 use arena::Id;
 #[cfg(any(test, feature = "incremental"))]
 use check::dependencies;
-#[cfg(any(test, feature = "incremental"))]
-use check::incremental::Tracking;
 use check::observe::Sink;
 use check::{Checker, Checking, Services, Tables};
 use diagnostics::Diagnostic;
@@ -28,6 +26,8 @@ use model::thir;
 use rustc_hash::{FxHashMap, FxHashSet};
 use source::Span;
 
+#[cfg(any(test, feature = "incremental"))]
+use crate::incremental::Tracking;
 use crate::{CheckedFunction, Output};
 
 /// What the phases after checking made of a compile's bodies.

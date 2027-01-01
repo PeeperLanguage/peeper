@@ -8,7 +8,7 @@ license-file.workspace = true
 publish.workspace = true
 
 [features]
-incremental = ["check/incremental"]
+incremental = ["check/incremental", "dep:resolve", "dep:tree"]
 
 [dependencies]
 arena.workspace = true
@@ -22,6 +22,8 @@ eval.workspace = true
 flow.workspace = true
 lower.workspace = true
 project.workspace = true
+resolve = { workspace = true, optional = true }
+tree = { workspace = true, optional = true }
 runtime_abi.workspace = true
 source.workspace = true
 rustc-hash.workspace = true
@@ -30,6 +32,7 @@ rustc-hash.workspace = true
 check = { workspace = true, features = ["incremental"] }
 source_index.workspace = true
 parser.workspace = true
+resolve.workspace = true
 test_programs.workspace = true
 tree.workspace = true
 

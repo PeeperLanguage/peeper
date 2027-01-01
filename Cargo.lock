@@ -115,6 +115,7 @@ dependencies = [
  "model",
  "parser",
  "project",
+ "resolve",
  "runtime_abi",
  "rustc-hash",
  "source",

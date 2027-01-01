@@ -129,7 +129,7 @@ starts fresh.
 | `resolution`: the module's imports | stays: a changed import list drops the kept table, as `resolution_changed` does now (`compile/src/lib.rs:228`) |
 | `TableWork` (copies, conformance) | stays per module until part 3; `read_types` becomes each result's |
 
-**Which check owns a read.** In a reusable session, `Checker::track_read` records
+**Which check owns a read.** In a reusable session, `Tracking` records
 dependencies under the active result, including reads within the same module. If checking
 `A` requests `B`, then `A` records a dependency on `B` and `B` records
 its own reads. A diagnostic label still points to the source it describes.
@@ -137,7 +137,7 @@ its own reads. A diagnostic label still points to the source it describes.
 **Name lookups.** If `Size` uses `Count` from the prelude, declaring a
 local `Count` in the module changes what `Size` reads. The
 [resolver](../crates/resolve/src/lib.rs) reports both the module miss and the
-prelude hit. [Incremental checking](../crates/check/src/incremental/tracking.rs)
+prelude hit. [Incremental checking](../crates/driver/compile/src/incremental/tracking.rs)
 stores a declaration by its stable slot and a miss, import or enum case
 by spelling. Suggestions and alias selection depend on the whole set of
 names. Validation uses `resolve::untracked` to query the same scopes without
@@ -442,10 +442,16 @@ during the same compile.
 For `Results::reusable()`, the session supplies a
 [dependency consumer](../crates/check/src/dependencies.rs).
 The checker reports what it used during the same walk.
-[Tracking](../crates/check/src/incremental/tracking.rs) decides which reads
+[Tracking](../crates/driver/compile/src/incremental/tracking.rs) decides which reads
 to retain. For example, reading a return type `&I` records a dependency on
 `I` for the next edit. It does not read pending method constraints during
 the current compile. Only using the methods does that.
+
+The checker owns the contents of a semantic result. It identifies the
+source declarations behind labels, edits and generic uses. A cycle or
+failed copy needs a fresh check. The driver compares the remaining
+inputs and asks the [checker](../crates/check/src/core/results.rs) to
+restore each validated group in declaration-before-body order.
 
 At handoff, the [driver](../crates/driver/compile/src/incremental.rs) pairs each
 reached module's checks with its dependency snapshot and built functions.

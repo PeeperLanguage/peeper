@@ -2,21 +2,100 @@
 //! concrete functions its MIR names. Order both kinds of dependency
 //! together so a recursive group is always reused or rebuilt as a unit.
 
+mod fingerprint;
+mod reuse;
+mod snapshot;
+mod tracking;
+
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use arena::graphs;
-use check::incremental::{Reuse, Snapshot};
-use check::observe::Sink;
+use check::observe::{ProgramLifecycle, Sink};
 use check::{Checking, ModuleChecks, Tables};
 use flow::loans;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
 use machine::Machine;
 use model::program;
 use model::program::Module;
+use model::semantic_types::TypeId;
+use resolve::Scope;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::session::{Built, Session, has_body};
 use crate::{Modules, Results};
+
+/// Retained inputs belong to the driver that requested reuse. They live
+/// across nested checker requests, but only snapshots survive a compile.
+pub(super) struct Tracking {
+    modules: Box<[Dependencies]>,
+    projections: FxHashMap<DeclarationCopy, FxHashSet<Read>>,
+    resumed: FxHashSet<DeclarationCopy>,
+}
+
+/// Reads collected until the module finishes and can fingerprint each result.
+#[derive(Default)]
+struct Dependencies {
+    snapshot: Snapshot,
+    reads: FxHashMap<Checking, FxHashSet<Read>>,
+    /// Each result walks a type's reachable declarations only once.
+    read_types: FxHashSet<(Checking, TypeId)>,
+}
+
+/// Inputs needed to validate one module on the next edit. Pending
+/// reads belong to this compile and never enter the snapshot.
+#[derive(Default)]
+struct Snapshot {
+    resolution: Option<ModuleResolution>,
+    results: FxHashMap<Checking, Kept>,
+    /// A generic name stays the same when a field, payload or distinct target changes.
+    open_part_fingerprints: FxHashMap<u32, u64>,
+}
+
+/// What one result read, kept between compiles.
+struct Kept {
+    /// Its source and the signatures containing its other source positions.
+    text: u64,
+    /// Start of each declaration containing a diagnostic, generic use or
+    /// editor fact. Reuse shifts those positions when a declaration moves.
+    places: Vec<(DefId, u32)>,
+    /// Bodies need their own reuse check. Failed copies cannot be reused.
+    /// Only comparable reads have a fingerprint.
+    reads: Box<[(Read, Option<u64>)]>,
+    /// Taken from a compile before, not checked in this one.
+    reused: bool,
+}
+
+/// Stable identities of a module and the files its imports resolved to.
+struct ModuleResolution {
+    path: String,
+    imports: Box<[PathBuf]>,
+}
+
+/// What a result reads, by a key that outlives a compile.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Read {
+    /// A declaration's type, signature or value, or a body needed at compile time.
+    Result(Checking),
+    /// Restore the definition of `Number<T>` alongside its declaration or
+    /// the reader that supplied its open arguments.
+    Projection(DeclarationCopy),
+    /// The declaration's own name still finds it in this scope.
+    Found(Scope, DefId),
+    /// A miss, import or enum case needs the spelling to look it up again.
+    Name(Scope, Box<str>),
+    /// Suggestions and alias selection depend on the full set of names.
+    Names(Scope),
+}
+
+/// The driver can validate and restore results only when it owns a
+/// dependency collection. No evaluation or new checks happen here.
+pub(super) struct Reuse<'a> {
+    modules: &'a [Module],
+    tables: &'a mut Tables,
+    tracking: &'a mut Tracking,
+    index: Option<&'a mut dyn ProgramLifecycle>,
+}
 
 impl Session<'_, '_> {
     /// Reuse needs access to the current program and earlier reads at the
@@ -37,34 +116,36 @@ pub(super) struct Cache {
     pub(super) loans: loans::Analysis,
 }
 
-impl Cache {
+impl Modules {
     /// Each module keeps only its own bodies, reads and source.
-    pub(super) fn save(
+    pub(super) fn finish(
         checked: impl Iterator<Item = Option<ModuleChecks>>,
-        snapshots: impl Iterator<Item = Snapshot>,
         session: Session<'_, '_>,
     ) -> Self {
+        let Some(tracking) = session.tracking else {
+            return Modules::Fresh(checked.collect());
+        };
         let modules = checked
-            .zip(snapshots.zip(session.bodies))
-            .map(|(checks, (snapshot, bodies))| {
+            .zip(tracking.modules.into_iter().zip(session.bodies))
+            .map(|(checks, (inputs, bodies))| {
                 Some(ModuleResults {
                     checks: checks?,
-                    snapshot,
+                    snapshot: inputs.snapshot,
                     bodies,
                 })
             })
             .collect();
-        Cache {
+        Modules::Declarations(Cache {
             modules,
             loans: session.loans,
-        }
+        })
     }
 }
 
 pub(super) struct ModuleResults {
     pub(super) checks: ModuleChecks,
-    pub(super) snapshot: Snapshot,
-    pub(super) bodies: FxHashMap<DeclarationCopy, Built>,
+    snapshot: Snapshot,
+    bodies: FxHashMap<DeclarationCopy, Built>,
 }
 
 /// A reader reaches its declaration in source order. Once its checker
@@ -91,8 +172,8 @@ impl<O> Results<O> {
         saved
             .iter()
             .flatten()
-            .flat_map(|module| module.snapshot.reuse_status())
-            .filter_map(move |(id, reused)| (all || reused).then_some(id))
+            .flat_map(|module| &module.snapshot.results)
+            .filter_map(move |(result, kept)| (all || kept.reused).then_some(result.definition()))
     }
 
     /// A source object keeps its identity only with its tree and declaration slots.
@@ -156,22 +237,29 @@ impl ModuleResults {
         session: &mut Session<'_, '_>,
         previous: &loans::Analysis,
     ) -> FxHashMap<DefId, Vec<Reader>> {
-        let mut kept: Vec<_> = self.snapshot.kept_results().collect();
-        kept.sort_by_key(|(result, _)| {
+        let mut entries: Vec<_> = self.snapshot.results.iter().collect();
+        entries.sort_by_key(|(result, _)| {
             (
                 result.definition().index,
                 result.copy().arguments.index(),
                 matches!(result, Checking::Body(_)),
             )
         });
-        let place: FxHashMap<_, _> = kept
+        let place: FxHashMap<_, _> = entries
             .iter()
             .enumerate()
-            .map(|(place, (result, _))| (*result, place))
+            .map(|(place, (result, _))| (**result, place))
             .collect();
-        let (results, edges): (Vec<_>, Vec<Vec<usize>>) = kept
+        let (results, edges): (Vec<_>, Vec<Vec<usize>>) = entries
             .into_iter()
-            .map(|(result, reads)| {
+            .map(|(&result, kept)| {
+                // Name lookups use the current program. Only checks add graph edges.
+                let reads = kept.reads.iter().filter_map(|(read, _)| match *read {
+                    Read::Result(result) => Some(result),
+                    Read::Projection(_) | Read::Found(..) | Read::Name(..) | Read::Names(..) => {
+                        None
+                    }
+                });
                 // Making a function copy schedules its body. Reuse both or
                 // let the first surviving use request the copy again.
                 let copy_body = match result {

@@ -6,8 +6,6 @@ mod core;
 #[cfg(feature = "incremental")]
 pub mod dependencies;
 pub mod fold;
-#[cfg(feature = "incremental")]
-pub mod incremental;
 pub mod observe;
 
 use std::sync::Arc;
