@@ -793,19 +793,36 @@ fn main() { He; }";
 }
 
 #[test]
-fn completion_uses_only_checked_parameter_types() {
+fn completion_checks_free_functions_only_when_inferring_from_parameters() {
+    let text = "fn Plain(x: i32) {}
+                fn Empty<T>() {}
+                fn Infer<T>(const n: i32, x: T) -> T { return x; }
+                fn Broken<T>(const n: Missing, x: T) -> T { return x; }
+                fn main() { In; }";
+    let loaded = load(text, &[]);
+    let (program, module) = main_module(&loaded);
     let target = Machine::named("x86_64-linux").unwrap();
-    let file = Path::new(MAIN);
-    for (ty, snippet) in [("Missing", false), ("i32", true)] {
-        let text =
-            format!("fn Foo<T>(const n: {ty}, x: T) -> T {{ return x; }}\nfn main() {{ Fo; }}");
-        let program = load(&text, &[]);
-        let source = &program.module_of(file).unwrap().ast.file;
-        let (line, column) = source.utf16_position(text.rfind("Fo").unwrap() + 2);
-        let result =
-            super::completion(&[main_module(&program)], line, column, target, true).unwrap();
-        let item = result.items.iter().find(|item| item.name == "Foo").unwrap();
-        assert_eq!(item.snippet.is_some(), snippet);
+    let at = text.find("In;").unwrap() + 2;
+    let source = &program.modules[module.index()];
+    for snippets in [false, true] {
+        let mut found = Found::check(program, module, at as u32, target);
+        let result = found.completion(snippets).unwrap();
+        let checks = &found.tables.module_checks[module.index()];
+        for name in ["Plain", "Empty", "Infer", "Broken"] {
+            let item = result.items.iter().find(|item| item.name == name).unwrap();
+            assert_eq!(
+                item.snippet.is_some(),
+                snippets && name != "Broken",
+                "{name}"
+            );
+            let (index, _) = source
+                .declarations
+                .in_order()
+                .find(|(_, entry)| entry.name.text(&source.ast.file) == name)
+                .unwrap();
+            let required = snippets && matches!(name, "Infer" | "Broken");
+            assert_eq!(checks.declaration_type(index).is_some(), required, "{name}");
+        }
     }
 }
 

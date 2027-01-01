@@ -14,7 +14,8 @@ use tree::ast;
 use super::functions::Signature;
 #[cfg(feature = "incremental")]
 use crate::incremental::Tracking;
-use crate::{Checker, Checking, ModuleChecks, Tables};
+use crate::observe::Receiver;
+use crate::{Callable, Checker, Checking, ModuleChecks, Tables};
 
 /// One checked result per occupied declaration slot. A failed constant is
 /// still a completed check. An empty slot has no result yet.
@@ -255,10 +256,41 @@ impl Checker<'_, '_> {
             .unwrap_or(TypeId::INVALID)
     }
 
+    /// Check a type's functions even for a name alone. Free functions need
+    /// their signature only if a parameter could supply a type argument.
+    pub fn callable(
+        &mut self,
+        definition: DefId,
+        path_owner: Option<TypeId>,
+        receiver: Option<Receiver>,
+        span: Span,
+    ) -> Option<Callable> {
+        let owner = receiver.map(|r| r.method_owner).or(path_owner);
+        let function = model::program::entry(self.modules, definition).function();
+        let signature = if function.owner.is_some() {
+            Some(self.declared_signature(definition, owner, span)?)
+        } else {
+            None
+        };
+        if let Some(receiver) = receiver {
+            let types = &self.tables.types;
+            let (parameters, _) = types.parameters_and_result(signature?);
+            if !receiver.permits(types, receiver.method_owner, *parameters.first()?) {
+                return None;
+            }
+        }
+        Some(Callable {
+            definition,
+            owner,
+            signature,
+            receiver_bound: receiver.is_some(),
+        })
+    }
+
     /// A partial signature can help check a body but cannot supply a call.
     /// Check the concrete signature and `where` when the owner supplies
     /// every argument. `Box<T>::Get<U>` still needs a call to determine U.
-    pub fn declared_signature(
+    pub(crate) fn declared_signature(
         &mut self,
         definition: DefId,
         owner: Option<TypeId>,

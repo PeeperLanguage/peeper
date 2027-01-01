@@ -65,6 +65,14 @@ pub struct Checker<'s, 'p> {
     services: &'s mut dyn Services,
 }
 
+/// A signature checked for `Box<i32>::Get` cannot be reused for `Box<bool>::Get`.
+pub struct Callable {
+    definition: DefId,
+    owner: Option<TypeId>,
+    signature: Option<FunctionSignature>,
+    receiver_bound: bool,
+}
+
 /// Nested checks use the same session. Borrow each optional consumer
 /// only while delivering an answer, never across a call to the evaluator.
 pub trait Services {

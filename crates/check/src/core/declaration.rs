@@ -816,11 +816,14 @@ impl Checker<'_, '_> {
                     if owner_parameters == 0 {
                         return self.named_type(owner, span);
                     }
-                    // `Box<T>` in `fn Box<T>::name`: its arguments are
-                    // what the copy is given for the owner's parameters,
-                    // which come first (`copy_parameters`).
-                    let given = self.tables.types.arguments(given)[..owner_parameters].to_vec();
-                    let arguments = self.tables.types.const_arguments(&given);
+                    // In `Box<T>::map<U>`, the method's type and const arguments follow the owner's.
+                    let all = self.tables.types.arguments(given);
+                    let arguments = if all.len() == owner_parameters {
+                        given
+                    } else {
+                        let prefix = all[..owner_parameters].to_vec();
+                        self.tables.types.const_arguments(&prefix)
+                    };
                     return self.tables.types.named(owner, arguments);
                 }
                 ast::Type::Name => return self.named_type_at(span),

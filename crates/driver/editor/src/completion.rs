@@ -8,6 +8,7 @@ use std::fmt::Write;
 use std::sync::Arc;
 
 use arena::{Arena, Id};
+use check::Callable;
 use check::observe::{FactKind, Receiver};
 use ids::{ConstArguments, DefId};
 use model::entries;
@@ -32,7 +33,7 @@ struct CallSite<'p> {
     word: Span,
     implicit: Option<usize>,
     receiver: Option<Receiver>,
-    owner_type: Option<semantic_types::TypeId>,
+    path_owner: Option<semantic_types::TypeId>,
     separator: Option<&'p str>,
 }
 
@@ -78,7 +79,7 @@ impl<'p> Found<'p> {
         };
         let mut receiver = None;
         let field_names = self.literal_field_names(declared, word);
-        let (names, owner_type, separator) = match before.map(|token| (token.kind, token.span)) {
+        let (names, path_owner, separator) = match before.map(|token| (token.kind, token.span)) {
             _ if let Some(names) = field_names => (names, None, None),
             Some((TokenKind::Dot, dot)) => {
                 // The check recorded the type the name after this dot is a
@@ -98,7 +99,7 @@ impl<'p> Found<'p> {
                     _ => None,
                 })?;
                 receiver = Some(value);
-                (self.member_names(value), Some(value.method_owner), None)
+                (self.member_names(value), None, None)
             }
             Some((TokenKind::ColonColon, colons)) => {
                 let preceding = tokens.partition_point(|token| token.span.end <= colons.start);
@@ -120,12 +121,12 @@ impl<'p> Found<'p> {
             word,
             implicit,
             receiver,
-            owner_type,
+            path_owner,
             separator,
         };
         let arguments = receiver
             .map(|value| value.field_owner)
-            .or(owner_type)
+            .or(path_owner)
             .map_or(ConstArguments::NONE, |ty| self.tables.types[ty].arguments());
         let mut seen = HashSet::new();
         let items = names
@@ -222,30 +223,20 @@ impl<'p> Found<'p> {
                     unreachable!("a case's fact is a member (`FactKind::named`)")
                 }
                 thir::Symbol::Function(function) => {
-                    let entry = model::program::entry(modules, function);
-                    if entry.function().owner.is_some() {
-                        let signature = self.checker().declared_signature(
-                            function,
-                            site.owner_type,
-                            site.word,
-                        )?;
-                        if let Some(receiver) = site.receiver {
-                            let types = &self.tables.types;
-                            let (parameters, _) = types.parameters_and_result(signature);
-                            if !receiver.permits(types, receiver.method_owner, *parameters.first()?)
-                            {
-                                return None;
-                            }
-                        }
-                    }
+                    let callable = self.checker().callable(
+                        function,
+                        site.path_owner,
+                        site.receiver,
+                        site.word,
+                    )?;
                     let kind = if symbol.is_method(modules) {
                         NameKind::Method
                     } else {
                         NameKind::Function
                     };
                     let tree = &modules[function.module.index()].ast;
-                    let declaration = entry.declaration;
-                    snippet = self.call_snippet(&name, tree, declaration, site, Some(function));
+                    let declaration = model::program::entry(modules, function).declaration;
+                    snippet = self.call_snippet(&name, tree, declaration, site, Some(callable));
                     (kind, Some(one_line(&tree.file, head(tree, declaration))))
                 }
                 thir::Symbol::Type(definition) => {
@@ -315,7 +306,7 @@ impl<'p> Found<'p> {
         tree: &ast::Tree,
         declaration: Id<ast::Decl>,
         site: CallSite<'_>,
-        definition: Option<DefId>,
+        callable: Option<Callable>,
     ) -> Option<CallSnippet> {
         let implicit = site.implicit?;
         let ast::Decl::Function(function) = tree.decls[declaration] else {
@@ -325,13 +316,10 @@ impl<'p> Found<'p> {
         if implicit > signature.parameters.len() {
             return None;
         }
-        let [owner, callable] = match definition {
-            Some(definition) if self.program.checkable => self.checker().needs_type_arguments(
-                definition,
-                site.owner_type,
-                usize::from(site.receiver.is_some()),
-                site.word,
-            )?,
+        let (owner, explicit) = match callable {
+            Some(candidate) if self.program.checkable => self
+                .checker()
+                .explicit_type_arguments(candidate, site.word)?,
             // A broken import blocks inference, not syntax-only snippets.
             Some(_)
                 if !signature.owner_parameters.is_empty()
@@ -339,9 +327,9 @@ impl<'p> Found<'p> {
             {
                 return None;
             }
-            _ => [false, false],
+            _ => (false, None),
         };
-        if site.receiver.is_some() && callable {
+        if site.receiver.is_some() && explicit.is_some() {
             return None;
         }
         let separator = if owner { site.separator? } else { "" };
@@ -363,9 +351,7 @@ impl<'p> Found<'p> {
             }
         }
         text.push_str(name);
-        if callable {
-            let definition = definition.expect("a generic function has a declaration");
-            let entry = model::program::entry(&self.program.modules, definition).function();
+        if let Some(entry) = explicit {
             let names = entry
                 .angle_parameters()
                 .map(|i| lists.get(signature.type_parameters, i));

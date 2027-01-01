@@ -20,10 +20,10 @@ use tree::ast;
 use super::builder;
 use super::declaration::ArgumentRole;
 use super::expression::expected::TypeContext;
-use crate::Checker;
+use crate::{Callable, Checker};
 use copies::SignatureCheck;
 
-impl Checker<'_, '_> {
+impl<'p> Checker<'_, 'p> {
     /// `ty`, a type argument written or found at `span`, when a copy can be
     /// made for it; an owned interface is reported.
     pub(crate) fn type_argument(&mut self, ty: TypeId, span: Span) -> TypeId {
@@ -92,43 +92,48 @@ impl Checker<'_, '_> {
         self.in_call_signature(written, span, SignatureCheck::Project(pattern))
     }
 
-    /// Whether the owner and callable each need an explicit list, assuming
-    /// the argument slots are filled with matching values.
-    pub fn needs_type_arguments(
+    /// Whether the owner needs explicit arguments and which function, if any,
+    /// needs its own angle list when all value arguments are supplied.
+    pub fn explicit_type_arguments(
         &mut self,
-        definition: DefId,
-        owner_type: Option<semantic_types::TypeId>,
-        first: usize,
+        callable: Callable,
         span: Span,
-    ) -> Option<[bool; 2]> {
+    ) -> Option<(bool, Option<&'p entries::FunctionEntry>)> {
+        let Callable {
+            definition,
+            owner,
+            signature,
+            receiver_bound,
+        } = callable;
         let function = model::program::entry(self.modules, definition).function();
         let owner_count = function.owner_parameters;
         let mut found = vec![None; owner_count + function.type_positions.len()];
-        self.find_owner_arguments(owner_type, &mut found[..owner_count]);
+        self.find_owner_arguments(owner, &mut found[..owner_count]);
         let owner_supplied = found[..owner_count].iter().all(Option::is_some);
         if owner_supplied && function.angle_parameters().next().is_none() {
-            return Some([false, false]);
+            return Some((false, None));
         }
-        let parameters = &function.parameters[first..];
-        if !parameters.is_empty() {
-            let signature = self.declared_signature(definition, owner_type, span)?;
-            let (parameters, _) = self.tables.types.parameters_and_result(signature);
+        // `b.Map(x)` supplies self through the dot. `Box::Map(b, x)` writes it as an argument.
+        let first = usize::from(receiver_bound);
+        if function.parameters.len() > first {
+            let checked = signature.or_else(|| self.declared_signature(definition, owner, span))?;
+            let (parameters, _) = self.tables.types.parameters_and_result(checked);
             for (_, _, pattern) in fixed_values(function, parameters, first) {
                 self.tables
                     .types
                     .find_parameters(pattern, pattern, definition, &mut found);
                 if found.iter().all(Option::is_some) {
-                    return Some([false, false]);
+                    return Some((false, None));
                 }
             }
         }
-        let (owner, callable) = found.split_at(owner_count);
-        let callable = function.angle_parameters().any(|i| callable[i].is_none());
+        let (owner_arguments, own) = found.split_at(owner_count);
+        let explicit = function.angle_parameters().any(|i| own[i].is_none());
         // Writing the callable's list disables inference for the owner too.
-        Some([
-            !owner_supplied && (callable || owner.iter().any(Option::is_none)),
-            callable,
-        ])
+        Some((
+            !owner_supplied && (explicit || owner_arguments.iter().any(Option::is_none)),
+            explicit.then_some(function),
+        ))
     }
 
     /// The receiver or written owner supplies its own already-bound types.
