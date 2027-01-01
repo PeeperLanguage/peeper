@@ -1,0 +1,41 @@
+[T0010]: `Box<Row>` has no field `amont`
+  --> src/main.peep:8:22
+  |
+7 | fn Read(q: *Box<Row>) {
+8 |     unsafe let x = q.amont; //~ error[T0010]: `Box<Row>` has no field `amont`
+  |                      ^^^^^
+  |
+  = help: did you mean `amount`?
+  |
+8 |     unsafe let x = q.amount; //~ error[T0010]: `Box<Row>` has no field `amont`
+  |                         +
+
+[T0045]: following a raw pointer is allowed only in `unsafe` code
+  --> src/main.peep:9:13
+  |
+8 |     unsafe let x = q.amont; //~ error[T0010]: `Box<Row>` has no field `amont`
+9 |     let y = q.amount; //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+  |             ^
+
+[T0045]: following a raw pointer is allowed only in `unsafe` code
+   --> src/main.peep:10:13
+   |
+ 9 |     let y = q.amount; //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+10 |     let n = Get().len; //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+   |             ^^^^^
+
+[T0043]: raw pointers to arrays holding references are not supported
+   --> src/main.peep:11:26
+   |
+10 |     let n = Get().len; //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+11 |     unsafe let b: bool = WithLoans().len;
+   |                          ^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `bool`, found `u64`
+   --> src/main.peep:11:26
+   |
+10 |     let n = Get().len; //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+11 |     unsafe let b: bool = WithLoans().len;
+   |                          ^^^^^^^^^^^^^^^
+
+Compilation failed with 5 error(s)

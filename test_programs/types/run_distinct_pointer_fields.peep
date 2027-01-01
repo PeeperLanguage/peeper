@@ -1,0 +1,21 @@
+//@ run
+
+type Box<T> T;
+struct Row { a: i32 }
+
+fn Read(q: *Box<Row>, pair: *Box<(i32, bool)>, data: *Box<[3]i32>) {
+    unsafe println(q.a, q.a, pair.0, pair.1);
+//                   ^ definition
+    println(data.len);
+//               ^ completion
+}
+
+fn First<T>(q: *Box<T>) -> i32 { unsafe return q.a; }
+
+fn main() {
+    let mut row = Box::<Row>::(Row::{ a = 42 });
+    let mut pair = Box::<(i32, bool)>::((7, true));
+    let mut data = Box::<[3]i32>::([1, 2, 3]);
+    Read(@row, @pair, @data);
+    println(First::<Row>(@row));
+}

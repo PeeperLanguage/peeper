@@ -65,30 +65,37 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// `point.x` and `pair.0` select a field through a reference or typed
     /// pointer. Arrays, slices and strings handle `len` directly.
     pub(super) fn check_field(&mut self, value: Id<ast::Expr>, field: Ident) -> Expr {
-        let value = self.add_member_owner(value, field);
+        let value = self.add_expr(value, None);
         let ty = self.body.exprs[value].ty;
+        let viewed = self.checker.tables.types.field_owner(ty);
+        // A pointer can name `Box<Row>` before we know it has Row's fields.
+        let checked = if matches!(self.checker.tables.types[viewed], Type::Named { .. }) {
+            self.checked_pointee(value)
+        } else {
+            None
+        };
+        self.record_member_owner(field.span, value);
+        let viewed = checked.unwrap_or(viewed);
         let types = &self.checker.tables.types;
-        let viewed = types.field_owner(ty);
         if types[viewed].is_decided_per_copy() {
             return Expr::UNDECIDED;
         }
         if viewed == TypeId::INVALID {
             return self.body.failed_expr(TypeId::INVALID, &[value.into()]);
         }
-        // Classify the receiver first. Dereferencing a raw pointer can finish
-        // a generic declaration and change the type used for lookup.
         let fields = resolve::fields(self.checker.modules, &types[viewed]);
-        let place = if matches!(fields, Fields::Length) {
-            value
-        } else {
-            self.through_pointer(value, self.body.exprs.span(value))
-        };
-        let owner = self.body.exprs[place].ty;
-        if owner == TypeId::INVALID {
-            return Expr::INVALID;
+        if matches!(fields, Fields::Length)
+            && let Some(length) = arrays::check_length(self, value, viewed, field)
+        {
+            return length;
         }
+        let target = checked.or_else(|| self.checked_pointee(value));
+        let place = self.place_at(value, target, self.body.exprs.span(value));
+        let owner = self.body.exprs[place].ty;
         let selected = match fields {
-            Fields::Length => return arrays::check_length(self, value, viewed, field),
+            // Even an invalid pointer read leaves `.len` with a known type.
+            Fields::Length => return arrays::read_length(self, place),
+            _ if owner == TypeId::INVALID => return Expr::INVALID,
             Fields::Numbered(_) => {
                 tuples::resolve_tuple_part(self.checker, owner, field).inspect(|&(index, _)| {
                     let part = FactKind::Part {
@@ -194,11 +201,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// reference or a typed raw pointer points to.
     pub(super) fn check_dereference(&mut self, reference: Id<ast::Expr>, span: Span) -> Expr {
         let reference = self.add_expr(reference, None);
-        let ty = self.body.exprs[reference].ty;
-        let types = &self.checker.tables.types;
-        if let Some(target) = types[ty].pointee() {
+        if let Some(target) = self.checked_pointee(reference) {
             return self.dereference(reference, target);
         }
+        let ty = self.body.exprs[reference].ty;
+        let types = &self.checker.tables.types;
         if types[ty].is_decided_per_copy() {
             return Expr::UNDECIDED;
         }
@@ -260,11 +267,25 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
     }
 
+    /// `*Node` can name an unfinished type. Resolve it on access, before
+    /// deciding whether the operation needs to read through the pointer.
+    fn checked_pointee(&mut self, value: Id<Expr>) -> Option<TypeId> {
+        let target = self.checker.tables.types[self.body.exprs[value].ty].pointee()?;
+        let span = self.body.exprs.span(value);
+        Some(self.checker.value_type_at(target, span))
+    }
+
     /// `value`, or what it refers to when it is a reference or a typed raw
     /// pointer, added at `span`: a field or an element is reached through
     /// the pointer, and a reference lent again lends what it refers to.
     pub(crate) fn through_pointer(&mut self, value: Id<Expr>, span: Span) -> Id<Expr> {
-        let Some(target) = self.checker.tables.types[self.body.exprs[value].ty].pointee() else {
+        let target = self.checked_pointee(value);
+        self.place_at(value, target, span)
+    }
+
+    /// Follow an already checked pointer only when the value is needed.
+    fn place_at(&mut self, value: Id<Expr>, target: Option<TypeId>, span: Span) -> Id<Expr> {
+        let Some(target) = target else {
             return value;
         };
         let referred = self.dereference(value, target);
@@ -274,10 +295,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
     /// What `reference`, whose type refers to `target`, refers to: a place.
     fn dereference(&mut self, reference: Id<Expr>, target: TypeId) -> Expr {
         let span = self.body.exprs.span(reference);
-        // A pointer only names its target, which may hold it (`*Node` in
-        // `Node`): reaching through it uses the target as a value, invalid
-        // for a struct with an error, where lowering stops.
-        let target = self.checker.value_type_at(target, span);
         let ty = match self.checker.tables.types[self.body.exprs[reference].ty] {
             Type::RawPointer { .. } if target != TypeId::INVALID => {
                 if !self.in_unsafe {

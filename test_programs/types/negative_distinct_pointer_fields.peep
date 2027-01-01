@@ -1,0 +1,16 @@
+type Box<T> T;
+struct Row { amount: i32 }
+
+fn Get() -> *Box<[3]i32> { return none; }
+fn WithLoans() -> *Box<[2]&i32> { return none; }
+
+fn Read(q: *Box<Row>) {
+    unsafe let x = q.amont; //~ error[T0010]: `Box<Row>` has no field `amont`
+    let y = q.amount; //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+    let n = Get().len; //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+    unsafe let b: bool = WithLoans().len;
+    //~ error[T0043]: raw pointers to arrays holding references are not supported
+    //~ error[T0001]: mismatched types: expected `bool`, found `u64`
+}
+
+fn main() {}

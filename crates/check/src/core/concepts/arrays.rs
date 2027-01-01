@@ -146,16 +146,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 }
 
-/// `value.len`, written `value.field`, where `viewed` is the type of `value`
-/// or of what it points to: an array's, a slice's or a `&str`'s length, its
-/// only field. An array's type gives it, so the array is not read where
-/// computing it runs nothing.
+/// Validate the field name. Only a runtime length needs a read through the pointer.
 pub(crate) fn check_length(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
-    viewed: semantic_types::TypeId,
+    viewed: TypeId,
     field: Ident,
-) -> thir::Expr {
+) -> Option<thir::Expr> {
     // shortcut: `len` as a field until the language can write it as a free
     // function over any array; then move it there.
     let text = field.text(&builder.checker.module().ast.file);
@@ -166,25 +163,27 @@ pub(crate) fn check_length(
         builder
             .checker
             .report_unknown(diagnostics::UNKNOWN_FIELD, field.span, message, meant);
-        return thir::Expr::INVALID;
+        return Some(thir::Expr::INVALID);
     }
-    length(builder, value, viewed)
+    folded_length(builder, value, viewed)
 }
 
 /// A fixed length is available without following a pointer unless the
 /// expression must run, for example to evaluate a call or a dynamic index.
-pub(crate) fn folded_length<'b>(
-    builder: &'b builder::ThirBuilder<'_, '_, '_>,
+pub(crate) fn folded_length(
+    builder: &builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
     viewed: TypeId,
-) -> Option<&'b semantic_types::CheckedConstant> {
+) -> Option<thir::Expr> {
     let semantic_types::Type::Array { length, .. } = &builder.checker.tables.types[viewed] else {
         return None;
     };
     let mut part = value;
     loop {
         match builder.body.exprs[part].kind {
-            thir::ExprKind::Variable(_) | thir::ExprKind::Constant(_) => return Some(length),
+            thir::ExprKind::Variable(_) | thir::ExprKind::Constant(_) => {
+                return Some(expression::constant_expr(Some(length.clone())));
+            }
             thir::ExprKind::Field { value, .. } | thir::ExprKind::Dereference(value) => {
                 part = value;
             }
@@ -200,17 +199,10 @@ pub(crate) fn folded_length<'b>(
     }
 }
 
-pub(crate) fn length(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+pub(crate) fn read_length(
+    builder: &builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
-    viewed: TypeId,
 ) -> thir::Expr {
-    // An array's type gives its length. A slice or `&str` carries the
-    // length in the value, read through any reference to it.
-    if let Some(length) = folded_length(builder, value, viewed) {
-        return expression::constant_expr(Some(length.clone()));
-    }
-    let value = builder.through_pointer(value, builder.body.exprs.span(value));
     thir::Expr {
         ty: builder.checker.tables.types.usize,
         kind: thir::ExprKind::Length(value),

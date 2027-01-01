@@ -127,7 +127,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let step = constant(1);
         let (array, end) = if stored {
             let place = self.through_pointer(read, span);
-            let length = arrays::length(self, place, viewed);
+            let length = arrays::folded_length(self, place, viewed)
+                .unwrap_or_else(|| arrays::read_length(self, place));
             (place, self.body.add(length, span))
         } else {
             if items_type != TypeId::INVALID {

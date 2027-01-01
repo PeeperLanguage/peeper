@@ -6447,6 +6447,19 @@ fn a_raw_pointer_reports_the_current_kind_of_its_target() {
 }
 
 #[test]
+fn a_pointer_uses_the_current_fields_on_first_access() {
+    let read = "struct Row { a: i32 } fn Read(p: *Box<Row>) { unsafe let x = p.a; } fn main() {}";
+    let row = format!("type Box<T> T; {read}");
+    let array = format!("type Box<T> [2]T; {read}");
+    let good = [("app:main", row.as_str())];
+    let bad = [("app:main", array.as_str())];
+    let errors = messages_kept_as_fresh(&[&good, &bad, &good]);
+    assert!(errors[0].is_empty(), "{:?}", errors[0]);
+    assert_eq!(errors[1], ["`Box<Row>` has no field `a`"]);
+    assert!(errors[2].is_empty(), "{:?}", errors[2]);
+}
+
+#[test]
 fn a_type_argument_can_point_back_to_its_owner() {
     let with = |target: &str| {
         format!(
