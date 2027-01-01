@@ -2850,6 +2850,37 @@ fn changing_only_self_changes_the_suggested_method() {
 }
 
 #[test]
+fn editing_an_interface_rechecks_its_by_value_receiver() {
+    let mut results = Results::reusable();
+    for (method, errors) in [
+        ("fn Read(&self) -> i32", &[][..]),
+        ("fn Read(&self) -> Missing", &["unknown type `Missing`"]),
+        ("fn Read(&self) -> i32", &[]),
+        ("fn Take(self, other: I)", &["`I` holds itself"]),
+        ("fn Take(self)", &[]),
+    ] {
+        let text = format!("iface I {{ {method} }} fn I::Own(self) {{}} fn main() {{}}");
+        let program = load(&[("app:main", &text)]);
+        let mut lowered = None;
+        results = run(
+            &program,
+            x86_64(),
+            results,
+            false,
+            Some(Output::Mir(&mut |checked| {
+                let (name, file) =
+                    model::program::declared_name(&program.modules, checked.function.definition);
+                if name.text(file) == "Own" {
+                    lowered = Some(checked.mir.is_some());
+                }
+            })),
+        );
+        assert_eq!(lowered, Some(errors.is_empty()), "{text}");
+        assert_eq!(messages(&program, &results), errors);
+    }
+}
+
+#[test]
 fn interface_conversion_tracks_self_even_when_the_parameter_type_is_unchanged() {
     let main = (
         "app:main",

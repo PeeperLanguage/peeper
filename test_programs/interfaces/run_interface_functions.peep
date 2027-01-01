@@ -35,13 +35,14 @@ fn Shape::Unit() -> i32 {
 }
 
 iface Value { fn get(self) -> i32 }
+fn Value::Take(self) -> i32 { return self.get(); }
 type Token i32;
 fn Token::get(self) -> i32 { return self as i32; }
 fn Token::keep(other: Token) -> Token { return other; }
 
 fn main() {
     let value: Value = Token::keep(Token::(42));
-    println(value.get());
+    println(value.Take());
 
     let square: Square = .{ side = 3 };
     let rectangle: Rectangle = .{ width = 2, height = 5 };

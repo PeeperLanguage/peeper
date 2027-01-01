@@ -62,3 +62,6 @@ fn again(sq: &Square) -> &Again { return sq; }
 
 // A pair that does not implement is reported at each conversion.
 fn again_no_grow(n: &NoGrow) { show(n); } //~ error[T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
+
+// A separate method cannot take the invalid interface by value.
+fn Again::Consume(self) {}

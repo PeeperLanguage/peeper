@@ -234,20 +234,10 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The type of a value whose type is written `ty`: a named type is the
-    /// type its declaration declares, so a value's type is complete (an
-    /// alias names a complete type already). An interface method's `self`
-    /// taken whole is the interface being checked, so it stays a name.
+    /// Resolve a written type and check that it can be used by value.
     pub(crate) fn resolve_value_type(&mut self, ty: Id<ast::Type>) -> TypeId {
         let resolved = self.resolve_type(ty);
-        let tree = &self.module().ast;
-        if let ast::Type::Owner = tree.types[ty]
-            && self.is_interface(self.tables.types.identity(resolved))
-        {
-            return resolved;
-        }
-        let span = tree.types.span(ty);
-        self.value_type_at(resolved, span)
+        self.value_type_at(resolved, self.module().ast.types.span(ty))
     }
 
     /// A by-value use depends on the current declaration or copy.
@@ -811,35 +801,18 @@ impl Checker<'_, '_> {
                         .collect();
                     return tuples::tuple_type(self, parts, span);
                 }
-                // `self`'s type: the owner of the function being checked, which
-                // has one (`check_function`). An owner that is not a struct
-                // was reported by `project`'s `module_names`.
+                // In `fn Box<T>::Take(self)`, resolve the written owner `Box<T>`.
                 ast::Type::Owner => {
                     let DeclarationCopy {
                         definition,
                         arguments: given,
                     } = self.frame().source;
-                    let declaration = self.declaration(definition);
-                    let (owner, owner_parameters) = match declaration {
-                        ast::Decl::Function(ast::Function {
-                            owner: Some(owner),
-                            signature,
-                            ..
-                        }) => (owner, signature.owner_parameters.len()),
-                        // An interface's method: `self` is the interface.
-                        ast::Decl::Type(_) => {
-                            return self.tables.types.named(definition, ConstArguments::NONE);
-                        }
-                        ast::Decl::Function(_)
-                        | ast::Decl::Const { .. }
-                        | ast::Decl::Alias(_)
-                        | ast::Decl::Distinct(_) => {
-                            unreachable!("only a type's function and an interface name `self`")
-                        }
-                    };
+                    let function = self.function_declaration(definition);
+                    let owner = function.owner.expect("only a type's function takes `self`");
                     let Some(owner) = self.owner_named(owner.text(&tree.file)) else {
                         return TypeId::INVALID;
                     };
+                    let owner_parameters = function.signature.owner_parameters.len();
                     if owner_parameters == 0 {
                         return self.named_type(owner, span);
                     }

@@ -110,12 +110,7 @@ pub(crate) fn declare_interface_type(
     for slot in 0..declared.len() {
         let method = tree.interface_method(declared, slot);
         let unique = checker.declare_member(definition, slot);
-        let kind = &functions::FunctionKind::INTERFACE_METHOD;
-        let call_type = checker
-            .signature_type(method.name, method.signature, true, kind)
-            .call_type();
-        let signature = checker.tables.types.method_signature(interface, call_type);
-        match signature {
+        match check_method(checker, interface, method) {
             Some(method) if unique && recovery.is_empty() => methods.push(method),
             Some(method) if unique => recovery.push(checker.tables.types.method_receiver(method)),
             _ => {
@@ -139,4 +134,30 @@ pub(crate) fn declare_interface_type(
         .chain(recovery)
         .collect();
     Declaration::InterfaceReceivers { ty, receivers }
+}
+
+/// In `iface I { fn Take(self) }`, resolving `self` by value would require
+/// the very declaration we are building. Only the receiver already has a type.
+fn check_method(
+    checker: &mut Checker<'_, '_>,
+    interface: TypeId,
+    method: &ast::Function,
+) -> Option<InterfaceMethod> {
+    let tree = &checker.module().ast;
+    let kind = &functions::FunctionKind::INTERFACE_METHOD;
+    let Some(parameter) = tree.self_parameter(&method.signature) else {
+        let name = method.name.text(&tree.file);
+        let message = format!("{} takes `self` first: `fn {name}(&self)`", kind.name);
+        checker.error(diagnostics::INVALID_DECLARATION, message, method.name.span);
+        return None;
+    };
+    let receiver = match tree.types[parameter.ty] {
+        ast::Type::Reference { mutable, .. } => checker.reference_type(mutable, interface),
+        _ => interface,
+    };
+    let signature = checker.signature_type(method, kind, Some(receiver));
+    checker
+        .tables
+        .types
+        .method_signature(interface, signature.call_type())
 }

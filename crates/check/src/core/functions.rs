@@ -51,7 +51,6 @@ pub(crate) struct FunctionKind {
     /// for each call.
     pub has_copies: bool,
     pub takes_variadic: bool,
-    pub takes_self_first: bool,
     /// Whether its parameters and result must be C types.
     pub c_types: bool,
 }
@@ -63,7 +62,6 @@ impl FunctionKind {
         has_body: true,
         has_copies: true,
         takes_variadic: true,
-        takes_self_first: false,
         c_types: false,
     };
     pub(crate) const C: FunctionKind = FunctionKind {
@@ -72,7 +70,6 @@ impl FunctionKind {
         has_body: false,
         has_copies: false,
         takes_variadic: false,
-        takes_self_first: false,
         c_types: true,
     };
     pub(crate) const COMPILER: FunctionKind = FunctionKind {
@@ -81,7 +78,6 @@ impl FunctionKind {
         has_body: false,
         has_copies: true,
         takes_variadic: true,
-        takes_self_first: false,
         c_types: false,
     };
     pub(crate) const INTERFACE_METHOD: FunctionKind = FunctionKind {
@@ -90,7 +86,6 @@ impl FunctionKind {
         has_body: false,
         has_copies: false,
         takes_variadic: true,
-        takes_self_first: true,
         c_types: false,
     };
 }
@@ -100,13 +95,14 @@ impl Checker<'_, '_> {
     /// a closed signature without making a copy does not ask its `where`.
     pub(crate) fn check_function(&mut self, definition: DefId) -> Signature {
         let tree = &self.module().ast;
+        let function = self.function_declaration(definition);
         let &ast::Function {
             owner,
             name,
             signature,
             body,
             ..
-        } = self.function_declaration(definition);
+        } = function;
         // The type the function belongs to; `fn Box<T>::name` names each of
         // its parameters.
         if let Some(written) = owner
@@ -137,7 +133,7 @@ impl Checker<'_, '_> {
             Runs::Builtin => &FunctionKind::COMPILER,
             Runs::Body | Runs::Nothing => &FunctionKind::BODY,
         };
-        let checked = self.signature_type(name, signature, owner.is_some(), kind);
+        let checked = self.signature_type(function, kind, None);
         let Signature::Checked(ty) = checked else {
             return checked;
         };
@@ -211,27 +207,20 @@ impl Checker<'_, '_> {
         false
     }
 
-    /// The function type `signature` of the module's tree declares, for the
-    /// function `name`, of a type's function or an interface's method when
-    /// `has_owner` (only these take `self`), of the kind `kind`.
+    /// Check a function's signature. An interface supplies its own receiver
+    /// while its declaration is still in progress.
     /// Invalid when the signature is reported; a parameter or result whose
     /// type is reported is invalid inside it. The signature holds every
     /// value parameter's type in written order, including `const` values.
     /// A `T: type` marker has no value slot.
     pub(crate) fn signature_type(
         &mut self,
-        name: ast::Ident,
-        signature: ast::Signature,
-        has_owner: bool,
+        function: &ast::Function,
         kind: &FunctionKind,
+        receiver: Option<TypeId>,
     ) -> Signature {
         let tree = &self.module().ast;
-        if kind.takes_self_first && tree.self_parameter(&signature).is_none() {
-            let (what, text) = (kind.name, name.text(&tree.file));
-            let message = format!("{what} takes `self` first: `fn {text}(&self)`");
-            self.error(diagnostics::INVALID_DECLARATION, message, name.span);
-            return Signature::Invalid;
-        }
+        let signature = function.signature;
         if !kind.has_copies
             && let Some(span) = generics::first_copy_parameter(tree, signature)
         {
@@ -261,7 +250,6 @@ impl Checker<'_, '_> {
         if self.report_type_named_parameters(&type_names) {
             return Signature::Invalid;
         }
-        let tree = &self.module().ast;
         let mut parameters = Vec::with_capacity(signature.parameters.len());
         let mut variadic = false;
         for (position, id) in tree.children.lists.items(signature.parameters).enumerate() {
@@ -323,21 +311,20 @@ impl Checker<'_, '_> {
                 self.error(diagnostics::INVALID_DECLARATION, message, span);
                 return Signature::Invalid;
             }
-            if tree.is_self(parameter) {
-                let message = match (position, has_owner) {
-                    (0, true) => None,
-                    (0, false) => {
-                        Some("only a type's function takes `self`: `fn Point::name(&self)`")
-                    }
-                    _ => Some("`self` must be the first parameter"),
-                };
-                if let Some(message) = message {
+            variadic |= is_variadic;
+            let ty = match (position, receiver) {
+                (0, Some(ty)) => ty,
+                _ if tree.is_self(parameter) && (position != 0 || function.owner.is_none()) => {
+                    let message = if position == 0 {
+                        "only a type's function takes `self`: `fn Point::name(&self)`"
+                    } else {
+                        "`self` must be the first parameter"
+                    };
                     self.error(diagnostics::INVALID_DECLARATION, message, span);
                     return Signature::Invalid;
                 }
-            }
-            variadic |= is_variadic;
-            let ty = self.resolve_signature_type(parameter.ty, kind.c_types);
+                _ => self.resolve_signature_type(parameter.ty, kind.c_types),
+            };
             if let Some(name) = parameter.name {
                 if ty == TypeId::INVALID {
                     self.record_incomplete_binding(name.span, parameter.ty);

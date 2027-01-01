@@ -614,6 +614,7 @@ fn completion_keeps_the_declared_owner_when_a_member_is_broken() {
                    fn Wrong(&self, n: Missing), fn Absent(), fn Generic<T>(&self),
                    fn Bad(&self)
                }
+               fn I::Own(self) {}
                struct P<T> { x: T, bad: Missing, y: i32 }
                struct Many<T> { first: T, rest: [4097]T }
                iface hidden { fn Private(&self) -> Missing }";
