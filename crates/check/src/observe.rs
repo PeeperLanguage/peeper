@@ -27,34 +27,66 @@ impl Observations for () {
     }
 }
 
-impl<T: Observer + Default> Observations for T {
-    fn begin_check(&mut self, modules: usize) -> Option<&mut dyn Observer> {
-        self.begin(modules);
-        Some(self)
+#[derive(Clone, Copy, Debug)]
+pub struct Fact {
+    pub span: Span,
+    pub kind: FactKind,
+}
+
+impl Fact {
+    /// In `pair.0`, `pair` is a name. Hover on `0` needs the first part's type.
+    pub fn is_name(&self) -> bool {
+        match self.kind {
+            FactKind::Name(_)
+            | FactKind::Copy { .. }
+            | FactKind::Member { .. }
+            | FactKind::Parameter { .. }
+            | FactKind::Binding { .. }
+            | FactKind::BoundParameter(_) => true,
+            FactKind::Literal(_)
+            | FactKind::PathType(_)
+            | FactKind::Part { .. }
+            | FactKind::MemberOf(_)
+            | FactKind::Receiver(_)
+            | FactKind::SpreadArgument { .. }
+            | FactKind::SpreadEntry { .. }
+            | FactKind::Matched(_) => false,
+        }
     }
 }
 
-/// One compile, including any results restored from the previous run.
-pub trait Observer {
-    fn begin(&mut self, modules: usize);
-    fn wants_receiver(&self, value_end: u32, field: Span) -> bool;
-    fn record(&mut self, by: Checking, span: Span, kind: FactKind);
-    fn reject_member(&mut self, owner: DeclarationCopy, place: u32);
-    fn record_incomplete_type(&mut self, by: Checking, span: Span, ty: IncompleteType);
-    fn incomplete_type(&self, by: Checking, span: Span) -> Option<IncompleteType>;
-    /// Resolve aliases only if the consumer needs this call's signature.
-    fn record_copy(
-        &mut self,
-        by: Checking,
+/// A source fact can survive an edit. The other answers are useful only
+/// while checking a particular expression or declaration.
+pub enum Observation<'a> {
+    Source(Fact),
+    RejectedMember(u32),
+    Incomplete(Span, IncompleteType),
+    /// Intern the caller's aliases only if the recorded name matches.
+    Call {
         name_end: u32,
-        copy: DeclarationCopy,
-        signature: &mut dyn FnMut() -> Option<TypeId>,
-    );
-    fn declaration_body(&mut self, definition: DefId, body: Body);
+        function: DeclarationCopy,
+        signature: &'a mut dyn FnMut() -> Option<TypeId>,
+    },
+    DeclarationBody(&'a mut Body),
+}
+
+pub trait Observer {
+    fn record(&mut self, by: Checking, observation: Observation<'_>);
     fn discard(&mut self, by: Checking);
-    fn restore(&mut self, modules: &[Module], by: Checking, relocate: &dyn Fn(&mut Span));
-    fn finish_module(&mut self, module: ModuleId);
-    fn finish(&mut self);
+
+    // Cursor queries can request the receiver and recover an invalid annotation.
+    fn wants_receiver(&self, _by: Checking, _value_end: u32, _field: Span) -> bool {
+        false
+    }
+
+    fn incomplete_type(&self, _by: Checking, _span: Span) -> Option<IncompleteType> {
+        None
+    }
+
+    // Only a program index carries facts between compiles.
+    fn restore(&mut self, _modules: &[Module], _by: Checking, _relocate: &dyn Fn(&mut Span)) {}
+    fn finish_module(&mut self, _module: ModuleId) {}
+    fn finish(&mut self) {}
 }
 
 /// `i: &I` can still name members of `I` when a broken method prevents a layout.
@@ -181,7 +213,7 @@ impl ThirBuilder<'_, '_, '_> {
         let Some((observer, frame)) = self.checker.observed_frame() else {
             return;
         };
-        if !observer.wants_receiver(self.body.exprs.span(value).end, field) {
+        if !observer.wants_receiver(frame.result, self.body.exprs.span(value).end, field) {
             return;
         }
         let expr = &self.body.exprs[value];
@@ -266,15 +298,26 @@ impl Checker<'_, '_> {
 
     pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
         if let Some((observer, frame)) = self.observed_frame() {
-            observer.record(frame.result, span, kind);
+            // Parameter locals belong to the body. Their constraints have a separate scope.
+            if matches!(
+                kind,
+                FactKind::Binding {
+                    site: BindingSite::Parameter,
+                    ..
+                }
+            ) && !matches!(frame.result, Checking::Body(_))
+            {
+                return;
+            }
+            observer.record(frame.result, Observation::Source(Fact { span, kind }));
         }
     }
 
     /// Unlike source names, a failed field type can depend on the exact copy.
     pub(crate) fn record_rejected_member(&mut self, place: usize) {
-        let owner = self.frame().result.copy();
+        let by = self.frame().result;
         if let Some(observer) = self.services.observer() {
-            observer.reject_member(owner, place as u32);
+            observer.record(by, Observation::RejectedMember(place as u32));
         }
     }
 
@@ -284,7 +327,7 @@ impl Checker<'_, '_> {
                 owner,
                 borrow: None,
             };
-            observer.record_incomplete_type(frame.result, span, ty);
+            observer.record(frame.result, Observation::Incomplete(span, ty));
         }
     }
 
@@ -299,7 +342,10 @@ impl Checker<'_, '_> {
         if let Some((observer, frame)) = self.observed_frame()
             && let Some(ty) = observer.incomplete_type(frame.result, tree.types.span(target))
         {
-            observer.record_incomplete_type(frame.result, name, IncompleteType { borrow, ..ty });
+            observer.record(
+                frame.result,
+                Observation::Incomplete(name, IncompleteType { borrow, ..ty }),
+            );
         }
     }
 
@@ -318,16 +364,23 @@ impl Checker<'_, '_> {
         let by = frame.result;
         if let Some(observer) = self.services.observer() {
             let types = &mut self.tables.types;
-            observer.record_copy(by, name_end, copy, &mut || {
-                types.function_signature(signature)?;
-                Some(named.map_or(signature, |ty| types.intern(ty.clone())))
-            });
+            observer.record(
+                by,
+                Observation::Call {
+                    name_end,
+                    function: copy,
+                    signature: &mut || {
+                        types.function_signature(signature)?;
+                        Some(named.map_or(signature, |ty| types.intern(ty.clone())))
+                    },
+                },
+            );
         }
     }
 
-    pub(crate) fn record_declaration_body(&mut self, body: Body) {
+    pub(crate) fn record_declaration_body(&mut self, mut body: Body) {
         if let Some((observer, frame)) = self.observed_frame() {
-            observer.declaration_body(frame.source.definition, body);
+            observer.record(frame.result, Observation::DeclarationBody(&mut body));
         }
     }
 }

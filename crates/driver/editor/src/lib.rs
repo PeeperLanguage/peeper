@@ -9,6 +9,7 @@
 
 mod completion;
 mod markdown;
+mod query;
 mod symbols;
 #[cfg(test)]
 mod tests;
@@ -19,8 +20,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use arena::Id;
-use check::observe::FactKind;
-use check::observe::Observer;
+use check::observe::{Fact, FactKind};
 use check::{Checker, Checking, Tables};
 use compile::session::Session;
 use ids::{ConstArguments, DeclarationCopy, DefId, ModuleId};
@@ -31,9 +31,11 @@ use model::semantic_types;
 use model::thir;
 use model::thir::BindingSite;
 use source::{SourceFile, Span};
-use source_index::{Fact, Index, RejectedMembers};
+use source_index::Index;
 use token::TokenKind;
 use tree::ast;
+
+use self::query::{Query, RejectedMembers};
 
 /// What hover shows at the 1-based `line` and UTF-16 `column`, in Markdown.
 /// Check the file in each program in order. A keyword, operator or literal
@@ -636,48 +638,43 @@ impl<'p> Found<'p> {
             return found;
         }
 
-        let mut index = match declared {
-            Some((definition, id)) => {
-                let keep = match tree.decls[id] {
-                    ast::Decl::Const { .. } => true,
-                    ast::Decl::Function(function) => tree
-                        .constraint_span(function.signature.constraints)
-                        .is_some_and(holds),
-                    ast::Decl::Type(_) | ast::Decl::Distinct(_) | ast::Decl::Alias(_) => false,
-                };
-                Index::query(keep.then_some(definition), offset)
-            }
-            None => Index::default(),
+        let Some((definition, id)) = declared else {
+            found.facts = found.import_aliases().collect();
+            return found;
         };
-        index.begin(modules.len());
-        let mut session = found.session.observe(Some(&mut index));
+        let keep = match tree.decls[id] {
+            ast::Decl::Const { .. } => true,
+            ast::Decl::Function(function) => tree
+                .constraint_span(function.signature.constraints)
+                .is_some_and(holds),
+            ast::Decl::Type(_) | ast::Decl::Distinct(_) | ast::Decl::Alias(_) => false,
+        };
+        let mut query = Query::new(module, offset, keep.then_some(definition));
+        let mut session = found.session.observe(Some(&mut query));
         Checker::new(modules, &mut found.tables, &mut session).declare_types(module);
-        let own = declared.and_then(|(definition, id)| {
-            let copy = DeclarationCopy {
-                definition,
-                arguments: ConstArguments::NONE,
-            };
-            if let ast::Decl::Function(function) = tree.decls[id] {
-                return session
-                    .check_tree(&mut found.tables, copy, function.name.span, &mut found.body)
-                    .then_some(copy);
-            }
+        let copy = DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        };
+        let has_body = if let ast::Decl::Function(function) = tree.decls[id] {
+            session.check_tree(&mut found.tables, copy, function.name.span, &mut found.body)
+        } else {
             Checker::new(modules, &mut found.tables, &mut session).check_declaration(definition);
-            matches!(tree.decls[id], ast::Decl::Const { .. }).then_some(copy)
-        });
+            matches!(tree.decls[id], ast::Decl::Const { .. })
+        };
         found.session = session.observe(None);
-        found.facts = found.query_facts(index, own);
+        found.facts = found.query_facts(query, has_body.then_some(copy));
         found
     }
 
     /// A constant initializer or `where` clause has its own local IDs.
     /// Use its body only when the cursor lies inside that scope.
-    fn query_facts(&mut self, index: Index, own: Option<DeclarationCopy>) -> Vec<Fact> {
-        let (mut facts, declared, rejected) = index.into_module(self.module);
-        self.rejected = rejected;
+    fn query_facts(&mut self, query: Query, own: Option<DeclarationCopy>) -> Vec<Fact> {
+        let mut facts = query.facts;
+        self.rejected = query.rejected;
         if let Some(copy) = own {
-            if let Some(declared) = declared {
-                self.body = *declared;
+            if let Some(declared) = query.body {
+                self.body = declared;
             }
             let mut found = facts
                 .remove(&Checking::Declaration(copy))
@@ -692,18 +689,6 @@ impl<'p> Found<'p> {
         rest.sort_unstable_by_key(|(by, _)| {
             (by.definition().index, matches!(by, Checking::Body(_)))
         });
-        let checked = self.module();
-        let aliases = (checked.imports.iter().enumerate()).filter_map(|(index, import)| {
-            let alias = import.kind.declaration(&checked.ast)?.alias?;
-            let resolved = ImportId {
-                importer: self.module,
-                index: index as u32,
-            };
-            Some(Fact {
-                span: alias.span,
-                kind: FactKind::Name(thir::Symbol::Module(resolved)),
-            })
-        });
         (rest.into_iter())
             .flat_map(|(_, facts)| facts)
             .filter(|fact| {
@@ -714,8 +699,23 @@ impl<'p> Found<'p> {
                         | FactKind::Binding { .. }
                 )
             })
-            .chain(aliases)
+            .chain(self.import_aliases())
             .collect()
+    }
+
+    fn import_aliases(&self) -> impl Iterator<Item = Fact> + '_ {
+        let checked = self.module();
+        (checked.imports.iter().enumerate()).filter_map(move |(index, import)| {
+            let alias = import.kind.declaration(&checked.ast)?.alias?;
+            let resolved = ImportId {
+                importer: self.module,
+                index: index as u32,
+            };
+            Some(Fact {
+                span: alias.span,
+                kind: FactKind::Name(thir::Symbol::Module(resolved)),
+            })
+        })
     }
 
     /// A checker over this check's tables.

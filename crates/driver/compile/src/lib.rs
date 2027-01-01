@@ -10,6 +10,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+#[cfg(any(test, feature = "incremental"))]
+use check::incremental::Tracking;
 use check::observe::Observations;
 use check::{Checker, ModuleChecks, Tables};
 use diagnostics::Diagnostic;
@@ -384,7 +386,7 @@ pub fn run<'p, O: Observations>(
         Session::new(modules, debug_info, output).observe(observer.begin_check(modules.len()));
     #[cfg(any(test, feature = "incremental"))]
     if kept.is_some() {
-        session.track_dependencies();
+        session.tracking = Some(Tracking::new(modules.len()));
     }
     // One THIR body for every function, so its memory is reused.
     let mut thir = thir::Body::default();
@@ -519,7 +521,7 @@ fn compile_module<'p>(
     )>,
     thir: &mut thir::Body,
 ) {
-    let modules = session.modules();
+    let modules = session.modules;
     // New dependencies can change which declaration first reaches a cycle.
     // Restore proven groups early, but start new checks only in source order.
     #[cfg(any(test, feature = "incremental"))]
@@ -574,7 +576,7 @@ fn compile_declaration<'p>(
     entry: &Entry,
     thir: &mut thir::Body,
 ) {
-    let modules = session.modules();
+    let modules = session.modules;
     let EntryKind::Function(_) = entry.kind else {
         Checker::new(modules, tables, session).check_declaration(definition);
         return;

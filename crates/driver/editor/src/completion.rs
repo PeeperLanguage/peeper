@@ -77,7 +77,7 @@ impl<'p> Found<'p> {
             None
         };
         let mut receiver = None;
-        let field_names = self.literal_field_names(word);
+        let field_names = self.literal_field_names(declared, word);
         let (names, owner_type, separator) = match before.map(|token| (token.kind, token.span)) {
             _ if let Some(names) = field_names => (names, None, None),
             Some((TokenKind::Dot, dot)) => {
@@ -146,29 +146,29 @@ impl<'p> Found<'p> {
     /// The fields of the struct literal that holds `word` where a field's
     /// name is written, not in a field's value, each with what it stands
     /// for: of the type the literal's check found, whatever its fields are.
-    fn literal_field_names(&self, word: Span) -> Option<Vec<Candidate<'p>>> {
+    fn literal_field_names(&self, declared: Span, word: Span) -> Option<Vec<Candidate<'p>>> {
         let tree = &self.module().ast;
         let within = |outer: Span| outer.start <= word.start && word.end <= outer.end;
-        let literal = (tree.exprs.ids()).find(|&expr| {
+        let span = declaration_nodes(&tree.exprs, declared).find_map(|expr| {
             let ast::Expr::StructLiteral { fields } = tree.exprs[expr] else {
-                return false;
+                return None;
             };
             let span = tree.exprs.span(expr);
+            if !within(span) {
+                return None;
+            }
             let text = tree.file.slice(span);
             // Between its `{` and its `}`, which one being typed may lack: a
             // path before it, `Shape::Box::{`, is no field.
-            let Some(open) = text.find('{') else {
-                return false;
-            };
+            let open = text.find('{')?;
             let braces = Span {
                 start: span.start + open as u32 + 1,
                 end: span.end - u32::from(text.ends_with('}')),
             };
             let in_value = (tree.children.lists.items(fields))
                 .any(|field| within(tree.exprs.span(tree.children.field_values[field].value)));
-            within(braces) && !in_value
+            (within(braces) && !in_value).then_some(span)
         })?;
-        let span = tree.exprs.span(literal);
         let exprs = &self.body.exprs;
         let checked = (exprs.ids()).find(|&expr| {
             exprs.span(expr) == span && matches!(exprs[expr].kind, thir::ExprKind::RecordLiteral(_))

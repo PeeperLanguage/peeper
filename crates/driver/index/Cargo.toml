@@ -1,6 +1,6 @@
 [package]
 name = "source_index"
-description = "Names across checked modules and details for a single source query"
+description = "Source names across checked modules"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

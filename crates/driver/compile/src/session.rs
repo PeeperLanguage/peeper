@@ -33,7 +33,7 @@ pub struct Session<'p, 'obs> {
     pub(super) observer: Option<&'obs mut dyn Observer>,
     #[cfg(any(test, feature = "incremental"))]
     pub(super) tracking: Option<Tracking>,
-    modules: &'p [program::Module],
+    pub(super) modules: &'p [program::Module],
     /// By the module whose compile builds them (`builder`).
     pub(super) bodies: Vec<FxHashMap<DeclarationCopy, Built>>,
     pub(super) loans: loans::Analysis,
@@ -116,20 +116,9 @@ impl<'p> Session<'p, '_> {
         }
     }
 
-    /// Start collecting inputs before the first module, including on the first build.
-    #[cfg(any(test, feature = "incremental"))]
-    pub fn track_dependencies(&mut self) {
-        self.tracking = Some(Tracking::new(self.modules.len()));
-    }
-
     /// A cursor query can return the session once it has taken its observations.
     pub fn observe<'a>(self, observer: Option<&'a mut dyn Observer>) -> Session<'p, 'a> {
         Session { observer, ..self }
-    }
-
-    /// The modules of the program compiled.
-    pub(crate) fn modules(&self) -> &'p [program::Module] {
-        self.modules
     }
 
     /// Keep a function once in source order. Reuse can visit its position

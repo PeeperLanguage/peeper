@@ -222,6 +222,7 @@ dependencies = [
  "model",
  "project",
  "resolve",
+ "rustc-hash",
  "source",
  "source_index",
  "token",

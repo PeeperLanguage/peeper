@@ -72,9 +72,10 @@ check               lib.rs defines Checker, Tables and the services supplied
                     results after edits.
 driver/compile      schedules checks, lowering and flow, restores reusable
                     results and delivers requested output.
-driver/index        source_index stores program names or cursor details.
-driver/editor       selects the cursor scope, requests its facts and
-                    answers queries for the language server.
+driver/index        source_index stores program names across checks.
+driver/editor       query.rs collects facts for one cursor, including
+                    rejected members of imported types. The editor answers
+                    queries for the language server.
 driver/lsp          owns document updates, freshness and protocol messages.
 driver/browser      runs the same server in a WebAssembly instance.
 model               loaded program and names, THIR, semantic types, layout,

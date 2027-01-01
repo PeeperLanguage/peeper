@@ -5,8 +5,7 @@ use std::sync::Arc;
 use check::Checker;
 use check::Checking;
 use check::Tables;
-use check::observe::FactKind;
-use check::observe::Observer;
+use check::observe::{Fact, FactKind, Observation, Observations, Observer};
 use compile::session::Session;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
@@ -17,10 +16,12 @@ use model::program::Program;
 use model::semantic_types::Types;
 use model::thir::Body;
 use model::thir::Symbol;
+use source::Span;
 use source_index::Index;
 
 use super::Found;
 use crate::markdown;
+use crate::query::Query;
 
 /// The file of the module `app:main` in `load`'s program.
 const MAIN: &str = "/peeper-editor-test/src/main.peep";
@@ -78,36 +79,60 @@ fn facts_by_declaration(text: &str) -> Vec<(String, Vec<String>)> {
 }
 
 #[test]
-fn reusable_checks_keep_facts_without_declaration_bodies() {
+fn reusable_checks_keep_constraint_names() {
     let text = "const Limit = 1;
-fn Above(const n: i32, const limit: i32) -> bool { n > limit }
-fn Keep(const n: i32) -> i32 where n: Above(Limit) { n }";
+fn Above(const n: i32, const limit: i32) -> bool { return n > limit; }
+fn Keep(const n: i32) -> i32 where n: Above(Limit) { return n; }";
     let program = load(text, &[]);
     let (_, main) = main_module(&program);
-    let modules = &program.modules;
     let target = Machine::named("x86_64-linux").unwrap();
-    let mut tables = Tables::new(modules, Types::new(target));
-    let mut index = Index::default();
-    index.begin(modules.len());
-    let mut session = Session::new(modules, false, None).observe(Some(&mut index));
-    session.track_dependencies();
-    let mut checker = Checker::new(modules, &mut tables, &mut session);
-    checker.begin_module(main);
-    for (index, _) in modules[main.index()].declarations.in_order() {
-        checker.check_declaration(DefId {
-            module: main,
-            index,
-        });
-    }
-    session.reuse(&mut tables).finish_module(main);
-    assert!(
-        tables.module_checks[main.index()]
-            .emitted_diagnostics()
-            .is_empty()
+    let results = compile::run(
+        &program,
+        target,
+        compile::Results::reusable().observe::<Index>(),
+        false,
+        None,
     );
+    let report = compile::reported(&program, &results);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
     let limit = text.rfind("Limit").unwrap() as u32;
-    assert!(index.facts(None).any(|(_, fact)| fact.span.start == limit));
-    assert!(index.into_module(main).1.is_none());
+    assert!(
+        results
+            .observer()
+            .facts(Some(main))
+            .any(|(by, fact)| matches!(by, Checking::Declaration(_)) && fact.span.start == limit)
+    );
+}
+
+#[test]
+fn cursor_keeps_imported_member_failures_but_only_local_positions() {
+    let local = ModuleId::from_index(0);
+    let mut query = Query::new(local, 3, None);
+    let declaration = |module| {
+        Checking::Declaration(DeclarationCopy {
+            definition: DefId { module, index: 0 },
+            arguments: ConstArguments::NONE,
+        })
+    };
+    let remote = declaration(ModuleId::from_index(1));
+    let imported = remote.definition();
+    let field = Span { start: 2, end: 5 };
+    assert!(query.wants_receiver(declaration(local), 1, field));
+    assert!(!query.wants_receiver(remote, 1, field));
+    for by in [declaration(local), remote] {
+        let fact = Fact {
+            span: Span { start: 0, end: 3 },
+            kind: FactKind::Name(Symbol::Type(imported)),
+        };
+        query.record(by, Observation::Source(fact));
+    }
+    query.record(remote, Observation::RejectedMember(1));
+    assert_eq!(query.facts.len(), 1);
+    assert_eq!(query.facts[&declaration(local)].len(), 1);
+    assert!(query.rejected.contains(imported, ConstArguments::NONE, 1));
+    query.discard(remote);
+    assert!(!query.rejected.contains(imported, ConstArguments::NONE, 1));
+    assert_eq!(query.facts[&declaration(local)].len(), 1);
 }
 
 #[test]
@@ -125,8 +150,7 @@ fn result_origins_name_the_body_parameters_in_written_order() {
     let target = Machine::named("x86_64-linux").unwrap();
     let mut tables = Tables::new(modules, Types::new(target));
     let mut facts = Index::default();
-    facts.begin(modules.len());
-    let mut session = Session::new(modules, false, None).observe(Some(&mut facts));
+    let mut session = Session::new(modules, false, None).observe(facts.begin_check(modules.len()));
     Checker::new(modules, &mut tables, &mut session).begin_module(module);
     let mut body = Body::default();
     assert!(session.check_tree(&mut tables, copy, entry.name.span, &mut body));

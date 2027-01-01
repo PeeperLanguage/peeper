@@ -20,9 +20,9 @@ use crate::{Modules, Results};
 impl<'obs> Session<'_, 'obs> {
     /// Reuse needs access to the current program and earlier reads at the
     /// same time. Borrow them together only while validating a group.
-    pub fn reuse<'a>(&'a mut self, tables: &'a mut Tables) -> Reuse<'a, 'obs> {
+    pub(super) fn reuse<'a>(&'a mut self, tables: &'a mut Tables) -> Reuse<'a, 'obs> {
         Reuse {
-            modules: self.modules(),
+            modules: self.modules,
             tables,
             tracking: self.tracking.as_mut().expect("reusing results"),
             observer: self.observer.as_deref_mut(),
@@ -303,7 +303,7 @@ impl ModuleResults {
         session: &mut Session<'_, '_>,
         previous: &loans::Analysis,
     ) -> GroupDecision {
-        let modules = session.modules();
+        let modules = session.modules;
         let available = |function| has_body(modules, tables, function);
         for &callee in group.iter().flat_map(|&result| self.callees(result)) {
             if internal(callee) {
