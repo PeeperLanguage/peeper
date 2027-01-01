@@ -5,7 +5,10 @@
 
 fn Next(count: i32) -> i32 {
     let count = count + 1;
+//      ^ tokens
+//              ^ highlight
     return count;
+//         ^ highlight
 }
 
 fn Describe(size: i32) -> bool {

@@ -37,6 +37,14 @@ use crate::{Checker, Checking};
 // lifetime, as Rust does.
 const MOST_HOLDERS: usize = 4_096;
 
+/// In `&mut (Item)` the reference spans the whole expression, but a problem
+/// with the target belongs on `(Item)` and a name lookup only on `Item`.
+pub(super) struct Reference {
+    mutable: bool,
+    span: Span,
+    target: Span,
+}
+
 impl Checker<'_, '_> {
     /// The name the type declaration `definition`, being checked, gives its
     /// type: with what its copy is given, for a type with type parameters
@@ -525,39 +533,55 @@ impl Checker<'_, '_> {
 
     /// The type the name written at `span` stands for, its name recorded: a
     /// built-in type or a top-level declaration (`resolve_type`).
-    pub(crate) fn named_type_at(&mut self, span: Span) -> TypeId {
-        let symbol = self.resolve_global(self.module().ast.file.slice(span));
-        if let Some(symbol) = symbol {
-            self.record(span, FactKind::Name(symbol));
-        }
-        self.resolved_type_name(span, symbol)
+    pub(super) fn named_type_at(&mut self, span: Span, reference: Option<Reference>) -> TypeId {
+        let symbol = self.global_at(self.module().ast.file.slice(span), span);
+        self.resolved_type_name(span, symbol, reference)
     }
 
-    pub(crate) fn resolved_type_name(&mut self, span: Span, symbol: Option<Symbol>) -> TypeId {
+    pub(super) fn resolved_type_name(
+        &mut self,
+        span: Span,
+        symbol: Option<Symbol>,
+        reference: Option<Reference>,
+    ) -> TypeId {
         let tree = &self.module().ast;
         let name = tree.file.slice(span);
         match symbol {
-            // Text alone has no fixed size: only a reference to it is a
-            // value (`text_view`). A type parameter given `&str`
-            // stands for the reference, which is the same type.
-            Some(Symbol::Builtin(text))
-                if matches!(self.tables.types[text], Type::Str | Type::CString) =>
-            {
-                let (what, view) = match self.tables.types[text] {
-                    Type::Str => ("text", "&str"),
-                    _ => ("C text", "&cstr"),
+            // Given T = &str, &T is still a reference to the view.
+            Some(Symbol::Builtin(text @ (TypeId::STR | TypeId::CSTR))) => {
+                let (at, message, label) = match reference {
+                    Some(view) if !view.mutable => return text,
+                    Some(view) => (
+                        view.span,
+                        format!("`&mut {name}` is not a type: text views are read only"),
+                        format!("use `&{name}`"),
+                    ),
+                    None => {
+                        let what = if text == TypeId::STR {
+                            "text"
+                        } else {
+                            "C text"
+                        };
+                        let message =
+                            format!("`{name}` is {what} of any length, so it has no fixed size");
+                        (span, message, format!("use `&{name}` for {what}"))
+                    }
                 };
-                let message = format!("`{name}` is {what} of any length, so it has no fixed size");
-                let label = format!("use `{view}` for {what}");
                 let diagnostic = Diagnostic::new(diagnostics::INVALID_TYPE, message).label(
                     self.current_declaration(),
-                    span,
+                    at,
                     label,
                 );
                 self.report(diagnostic);
                 TypeId::INVALID
             }
-            Some(symbol) => self.type_named_by(symbol, span, List::EMPTY, span),
+            Some(symbol) => {
+                let ty = self.type_named_by(symbol, span, List::EMPTY, span);
+                match reference {
+                    Some(reference) => self.reference_to(reference, ty),
+                    None => ty,
+                }
+            }
             None if name == semantic_types::builtin::RANGE => {
                 let message = format!("`{name}` needs the type of its values: `{name}[T]`");
                 self.error(diagnostics::INVALID_TYPE, message, span)
@@ -573,35 +597,6 @@ impl Checker<'_, '_> {
                 TypeId::INVALID
             }
         }
-    }
-
-    /// `&text` or `&mut text`, written at `span`, when `target` names `str`
-    /// or `cstr`: a reference to text is its own type (`Type::Str`,
-    /// `Type::CString`), as it holds a count or reads up to a zero byte, and
-    /// is read only. `None` when `target` names other than text, as a `const`
-    /// type parameter does, even one named `str`: given `&str`, `&T` is a
-    /// reference to the view.
-    fn text_view(&mut self, mutable: bool, target: Span, span: Span) -> Option<TypeId> {
-        let tree = &self.module().ast;
-        let name = tree.file.slice(target);
-        let Some(Symbol::Builtin(text)) = self.resolve_global(name) else {
-            return None;
-        };
-        if !matches!(self.tables.types[text], Type::Str | Type::CString) {
-            return None;
-        }
-        self.record(target, FactKind::Name(Symbol::Builtin(text)));
-        if !mutable {
-            return Some(text);
-        }
-        let message = format!("`&mut {name}` is not a type: text views are read only");
-        let diagnostic = Diagnostic::new(diagnostics::INVALID_TYPE, message).label(
-            self.current_declaration(),
-            span,
-            format!("use `&{name}`"),
-        );
-        self.report(diagnostic);
-        Some(TypeId::INVALID)
     }
 
     /// The type the path `path`, which `resolve_path` found to stand for
@@ -634,20 +629,32 @@ impl Checker<'_, '_> {
         self.type_named_by(symbol, name, arguments, span)
     }
 
-    /// `&target` or `&mut target`, of `target` resolved and written at
-    /// `target_span`: an interface is referred to as it is, any other type as
-    /// a value's type.
-    fn reference_to(&mut self, mutable: bool, target: TypeId, target_span: Span) -> TypeId {
+    /// An interface can be borrowed without knowing the concrete value.
+    fn reference_to(&mut self, reference: Reference, target: TypeId) -> TypeId {
         let target = if self.is_interface(self.tables.types.identity(target)) {
             target
         } else {
-            self.value_type_at(target, target_span)
+            self.value_type_at(target, reference.target)
         };
-        self.reference_type(mutable, target)
+        self.reference_type(reference.mutable, target)
     }
 }
 
 impl builder::ThirBuilder<'_, '_, '_> {
+    /// In a short call, `&x` can still be a value until its parameter is known.
+    fn argument_name(
+        &mut self,
+        span: Span,
+        required: bool,
+        reference: Option<Reference>,
+    ) -> ArgumentRole {
+        match self.lookup(span) {
+            None if !required => ArgumentRole::Unresolved,
+            Some(symbol) if !required && !symbol.is_type() => ArgumentRole::Value,
+            symbol => ArgumentRole::Type(self.checker.resolved_type_name(span, symbol, reference)),
+        }
+    }
+
     /// The same syntax can denote a type or a value. An unbound name alone
     /// (including within a tuple or reference) settles neither.
     pub(crate) fn expression_type(
@@ -669,17 +676,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     self.checker.path_type(path, symbol, arguments)
                 }
                 ast::Expr::Type(ty) | ast::Expr::Path(ty) => self.checker.resolve_type(ty),
-                ast::Expr::Name { .. } => {
-                    let symbol = self.lookup(span);
-                    if !required {
-                        match symbol {
-                            None => return ArgumentRole::Unresolved,
-                            Some(symbol) if !symbol.is_type() => return ArgumentRole::Value,
-                            Some(_) => {}
-                        }
-                    }
-                    self.checker.resolved_type_name(span, symbol)
-                }
+                ast::Expr::Name { .. } => return self.argument_name(span, required, None),
                 ast::Expr::Parentheses(inner) => return self.expression_type(inner, required),
                 ast::Expr::Tuple(parts) => {
                     let mut fields = Vec::with_capacity(parts.len());
@@ -705,17 +702,21 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     tuples::tuple_type(self.checker, fields.into(), span)
                 }
                 ast::Expr::Reference { mutable, value } => {
-                    let target = tree.exprs.span(value);
-                    let named = tree.unparenthesized(value);
-                    if let ast::Expr::Name { .. } = tree.exprs[named]
-                        && let Some(view) =
-                            self.checker
-                                .text_view(mutable, tree.exprs.span(named), span)
-                    {
-                        return ArgumentRole::Type(view);
+                    let reference = Reference {
+                        mutable,
+                        span,
+                        target: tree.exprs.span(value),
+                    };
+                    let inner = tree.unparenthesized(value);
+                    if let ast::Expr::Name { .. } = tree.exprs[inner] {
+                        return self.argument_name(
+                            tree.exprs.span(inner),
+                            required,
+                            Some(reference),
+                        );
                     }
-                    match self.expression_type(value, required) {
-                        ArgumentRole::Type(ty) => self.checker.reference_to(mutable, ty, target),
+                    match self.expression_type(inner, required) {
+                        ArgumentRole::Type(ty) => self.checker.reference_to(reference, ty),
                         other => return other,
                     }
                 }
@@ -826,7 +827,7 @@ impl Checker<'_, '_> {
                     };
                     return self.tables.types.named(owner, arguments);
                 }
-                ast::Type::Name => return self.named_type_at(span),
+                ast::Type::Name => return self.named_type_at(span, None),
                 ast::Type::Invalid => return TypeId::INVALID, // the parser reported it
                 ast::Type::Type => {
                     let message = "`type` can only mark a type argument, as in `fn F<T>(T: type)`";
@@ -841,10 +842,9 @@ impl Checker<'_, '_> {
                     return self.path_type(ty, symbol, arguments);
                 }
                 ast::Type::Generic { name, arguments } => {
-                    let Some(symbol) = self.resolve_global(name.text(&tree.file)) else {
-                        return self.named_type_at(name.span); // reports it
+                    let Some(symbol) = self.global_at(name.text(&tree.file), name.span) else {
+                        return self.resolved_type_name(name.span, None, None);
                     };
-                    self.record(name.span, FactKind::Name(symbol));
                     return self.type_named_by(symbol, name.span, arguments, span);
                 }
                 ast::Type::Bracketed { name, inner } => {
@@ -859,13 +859,16 @@ impl Checker<'_, '_> {
                     return range;
                 }
                 ast::Type::Reference { mutable, target } => {
-                    if let ast::Type::Name = tree.types[target]
-                        && let Some(view) = self.text_view(mutable, tree.types.span(target), span)
-                    {
-                        return view;
+                    let reference = Reference {
+                        mutable,
+                        span,
+                        target: tree.types.span(target),
+                    };
+                    if let ast::Type::Name = tree.types[target] {
+                        return self.named_type_at(reference.target, Some(reference));
                     }
                     let resolved = self.resolve_type(target);
-                    return self.reference_to(mutable, resolved, tree.types.span(target));
+                    return self.reference_to(reference, resolved);
                 }
                 ast::Type::Slice { mutable, element }
                 | ast::Type::Variadic { mutable, element } => {

@@ -525,7 +525,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                             .lookup(span)
                             .ok_or(PartialType::Unresolved(TypeId::UNDECIDED))?;
                         if symbol.is_type() {
-                            let ty = self.checker.resolved_type_name(span, Some(symbol));
+                            let ty = self.checker.resolved_type_name(span, Some(symbol), None);
                             return Err(PartialType::TypeArgument(ty));
                         }
                         Some(symbol)

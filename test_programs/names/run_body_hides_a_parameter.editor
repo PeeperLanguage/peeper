@@ -1,0 +1,9 @@
+== main.peep:7:9 tokens
+9+5 variable
+17+5 parameter
+== main.peep:7:17 highlight
+6:9
+7:17
+== main.peep:10:12 highlight
+7:9
+10:12

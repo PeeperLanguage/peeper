@@ -13,4 +13,6 @@ fn main() {
     // `&&str` is a reference to a view, which works.
     let view: &str = "ok";
     let held: &&str = &view;
+    size_of(&mut (cstr)); //~ error[P0011]: `&mut cstr` is not a type: text views are read only
+    //~ label: use `&cstr`
 }

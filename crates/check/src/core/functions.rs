@@ -288,7 +288,7 @@ impl Checker<'_, '_> {
                     self.error(diagnostics::INVALID_DECLARATION, message, name.span);
                     return Signature::Invalid;
                 }
-                self.named_type_at(name.span);
+                self.named_type_at(name.span, None);
                 continue;
             }
             let is_variadic = matches!(tree.types[parameter.ty], ast::Type::Variadic { .. });

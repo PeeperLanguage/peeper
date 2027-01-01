@@ -13,7 +13,37 @@ use resolve::Scope;
 use source::Span;
 use tree::ast;
 
+use super::builder::ThirBuilder;
 use crate::Checker;
+
+impl ThirBuilder<'_, '_, '_> {
+    /// An unknown value can be a misspelling of a local or a global.
+    pub(crate) fn resolve(&mut self, span: Span) -> Option<Symbol> {
+        let found = self.lookup(span);
+        if found.is_none() {
+            let file = &self.checker.module().ast.file;
+            let locals = self
+                .names
+                .iter()
+                .map(|declared| file.slice(self.body.declared_at(declared.local)));
+            self.checker
+                .report_unknown_name(file.slice(span), span, locals);
+        }
+        found
+    }
+
+    /// A missing name in an incomplete call needs its parameter's namespace
+    /// before we can suggest a replacement.
+    pub(crate) fn lookup(&mut self, span: Span) -> Option<Symbol> {
+        let name = self.checker.module().ast.file.slice(span);
+        let Some(binding) = self.local_binding(name) else {
+            return self.checker.global_at(name, span);
+        };
+        let symbol = Symbol::Local(binding.local);
+        self.checker.record(span, binding.use_fact());
+        Some(symbol)
+    }
+}
 
 impl<'p> Checker<'_, 'p> {
     /// The type the module being checked declares as `name`, which can have
@@ -48,6 +78,14 @@ impl<'p> Checker<'_, 'p> {
             name = names.clone().filter(|&next| next > name).min()?;
         }
         Some(name)
+    }
+
+    /// Only a written use belongs in the index. Probes for shadowing or
+    /// suggestions call `resolve_global` directly.
+    pub(crate) fn global_at(&mut self, name: &str, span: Span) -> Option<Symbol> {
+        let symbol = self.resolve_global(name)?;
+        self.record(span, FactKind::named(symbol));
+        Some(symbol)
     }
 
     /// What `name` stands for at the top level: a type parameter of the
@@ -159,11 +197,10 @@ impl<'p> Checker<'_, 'p> {
             _ => segment(path)?,
         };
         let mut head = tree.file.slice(head_span);
-        let Some(mut symbol) = self.resolve_global(head) else {
+        let Some(mut symbol) = self.global_at(head, head_span) else {
             self.report_unknown_name(head, head_span, std::iter::empty());
             return None;
         };
-        self.record(head_span, FactKind::Name(symbol));
         // Each name after the first is looked up in what the one before it
         // names: a module's own names, or a type's functions, which the
         // module that declares the type holds under the type's id.

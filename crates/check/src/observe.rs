@@ -13,7 +13,7 @@ use source::Span;
 use tree::ast;
 
 use self::recovery::Recovery;
-use crate::core::builder::ThirBuilder;
+use crate::core::builder::{Declared, ThirBuilder};
 use crate::core::expression::entries::EntryTarget;
 use crate::core::stack::Frame;
 use crate::{Checker, Checking};
@@ -169,6 +169,17 @@ impl FactKind {
     }
 }
 
+impl Declared {
+    /// Parameter uses in `where` and the body share a declaration. Block
+    /// locals with the same slot in those two scopes are unrelated.
+    pub(crate) fn use_fact(&self) -> FactKind {
+        match self.site {
+            BindingSite::Parameter => FactKind::BoundParameter(self.local),
+            BindingSite::Block => FactKind::Name(Symbol::Local(self.local)),
+        }
+    }
+}
+
 impl EntryTarget {
     /// In `[((xs))...]` keep the written operand. In `sum(xs...)` the
     /// parameter is known even when the argument has the wrong type.
@@ -208,8 +219,7 @@ impl ThirBuilder<'_, '_, '_> {
         for origin in tree.children.lists.items(origins) {
             let span = tree.children.names.span(origin);
             if let Some(binding) = self.local_binding(tree.file.slice(span)) {
-                self.checker
-                    .record(span, FactKind::BoundParameter(binding.local));
+                self.checker.record(span, binding.use_fact());
             }
         }
     }

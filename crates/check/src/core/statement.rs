@@ -7,7 +7,6 @@ mod loops;
 
 use std::num::NonZeroU32;
 
-use crate::observe::FactKind;
 use arena::Id;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Confidence;
@@ -16,7 +15,7 @@ use ids::{ConstArguments, DeclarationCopy};
 use mir::constant;
 use model::semantic_types::{CheckedConstant, ConstArgument, Type, TypeId};
 use model::thir;
-use model::thir::{BindingSite, Block, Body, Expr, ExprKind, Local, Stmt, Symbol};
+use model::thir::{BindingSite, Block, Body, Expr, ExprKind, Local, Stmt};
 use source::Span;
 use tree::ast;
 
@@ -585,42 +584,6 @@ impl builder::ThirBuilder<'_, '_, '_> {
             value.ty = if valid { ty } else { TypeId::INVALID };
         }
         (value, minimum.filter(|_| valid))
-    }
-
-    /// What the name written at `span` stands for: a name of the current
-    /// block or an outer one, else a top-level name (`Checker::resolve_global`),
-    /// recorded (`Checker::record`). `None` after reporting that nothing
-    /// declares it.
-    pub(crate) fn resolve(&mut self, span: Span) -> Option<Symbol> {
-        let found = self.lookup(span);
-        if found.is_none() {
-            let file = &self.checker.module().ast.file;
-            let locals = self
-                .names
-                .iter()
-                .map(|declared| file.slice(self.body.declared_at(declared.local)));
-            self.checker
-                .report_unknown_name(file.slice(span), span, locals);
-        }
-        found
-    }
-
-    /// A missing name in an incomplete call needs its parameter's namespace
-    /// before we can suggest a replacement.
-    pub(crate) fn lookup(&mut self, span: Span) -> Option<Symbol> {
-        let name = self.checker.module().ast.file.slice(span);
-        if let Some(declared) = self.local_binding(name) {
-            let symbol = Symbol::Local(declared.local);
-            let fact = match declared.site {
-                BindingSite::Parameter => FactKind::BoundParameter(declared.local),
-                BindingSite::Block => FactKind::Name(symbol),
-            };
-            self.checker.record(span, fact);
-            return Some(symbol);
-        }
-        let symbol = self.checker.resolve_global(name)?;
-        self.checker.record(span, FactKind::Name(symbol));
-        Some(symbol)
     }
 
     /// The THIR of `statement`, or `None` for a bare name, a `const` with

@@ -32,4 +32,11 @@
 12 |     let c_text: cstr = c"x"; //~ error[P0011]: `cstr` is C text of any length, so it has no fixed size
    |                 ^^^^ use `&cstr` for C text
 
-Compilation failed with 5 error(s)
+[P0011]: `&mut cstr` is not a type: text views are read only
+   --> src/main.peep:16:13
+   |
+15 |     let held: &&str = &view;
+16 |     size_of(&mut (cstr)); //~ error[P0011]: `&mut cstr` is not a type: text views are read only
+   |             ^^^^^^^^^^^ use `&cstr`
+
+Compilation failed with 6 error(s)

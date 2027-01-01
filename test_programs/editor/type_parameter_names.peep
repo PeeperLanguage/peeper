@@ -32,3 +32,6 @@ fn Wide<T>(T: type) -> usize { return size_of(T); }
 fn main() {
     println(Identity(1), Identity(true), Keep(2), Wide(i32));
 }
+
+fn Width(value: &Point) -> usize { return size_of(&(Point)); }
+//                                                  ^ references
