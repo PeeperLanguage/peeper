@@ -4563,26 +4563,30 @@ fn editor_facts_are_independent_of_reuse() {
         assert_eq!(checked, ["app:main"]);
         let facts = editor.observer().facts(None).count();
         assert!(facts > 0);
-        let (saved, checked) = checked_modules(&program, editor);
+        let (mut previous, checked) = checked_modules(&program, editor);
         assert_eq!(checked.is_empty(), reuse);
-        assert_eq!(saved.observer().facts(None).count(), facts);
-        assert_eq!(described(&program, &saved), expected);
-        let (shifted, checked) = checked_modules(&edited, saved);
-        assert_eq!(checked.is_empty(), reuse);
-        assert_eq!(messages(&edited, &shifted), errors);
-        assert_eq!(shifted.observer().facts(None).count(), facts);
-        let parameter = moved.find('T').unwrap();
-        let declared = shifted
-            .observer()
-            .facts(None)
-            .filter_map(|(_, fact)| match fact.kind {
-                FactKind::Name(Symbol::TypeArgument { declared, .. }) => Some(declared),
-                _ => None,
-            });
-        assert_eq!(
-            declared.collect::<Vec<_>>(),
-            [Span::new(parameter, parameter + 1); 3]
-        );
+        assert_eq!(previous.observer().facts(None).count(), facts);
+        assert_eq!(described(&program, &previous), expected);
+        for (current, source) in [(&edited, moved.as_str()), (&program, text)] {
+            let (results, checked) = checked_modules(current, previous);
+            assert_eq!(checked.is_empty(), reuse);
+            assert_eq!(messages(current, &results), errors);
+            let (fresh, _) = checked_modules(current, Results::default());
+            assert_eq!(described(current, &results), described(current, &fresh));
+            assert_eq!(results.observer().facts(None).count(), facts);
+            let parameter = source.find('T').unwrap();
+            let mut sites = Vec::new();
+            for (_, fact) in results.observer().facts(None) {
+                if let FactKind::Name(Symbol::TypeArgument { declared, .. }) = fact.kind {
+                    assert_eq!(declared, Span::new(parameter, parameter + 1));
+                    sites.push(fact.span.range());
+                }
+            }
+            sites.sort_by_key(|site| site.start);
+            let names = source.match_indices('T').map(|(i, _)| i..i + 1);
+            assert_eq!(sites, names.collect::<Vec<_>>());
+            previous = results;
+        }
     }
 }
 
@@ -4810,8 +4814,19 @@ fn a_copy_error_stays_when_its_first_caller_stops_calling() {
     );
     let found = messages(&load(&[list, first_caller, second_caller, main]), &first);
     assert_eq!(found, ["operator `+` cannot be applied to `bool`"]);
+    // The copy's body and its first call move by different offsets.
+    let moved = load(&[
+        (list.0, &format!("\n{}", list.1)),
+        (first_caller.0, &format!("\n\n{}", first_caller.1)),
+        second_caller,
+        main,
+    ]);
+    let (shifted, checked) = checked_modules(&moved, first);
+    assert!(checked.is_empty());
+    let (fresh, _) = checked_modules(&moved, Results::default());
+    assert_eq!(described(&moved, &shifted), described(&moved, &fresh));
     let edited = ("app:a", "import \"app:list\";\nfn A() {}");
-    let (second, checked) = recompile(&[list, edited, second_caller, main], first);
+    let (second, checked) = recompile(&[list, edited, second_caller, main], shifted);
     assert_eq!(checked, ["app:a"]);
     assert_eq!(
         messages(&load(&[list, edited, second_caller, main]), &second),

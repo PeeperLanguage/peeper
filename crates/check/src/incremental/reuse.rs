@@ -1,11 +1,10 @@
 //! Validate a group before restoring any member. A restored result
 //! carries its diagnostics, generic uses and any requested editor facts.
 
-use diagnostics::Diagnostic;
-use ids::{ConstArguments, DefId};
+use ids::{ConstArguments, ModuleId};
 use model::semantic_types::{Type, TypeId};
 use rustc_hash::FxHashSet;
-use source::{Origin, Owner, Span};
+use source::Span;
 
 use super::{Kept, Read, Reuse, Snapshot};
 use crate::{Checking, ModuleChecks, Tables};
@@ -76,27 +75,35 @@ impl Reuse<'_> {
         true
     }
 
-    /// Takes `result` from `previous` whole: its type or constant, what it
-    /// found, each place moved as its declaration moved since, and what it
-    /// read. Only a fresh check finds a place anew.
-    pub fn reuse_result(&mut self, previous: &ModuleChecks, snapshot: &Snapshot, result: Checking) {
-        // A kept copy joins this compile's table, kept by the module whose
-        // results are settled, before anything asks for its module.
-        if let Checking::Declaration(copy) = result {
-            self.tables.types.reuse_definition(copy);
-            if copy.arguments != ConstArguments::NONE {
-                // A restored copy starts its own expansion, without a caller.
-                let root = self.tables.expansion(copy, None);
-                self.tables.insert_copy(copy, root);
-            }
-        }
+    /// Restore a validated result and return the module that now holds it.
+    pub fn reuse_result(
+        &mut self,
+        previous: &ModuleChecks,
+        snapshot: &Snapshot,
+        result: Checking,
+    ) -> ModuleId {
         let kept = &snapshot.results[&result];
-        let mut places = Vec::with_capacity(kept.places.len());
-        let mut shifts = Vec::with_capacity(kept.places.len());
-        for &(definition, then) in &kept.places {
-            let now = self.declaration_start(definition);
-            places.push((definition, now));
-            shifts.push((definition, i64::from(now) - i64::from(then)));
+        let places: Vec<_> = kept
+            .places
+            .iter()
+            .map(|&(owner, _)| (owner, self.declaration_start(owner)))
+            .collect();
+        let relocate = |owner, span: &mut Span| {
+            let Some(i) = places.iter().position(|&(id, _)| id == owner) else {
+                return;
+            };
+            let shift = i64::from(places[i].1) - i64::from(kept.places[i].1);
+            let moved = |offset: u32| {
+                usize::try_from(i64::from(offset) + shift)
+                    .expect("a place lies in its owner's text")
+            };
+            *span = Span::new(moved(span.start), moved(span.end));
+        };
+        let module = self.tables.restore_result(previous, result, relocate);
+        if let Some(index) = self.index.as_deref_mut() {
+            index.restore(self.modules, result, &|span| {
+                relocate(result.definition(), span);
+            });
         }
         let reads = kept.reads.iter().map(|entry| {
             if let (Read::Projection(copy), _) = *entry {
@@ -110,69 +117,16 @@ impl Reuse<'_> {
             reads: reads.collect(),
             reused: true,
         };
-        let module = self.tables.result_module(result).index();
-        if let Some(index) = self.index.as_deref_mut() {
-            index.restore(self.modules, result, &|span| {
-                move_span(result.definition(), span, &shifts);
-            });
-        }
-        let checks = &mut self.tables.module_checks[module];
-        let current = &mut self.tracking.modules[module].snapshot;
-        match result {
-            Checking::Declaration(copy) if copy.arguments == ConstArguments::NONE => {
-                let slot = copy.definition.index;
-                checks.declarations[slot as usize] = previous.declarations[slot as usize].clone();
-                if let Some(&fingerprint) = snapshot.open_part_fingerprints.get(&slot) {
-                    current.open_part_fingerprints.insert(slot, fingerprint);
-                }
-            }
-            Checking::Declaration(copy) => {
-                checks.copies.insert(copy, previous.copies[&copy]);
-            }
-            Checking::Body(_) => {}
-        }
-        for mut diagnostic in previous.diagnostics.for_check(result).cloned() {
-            move_places(&mut diagnostic, &shifts);
-            checks.diagnostics.push(result, diagnostic);
-        }
-        if let Some(mut uses) = previous.generic_uses.get(&result).cloned() {
-            for used in &mut uses {
-                self.tables.expansions.request(used);
-                move_span(used.owner, &mut used.span, &shifts);
-            }
-            checks.generic_uses.insert(result, uses);
+        let current = &mut self.tracking.modules[module.index()].snapshot;
+        if let Checking::Declaration(copy) = result
+            && copy.arguments == ConstArguments::NONE
+            && let Some(&fingerprint) = snapshot.open_part_fingerprints.get(&copy.definition.index)
+        {
+            current
+                .open_part_fingerprints
+                .insert(copy.definition.index, fingerprint);
         }
         current.results.insert(result, kept);
+        module
     }
-}
-
-/// Moves each place of `diagnostic` owned by a declaration of `shifts` by
-/// that declaration's bytes. A place lies in its owner's text, so it stays
-/// in the file.
-fn move_places(diagnostic: &mut Diagnostic, shifts: &[(DefId, i64)]) {
-    let move_origin = |origin: &mut Origin| {
-        if let Owner::Declaration(definition) = origin.owner {
-            move_span(definition, &mut origin.span, shifts);
-        }
-    };
-    for label in &mut diagnostic.labels {
-        move_origin(&mut label.at);
-    }
-    for note in &mut diagnostic.notes {
-        for edit in &mut note.shown_edits {
-            move_origin(&mut edit.at);
-        }
-    }
-}
-
-/// Shift a fact, use or diagnostic by the movement of its declaration.
-fn move_span(definition: DefId, span: &mut Span, shifts: &[(DefId, i64)]) {
-    let Some(&(_, shift)) = shifts.iter().find(|&&(owner, _)| owner == definition) else {
-        return;
-    };
-    let moved = |offset: u32| {
-        let moved = i64::from(offset) + shift;
-        usize::try_from(moved).expect("a place lies in its owner's text")
-    };
-    *span = Span::new(moved(span.start), moved(span.end));
 }

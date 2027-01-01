@@ -323,14 +323,13 @@ impl ModuleResults {
             }
         }
         for &result in group {
-            session
+            let module = session
                 .reuse(tables)
                 .reuse_result(&self.checks, &self.snapshot, result);
             if let Checking::Body(function) = result {
                 if let Some(mut built) = self.bodies.remove(&function) {
                     built.pending = None;
-                    let module = tables.result_module(result).index();
-                    session.bodies[module].insert(function, built);
+                    session.bodies[module.index()].insert(function, built);
                 } else {
                     assert!(
                         function.arguments == ConstArguments::NONE

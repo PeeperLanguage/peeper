@@ -60,7 +60,33 @@ impl Diagnostics {
         });
     }
 
-    pub(crate) fn push(&mut self, check: Checking, diagnostic: Diagnostic) {
+    /// Labels and suggested edits can belong to different declarations.
+    #[cfg(feature = "incremental")]
+    pub(in crate::core) fn restore(
+        &mut self,
+        previous: &Self,
+        by: Checking,
+        relocate: impl Fn(DefId, &mut Span),
+    ) {
+        let move_origin = |origin: &mut Origin| {
+            if let Owner::Declaration(owner) = origin.owner {
+                relocate(owner, &mut origin.span);
+            }
+        };
+        for mut diagnostic in previous.for_check(by).cloned() {
+            for label in &mut diagnostic.labels {
+                move_origin(&mut label.at);
+            }
+            for note in &mut diagnostic.notes {
+                for edit in &mut note.shown_edits {
+                    move_origin(&mut edit.at);
+                }
+            }
+            self.push(by, diagnostic);
+        }
+    }
+
+    pub(in crate::core) fn push(&mut self, check: Checking, diagnostic: Diagnostic) {
         self.by_check
             .entry(check)
             .or_default()

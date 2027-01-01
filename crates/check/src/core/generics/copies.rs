@@ -58,7 +58,7 @@ pub(crate) struct GenericExpansions {
 
 impl GenericExpansions {
     /// A new or restored use can reach a previously withdrawn request.
-    pub(crate) fn request(&mut self, used: &GenericUse) {
+    pub(in crate::core) fn request(&mut self, used: &GenericUse) {
         if self.unused.contains(&used.copy) {
             self.recheck_callers = true;
         }
@@ -542,7 +542,7 @@ impl Checker<'_, '_> {
 
 impl Tables {
     /// New and restored copies both belong to the module accepting the result.
-    pub(crate) fn insert_copy(
+    pub(in crate::core) fn insert_copy(
         &mut self,
         copy: DeclarationCopy,
         (depth, parent, root): (u32, Option<DeclarationCopy>, DeclarationCopy),
@@ -561,7 +561,7 @@ impl Tables {
         kept_in
     }
 
-    pub(crate) fn expansion(
+    pub(in crate::core) fn expansion(
         &self,
         copy: DeclarationCopy,
         by: Option<DeclarationCopy>,

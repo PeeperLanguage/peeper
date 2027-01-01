@@ -19,7 +19,7 @@ pub(crate) struct GenericUse {
     /// The arguments written at this use, including any aliases.
     written: ConstArguments,
     pub(crate) owner: DefId,
-    pub(crate) span: Span,
+    pub(in crate::core) span: Span,
     /// The function whose signature required the type at this call.
     call: Option<DefId>,
 }

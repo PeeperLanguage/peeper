@@ -192,10 +192,11 @@ This catches the addition or removal of a body. The body's own check uses
 the whole declaration, including the implementation.
 
 **Moving places.** Each kept result records where its declaration and
-any declaration containing a label, fix or generic use began. On reuse,
-`Reuse::reuse_result` shifts each position by the change in its
-declaration's start. This also moves editor facts. A missing declaration
-prevents reuse. Shifting in the source map would also move positions
+any declaration containing a label, fix or generic use began. A missing
+declaration prevents reuse. After validation, `Reuse::reuse_result`
+calculates how far each declaration moved. `Tables::restore_result` applies
+those shifts to diagnostics and generic uses. The editor index applies the
+same shifts to its facts. Shifting in the source map would also move positions
 that a fresh check already recorded at their new offsets.
 
 Adding spaces between `fn` and `Take` moves the name while the declaration

@@ -518,6 +518,47 @@ impl Tables {
         checks.diagnostics.discard(by);
     }
 
+    /// A restored generic copy starts a new expansion in the module accepting it.
+    #[cfg(feature = "incremental")]
+    pub(crate) fn restore_result(
+        &mut self,
+        previous: &ModuleChecks,
+        result: Checking,
+        relocate: impl Fn(DefId, &mut Span),
+    ) -> ModuleId {
+        let module = match result {
+            Checking::Declaration(copy) => {
+                self.types.reuse_definition(copy);
+                if copy.arguments == ConstArguments::NONE {
+                    let module = copy.definition.module;
+                    let slot = copy.definition.index as usize;
+                    self.module_checks[module.index()].declarations[slot] =
+                        previous.declarations[slot].clone();
+                    module
+                } else {
+                    let module = self.insert_copy(copy, self.expansion(copy, None));
+                    self.module_checks[module.index()]
+                        .copies
+                        .insert(copy, previous.copies[&copy]);
+                    module
+                }
+            }
+            Checking::Body(_) => self.result_module(result),
+        };
+        let checks = &mut self.module_checks[module.index()];
+        checks
+            .diagnostics
+            .restore(&previous.diagnostics, result, &relocate);
+        if let Some(mut uses) = previous.generic_uses.get(&result).cloned() {
+            for used in &mut uses {
+                self.expansions.request(used);
+                relocate(used.owner, &mut used.span);
+            }
+            checks.generic_uses.insert(result, uses);
+        }
+        module
+    }
+
     /// A finished compile has no readers awaiting a decision.
     pub fn into_results(self) -> (Vec<ModuleChecks>, semantic_types::Types) {
         debug_assert!(self.pending_readers.is_empty());
